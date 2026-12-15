@@ -2,6 +2,23 @@
 
 日常使用请从[新手指南](wiki/Home.md)开始。下文的命令在项目根目录运行，适用于搭建站点和维护队伍数据的人。
 
+## Windows 桌面版
+
+1. 从 [Releases](https://github.com/lpp12138/CMComp/releases/latest) 下载 `CMComp-Windows-x64-Setup.exe`，适用于 Windows 10 或 11 的 x64 电脑。当前安装包未做代码签名。缺少 Microsoft Edge WebView2 时安装程序会联网补装。
+2. 在开始菜单打开 CMComp。点「Circle.ms → 登录 Circle.ms」，在弹出的官网窗口登录。回到「品书库」点「从 Circle 更新」。如果只是入队购物，可以跳过登录。
+3. 更新时关闭 CMComp 并运行新版安装程序。个人库和登录状态保存在当前用户的 `%LOCALAPPDATA%\CMComp\WebView2`。卸载会保留这些资料。网页版与桌面版各自保存数据，换端前先备份个人库。
+
+桌面安装版内置界面和地图。已有资料可离线查看，新图片和官方目录需要联网。Google 表格使用 Apps Script。外部 MCP 服务、读取已登录 Chrome 的 X 页面和自用网页 OAuth 仍需使用对应的源码版或网页版。
+
+在 Windows 上自行打包需安装 Node.js 24 或更新版本、.NET 10 SDK、PowerShell 7 和 Inno Setup。运行以下命令生成安装包。
+
+```powershell
+npm ci
+npm run build:windows
+dotnet publish windows/CMComp.csproj -c Release -o output/win-x64
+./windows/package.ps1 -Version 1.0.0
+```
+
 ## 用源码启动
 
 在 Windows、macOS 或 Linux 安装 Node.js 24 或更新版本。解压源码，在含有 package.json 的目录打开终端，逐行执行。
