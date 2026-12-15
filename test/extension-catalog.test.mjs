@@ -1,3 +1,4 @@
+import { matches, editor } from "../agent/catalogEditor.js";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
@@ -12,6 +13,8 @@ import {
 } from "../agent/webcatalog.mjs";
 
 const source = [
+  matches.toString(),
+  editor.toString(),
   mapRequest.toString(),
   mapTiles.toString(),
   parseCard.toString(),

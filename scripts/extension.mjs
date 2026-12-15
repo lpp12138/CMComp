@@ -1,3 +1,4 @@
+import { matches, editor } from "../agent/catalogEditor.js";
 import { copyFile, mkdir, readFile, writeFile } from "node:fs/promises";
 import { existsSync } from "node:fs";
 import { extensionManifest } from "./extension-config.mjs";
@@ -32,6 +33,8 @@ const catalog = await readFile(
 await writeFile(
   new URL("catalog.js", dir),
   [
+    matches.toString(),
+    editor.toString(),
     mapRequest.toString(),
     mapTiles.toString(),
     parseCard.toString(),
