@@ -140,6 +140,13 @@ test("Google 表格只使用本机 ID，忽略服务端与静态构建的旧配�
       }
       const setup = page.getByText("队长首次设置", { exact: true });
       await setup.click();
+      const guide = page.getByRole("link", { name: "队长图文教程" });
+      assert.ok(await guide.isVisible());
+      assert.equal(
+        await guide.getAttribute("href"),
+        "https://github.com/lpp12138/CMComp/wiki/Apps-Script",
+      );
+      assert.equal(await guide.getAttribute("target"), "_blank");
       const templateLink = page.getByRole("link", {
         name: "复制 Google 表格模板",
       });

@@ -188,6 +188,14 @@ function GasFields({ event, invite, run, done }) {
       </button>
       <details className="gas-guide">
         <summary>队长首次设置</summary>
+        <a
+          href="https://github.com/lpp12138/CMComp/wiki/Apps-Script"
+          target="_blank"
+          rel="noreferrer"
+        >
+          队长图文教程
+          <ExternalLink size={14} aria-hidden="true" />
+        </a>
         <ol>
           {template ? (
             <li>
