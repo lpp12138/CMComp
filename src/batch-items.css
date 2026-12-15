@@ -87,3 +87,19 @@
   color: var(--blue);
   overflow-wrap: anywhere;
 }
+@media (max-width: 410px) {
+  .batch-row {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1.5fr);
+  }
+  .batch-sum {
+    grid-column: 1/-1;
+    flex-direction: row;
+    align-items: center;
+  }
+  .batch-total {
+    flex-wrap: wrap;
+  }
+  .batch-total span {
+    margin-left: auto;
+  }
+}

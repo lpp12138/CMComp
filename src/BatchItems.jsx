@@ -1,7 +1,7 @@
 import { asImage } from "./agentChat.js";
 import { chatCompletion } from "./model.js";
 import { recognizedRows } from "./shopping.js";
-import { tr } from "./i18n.js";
+import { language, tr } from "./i18n.js";
 import React, { useRef, useState } from "react";
 import { Plus, Sparkles, Trash2 } from "lucide-react";
 import Papa from "papaparse";
@@ -144,6 +144,7 @@ export default function BatchItems({ booth, options }) {
     }
   }
   const named = rows.filter((r) => r.name.trim());
+  const quantity = named.reduce((s, r) => s + Number(r.quantity), 0);
   return (
     <section className="batch-items" aria-label="物品明细" ref={list}>
       {booth?.imageUrl && (
@@ -263,10 +264,12 @@ export default function BatchItems({ booth, options }) {
           再加一行
         </button>
         <span aria-live="polite">
-          {named.length} 种 ·{" "}
-          {named.reduce((s, r) => s + Number(r.quantity), 0)} 件
+          {language === "en"
+            ? `${tr("种物品")} ${named.length} · ${tr("数量")} ${quantity}`
+            : `${named.length}${tr("种物品")} · ${quantity}${tr("件")}`}
           <strong>
-            合计 {yen(named.reduce((s, r) => s + r.quantity * r.price, 0))}
+            {tr("合计")}{" "}
+            {yen(named.reduce((s, r) => s + r.quantity * r.price, 0))}
           </strong>
         </span>
       </div>

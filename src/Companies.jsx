@@ -50,7 +50,8 @@ export function Companies({
           星标
         </button>
         <small>
-          {matched.length} 个摊位 · 10:30–{day === 3 ? "16" : "17"}:00
+          {matched.length}
+          {tr("个摊位")} · 10:30–{day === 3 ? "16" : "17"}:00
         </small>
       </div>
       <div className="company-grid">

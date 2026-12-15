@@ -1,0 +1,49 @@
+/* Menu thumbnails must not set the minimum grid track width. */
+.gallery .entry,
+.gallery .row,
+.gallery .menu-extras {
+  min-width: 0;
+}
+.gallery .entry .row strong,
+.gallery .entry .menu-extras button {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.gallery .sectiontitle {
+  flex-wrap: wrap;
+}
+.gallery .reader-switch {
+  margin-left: auto;
+}
+:is(:lang(en), :lang(ja)).filterbar {
+  display: grid;
+  grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr);
+}
+:is(:lang(en), :lang(ja)).filterbar button {
+  white-space: normal;
+}
+@media (max-width: 620px) {
+  main:has(.gallery, .directory) .top .actions:has(> :nth-child(3)) {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    align-items: stretch;
+    width: 100%;
+  }
+  main:has(.gallery, .directory) .top .actions > :nth-child(3):last-child {
+    grid-column: 1/-1;
+  }
+  main:has(.gallery, .directory) .top .actions button {
+    white-space: normal;
+    max-width: none;
+    text-wrap: balance;
+    min-height: 40px;
+    line-height: 1.3;
+  }
+  main:has(.gallery) .top .circle-refresh > button {
+    height: 100%;
+    width: 100%;
+  }
+  .directory .dir-summary button.flat {
+    max-width: 100%;
+  }
+}

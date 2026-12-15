@@ -28,6 +28,7 @@ import { swatches } from "./circle.js";
 import { agentRequest } from "./agent.js";
 import { tools } from "../agent/tools.js";
 import "./circles.css";
+import "./catalog-mobile.css";
 
 const directoryPositions = new Map();
 
