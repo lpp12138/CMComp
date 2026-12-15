@@ -2,6 +2,8 @@
 
 [**打开网页版**](https://lpp12138.github.io/CMComp/)　·　[下载安装包](https://github.com/lpp12138/CMComp/releases/latest)　·　[新手图解](docs/wiki/Getting-Started.md)　·　[Wiki](https://github.com/lpp12138/CMComp/wiki)
 
+[简体中文](https://github.com/lpp12138/CMComp/wiki/Home) · [繁體中文](https://github.com/lpp12138/CMComp/wiki/Home-zh-Hant) · [日本語](https://github.com/lpp12138/CMComp/wiki/Home-ja) · [English](https://github.com/lpp12138/CMComp/wiki/Home-en)
+
 出发前看品书、找摊位，把想买的东西按摊记下来。到现场和朋友共用清单，知道谁在排队、还差几件、需要带多少钱。**手动记清单和加入队伍都不用登录 Circle.ms。**
 
 下图使用演示数据。地图快捷操作和逐项勾选为开发版预览。

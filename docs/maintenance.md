@@ -142,3 +142,9 @@ done
 - 手机端 Google 表格使用 Apps Script 入口。自用网页 OAuth、已登录 Chrome 的 X 读取和 PWA 离线图片包仍在网页版提供。队伍邀请链接默认指向公开站点，网页和 App 的个人数据分别存储。
 
 从源码构建时先执行 `npm ci` 和 `npm run mobile`，再用 `npx cap open ios` 或 `npx cap open android` 打开工程。每次更改界面或目录读取逻辑后重新执行 `npm run mobile`。自建站点可以在构建时配置 `VITE_PUBLIC_APP_URL`，填完整的站点地址并以斜线结尾。
+
+## 多语言 Wiki
+
+简体中文原稿放在 `docs/wiki/`，繁体中文、日语和英语分别放在 `zh-Hant/`、`ja/`、`en/` 子目录。每种语言使用相同的文件名，正文用同目录的相对链接，图片放在各自的 `images/` 内。新增主题时同步更新 `scripts/wiki.mjs` 的页面清单。
+
+运行 `node scripts/wiki.mjs` 检查本地文件和链接。发布前运行 `node scripts/wiki.mjs /path/to/CMComp.wiki`，将路径换成独立 Wiki 仓库的本地目录。脚本生成语言切换、分组侧栏和公开图片链接。检查 Wiki 仓库的差异后再单独提交和推送，脚本本身不会发布。更新公开版本时同步核对首页版本说明和各页预览标记。
