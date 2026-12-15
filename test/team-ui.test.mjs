@@ -116,12 +116,33 @@ test("手机邀请入队、跨成员推送、离线重连、同步个人需求�
   // Must update before the polling fallback.
   await visible(guest, /修改人 甲/, 3500);
 
+  const phases = guest.locator(".team-phases");
+  const query = guest.locator(".team-filters input");
+  await query.fill("第一项");
+  await phases.getByRole("button", { name: /在排.*1/ }).click();
+  await click(guest, "摊位地图");
+  await click(guest, "队伍列表");
+  assert.equal(await query.inputValue(), "第一项");
+  await phases
+    .locator('[aria-pressed="true"]')
+    .filter({ hasText: "在排" })
+    .waitFor();
+  const dates = guest.locator(".days button");
+  await dates.nth(1).click();
+  assert.equal(await query.inputValue(), "");
+  await dates.first().click();
+  assert.equal(await query.inputValue(), "第一项");
+  await phases.getByRole("button", { name: /未完成.*1/ }).click();
+
   // Two changes during one outage must collapse to a single write on reconnect.
   await guest.context().setOffline(true);
   await visible(guest, /离线中.*队伍/);
   await click(guest, "未购买");
   await guest.locator(".p-pending[aria-pressed=true]").first().waitFor();
   await click(guest, "已购买");
+  await phases.getByRole("button", { name: /未完成.*0/ }).waitFor();
+  await click(guest, "清除筛选");
+  assert.equal(await query.inputValue(), "");
   await guest.locator(".p-bought[aria-pressed=true]").first().waitFor();
   assert.equal((await snapshot()).booths[0].progress, "queued");
   await guest.context().setOffline(false);

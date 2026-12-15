@@ -1,0 +1,29 @@
+.team-phases {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+  padding: 0 10px 10px;
+  max-width: 540px;
+}
+.team-phases button {
+  flex-wrap: wrap;
+  gap: 2px 6px;
+  padding: 6px 2px;
+  min-height: 42px;
+  line-height: 1.2;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.team-phases span {
+  font-variant-numeric: tabular-nums;
+  font-weight: 700;
+}
+.team-phases button[aria-pressed="true"] {
+  background: var(--blue);
+  border-color: var(--blue);
+  color: white;
+}
+.team-clear {
+  margin: 12px auto;
+  color: var(--blue);
+}
