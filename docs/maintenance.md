@@ -108,3 +108,14 @@ done
 
 - [场馆、社团桌位与路线](venue.md) · [企业目录来源](corporate.md)
 - [模型、MCP 和工具](agent.md) · [Circle.ms 开发者申请草稿](circle-api.md)
+
+## 手机 App
+
+在 [Releases](https://github.com/lpp12138/CMComp/releases/latest) 找到对应文件。
+
+- Android 用 `CMComp-Android-preview.apk`。这是测试签名版。每次构建使用临时签名，更新前先备份个人库。若系统提示签名不一致，确认备份后再卸载旧版、安装新版并恢复。
+- iPhone 的 `CMComp-iOS-unsigned.ipa` 未签名，无法直接点开安装。可以使用自己的开发签名，或在 Mac 上用 Xcode 选择自己的开发团队和设备运行。没有签名条件可继续使用网页版入队和购物。
+- 首次打开后点「Circle.ms → 登录 Circle.ms」。登录状态由手机上的官网窗口保存。查看目录、更新收藏和加载新图片时需要联网。App 内置界面、地图和本地个人库可离线打开。远程图片可能需要联网重新加载。
+- 手机端 Google 表格使用 Apps Script 入口。自用网页 OAuth、已登录 Chrome 的 X 读取和 PWA 离线图片包仍在网页版提供。队伍邀请链接默认指向公开站点，网页和 App 的个人数据分别存储。
+
+从源码构建时先执行 `npm ci` 和 `npm run mobile`，再用 `npx cap open ios` 或 `npx cap open android` 打开工程。每次更改界面或目录读取逻辑后重新执行 `npm run mobile`。自建站点可以在构建时配置 `VITE_PUBLIC_APP_URL`，填完整的站点地址并以斜线结尾。

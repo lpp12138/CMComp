@@ -20,7 +20,7 @@ jobs:
           node-version: 24
           cache: npm
       - run: npm ci
-      - run: npm run build:all
+      - run: npm run build:all && npm run build:mobile
         env:
           VITE_GOOGLE_TEMPLATE_URL: ${{ vars.GOOGLE_TEMPLATE_URL }}
       - run: npx --no-install playwright-core install --with-deps chromium
@@ -59,8 +59,52 @@ jobs:
           name: docker-combined
           path: CMComp-linux-amd64.tar.gz
           if-no-files-found: error
+  mobile:
+    if: github.event.deleted == false
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: android
+            runner: ubuntu-latest
+          - platform: ios
+            runner: macos-latest
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npm run build:mobile && npx cap sync ${{ matrix.platform }}
+        env:
+          VITE_GOOGLE_TEMPLATE_URL: ${{ vars.GOOGLE_TEMPLATE_URL }}
+      - if: matrix.platform == 'android'
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: 21
+      - if: matrix.platform == 'android'
+        run: |
+          cd android
+          ./gradlew --no-daemon assembleDebug assembleDebugAndroidTest
+          mv app/build/outputs/apk/debug/app-debug.apk ../CMComp-Android-preview.apk
+      - if: matrix.platform == 'ios'
+        run: |
+          xcodebuild -project ios/App/App.xcodeproj -scheme App -configuration Release \
+            -destination 'generic/platform=iOS' -derivedDataPath output/ios \
+            CODE_SIGNING_ALLOWED=NO CURRENT_PROJECT_VERSION="$GITHUB_RUN_NUMBER" build
+          mkdir Payload
+          mv output/ios/Build/Products/Release-iphoneos/App.app Payload/
+          ditto -c -k --keepParent Payload CMComp-iOS-unsigned.ipa
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.platform }}
+          path: CMComp-*
+          if-no-files-found: error
   publish:
-    needs: [web, desktop, docker]
+    needs: [web, desktop, docker, mobile]
     runs-on: ubuntu-latest
     permissions:
       contents: write
