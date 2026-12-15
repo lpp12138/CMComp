@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { once } from "node:events";
 import {
@@ -110,7 +110,7 @@ async function serve(t, handler) {
   return "http://127.0.0.1:" + server.address().port;
 }
 
-test("Pages project opens offline at its scope, including an opaque photo, never team APIs", async (t) => {
+async function openBrowser(t) {
   const { chromium } = await import("playwright-core").catch(() => ({}));
   let browser;
   if (chromium)
@@ -122,6 +122,12 @@ test("Pages project opens offline at its scope, including an opaque photo, never
     }
   if (!browser) return t.skip("Chrome / Chromium unavailable");
   t.after(() => browser.close());
+  return browser;
+}
+
+test("Pages project opens offline at its scope, including an opaque photo, never team APIs", async (t) => {
+  const browser = await openBrowser(t);
+  if (!browser) return;
   const context = await browser.newContext();
   const dir = "/CMComp/";
   let script;
@@ -233,4 +239,68 @@ test("updating the personal pack retains shared team images and drops stale link
     new Set(["new", "shared", "common"]),
   );
   assert.deepEqual(await packReferences(index, "team", []), new Set(["new"]));
+});
+
+test("a background worker update prompts for manual reload without losing the settings form", async (t) => {
+  const browser = await openBrowser(t);
+  if (!browser) return;
+  const { build } = await import("vite");
+  const { output } = await build({
+    mode: "pages",
+    base: "/CMComp/",
+    logLevel: "error",
+    build: { write: false },
+  });
+  const files = new Map(output.map((f) => [f.fileName, f.code || f.source]));
+  let version = 1;
+  const host = await serve(t, (req, res) => {
+    const name =
+      new URL(req.url, "http://localhost").pathname.slice("/CMComp/".length) ||
+      "index.html";
+    const data =
+      files.get(name) ??
+      (/^[\w.-]+$/.test(name) && existsSync("public/" + name)
+        ? readFileSync("public/" + name)
+        : null);
+    if (!data) return res.writeHead(404).end();
+    res.setHeader(
+      "Content-Type",
+      name.endsWith(".js")
+        ? "text/javascript"
+        : name.endsWith(".css")
+          ? "text/css"
+          : name.endsWith(".html")
+            ? "text/html"
+            : "application/octet-stream",
+    );
+    res.end(name === "sw.js" ? data + "\n// version " + version : data);
+  });
+  const page = await browser.newPage({ locale: "zh-CN" });
+  page.setDefaultTimeout(9000);
+  const button = (name) => page.getByRole("button", { name, exact: true });
+  await page.goto(host + "/CMComp/");
+  await page.waitForFunction(() => !!navigator.serviceWorker.controller);
+  await button("本地设置").click();
+  await button("检查更新").click();
+  await page.getByText("已是最新版本").waitFor();
+  const input = page.getByLabel("模型名称", { exact: true });
+  await input.fill("unsaved");
+  version++;
+  await page.evaluate(async () =>
+    (await navigator.serviceWorker.ready).update(),
+  );
+  await button("重新加载新版本").waitFor();
+  assert.equal(await input.inputValue(), "unsaved");
+  assert.equal(await page.getByText("已是最新版本").count(), 0);
+  assert.equal(await button("检查更新").count(), 0);
+  await button("摊位地图").click();
+  await button("本地设置").click();
+  await button("重新加载新版本").waitFor();
+  await Promise.all([
+    page.waitForEvent("load"),
+    button("重新加载新版本").click(),
+  ]);
+  await button("本地设置").click();
+  await button("检查更新").waitFor();
+  assert.equal(await button("重新加载新版本").count(), 0);
 });

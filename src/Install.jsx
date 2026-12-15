@@ -7,6 +7,14 @@ const ios =
 let deferred,
   installed = standalone.matches || navigator.standalone;
 const refresh = () => window.dispatchEvent(new Event("cmcomp-install"));
+// Settings may be closed when skipWaiting() replaces the active worker.
+// The first claim only enables offline use. Later claims need a manual reload
+// so an open form is never discarded by a background update.
+let firstController = navigator.serviceWorker?.controller;
+navigator.serviceWorker?.addEventListener("controllerchange", () => {
+  firstController ??= navigator.serviceWorker.controller;
+  refresh();
+});
 window.addEventListener("beforeinstallprompt", (e) => {
   e.preventDefault();
   deferred = e;
@@ -22,20 +30,15 @@ export function Install() {
   const [, repaint] = useState(0);
   const [help, show] = useState(false);
   const [checking, check] = useState(false);
-  const [ready, setReady] = useState(!!navigator.serviceWorker?.controller);
+  const controller = navigator.serviceWorker?.controller;
   const [feedback, report] = useState("");
+  const updated =
+    feedback === "updated" ||
+    (controller && firstController && controller !== firstController);
   useEffect(() => {
     const paint = () => repaint((n) => n + 1);
-    const activated = () => setReady(!!navigator.serviceWorker.controller);
     window.addEventListener("cmcomp-install", paint);
-    navigator.serviceWorker?.addEventListener("controllerchange", activated);
-    return () => {
-      window.removeEventListener("cmcomp-install", paint);
-      navigator.serviceWorker?.removeEventListener(
-        "controllerchange",
-        activated,
-      );
-    };
+    return () => window.removeEventListener("cmcomp-install", paint);
   }, []);
   async function install() {
     if (!deferred) return show(!help);
@@ -86,25 +89,26 @@ export function Install() {
             <Download size={16} /> 安装 CMComp
           </button>
         )}
-        {ready && (
+        {controller && !updated && (
           <button type="button" disabled={checking} onClick={update}>
             {checking ? "正在检查…" : "检查更新"}
           </button>
         )}
-        {feedback === "updated" && (
+        {updated && (
           <button type="button" onClick={() => location.reload()}>
             重新加载新版本
           </button>
         )}
       </div>
       <small role="status">
-        {feedback === "failed"
-          ? "检查失败，请联网重试"
-          : feedback === "current"
-            ? "已是最新版本"
-            : ready
-              ? "应用已可离线启动。远程图片请提前下载。"
-              : "离线启动尚未就绪"}
+        {!updated &&
+          (feedback === "failed"
+            ? "检查失败，请联网重试"
+            : feedback === "current"
+              ? "已是最新版本"
+              : controller
+                ? "应用已可离线启动。远程图片请提前下载。"
+                : "离线启动尚未就绪")}
       </small>
       {help && (
         <p>
