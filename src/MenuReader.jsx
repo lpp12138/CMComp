@@ -9,7 +9,7 @@ import {
   Plus,
   BookOpen,
 } from "lucide-react";
-import { fetchMapCuts } from "./circleSync.js";
+import { fetchVisibleCuts, missingVisibleCut } from "./useVisibleCuts.js";
 import { socialLinks } from "./social.js";
 import { MenuZoom } from "./MenuZoom.jsx";
 import "./menu-reader.css";
@@ -222,17 +222,14 @@ function Reader({ booths, storageKey, ...props }) {
   const missingCut = !!(
     props.onUpdated &&
     !props.renderProgress &&
-    current?.sourceId?.startsWith("C109:") &&
-    !current.thumbnailUrl
+    missingVisibleCut(current)
   );
   useEffect(() => {
     if (!missingCut || navigator.connection?.saveData || document.hidden)
       return;
     const ctrl = new AbortController();
     const timer = setTimeout(() => {
-      fetchMapCuts({
-        day: current.day,
-        spaces: [current.space],
+      fetchVisibleCuts([current], {
         query: current.name,
         signal: ctrl.signal,
       })

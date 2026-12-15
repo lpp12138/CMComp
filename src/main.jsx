@@ -694,7 +694,7 @@ function App() {
   }
   // A company is virtual until the first purchase, note or progress change.
   async function materialize(v) {
-    if (isLocal || !extra.includes(v)) return v;
+    if (isLocal || !companies.includes(v)) return v;
     const created = await api("booths", "POST", {
       ...shareFields(v),
       marked: false,
@@ -704,7 +704,8 @@ function App() {
   }
   async function writeWorkspace(path, method = "GET", data) {
     if (!isLocal && method !== "GET") {
-      const virtual = extra.find(
+      // Assistant and MCP requests can target a different day than the map.
+      const virtual = companies.find(
         (v) => v.id === data?.boothId || path === "booths/" + v.id,
       );
       if (virtual) {

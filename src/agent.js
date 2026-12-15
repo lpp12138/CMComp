@@ -1,4 +1,5 @@
 import { searchWeb, supportsWebSearch } from "../agent/webSearch.js";
+import { missingCompanies } from "./companies.js";
 import { socialLinks } from "./social.js";
 import { browserRequest, probeExtension } from "./browserTools.js";
 import { desktop, modelProxy } from "./runtime.js";
@@ -140,12 +141,18 @@ export async function applyMenus(rows, { api, viewGit, load, t }, signal) {
   if (viewGit) throw Error("合并地图只读，请返回个人版");
   const current = await api("team");
   if (current.id !== t.id) throw Error("当前清单已切换");
-  let count = 0;
+  let count = 0, virtual;
   try {
     for (const row of rows) {
       signal?.throwIfAborted();
-      const b = current.booths.find((v) => v.id === row.id);
       const before = t.booths.find((v) => v.id === row.id);
+      let b = current.booths.find((v) => v.id === row.id);
+      // A first menu can be the first write for a company. Check the latest
+      // roster so a separately added booth at the same desk wins.
+      if (!b && before?.corporate && current.event === "C109") {
+        virtual ??= missingCompanies(current.booths);
+        b = virtual.find((v) => v.id === row.id);
+      }
       if (
         !b ||
         !before ||
