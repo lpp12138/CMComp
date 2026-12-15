@@ -267,10 +267,11 @@ test("Google 表格只使用本机 ID，忽略服务端与静态构建的旧配�
     assert.deepEqual(await page.evaluate(() => window.authorizations), [
       [client, "https://www.googleapis.com/auth/spreadsheets"],
     ]);
-    assert.match(
-      await page.locator(".team-link-info").innerText(),
-      /已链接.*Google 表格.*Test/s,
-    );
+    // The controls are usable while the first background sync is still running.
+    await page
+      .locator(".team-link-info")
+      .filter({ hasText: /已链接.*Google 表格.*Test/s })
+      .waitFor();
     assert.equal(
       await page.locator(".bar .team-link-badge[data-live=true]").count(),
       1,
