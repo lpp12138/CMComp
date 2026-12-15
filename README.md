@@ -14,6 +14,7 @@
 
 - **自己逛**　选好日期，在「品书库」添加摊位，或[同步 Circle.ms 收藏](docs/wiki/Catalog.md)。个人清单保存在当前设备。
 - **和朋友逛**　打开邀请链接，填昵称。把要代购的摊位[加入队伍列表](docs/wiki/Team.md)，该摊的全部需求会一起分享。
+- **自己带队**　按[队长图解](docs/wiki/Apps-Script.md)用一张 Google 表格组队，每人一个分页，总表自动合并。
 - **出发前**　[试一次断网，备份清单](docs/wiki/Offline.md)。网页和独立 App 的个人库分开保存。
 
 默认活动为 **C109**，支持简中、繁中、日语和英语。手机网页可直接组队。手机上连接 Circle.ms 请用独立 App，iPhone 版需自行签名。[平台选择与安装](docs/wiki/Getting-Started.md) · [常见问题](docs/wiki/Troubleshooting.md) · [开发与部署](docs/maintenance.md)
