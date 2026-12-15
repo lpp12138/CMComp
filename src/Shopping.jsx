@@ -1,40 +1,59 @@
 import React, { useState } from "react";
 import { Wallet, Pencil, Undo2 } from "lucide-react";
 import { yen } from "./client";
-import { settlement } from "./shopping";
+import { dailyBudget, settlement } from "./shopping";
 import { tr } from "./i18n";
-export function Totals({ t, day, locate }) {
+import "./shopping.css";
+
+function PurchaseLimit({ product: p }) {
+  if (!p.limit) return null;
+  const over = p.total > p.limit;
+  return (
+    <small className={over ? "danger" : ""}>
+      {over ? tr("超过限购数量") : tr("限购")} {p.limit}
+    </small>
+  );
+}
+
+export function Totals({ t, day, locate, mine }) {
   const key = "cmcomp.budget." + JSON.stringify([t.event, t.id, t.me.id, day]);
   const [budget, set] = useState(() => localStorage[key] || "");
-  const { members, products } = settlement(t, day);
+  const { members, products } = settlement(t, day, mine);
   const me = members.find((m) => m.id === t.me.id);
+  const funds = dailyBudget(budget, me);
   return (
     <details className="totals">
       <summary>
         <Wallet size={15} /> 当日预算与结算{" "}
-        {budget && me && (
-          <b className={budget < me.amount ? "danger" : ""}>
-            {tr("剩余 ")}
-            {yen(budget - me.amount)}
+        {funds && (
+          <b className={funds.remaining < 0 ? "danger" : ""}>
+            {funds.remaining < 0 ? tr("已超出预算") : tr("剩余")}{" "}
+            {yen(Math.abs(funds.remaining))}
           </b>
         )}
       </summary>
       <label>
         我的当日预算（円）
         <input
-          type="number"
-          min="0"
+          type="text"
+          inputMode="numeric"
           placeholder="未设置"
           value={budget}
           onChange={(e) => {
-            const v = e.target.value;
-            if (+v >= 0) {
+            const v = e.target.value.normalize("NFKC").replace(/,/g, "");
+            if (v === "" || (/^\d+$/.test(v) && Number.isSafeInteger(+v))) {
               set(v);
-              localStorage[key] = v;
+              if (v) localStorage[key] = v;
+              else localStorage.removeItem(key);
             }
           }}
         />
       </label>
+      {funds?.shortfall > 0 && funds.remaining >= 0 && (
+        <div className="danger budget-warning" role="status">
+          {tr("全部买齐将超出预算")} {yen(funds.shortfall)}
+        </div>
+      )}
       <small>
         按需求人汇总已购买金额。部分购入数量优先，未填写时采用整摊进度。
       </small>
@@ -42,9 +61,9 @@ export function Totals({ t, day, locate }) {
         <div className="balance" key={m.id}>
           <strong>{m.name}</strong>
           <span>
-            {m.count}
+            {tr("已购")} {m.count}
             {tr(" 件 · ")}
-            {yen(m.amount)} / {yen(m.plan)}
+            {yen(m.amount)} · {tr("预计")} {yen(m.plan)}
           </span>
         </div>
       ))}
@@ -59,14 +78,9 @@ export function Totals({ t, day, locate }) {
           <span>
             {p.booth.space} · {p.name} {p.bundle}
             <small>
-              {yen(p.price)} × {p.total}{" "}
-              {p.limit > 0 && (
-                <b className={p.total > p.limit ? "danger" : ""}>
-                  {tr("限购 ")}
-                  {p.limit}
-                </b>
-              )}
+              {yen(p.price)} × {p.total}
             </small>
+            <PurchaseLimit product={p} />
           </span>
           <strong>
             {p.count}/{p.total} · {yen(p.price * p.count)}
@@ -166,17 +180,19 @@ export function BoothOrder({ booth, rows }) {
         <div key={index}>
           <span>
             {p.name} {p.bundle}
-            {p.limit > 0 && (
-              <small className={p.total > p.limit ? "danger" : ""}>
-                {tr("限购")} {p.limit}
-              </small>
-            )}
+            <PurchaseLimit product={p} />
           </span>
           <span>
             {yen(p.price)} × <b>{p.total}</b>
             {(p.count > 0 || booth.progress === "bought") && (
               <small>
                 {tr("已购")} {p.count}/{p.total}
+                {p.count < p.total && (
+                  <strong>
+                    {" "}
+                    · {tr("待购")} {p.total - p.count}
+                  </strong>
+                )}
               </small>
             )}
           </span>

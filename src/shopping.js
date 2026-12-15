@@ -7,15 +7,28 @@ export function purchasedQuantity(item, booth) {
     ),
   );
 }
-export function settlement(t, day) {
+// A blank budget disables tracking. Zero is still an explicit spending limit.
+export function dailyBudget(value, member) {
+  if (!member || value === "" || value == null) return null;
+  const budget = Number(value);
+  if (!Number.isSafeInteger(budget) || budget < 0) return null;
+  return {
+    remaining: budget - member.amount,
+    shortfall: Math.max(0, member.plan - budget),
+  };
+}
+export function settlement(t, day, mine = false) {
   const booths = new Map(
     t.booths.filter((b) => b.day === day).map((b) => [b.id, b]),
   );
   const members = new Map(
-    t.members.map((m) => [m.id, { ...m, amount: 0, plan: 0, count: 0 }]),
+    t.members
+      .filter((m) => !mine || m.id === t.me.id)
+      .map((m) => [m.id, { ...m, amount: 0, plan: 0, count: 0 }]),
   );
   const products = new Map();
   for (const item of t.items) {
+    if (mine && item.requesterId !== t.me.id) continue;
     const booth = booths.get(item.boothId);
     if (!booth) continue;
     const owner = members.get(item.requesterId);
