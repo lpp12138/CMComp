@@ -3,11 +3,10 @@ import { boothKey, combined, makeTable, rowKey } from "./tables.js";
 export const myRecord = ({ client, records }) =>
   records.find((row) => row.login === client.login);
 
-// Library shares carry a snapshot of the buyer's private status. A Sheets
-// republish is a demand edit, not an explicit change of the team's progress.
+// Library shares carry a snapshot of the buyer's private status. Republishing
+// demand must not supersede a progress edit made on the shared board.
 // Match by location even when a re-import has assigned new local IDs.
 export function preserveSheetProgress(connection, table) {
-  if (connection.kind !== "sheets") return table;
   const mine = myRecord(connection)?.table.booths || [];
   const byId = new Map(mine.map((b) => [b.id, b]));
   const byLocation = new Map(mine.map((b) => [boothKey(b), b]));
@@ -23,13 +22,18 @@ export function preserveSheetProgress(connection, table) {
         prior && boothKey(prior) === location
           ? prior
           : byLocation.get(location);
-      if (!old && !shared.has(location)) return b;
+      if (
+        !shared.has(location) &&
+        !old?.progressAt &&
+        !(connection.kind === "sheets" && old)
+      )
+        return b;
       return {
         ...b,
         progress: old?.progress || "pending",
         progressNote: old?.progressNote || "",
         progressAt: old?.progressAt || "",
-        progressBy: old?.progressBy || "",
+        ...(old?.progressBy ? { progressBy: old.progressBy } : {}),
       };
     }),
   };

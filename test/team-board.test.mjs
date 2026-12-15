@@ -203,3 +203,103 @@ test("batch follow lookup isolates member and event and excludes queued writes",
     ]),
   );
 });
+
+for (const kind of ["github", "sheets"]) {
+  test(
+    kind +
+      " preserves independent team orders and progress when a share changes or is withdrawn",
+    async () => {
+      const booth = {
+        id: "local",
+        name: "A",
+        day: 1,
+        hall: "东1",
+        space: "A01a",
+      };
+      const personal = {
+        event: "C109",
+        items: [
+          {
+            id: "personal-item",
+            boothId: booth.id,
+            name: "personal",
+            price: 500,
+            quantity: 1,
+          },
+        ],
+      };
+      let rows = [
+        {
+          login: "alice",
+          sha: "1",
+          table: { version: 1, booths: [], items: [] },
+        },
+      ];
+      const client = {
+        login: "alice",
+        read: async () => rows,
+        rows: () => rows,
+        write: async (table, sha) => {
+          assert.equal(sha, rows[0].sha);
+          rows = [{ login: "alice", sha: String(+sha + 1), table }];
+        },
+      };
+      let c = {
+        kind,
+        repo: "team",
+        client,
+        records: rows,
+        team: combined("team", "alice", rows),
+      };
+      async function write(path, method, data) {
+        const action = newAction(path, method, data);
+        action.time = Date.parse("2026-12-15T06:00:00Z");
+        c = (await writeCloud(c, action)).updated;
+      }
+      await write("share", "POST", shareAction(booth, personal));
+      const id = c.team.booths[0].id;
+      await write("items/batch", "POST", {
+        boothId: id,
+        rows: [{ name: "direct", price: 300, quantity: 2 }],
+      });
+      await write("booths/" + id, "PATCH", { progress: "bought" });
+      const changed = {
+        ...booth,
+        progress: "queued",
+        progressAt: "2026-12-15T06:12:00.000Z",
+      };
+      await write("share", "POST", shareAction(changed, personal));
+      assert.equal(c.team.booths[0].progress, "bought");
+      assert.equal(c.team.booths[0].progressBy, "alice");
+      assert.equal(c.team.booths[0].progressAt, "2026-12-15T06:00:00.000Z");
+      assert.equal(c.team.items.length, 2);
+      await write("share", "POST", shareAction(changed, personal, true));
+      assert.equal(
+        c.team.shares.some((s) => s.source === booth.id),
+        false,
+      );
+      assert.deepEqual(
+        c.team.items.map((i) => [i.boothId, i.name, i.quantity]),
+        [[id, "direct", 2]],
+      );
+      assert.equal(c.team.booths[0].progress, "bought");
+      assert.equal(c.team.booths[0].progressBy, "alice");
+      await write("share", "POST", shareAction(changed, personal));
+      assert.equal(rows[0].table.booths.length, 1);
+      assert.equal(c.team.items.length, 2);
+      assert.equal(c.team.booths[0].progress, "bought");
+      assert.ok(rows[0].table.items.every((i) => i.boothId === booth.id));
+      await write(
+        "share",
+        "POST",
+        shareAction({ ...changed, space: "A02a" }, personal),
+      );
+      assert.equal(c.team.booths.length, 2);
+      assert.equal(c.team.items.find((i) => i.name === "direct").boothId, id);
+      assert.notEqual(
+        c.team.items.find((i) => i.name === "personal").boothId,
+        id,
+      );
+    },
+  );
+}

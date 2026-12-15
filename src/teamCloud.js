@@ -50,14 +50,38 @@ export function cloudEdit(
     return team.booths.find((b) => b.id === id) || fail("未找到摊位");
   }
   if (path === "share" && method === "POST") {
-    const old = table.booths.find((b) => b.id === data.source);
-    const direct = table.items.filter(
-      (i) => i.boothId === old?.id && i.id?.startsWith("team-"),
+    // Reuse a team-only row when the same location is shared again. Keeping
+    // two rows would give Sheets two progress cells for the same member.
+    const old =
+      table.booths.find((b) => b.id === data.source) ||
+      (!data.remove &&
+        table.booths.find(
+          (b) =>
+            b.id?.startsWith("team-") && boothKey(b) === boothKey(data.booth),
+        ));
+    let direct = table.items.filter(
+      (i) =>
+        i.boothId === old?.id &&
+        (i.id?.startsWith("team-") ||
+          (connection.kind === "sheets" && /^row-\d+$/.test(i.id))),
     );
     const byId = new Map(table.items.map((i) => [i.id, i]));
     if (old) {
       table.booths = table.booths.filter((b) => b.id !== old.id);
       table.items = table.items.filter((i) => i.boothId !== old.id);
+      // Orders entered on the team board belong to the original location.
+      // Detach them from the personal share when it is withdrawn or moved.
+      if (
+        direct.length &&
+        (data.remove || boothKey(old) !== boothKey(data.booth))
+      ) {
+        const detached = { ...old, id: "team-" + operationId };
+        table.booths.push(detached);
+        table.items.push(
+          ...direct.map((i) => ({ ...i, boothId: detached.id })),
+        );
+        direct = [];
+      }
     }
     if (!data.remove) {
       table.booths.push(data.booth);
@@ -84,7 +108,9 @@ export function cloudEdit(
         table.items.push(itemFields(merged));
       }
       table.items.push(
-        ...direct.filter((i) => !data.items.some((row) => row.id === i.id)),
+        ...direct
+          .filter((i) => !data.items.some((row) => row.id === i.id))
+          .map((i) => ({ ...i, boothId: data.booth.id })),
       );
     }
   } else if (path === "booths" && method === "POST") {
