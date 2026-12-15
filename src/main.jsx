@@ -8,12 +8,16 @@ import { activeEvent, events, eventKey, dayNumbers } from "./events.js";
 import { tr, syncLanguage, localDate } from "./i18n.js";
 import { Preferences, applyAppearance } from "./Preferences.jsx";
 import { TeamDirectory } from "./TeamDirectory.jsx";
-import { Totals, InlineNote } from "./Shopping.jsx";
+import { Totals, InlineNote, BoothOrder } from "./Shopping.jsx";
 import { purchasedQuantity } from "./shopping.js";
 import { CircleRefresh } from "./Buyer.jsx";
 import { SocialLinks } from "./MenuReader.jsx";
 import { useTeamList } from "./useTeamList.js";
-import { fetchMapCuts, upgradeMapCuts } from "./circleSync.js";
+import {
+  fetchBoothSocial,
+  fetchMapCuts,
+  upgradeMapCuts,
+} from "./circleSync.js";
 
 import { Progress } from "./Progress.jsx";
 import { Companies } from "./Companies.jsx";
@@ -78,6 +82,7 @@ import {
 } from "./client";
 import "./style.css";
 import "./next.css";
+import "./field.css";
 import { Circles, LocalSettings } from "./Circles.jsx";
 import { canExpand, findWords } from "./queryExpansion.js";
 import { searchCircles } from "./discovery.js";
@@ -660,20 +665,31 @@ function App() {
     if (!isLocal && (n === 3 || n === 1)) switchTo(local);
     change(n);
   }
+  const canShare = isLocal && linkedTeam && !git?.client.offline;
   function teamButton(v) {
-    if (!isLocal || !sharingList.target || git?.client.offline) return null;
+    if (!canShare) return null;
     const joined = sharingList.shared(v);
+    const linked = sharingList.sharedBooths.get(v.id);
     return (
-      <button
-        type="button"
-        className="share-toggle"
-        disabled={busy}
-        aria-pressed={joined}
-        onClick={() => run(async () => notify(await sharingList.toggle(v)))}
-      >
-        <Users size={15} />
-        {joined ? "移出队伍列表" : "加入队伍列表"}
-      </button>
+      <>
+        {linked && (
+          <small className="shared-progress">
+            {tr("队伍进度")} <Progress b={linked} compact />
+          </small>
+        )}
+        <button
+          type="button"
+          className="share-toggle"
+          disabled={busy}
+          aria-pressed={joined}
+          onClick={() =>
+            run(async () => notify(await sharingList.setShared(v, !joined)))
+          }
+        >
+          <Users size={15} />
+          {joined ? "移出队伍列表" : "加入队伍列表"}
+        </button>
+      </>
     );
   }
   function browse(v) {
@@ -776,7 +792,31 @@ function App() {
         ? todays.filter((v) => !isLocal || inLibrary(v, entries.has(v.id)))
         : todays,
   );
+  const inspection = useRef(null);
+  useEffect(() => () => inspection.current?.ctrl.abort(), [canBrowse, t.event]);
+  function inspectSocial(booth) {
+    if (
+      !canBrowse ||
+      (inspection.current?.id === booth.id &&
+        !inspection.current.ctrl.signal.aborted)
+    )
+      return;
+    inspection.current?.ctrl.abort();
+    const ctrl = new AbortController();
+    inspection.current = { id: booth.id, ctrl };
+    fetchBoothSocial({ booth, signal: ctrl.signal })
+      .then((changed) => {
+        if (changed && !ctrl.signal.aborted) currentPersonal.current?.();
+      })
+      .catch(() => {
+        // The offline detail and existing links remain available.
+      })
+      .finally(() => {
+        if (inspection.current?.ctrl === ctrl) inspection.current = null;
+      });
+  }
   function showOnMap(v) {
+    tell("");
     date(v.day);
     go(0);
     reset();
@@ -820,6 +860,19 @@ function App() {
             : (v, patch) => mutate("booths/" + v.id, "PATCH", patch, modal)
         }
       />
+    );
+  }
+  function fieldActions(v) {
+    if (
+      !entries.has(v.id) &&
+      (isLocal || !todays.some((row) => row.id === v.id))
+    )
+      return null;
+    return (
+      <div className="field-order">
+        {!isLocal && progressControl(v)}
+        <BoothOrder booth={v} rows={entries.get(v.id)} />
+      </div>
     );
   }
   function open(m) {
@@ -880,15 +933,18 @@ function App() {
     } catch {}
   }
   function change(n) {
+    tell("");
     personal(false);
     go(n);
     reset();
     if (n === 1) restoreLibrary(day);
     window.scrollTo(0, 0);
   }
+  const noticeTimer = useRef();
   function notify(msg) {
     tell(msg);
-    setTimeout(() => tell(""), 3200);
+    clearTimeout(noticeTimer.current);
+    noticeTimer.current = setTimeout(() => tell(""), 3200);
   }
   async function load() {
     const seq = ++version.current;
@@ -977,7 +1033,9 @@ function App() {
       setStarCount(pendingStars.current.size);
     }
   }
+  const fromList = useRef(false);
   function addItem(id) {
+    fromList.current = !modal && (page === 1 || page === 6);
     select(id);
     setEdit(null);
     need("添加物品");
@@ -987,6 +1045,8 @@ function App() {
   }
   function submit(e) {
     e.preventDefault();
+    const shareOrder =
+      e.nativeEvent.submitter?.value === "share-order" && canShare;
     const fields = new FormData(e.currentTarget);
     const data = Object.fromEntries(fields);
     run(async () => {
@@ -1122,10 +1182,25 @@ function App() {
           const choice = extra.find((v) => v.id === data.boothId);
           if (choice && !isLocal) data.boothId = (await materialize(choice)).id;
           await api("items/batch", "POST", { boothId: data.boothId, rows });
+          if (shareOrder && b && b.id === data.boothId) {
+            try {
+              notify(await sharingList.setShared(b, true));
+              open("");
+            } catch (error) {
+              // The local batch has committed. Retry only sharing, never the purchase.
+              open("摊位详情");
+              fail(
+                tr("已保存在个人清单，分享失败。点「加入队伍列表」重试。") +
+                  " " +
+                  tr(error.message),
+              );
+            }
+            return;
+          }
           notify(tr("已添加 {n} 种物品").replace("{n}", rows.length));
         }
         select(data.boothId);
-        if (page !== 2) {
+        if (page !== 2 && (edit || !fromList.current)) {
           open("摊位详情");
           return;
         }
@@ -1227,6 +1302,8 @@ function App() {
       </div>
     );
   }
+  const offerShare =
+    modal === "添加物品" && canShare && b && !sharingList.shared(b);
   const editing = modal === "编辑摊位" ? b : null;
   const form = [
     "标记本地社团",
@@ -1564,7 +1641,12 @@ function App() {
                 readOnly={!canBuy}
                 renderProgress={progressControl}
                 renderItems={(v) => (
-                  <div>{(entries.get(v.id) || []).map(purchase)}</div>
+                  <div>
+                    {entries.get(v.id)?.length > 1 && (
+                      <BoothOrder booth={v} rows={entries.get(v.id)} />
+                    )}
+                    {(entries.get(v.id) || []).map(purchase)}
+                  </div>
                 )}
               />
             ) : page === 5 ? (
@@ -1710,6 +1792,8 @@ function App() {
                         }))}
                         selectedId={b?.id}
                         onSelect={active}
+                        onInspect={inspectSocial}
+                        renderFieldActions={fieldActions}
                         placing={placing}
                         onPlace={(x, y) => {
                           if (placing && b) {
@@ -1850,7 +1934,10 @@ function App() {
                           >
                             <button
                               className="flat row"
-                              onClick={() => active(v.id)}
+                              onClick={() => {
+                                active(v.id);
+                                if (page === 0) inspectSocial(v);
+                              }}
                             >
                               <Art b={v} menu={page === 1} />
                               <div className="grow">
@@ -1886,6 +1973,26 @@ function App() {
                             {page === 1 && (
                               <div className="menu-extras">
                                 <SocialLinks b={v} includeMenu />
+                                {canBuy && (
+                                  <button
+                                    type="button"
+                                    className="quick-item"
+                                    onClick={() => addItem(v.id)}
+                                  >
+                                    <Plus />
+                                    添加物品
+                                    {entries.has(v.id) && (
+                                      <span>
+                                        {entries
+                                          .get(v.id)
+                                          .reduce(
+                                            (sum, row) => sum + row.quantity,
+                                            0,
+                                          )}
+                                      </span>
+                                    )}
+                                  </button>
+                                )}
                                 {teamButton(v)}
                               </div>
                             )}
@@ -2028,8 +2135,20 @@ function App() {
                           </small>
                         </div>
                       </button>
+                      {locate(booth) && (
+                        <button
+                          type="button"
+                          className="order-locate"
+                          title="在地图查看"
+                          aria-label={tr("在地图查看") + " " + booth.name}
+                          onClick={() => showOnMap(booth)}
+                        >
+                          <LocateFixed />
+                        </button>
+                      )}
                       {progressControl(booth)}
                     </div>
+                    {teamButton(booth)}
                     {rows.map(purchase)}
                   </section>
                 ))}
@@ -2554,7 +2673,25 @@ function App() {
                     </button>
                   )}
                 </div>
+                <SocialLinks b={b} includeMenu />
                 {progressControl(b)}
+                {!isLocal && <BoothOrder booth={b} rows={entries.get(b.id)} />}
+                <div className="sectiontitle">
+                  <strong>购买需求</strong>
+                  {canBuy && (
+                    <button
+                      className="flat"
+                      type="button"
+                      onClick={() => addItem(b.id)}
+                    >
+                      <Plus />
+                      添加物品
+                    </button>
+                  )}
+                </div>
+                {entries.get(b.id)?.map(purchase)}
+                {error && <p role="alert">{tr(error)}</p>}
+                {teamButton(b)}
                 {b.author && (
                   <small>
                     {tr("作者")} {b.author}
@@ -2642,7 +2779,6 @@ function App() {
                   </details>
                 )}
                 <div className="links">
-                  <SocialLinks b={b} includeMenu />
                   {!b.corporate && (
                     <button type="button" onClick={() => browse(b)}>
                       在社团列表查看
@@ -2660,7 +2796,6 @@ function App() {
                   </a>
                 )}
                 <div className="links">
-                  {teamButton(b)}
                   {isLocal && (
                     <button type="button" onClick={() => need("上传品书")}>
                       <Upload />
@@ -2691,20 +2826,6 @@ function App() {
                     </button>
                   )}
                 </div>
-                <div className="sectiontitle">
-                  <strong>购买需求</strong>
-                  {canBuy && (
-                    <button
-                      className="flat"
-                      type="button"
-                      onClick={() => addItem(b.id)}
-                    >
-                      <Plus />
-                      添加物品
-                    </button>
-                  )}
-                </div>
-                {t.items.filter((i) => i.boothId === b.id).map(purchase)}
               </>
             )}
             {["添加物品", "编辑物品"].includes(modal) && (
@@ -2921,7 +3042,18 @@ function App() {
                 <textarea required name="raw" placeholder="白夜,1,东1,カ-23a" />
               </>
             )}
-            {error && <p role="alert">{tr(error)}</p>}
+            {error && modal !== "摊位详情" && <p role="alert">{tr(error)}</p>}
+            {modal === "添加物品" && canShare && b && (
+              <small className="order-team-hint">
+                <Users size={15} />
+                <span>
+                  {linkedTeam.name} ·{" "}
+                  {sharingList.shared(b)
+                    ? "此摊位的购买需求会同步到队伍"
+                    : "选择分享会同步你在这个摊位的全部购买需求。"}
+                </span>
+              </small>
+            )}
             {modal === "修改 Circle 收藏" &&
               canBrowse &&
               !officialEdit &&
@@ -2941,12 +3073,20 @@ function App() {
                     : modal === "修改 Circle 收藏" && canBrowse
                       ? "保存到 Circle.ms"
                       : modal === "添加物品"
-                        ? "全部添加到清单"
+                        ? offerShare
+                          ? "保存到个人清单"
+                          : "全部添加到清单"
                         : modal.includes("队伍") || modal === "连接 GitHub"
                           ? tr(modal)
                           : "保存"}
                 </button>
               )}
+            {offerShare && (
+              <button type="submit" className="share-order" value="share-order">
+                <Users />
+                保存并分享给队伍
+              </button>
+            )}
           </fieldset>
         </form>
       </dialog>

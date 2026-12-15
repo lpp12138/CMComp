@@ -13,7 +13,7 @@ const click = (page, name) => button(page, name).click();
 const visible = (page, text, timeout) =>
   page.getByText(text, { exact: true }).first().waitFor({ timeout });
 
-test("手机邀请入队、跨成员推送、离线重连、同步个人需求和退出", async (t) => {
+async function setup(t) {
   if (!existsSync(new URL("../dist/index.html", import.meta.url)))
     return t.skip("Run npm run build first");
   const { chromium } = await import("playwright-core").catch(() => ({}));
@@ -42,11 +42,13 @@ test("手机邀请入队、跨成员推送、离线重连、同步个人需求�
   await once(app, "listening");
   const base = "http://127.0.0.1:" + app.address().port;
   const errors = [];
-  async function member(width) {
+  async function member(width, locale = "zh-CN") {
     const page = await browser.newPage({
       viewport: { width, height: 850 },
       serviceWorkers: "block",
-      locale: "zh-CN",
+      locale,
+      hasTouch: true,
+      isMobile: width < 600,
     });
     page.setDefaultTimeout(7000);
     page.on("pageerror", (error) => errors.push(error.message));
@@ -77,6 +79,13 @@ test("手机邀请入队、跨成员推送、离线重连、同步个人需求�
   });
   const snapshot = () => api("team", token);
   const { code } = await snapshot();
+  return { app, api, base, member, token, snapshot, code, errors };
+}
+
+test("手机邀请入队、跨成员推送、离线重连、同步个人需求和退出", async (t) => {
+  const context = await setup(t);
+  if (!context) return;
+  const { app, api, base, member, token, snapshot, code, errors } = context;
   const { id } = await api("booths", token, {
     day: 1,
     hall: "西3·4",
@@ -156,7 +165,7 @@ test("手机邀请入队、跨成员推送、离线重连、同步个人需求�
   await guest.getByPlaceholder("企业名称或摊位号").fill("Example 1111");
   async function addItem(name) {
     await guest.getByPlaceholder("物品名称").first().fill(name);
-    await click(guest, "全部添加到清单");
+    await guest.locator("dialog button[type=submit].primary").tap();
     await visible(guest.locator("dialog"), name);
   }
   await click(guest, "添加物品");
@@ -201,5 +210,130 @@ test("手机邀请入队、跨成员推送、离线重连、同步个人需求�
   await click(guest, "品书库");
   await visible(guest, "Example 1111");
   assert.equal(await guest.locator(".share-toggle").count(), 0);
+  assert.deepEqual(errors, []);
+});
+
+test("personal pick to team purchase on two phones, including failed share retry", async (t) => {
+  const context = await setup(t);
+  if (!context) return;
+  const { base, member, token, snapshot, code, errors } = context;
+  const buyer = await member(360, "en");
+  const picker = await member(390);
+  await buyer.addInitScript((key) => {
+    localStorage["cmcomp.mode"] = "team";
+    localStorage["cmcomp.token"] = key;
+  }, token);
+  await buyer.goto(base);
+  await buyer.locator(".bar nav button:visible").nth(2).tap();
+  await buyer.locator(".team-filters").waitFor();
+  await picker.goto(
+    base + "/?join=" + code + "&server=" + encodeURIComponent(base),
+  );
+  await picker.locator("[name=nickname]").fill("乙");
+  await picker.locator("dialog button[type=submit]").tap();
+  await picker.locator(".team-list").waitFor();
+  await button(picker, "品书库").tap();
+  await picker.locator(".top .primary").tap();
+  const dialog = picker.locator("dialog[open]");
+  const submit = () => dialog.locator('button[type="submit"].primary').tap();
+  await dialog.locator('[name="name"]').fill("Demo Circle");
+  await dialog.locator('[name="space"]').fill("ケ54a");
+  await dialog.locator('[name="note"]').fill("仅供个人参考");
+  await dialog.locator('[name="socialUrl"]').fill("https://x.com/example");
+  await submit();
+  const card = picker.locator(".gallery .entry").first();
+  await card.locator(".quick-item").tap();
+  const item = async (page, n, quantity) => {
+    const row = page.locator(".batch-row").first();
+    await row.locator('[name="name"]').fill(n);
+    await row.locator('[name="price"]').fill("500");
+    await row.locator('[name="quantity"]').fill(quantity);
+  };
+  await item(picker, "Book", "2");
+  await dialog.locator(".share-order").tap();
+  await dialog.waitFor({ state: "hidden" });
+  const story = buyer.locator(".team-list .mr-story").first();
+  await visible(story, "Book");
+  const first = await snapshot();
+  assert.equal(first.booths.length, 1);
+  assert.ok(!JSON.stringify(first).includes("仅供个人参考"));
+  assert.equal(first.items.length, 1);
+  await story.locator(".mr-actions .primary").tap();
+  await item(buyer, "Book", "1");
+  await buyer.locator('dialog button[type="submit"]').tap();
+  await buyer.locator("dialog[open]").waitFor({ state: "hidden" });
+  await visible(story.locator(".booth-order b"), "3");
+  await buyer.locator(".team-filters input").fill("book");
+  await buyer.locator(".team-phases button").nth(1).tap();
+  await story.locator(".mr-space").tap();
+  const map = buyer.locator(".cv-circle").first();
+  await visible(map, /Booth total.*1,500/);
+  assert.equal(await map.locator(".booth-order > div").count(), 1);
+  assert.equal(await map.locator(".booth-order b").innerText(), "3");
+  assert.equal(
+    await map
+      .getByRole("link", { name: "X", exact: true })
+      .getAttribute("href"),
+    "https://x.com/example",
+  );
+  const stall = await buyer
+    .locator('.atlas-slot[data-side="a"]')
+    .first()
+    .boundingBox();
+  const panel = await buyer.locator(".cv-info").boundingBox();
+  assert.ok(
+    stall.y + stall.height <= panel.y,
+    "the order must leave the booth visible",
+  );
+  await map.locator("button.p-queued").tap();
+  await map.locator("button.p-queued[aria-pressed=true]").waitFor();
+  await visible(card.locator(".shared-progress .p-queued"), /甲/);
+  await picker.locator(".bar nav button:visible").nth(2).tap();
+  await visible(picker, /修改人 甲/);
+  await map.locator("button.p-bought").tap();
+  await picker.locator(".mr-team button.p-bought[aria-pressed=true]").waitFor();
+  await buyer.locator(".bar nav button:visible").nth(2).tap();
+  await buyer.locator(".team-clear").waitFor();
+  assert.equal(await buyer.locator(".team-filters input").inputValue(), "book");
+  await buyer.locator(".team-clear").tap();
+  await buyer.locator(".bar nav button:visible").nth(3).tap();
+  await buyer.locator(".order-locate").tap();
+  await map.locator("button.p-bought[aria-pressed=true]").waitFor();
+  assert.equal((await snapshot()).booths[0].progress, "bought");
+  await button(picker, "品书库").tap();
+  await card.locator(".share-toggle[aria-pressed=true]").tap();
+  await card.locator(".share-toggle[aria-pressed=false]").waitFor();
+  assert.deepEqual(
+    (await snapshot()).items.map((i) => i.quantity),
+    [1],
+  );
+
+  await card.locator(".quick-item").tap();
+  await item(picker, "Private", "1");
+  await button(dialog, "保存到个人清单").tap();
+  await dialog.waitFor({ state: "hidden" });
+  assert.deepEqual(
+    (await snapshot()).items.map((i) => i.quantity),
+    [1],
+  );
+
+  // A rejected share must leave one new local item, with no second batch on retry.
+  await picker.route(
+    "**/api/share",
+    (r) => r.fulfill({ status: 400, json: { error: "retry" } }),
+    { times: 1 },
+  );
+  await card.locator(".quick-item").tap();
+  await item(picker, "Badge", "1");
+  await dialog.locator(".share-order").tap();
+  await visible(dialog, /已保存在个人清单/);
+  await dialog.locator(".share-toggle").tap();
+  await dialog.locator(".share-toggle[aria-pressed=true]").waitFor();
+  assert.deepEqual((await snapshot()).items.map((i) => i.name).sort(), [
+    "Badge",
+    "Book",
+    "Book",
+    "Private",
+  ]);
   assert.deepEqual(errors, []);
 });

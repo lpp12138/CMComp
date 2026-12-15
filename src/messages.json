@@ -1,4 +1,12 @@
 {
+  "未完成": ["Open","未完了","未完成"],
+  "保存并分享给队伍": ["Save and share with team","保存してチームに共有","儲存並分享給隊伍"],
+  "选择分享会同步你在这个摊位的全部购买需求。": ["Sharing includes all your requests at this booth.","共有を選ぶと、このスペースでの自分の購入希望がすべて共有されます。","選擇分享會同步你在這個攤位的全部購買需求。"],
+  "此摊位的购买需求会同步到队伍": ["Requests at this booth sync with your team","このスペースの購入希望はチームに同期されます","此攤位的購買需求會同步到隊伍"],
+  "已保存在个人清单，分享失败。点「加入队伍列表」重试。": ["Saved locally. Tap Add to team list to retry sharing.","個人リストに保存しました。「チームリストに追加」で共有を再試行できます。","已儲存在個人清單，分享失敗。點「加入隊伍列表」重試。"],
+  "整摊合计": ["Booth total","スペース合計","整攤合計"],
+  "队伍进度": ["Team status","チームの進捗","隊伍進度"],
+  "保存到个人清单": ["Save privately","個人リストに保存","儲存到個人清單"],
   "新增 {added} · 更新 {updated} · 社交主页 {linked} · 配图 {matched}": ["Added {added} · Updated {updated} · Profiles {linked} · Images {matched}","追加 {added} · 更新 {updated} · SNS {linked} · 画像 {matched}","新增 {added} · 更新 {updated} · 社群主頁 {linked} · 配圖 {matched}"],
   "无法读取官网，请确认目录已加载": ["Could not read the Circle.ms catalog. Check that it has loaded.","Circle.ms のカタログの読み込みを確認してください。","無法讀取官網，請確認目錄已載入"],
   "正在读取网页，请稍后再试": ["Circle.ms is loading. Try again shortly.","読み込み中です。しばらくしてからお試しください。","正在讀取網頁，請稍後再試"],

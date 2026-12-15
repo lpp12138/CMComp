@@ -148,3 +148,40 @@ export function InlineNote({ b, save }) {
     </div>
   );
 }
+
+// Reuse settlement rules for the short checklist shown at the counter.
+export function BoothOrder({ booth, rows }) {
+  if (!rows?.length) return null;
+  const { products } = settlement(
+    { booths: [booth], members: [], items: rows },
+    booth.day,
+  );
+  const total = products.reduce((sum, p) => sum + p.total * p.price, 0);
+  return (
+    <section className="booth-order">
+      <strong>
+        {tr("整摊合计")} · {yen(total)}
+      </strong>
+      {products.map((p, index) => (
+        <div key={index}>
+          <span>
+            {p.name} {p.bundle}
+            {p.limit > 0 && (
+              <small className={p.total > p.limit ? "danger" : ""}>
+                {tr("限购")} {p.limit}
+              </small>
+            )}
+          </span>
+          <span>
+            {yen(p.price)} × <b>{p.total}</b>
+            {(p.count > 0 || booth.progress === "bought") && (
+              <small>
+                {tr("已购")} {p.count}/{p.total}
+              </small>
+            )}
+          </span>
+        </div>
+      ))}
+    </section>
+  );
+}

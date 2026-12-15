@@ -598,7 +598,7 @@ function Atlas({
   }, []);
   useEffect(() => {
     if (!expanded && (panel || target) && window.innerWidth <= 820) {
-      port.current.scrollIntoView({ block: "center" });
+      port.current.closest(".cv-frame").scrollIntoView({ block: "center" });
     }
   }, [panel, target, expanded]);
   const ready = size.w > 0 && size.h > 0;

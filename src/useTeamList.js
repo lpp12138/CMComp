@@ -77,11 +77,15 @@ export function useTeamList({
     current?.event === event || (!current?.event && current?.id)
       ? current
       : null;
-  function shared(b) {
-    return !!target?.shares?.some(
-      (s) => s.memberId === target.me.id && s.source === b.id,
+  const sharedBooths = useMemo(() => {
+    const index = new Map(target?.booths.map((b) => [b.id, b]));
+    return new Map(
+      (target?.shares || [])
+        .filter((s) => s.memberId === target.me.id)
+        .map((s) => [s.source, index.get(s.boothId)]),
     );
-  }
+  }, [target]);
+  const shared = (b) => sharedBooths.has(b.id);
   function received(next) {
     if (connection.current?.client !== next.client) return;
     connection.current = next;
@@ -186,11 +190,15 @@ export function useTeamList({
     }
     return send(action);
   }
-  async function toggle(b) {
+  async function setShared(b, include) {
     if (!target || !store) throw Error("请先连接队伍");
     const personal = await personalApi("team", "GET", undefined, event);
-    const remove = shared(b);
-    const payload = shareAction(b, personal, remove);
+    if (include === shared(b))
+      return include ? "已加入队伍列表" : "已移出队伍列表";
+    const remove = !include;
+    // A combined save and share must include the just-committed products.
+    const latest = personal.booths.find((v) => v.id === b.id) || b;
+    const payload = shareAction(latest, personal, remove);
     const result = await send(newAction("share", "POST", payload));
     if (remove) await store.remove("follow:" + b.id);
     else await store.put("follow:" + b.id, JSON.stringify(payload));
@@ -315,7 +323,8 @@ export function useTeamList({
     api,
     target,
     shared,
-    toggle,
+    sharedBooths,
+    setShared,
     status,
     sheets,
     sheetWorking: !!store && sheetWorking === store,

@@ -1,0 +1,114 @@
+.quick-item,
+.order-locate,
+.share-order {
+  color: var(--blue);
+  min-height: 40px;
+}
+.quick-item {
+  gap: 5px;
+  padding: 6px;
+}
+.quick-item span {
+  font-variant-numeric: tabular-nums;
+}
+.order-team-hint {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  overflow-wrap: anywhere;
+}
+.order-team-hint svg {
+  flex: none;
+}
+.share-order {
+  border-color: var(--blue);
+  white-space: normal;
+}
+.order-locate {
+  flex: none;
+  padding: 9px;
+}
+.field-order {
+  flex: 1 0 100%;
+  min-width: 0;
+  max-width: 100%;
+  display: grid;
+  gap: 6px;
+}
+.booth-order {
+  min-width: 0;
+  padding: 8px 10px;
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--blue) 7%, transparent);
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+  text-align: left;
+  white-space: normal;
+}
+.booth-order > div {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 2px 8px;
+  margin-top: 3px;
+}
+.booth-order > div > span:last-child {
+  text-align: right;
+  margin-left: auto;
+}
+.atlas .cv-info .field-order .progress-options button {
+  padding: 6px 2px;
+  min-height: 40px;
+}
+.atlas .cv-info .booth-order b {
+  padding: 0;
+}
+@media (max-width: 740px) {
+  .purchase-heading .purchase-link:has(+ .order-locate) {
+    max-width: calc(100% - 50px);
+  }
+  .team-list .mr-body:has(.item) .mr-info {
+    grid-row: 1;
+  }
+}
+.shared-progress {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  flex-wrap: wrap;
+  overflow-wrap: anywhere;
+}
+@media (max-width: 740px) {
+  body .layout .canvas:has(.field-order):not(:has(.expanded)) {
+    min-height: clamp(525px, 76dvh, 700px);
+  }
+  .atlas .cv-info:has(.field-order) {
+    max-height: 58%;
+  }
+  :root[lang] .cv-info .field-order .progress-options {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+  :root[lang="en"] .cv-info .field-order .progress-options {
+    grid-template-columns: 1fr 0.87fr 1.28fr 0.85fr;
+  }
+  .cv-info .cv-circle:has(.booth-progress) > button .progress-badge {
+    display: none;
+  }
+}
+/* Keep the camera centered in the part of the map above the purchase sheet. */
+@container (max-width: 560px) and (min-height: 370px) {
+  .atlas .cv-frame:has(.field-order) .cm-venue {
+    height: calc(49% - 48px);
+    margin-top: 48px;
+  }
+  .atlas .cv-frame .cv-info:has(.field-order) {
+    height: 51%;
+    max-height: 51%;
+    bottom: 0;
+    align-content: flex-start;
+  }
+  .atlas .cv-frame:has(.field-order) .atlas-load {
+    display: none;
+  }
+}
