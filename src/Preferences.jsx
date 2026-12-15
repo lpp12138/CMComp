@@ -1,4 +1,5 @@
 import { GoogleOAuthSettings } from "./SheetsTeam.jsx";
+import { mobile } from "./runtime.js";
 import { Install } from "./Install";
 import React, { useState } from "react";
 import { events, activeEvent, switchEvent } from "./events";
@@ -112,8 +113,8 @@ export function Preferences({ inherit, t, local, preference, onLanguage }) {
           />
         </label>
       </div>
-      <Install />
-      <GoogleOAuthSettings />
+      {!mobile && <Install />}
+      {!mobile && <GoogleOAuthSettings />}
       {t.event === "C110" && (
         <>
           <small>官方配置图待公布，可先手动安排两天的购买计划。</small>

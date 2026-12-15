@@ -1,10 +1,34 @@
 import { languagePlugin } from "./scripts/ui-language.mjs";
 import { readFileSync, readdirSync } from "node:fs";
 import { createHash } from "node:crypto";
-export default {
+import { fileURLToPath } from "node:url";
+export default ({ mode }) => ({
+  resolve: {
+    alias:
+      mode === "mobile"
+        ? {
+            "virtual:native-session": fileURLToPath(
+              new URL("./src/nativeSession.js", import.meta.url),
+            ),
+            "virtual:mobile-reader": fileURLToPath(
+              new URL("./output/mobile-reader.js", import.meta.url),
+            ),
+          }
+        : {},
+  },
   plugins: [
     languagePlugin,
-    {
+    mode !== "mobile" && {
+      name: "omit-mobile-reader",
+      resolveId(id) {
+        if (id === "virtual:native-session") return "\0omit-reader";
+      },
+      load(id) {
+        if (id === "\0omit-reader")
+          return "export const runCatalog = undefined";
+      },
+    },
+    mode !== "mobile" && {
       name: "offline-buyer",
       apply: "build",
       generateBundle(_, bundle) {
@@ -40,4 +64,4 @@ export default {
       "/api": "http://127.0.0.1:4318",
     },
   },
-};
+});

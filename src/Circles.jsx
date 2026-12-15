@@ -2,7 +2,7 @@ import { supportsWebSearch } from "../agent/webSearch.js";
 import { tr } from "./i18n.js";
 import { activeEvent, eventKey, dayNumbers } from "./events.js";
 import { OfflinePack } from "./OfflinePack.jsx";
-import { desktop, modelProxy } from "./runtime.js";
+import { desktop, mobile, modelProxy } from "./runtime.js";
 import { XConnection } from "./XConnection.jsx";
 import React, { useState, useEffect, useLayoutEffect, useRef } from "react";
 import {
@@ -540,7 +540,9 @@ export function LocalSettings({
             </small>
             {check("starredCuts", "允许助手读取星标社团头图")}
             <small>
-              {"分析偏好时，开启后自动向模型发送星标社团头图样本。关闭时仅提供社团名，助手可据此搜索 Circle.ms。"}
+              {
+                "分析偏好时，开启后自动向模型发送星标社团头图样本。关闭时仅提供社团名，助手可据此搜索 Circle.ms。"
+              }
             </small>
             <button disabled={testing} onClick={test}>
               <Plug />
@@ -569,13 +571,17 @@ export function LocalSettings({
               <RefreshCw />
               社交媒体
             </h3>
-            <small>
-              已登录的 Chrome 可通过扩展读取社团原帖和配图。
-              {desktop
-                ? "使用「连接 X 网页」时，专用窗口会在登录成功后自动关闭。"
-                : "在本站点击扩展图标，开启 X 和 Circle.ms 网页连接。"}
-            </small>
-            <XConnection />
+            {!mobile && (
+              <>
+                <small>
+                  已登录的 Chrome 可通过扩展读取社团原帖和配图。
+                  {desktop
+                    ? "使用「连接 X 网页」时，专用窗口会在登录成功后自动关闭。"
+                    : "在本站点击扩展图标，开启 X 和 Circle.ms 网页连接。"}
+                </small>
+                <XConnection />
+              </>
+            )}
             <small>
               Bluesky 使用公开接口。采集仅处理已填主页的社团，每批最多 10
               个新账号。相同结果缓存 6 小时。
@@ -583,7 +589,13 @@ export function LocalSettings({
           </section>
         </div>
         <div>
-          <OfflinePack t={t} />
+          {mobile ? (
+            <small>
+              应用和场馆地图已就绪。个人清单和本地图片保存在这台设备上。
+            </small>
+          ) : (
+            <OfflinePack t={t} />
+          )}
           <section className="panel agent-box">
             <h3>
               <Settings2 />

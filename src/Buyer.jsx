@@ -3,7 +3,7 @@ import { dayNumbers } from "./events.js";
 import React, { useState } from "react";
 import { writeFavorites, favorites, readFavorites } from "./circle.js";
 import { connectExtension, disconnectExtension } from "./browserTools.js";
-import { desktop } from "./runtime.js";
+import { desktop, mobile } from "./runtime.js";
 import { agentRequest } from "./agent.js";
 import { personalApi } from "./personal.js";
 import { refreshCircle } from "./circleSync.js";
@@ -133,7 +133,9 @@ export function CirclePanel({ t, run, done, initial, onSearch, extension }) {
   React.useEffect(() => {
     if (!waiting) return;
     const request = new AbortController();
-    let timer;
+    let timer,
+      failures = 0;
+    const end = Date.now() + 5 * 60 * 1000;
     async function check() {
       try {
         const result = await agentRequest(
@@ -142,6 +144,7 @@ export function CirclePanel({ t, run, done, initial, onSearch, extension }) {
           request.signal,
         );
         if (request.signal.aborted) return;
+        failures = 0;
         if (result.status === "login") report(result.message);
         else {
           report(
@@ -154,8 +157,18 @@ export function CirclePanel({ t, run, done, initial, onSearch, extension }) {
           waitForLogin(false);
           return;
         }
-      } catch {
+      } catch (error) {
         if (request.signal.aborted) return;
+        if (++failures >= 3) {
+          report(error.message);
+          waitForLogin(false);
+          return;
+        }
+      }
+      if (Date.now() >= end) {
+        report("登录等待超时，请重新连接。");
+        waitForLogin(false);
+        return;
       }
       timer = setTimeout(check, 2500);
     }
@@ -169,7 +182,13 @@ export function CirclePanel({ t, run, done, initial, onSearch, extension }) {
     <>
       {t.event === "C109" ? (
         <>
-          {desktop ? (
+          {mobile ? (
+            <p>
+              {tr(
+                "在本机登录 Circle.ms，登录成功后窗口自动关闭。收藏、颜色和备注会同步到官网。",
+              )}
+            </p>
+          ) : desktop ? (
             <p>
               本机桌面版通过官网窗口直接同步收藏、颜色和备注。取消收藏的范围沿用官网设置。CSV
               仅用于可选备份和历史数据导入。
@@ -189,7 +208,7 @@ export function CirclePanel({ t, run, done, initial, onSearch, extension }) {
                   waitForLogin(false);
                   report("正在检查目录登录状态…");
                   try {
-                    if (!desktop) await connectExtension(language);
+                    if (!desktop && !mobile) await connectExtension(language);
                     const result = await agentRequest("webcatalog", {
                       action: "resume",
                     });
@@ -205,10 +224,12 @@ export function CirclePanel({ t, run, done, initial, onSearch, extension }) {
                 })
               }
             >
-              {desktop || extension ? "登录 Circle.ms" : "连接 Circle.ms"}{" "}
+              {mobile || desktop || extension
+                ? "登录 Circle.ms"
+                : "连接 Circle.ms"}{" "}
               <ExternalLink />
             </button>
-            {!desktop && extension && (
+            {!mobile && !desktop && extension && (
               <button
                 type="button"
                 onClick={() =>
@@ -226,7 +247,7 @@ export function CirclePanel({ t, run, done, initial, onSearch, extension }) {
               官方收藏 <ExternalLink />
             </a>
           </div>
-          {!desktop && (
+          {!mobile && !desktop && (
             <a
               target="_blank"
               rel="noreferrer"
@@ -236,7 +257,7 @@ export function CirclePanel({ t, run, done, initial, onSearch, extension }) {
             </a>
           )}
           {connection && <small role="status">{tr(connection)}</small>}
-          {onSearch && (desktop || extension) && (
+          {onSearch && (mobile || desktop || extension) && (
             <div className="search">
               <input
                 type="search"

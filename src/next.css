@@ -586,3 +586,10 @@ nav .more-pages {
   border-color: var(--blue);
   color: white;
 }
+
+.native body {
+  padding-inline: env(safe-area-inset-left) env(safe-area-inset-right);
+}
+.native header {
+  padding-top: env(safe-area-inset-top);
+}

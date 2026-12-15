@@ -20,6 +20,8 @@ import { missingCompanies } from "./companies.js";
 import { GoogleTeam, takeGasInvite } from "./GasTeam.jsx";
 import {
   desktop,
+  mobile,
+  inviteBase,
   basePath,
   pages as staticBuild,
   discoverModelTransport,
@@ -284,7 +286,7 @@ function App() {
   useEffect(() => {
     function refresh() {
       online(navigator.onLine);
-      if (!desktop) probeExtension().then(detected);
+      if (!desktop && !mobile) probeExtension().then(detected);
     }
     refresh();
     window.addEventListener("online", refresh);
@@ -299,7 +301,7 @@ function App() {
     };
   }, []);
   const canBrowse =
-    activeEvent() === "C109" && isLocal && connected && (desktop || extension);
+    activeEvent() === "C109" && isLocal && connected && (mobile || desktop || extension);
   function gitUpdated(next, message) {
     setGit(next);
     gitMode(true);
@@ -392,7 +394,7 @@ function App() {
   const viewport = React.useCallback(
     ({ day, codes, signal, force, retry, upgrades }) => {
       if (!connected) return { status: "offline" };
-      if (!desktop && !extension) return { status: "unavailable" };
+      if (!mobile && !desktop && !extension) return { status: "unavailable" };
       const read = upgrades ? upgradeMapCuts : fetchMapCuts;
       return read({
         upgrades,
@@ -2338,8 +2340,7 @@ function App() {
                     onClick={() =>
                       run(async () => {
                         await navigator.clipboard.writeText(
-                          location.origin +
-                            basePath +
+                          inviteBase() +
                             "?join=" +
                             t.code +
                             "&event=" +
@@ -2961,12 +2962,13 @@ if (
   url.searchParams.set("event", activeEvent());
   history.replaceState(null, "", url);
 }
+if (mobile) document.documentElement.classList.add("native");
 applyAppearance();
 Promise.all([configure(), discoverModelTransport()]).then(() =>
   createRoot(document.getElementById("root")).render(<App />),
 );
 
-if (import.meta.env.PROD && "serviceWorker" in navigator) {
+if (!mobile && import.meta.env.PROD && "serviceWorker" in navigator) {
   const inform = () =>
     navigator.serviceWorker.controller?.postMessage({ season: activeEvent() });
   inform();

@@ -1,0 +1,117 @@
+// Preserve the original page functions across Vite bundling and minification.
+// The resulting strings run in the official page's JavaScript context.
+import { mkdir, writeFile } from "node:fs/promises";
+import { pathToFileURL } from "node:url";
+import { matches, editor } from "../agent/catalogEditor.js";
+import {
+  mapRequest,
+  mapTiles,
+  parseCard,
+  readCards,
+  catalogPanel,
+} from "../agent/webcatalog.mjs";
+
+async function read(input) {
+  const { action, known, target, patch } = input;
+  const selector = "[data-webcatalog-wcid]";
+  const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+  const login = { status: "login" };
+  if (location.origin !== "https://webcatalog.circle.ms" || action === "open")
+    return login;
+  const signedOut = () =>
+    document.querySelector('input[type=password],a[href*="/account/login" i]');
+  if (action === "tiles")
+    return (await mapTiles(target)) || { status: "unavailable" };
+  let panel;
+  if (action === "refreshFavorites" || action === "mapCuts") {
+    panel = await catalogPanel({ action, ...target });
+    if (!["ready", "partial"].includes(panel.status)) return panel;
+  } else {
+    if (
+      ["watch", "resume"].includes(action) &&
+      !/^\/circle\/list\/?$/i.test(location.pathname)
+    ) {
+      return signedOut() ? login : { status: "redirect" };
+    }
+    if (["resume", "search", "favorite"].includes(action)) {
+      const end = Date.now() + 8000;
+      while (
+        !document.querySelector(selector) &&
+        !signedOut() &&
+        Date.now() < end
+      )
+        await wait(90);
+    }
+    if (!document.querySelector(selector) && signedOut()) return login;
+    if (action === "favorite") {
+      const rows = [...document.querySelectorAll(selector)]
+        .filter((el) => el.getClientRects().length)
+        .map((el) =>
+          parseCard({
+            webId: el.getAttribute("data-webcatalog-wcid"),
+            text: el.innerText,
+          }),
+        )
+        .filter((row) => matches(row, patch));
+      if (rows.length > 1)
+        return { error: "官网有多个匹配的社团，请从官网目录定位到目标摊位" };
+      const id = rows[0]?.webId;
+      if (!/^\d+$/.test(id))
+        return { error: "未在官网确认目标社团，请确认登录状态及摊位信息" };
+      return editor({ id, patch });
+    }
+    if (action === "next") {
+      readCards({ selector, scroll: true });
+      for (const delay of [20, 30, 40, 60, 80, 100, 120]) {
+        await wait(delay);
+        if (readCards({ selector, probe: true })) break;
+      }
+    }
+  }
+  const { targetIds, ...info } = panel || {};
+  const frame = readCards({
+    selector,
+    known,
+    limit: targetIds?.length ?? 60,
+    targetIds,
+  });
+  if (frame.login) return login;
+  const rows = frame.cards.map(parseCard).filter(Boolean);
+  if (panel) return { ...info, rows };
+  return {
+    status: frame.total ? "ready" : "empty",
+    rows,
+    url: location.href,
+    more: frame.more,
+    atStart: frame.atStart,
+    visibleIds: frame.visibleIds,
+  };
+}
+
+export const reader = {
+  mapRequest,
+  script: [
+    parseCard,
+    readCards,
+    mapTiles,
+    catalogPanel,
+    editor,
+    matches,
+    read,
+  ].join("\n"),
+};
+
+if (
+  process.argv[1] &&
+  pathToFileURL(process.argv[1]).href === import.meta.url
+) {
+  await mkdir(new URL("../output/", import.meta.url), { recursive: true });
+  await writeFile(
+    new URL("../output/mobile-reader.js", import.meta.url),
+    "export default { mapRequest: " +
+      mapRequest.toString() +
+      ", script:" +
+      JSON.stringify(reader.script) +
+      " };\n",
+  );
+}

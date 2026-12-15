@@ -15,10 +15,15 @@
     "mcp": "node agent/mcp.mjs",
     "build:pages": "vite build --mode pages --base=/CMComp/ --outDir output/pages",
     "build:all": "npm run build && npm run build:pages",
-    "preview:pages": "vite preview --mode pages --base=/CMComp/ --outDir output/pages --host 127.0.0.1 --port 4173 --strictPort"
+    "preview:pages": "vite preview --mode pages --base=/CMComp/ --outDir output/pages --host 127.0.0.1 --port 4173 --strictPort",
+    "build:mobile": "node scripts/mobile-reader.mjs && vite build --mode mobile --outDir output/mobile",
+    "mobile": "npm run build:mobile && cap sync"
   },
   "type": "module",
   "dependencies": {
+    "@capacitor/android": "^8.7.1",
+    "@capacitor/core": "^8.7.1",
+    "@capacitor/ios": "^8.7.1",
     "d3-delaunay": "^6.0.6",
     "lucide-react": "^1.91.0",
     "papaparse": "^5.7.2",
@@ -27,6 +32,7 @@
   },
   "devDependencies": {
     "@babel/parser": "^7.29.19",
+    "@capacitor/cli": "^8.7.1",
     "fake-indexeddb": "^6.2.9",
     "magic-string": "^1.4.5",
     "prettier": "^3.10.3",

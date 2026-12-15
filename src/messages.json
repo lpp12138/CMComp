@@ -1,4 +1,7 @@
 {
+  "请在当前窗口登录 Circle.ms，登录后自动同步。": ["Sign in to Circle.ms in this window to sync automatically.","この画面で Circle.ms にログインすると自動で同期されます。","請在目前視窗登入 Circle.ms，登入後自動同步。"],
+  "在本机登录 Circle.ms，登录成功后窗口自动关闭。收藏、颜色和备注会同步到官网。": ["Sign in to Circle.ms on this device. The window closes automatically after sign-in. Favorites, colors and notes sync with Circle.ms.","この端末で Circle.ms にログインしてください。ログイン後、画面は自動的に閉じます。お気に入り、色、メモは公式サイトと同期します。","在本機登入 Circle.ms，登入成功後視窗自動關閉。收藏、顏色和備註會同步到官網。"],
+  "登录等待超时，请重新连接。": ["Sign-in timed out. Please reconnect.","ログインがタイムアウトしました。再接続してください。","登入等待逾時，請重新連線。"],
   "请在摊位详情中修改 Circle.ms 收藏。": ["Edit Circle.ms favorites in booth details.","Circle.ms のお気に入りはスペースの詳細から変更できます。","請在攤位詳情中修改 Circle.ms 收藏。"],
   "收起摊位列表": ["Hide booth list","スペース一覧を閉じる","收合攤位清單"],
   "展开摊位列表": ["Show booth list","スペース一覧を開く","展開攤位清單"],

@@ -131,7 +131,7 @@ test("Pages project opens offline at its scope, including an opaque photo, never
   const context = await browser.newContext();
   const dir = "/CMComp/";
   let script;
-  config.plugins
+  config({ mode: "pages" }).plugins
     .find((plugin) => plugin.name === "offline-buyer")
     .generateBundle.call(
       {

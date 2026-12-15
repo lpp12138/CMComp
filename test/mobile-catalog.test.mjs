@@ -1,0 +1,138 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { reader } from "../scripts/mobile-reader.mjs";
+import { mobileCatalog } from "../src/mobileCatalog.js";
+
+test("mobile serializes each page, skips stale map requests and propagates 429", async () => {
+  const trace = [];
+  const pending = Promise.withResolvers();
+  const started = Promise.withResolvers();
+  const plugin = {
+    async run({ slot, url }) {
+      trace.push([slot, url]);
+      if (slot === "list") return { result: { status: "limited" } };
+      if (trace.length === 1) {
+        started.resolve();
+        await pending.promise;
+      }
+      return { result: { status: "ready", rows: [] } };
+    },
+  };
+  const load = (space, signal) =>
+    mobileCatalog(
+      { action: "mapCuts", day: 1, spaces: [space] },
+      signal,
+      plugin,
+      reader,
+    );
+  const ctrl = new AbortController();
+  const first = load("J31", ctrl.signal);
+  await started.promise;
+  ctrl.abort();
+  const second = load("J32"),
+    third = load("J33");
+  await assert.rejects(
+    mobileCatalog({ action: "search" }, null, plugin, reader),
+    /已限流/,
+  );
+  assert.deepEqual(
+    trace.map((t) => t[0]),
+    ["work", "list"],
+  );
+  pending.resolve();
+  await assert.rejects(first, { name: "AbortError" });
+  assert.equal((await second).status, "idle");
+  assert.equal((await third).status, "ready");
+  assert.equal(trace.length, 3);
+});
+
+test("mobile app reads synthetic Circle pages, retains scroll and verifies favorite changes", async (t) => {
+  const { chromium } = await import("playwright-core").catch(() => ({}));
+  let browser;
+  if (chromium)
+    for (const channel of [undefined, "chrome", "msedge"]) {
+      try {
+        browser = await chromium.launch({ channel });
+        break;
+      } catch {}
+    }
+  if (!browser) return t.skip("Chromium unavailable");
+  t.after(() => browser.close());
+  const context = await browser.newContext({
+    offline: true,
+    viewport: { width: 390, height: 450 },
+  });
+  const csv = "Header,ComicMarketCD-ROMCatalog,109";
+  const favorite = '<a href="data:text/csv,' + csv + '">CSVを保存</a>';
+  const list = `<!doctype html><style>body{margin:0}[data-webcatalog-wcid]{height:460px}</style>
+   <div data-webcatalog-wcid="43">
+    <button class="menu-favorite text-favorite3"></button>
+    <button class="circle-favorite-menu-button" onclick="document.querySelector('section').hidden=false">+</button>
+    <div>2日目 西「え」17ab</div><div>Test</div>
+   </div>
+   <div data-webcatalog-wcid="44"><div>2日目 西「え」18a</div><div>More</div></div>
+   <section hidden class="menu-favorite-card-root"><textarea onblur="localStorage.memo=this.value"></textarea>
+    <button onclick="this.parentElement.hidden=true">閉じる</button>
+   </section><script>document.querySelector("textarea").value=localStorage.memo||"";</script>`;
+  let signedIn = false;
+  await context.route("**/*", (r) =>
+    r.fulfill({
+      contentType: "text/html; charset=utf-8",
+      body: !signedIn
+        ? "<input type=password>"
+        : r.request().url().endsWith("/user/favorites")
+          ? favorite
+          : list,
+    }),
+  );
+  const pages = {},
+    calls = [];
+  const plugin = {
+    async run({ slot, script, url, show }) {
+      calls.push({ slot, show, url });
+      if (!url && !pages[slot]) return { result: { status: "idle" } };
+      const page = (pages[slot] ??= await context.newPage());
+      if (url) await page.goto(url);
+      return { result: await page.evaluate("(async()=>{" + script + "})()") };
+    },
+  };
+  const run = (action, fields = {}) =>
+    mobileCatalog({ action, ...fields }, null, plugin, reader);
+  assert.equal((await run("resume")).status, "login");
+  assert.equal(calls.at(-1).show, true);
+  const count = calls.length;
+  assert.equal((await run("search", { query: "chat" })).status, "login");
+  assert.equal(calls.length, count);
+  await pages.list.setContent("<!doctype html><body></body>");
+  assert.equal((await run("watch")).status, "login");
+  signedIn = true;
+  await pages.list.goto("https://webcatalog.circle.ms/");
+  assert.equal((await run("watch")).status, "ready");
+  const result = await run("search", { day: 2, query: "A & B" });
+  assert.equal(calls.at(-1).show, false);
+  assert.equal(new URL(result.url).searchParams.get("keyword"), "A & B");
+  assert.equal(result.rows[0].space, "え17ab");
+  assert.equal((await run("next")).rows.at(-1).name, "More");
+  const scroll = await pages.list.evaluate(() => scrollY);
+  assert.ok(scroll > 0);
+  const map = await run("mapCuts", { spaces: ["え17a"], day: 2 });
+  assert.deepEqual(
+    map.rows.map((r) => r.webId),
+    ["43"],
+  );
+  assert.equal((await run("refreshFavorites")).csv, csv);
+  const edit = {
+    day: 2,
+    name: "Test",
+    webId: "43",
+    circleNote: "O'Brien 你好",
+  };
+  assert.equal((await run("favorite", edit)).circleNote, edit.circleNote);
+  assert.equal(
+    calls.slice(-2).every((c) => c.slot === "work" && !c.show && !!c.url),
+    true,
+  );
+  assert.equal((await run("resume")).status, "ready");
+  assert.equal(await pages.list.evaluate(() => scrollY), scroll);
+  assert.equal((await run("open")).status, "login");
+});

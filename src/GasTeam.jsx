@@ -5,7 +5,7 @@ import { gasSession, gasUrl } from "./gasClient.js";
 import { googleTemplateUrl } from "./client.js";
 import { SheetsFields } from "./SheetsTeam.jsx";
 import { eventKey } from "./events.js";
-import { basePath, desktop } from "./runtime.js";
+import { inviteBase, desktop, mobile } from "./runtime.js";
 
 export function takeGasInvite() {
   const params = new URLSearchParams(location.hash.slice(1));
@@ -60,7 +60,7 @@ function CopyButton({ value, children }) {
 
 export function GasInvite({ connection }) {
   const { gas, client } = connection;
-  const link = new URL(basePath, location.origin);
+  const link = new URL(inviteBase());
   link.searchParams.set("event", client.event);
   link.hash = new URLSearchParams({ gas: gas.url, key: gas.key }).toString();
   return (
@@ -78,6 +78,7 @@ export function GasInvite({ connection }) {
 
 export function GoogleTeam({ invite, event, ...props }) {
   const [direct, choose] = useState(false);
+  if (mobile) return <GasFields {...props} event={event} invite={invite} />;
   return (
     <>
       <div className="reader-switch">
@@ -225,7 +226,9 @@ function GasFields({ event, invite, run, done }) {
             应用」，以自己的身份执行，访问权限选「任何人」。完成 Google 授权。
           </li>
           <li>
-            {"复制正式网址（/exec）。刷新表格，打开「CMComp → 初始化并查看连接信息」，按提示填写网址，再把含密钥的链接粘贴到上方。"}
+            {
+              "复制正式网址（/exec）。刷新表格，打开「CMComp → 初始化并查看连接信息」，按提示填写网址，再把含密钥的链接粘贴到上方。"
+            }
           </li>
         </ol>
         <small>表格可保持私有。连接后在队伍管理中复制邀请链接。</small>

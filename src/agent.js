@@ -2,7 +2,7 @@ import { searchWeb, supportsWebSearch } from "../agent/webSearch.js";
 import { missingCompanies } from "./companies.js";
 import { socialLinks } from "./social.js";
 import { browserRequest, probeExtension } from "./browserTools.js";
-import { desktop, modelProxy } from "./runtime.js";
+import { desktop, mobile, modelProxy } from "./runtime.js";
 import { complete } from "../agent/model.js";
 import { searchCircles } from "./discovery.js";
 import { tools } from "../agent/tools.js";
@@ -32,6 +32,10 @@ export function saveSettings(value) {
   );
 }
 export async function agentRequest(route, body, signal) {
+  if (mobile && route === "webcatalog") {
+    const { runCatalog } = await import("virtual:native-session");
+    return runCatalog(body, signal);
+  }
   if (route === "websearch" && !modelProxy) return searchWeb(body, signal);
   if (route === "chat" && !modelProxy) return complete(body, signal);
   if (
