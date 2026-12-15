@@ -6,6 +6,8 @@ import android.os.Handler;
 import android.os.Looper;
 import android.view.View;
 import android.view.ViewGroup;
+import android.view.Window;
+import android.view.WindowManager;
 import android.webkit.WebResourceError;
 import android.webkit.WebResourceRequest;
 import android.webkit.WebResourceResponse;
@@ -107,7 +109,13 @@ public class CircleSession extends Plugin {
                 .setNegativeButton(android.R.string.cancel, (dialog, which) -> cancel())
                 .setOnCancelListener(dialog -> cancel())
                 .show();
-            login.getWindow().setLayout(-1, -1);
+            // AlertDialog inspects native text editors before the HTML form
+            // has focus. Undo its IME exclusion after show() installs the view.
+            Window window = login.getWindow();
+            window.clearFlags(WindowManager.LayoutParams.FLAG_ALT_FOCUSABLE_IM);
+            window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
+            window.setLayout(-1, -1);
+            page.requestFocus();
         }
 
         void cancel() {
