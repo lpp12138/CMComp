@@ -18,10 +18,11 @@ await writeFile(
   new URL("manifest.json", dir),
   JSON.stringify(extensionManifest(process.env), null, 2) + "\n",
 );
-await copyFile(
-  new URL("../extension/worker.js", import.meta.url),
-  new URL("worker.js", dir),
-);
+for (const file of ["worker.js", "connect.html", "connect.js"])
+  await copyFile(
+    new URL("../extension/" + file, import.meta.url),
+    new URL(file, dir),
+  );
 await writeFile(new URL("reader.js", dir), extensionScript());
 
 const catalog = await readFile(

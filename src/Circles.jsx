@@ -51,6 +51,7 @@ export function Circles({ scope = "personal", ...params }) {
 function Directory({
   scope,
   positionKey,
+  onConnect,
   source,
   setSource,
   feed,
@@ -137,6 +138,12 @@ function Directory({
   return (
     <section className="panel directory">
       <div className="wc-tabs">
+        {onConnect && (
+          <button onClick={onConnect}>
+            <Plug />
+            连接 Circle.ms
+          </button>
+        )}
         {source && (
           <>
             <button aria-pressed={online} onClick={() => setSource("web")}>

@@ -98,13 +98,66 @@ const activeKey = (id) => "pages:" + id;
 chrome.tabs.onRemoved.addListener((id) =>
   chrome.storage.session.remove(activeKey(id)),
 );
+async function setEnabled(id, origin, enabled) {
+  const key = activeKey(id);
+  if (enabled) await chrome.storage.session.set({ [key]: origin });
+  else await chrome.storage.session.remove(key);
+  await chrome.action.setBadgeText({ tabId: id, text: enabled ? "ON" : "" });
+}
+
+// Installed windows have no extension toolbar. Keep approval in the extension
+// and scope it to the requesting tab, just like clicking the toolbar icon.
+async function askToConnect(sender, language) {
+  const origin = new URL(sender.url).origin;
+  const params = new URLSearchParams({ origin, language });
+  const popup = await chrome.windows.create({
+    type: "popup",
+    width: 440,
+    height: 270,
+    focused: true,
+    url: chrome.runtime.getURL("connect.html") + "#" + params,
+  });
+  return new Promise((resolve, reject) => {
+    const finish = (allowed) => {
+      clearTimeout(timeout);
+      chrome.windows.onRemoved.removeListener(closed);
+      chrome.runtime.onMessage.removeListener(answer);
+      if (!allowed) return resolve({ enabled: false });
+      setEnabled(sender.tab.id, origin, true).then(
+        () => resolve({ enabled: true }),
+        reject,
+      );
+    };
+    const closed = (id) => {
+      if (id === popup.id) finish(false);
+    };
+    const answer = (message, source) => {
+      if (source.tab?.windowId !== popup.id || message.action !== "allow")
+        return;
+      finish(true);
+      chrome.windows.remove(popup.id).catch(() => {});
+    };
+    const timeout = setTimeout(() => {
+      finish(false);
+      chrome.windows.remove(popup.id).catch(() => {});
+    }, 45000);
+    chrome.windows.onRemoved.addListener(closed);
+    chrome.runtime.onMessage.addListener(answer);
+  });
+}
 async function fromSite(request, sender) {
   if (!sender.tab || sender.frameId !== 0 || !staticSite(sender.url))
     throw Error("请在 CMComp 站点连接");
   const key = activeKey(sender.tab.id);
   const enabled =
     (await chrome.storage.session.get(key))[key] === new URL(sender.url).origin;
-  if (request.action === "status") return { enabled };
+  if (request.action === "status") return { enabled, canConnect: true };
+  if (request.action === "connect")
+    return enabled ? { enabled } : askToConnect(sender, request.language);
+  if (request.action === "disconnect") {
+    await setEnabled(sender.tab.id, new URL(sender.url).origin, false);
+    return { enabled: false };
+  }
   if (!enabled) throw Error("请在 CMComp 标签页点击扩展图标");
   if (request.action === "catalog")
     return globalThis.cmcompCatalog(request.input);
@@ -121,12 +174,7 @@ chrome.action.onClicked.addListener(async (tab) => {
     const key = activeKey(tab.id),
       origin = new URL(tab.url).origin;
     const wasOn = (await chrome.storage.session.get(key))[key] === origin;
-    if (wasOn) await chrome.storage.session.remove(key);
-    else await chrome.storage.session.set({ [key]: origin });
-    await chrome.action.setBadgeText({
-      tabId: tab.id,
-      text: wasOn ? "" : "ON",
-    });
+    await setEnabled(tab.id, origin, !wasOn);
     await chrome.scripting.executeScript({
       target: { tabId: tab.id },
       func: () => window.dispatchEvent(new Event("cmcomp-extension")),

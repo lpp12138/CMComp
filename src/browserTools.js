@@ -50,3 +50,19 @@ export async function browserRequest(route, body, signal) {
     );
   throw Error("此操作需要本机完整版");
 }
+
+export async function connectExtension(language) {
+  const status = await request({ action: "status" }).catch(() => null);
+  if (!status)
+    throw Error("请在同一桌面浏览器安装 CMComp 扩展，然后重新打开应用。");
+  if (status.enabled) return;
+  if (!status.canConnect)
+    throw Error("请更新 CMComp 扩展至 1.3.0 或更高版本，然后重新打开应用。");
+  const result = await request({ action: "connect", language });
+  if (!result.enabled) throw Error("未授权连接，请重试。");
+  window.dispatchEvent(new Event("cmcomp-extension"));
+}
+export async function disconnectExtension() {
+  await request({ action: "disconnect" });
+  window.dispatchEvent(new Event("cmcomp-extension"));
+}

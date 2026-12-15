@@ -132,7 +132,16 @@
     if (!tab && passive) return idle;
     if (!tab) {
       checkLimit();
-      tab = await chrome.tabs.create({ url, active: action === "open" });
+      // Let Chrome attach the new tab before navigating from an app window.
+      if (action === "resume") {
+        tab = await chrome.tabs.create({ url: "about:blank", active: false });
+        try {
+          tab = await chrome.tabs.update(tab.id, { url });
+        } catch (error) {
+          await chrome.tabs.remove(tab.id).catch(() => {});
+          throw error;
+        }
+      } else tab = await chrome.tabs.create({ url, active: action === "open" });
       await chrome.storage.session.set({
         catalogTab: tab.id,
         ownedTab: tab.id,
@@ -161,7 +170,7 @@
       message: "请在 Circle.ms 标签页登录，登录后自动同步",
     };
     if (action === "open" || !official(tab)) {
-      if (action === "open" || search) await bring(tab);
+      if (action === "open" || search || action === "resume") await bring(tab);
       if (official(tab)) login.message = "已打开 Circle.ms 目录窗口";
       return login;
     }
@@ -182,7 +191,10 @@
       limit: 60,
       known: known || {},
     });
-    if (!frame.total && frame.login) return login;
+    if (!frame.total && frame.login) {
+      if (action === "resume") await bring(tab);
+      return login;
+    }
     if (saved.mapLoginRequired && frame.total)
       await chrome.storage.session.set({ mapLoginRequired: false });
     const rows = frame.cards.map(parseCard).filter(Boolean);

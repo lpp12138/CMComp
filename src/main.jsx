@@ -1577,6 +1577,11 @@ function App() {
             ) : page === 3 ? (
               <Circles
                 scope={t.id}
+                onConnect={
+                  isLocal && c109(t.event) && connected && !canBrowse
+                    ? () => open("Circle.ms")
+                    : null
+                }
                 source={canBrowse ? source : null}
                 setSource={(n) => {
                   setSource(n);
@@ -2116,6 +2121,7 @@ function App() {
             )}
             {modal === "Circle.ms" && (
               <CirclePanel
+                extension={extension}
                 onSearch={searchOfficial}
                 t={t}
                 run={run}

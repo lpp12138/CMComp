@@ -1,12 +1,8 @@
-import { locale, tr } from "./i18n.js";
+import { language, locale, tr } from "./i18n.js";
 import { dayNumbers } from "./events.js";
 import React, { useState } from "react";
-import {
-  writeFavorites,
-  directory,
-  favorites,
-  readFavorites,
-} from "./circle.js";
+import { writeFavorites, favorites, readFavorites } from "./circle.js";
+import { connectExtension, disconnectExtension } from "./browserTools.js";
 import { desktop } from "./runtime.js";
 import { agentRequest } from "./agent.js";
 import { personalApi } from "./personal.js";
@@ -126,7 +122,7 @@ export function CircleRefresh({ event = "C109", onUpdated, onLogin }) {
     </div>
   );
 }
-export function CirclePanel({ t, run, done, initial, onSearch }) {
+export function CirclePanel({ t, run, done, initial, onSearch, extension }) {
   const [result, preview] = useState(initial);
   React.useEffect(() => {
     preview(initial);
@@ -173,47 +169,74 @@ export function CirclePanel({ t, run, done, initial, onSearch }) {
     <>
       {t.event === "C109" ? (
         <>
-          <p>
-            本机桌面版通过官网窗口直接同步收藏、颜色和备注。取消收藏的范围沿用官网设置。CSV
-            仅用于可选备份和历史数据导入。
-          </p>
+          {desktop ? (
+            <p>
+              本机桌面版通过官网窗口直接同步收藏、颜色和备注。取消收藏的范围沿用官网设置。CSV
+              仅用于可选备份和历史数据导入。
+            </p>
+          ) : (
+            <p>
+              {extension
+                ? "已连接浏览器扩展"
+                : "桌面版 Chrome 或 Edge 可在此窗口连接。手机和 Safari 暂不支持直连。"}
+            </p>
+          )}
           <div className="links">
-            {desktop ? (
-              <button
-                type="button"
-                onClick={() =>
-                  run(async () => {
-                    waitForLogin(false);
-                    report("正在检查目录登录状态…");
-                    try {
-                      const result = await agentRequest("webcatalog", {
-                        action: "resume",
-                      });
-                      waitForLogin(result.status === "login");
-                      report(
-                        result.status === "ready"
-                          ? "已连接 Circle.ms，目录将在后台读取。"
-                          : result.message,
-                      );
-                    } catch (error) {
-                      report(error.message);
-                    }
-                  })
-                }
-              >
-                登录 Circle.ms <ExternalLink />
-              </button>
-            ) : (
-              <a href={directory} target="_blank" rel="noreferrer">
-                登录 Circle.ms <ExternalLink />
-              </a>
-            )}
+            <button
+              type="button"
+              onClick={() =>
+                run(async () => {
+                  waitForLogin(false);
+                  report("正在检查目录登录状态…");
+                  try {
+                    if (!desktop) await connectExtension(language);
+                    const result = await agentRequest("webcatalog", {
+                      action: "resume",
+                    });
+                    waitForLogin(result.status === "login");
+                    report(
+                      result.status === "ready"
+                        ? "已连接 Circle.ms，目录将在后台读取。"
+                        : result.message,
+                    );
+                  } catch (error) {
+                    report(error.message);
+                  }
+                })
+              }
+            >
+              {desktop || extension ? "登录 Circle.ms" : "连接 Circle.ms"}{" "}
+              <ExternalLink />
+            </button>
+            {!desktop &&
+              (extension ? (
+                <button
+                  type="button"
+                  onClick={() =>
+                    run(async () => {
+                      waitForLogin(false);
+                      await disconnectExtension();
+                      report("");
+                    })
+                  }
+                >
+                  断开扩展
+                </button>
+              ) : (
+                <a
+                  href="https://github.com/lpp12138/CMComp/releases/latest/download/CMComp-X.zip"
+                  target="_blank"
+                  rel="noreferrer"
+                >
+                  下载 Chrome 扩展 <Download />
+                </a>
+              ))}
             <a href={favorites} target="_blank" rel="noreferrer">
               官方收藏 <ExternalLink />
             </a>
           </div>
           {connection && <small role="status">{tr(connection)}</small>}
-          {onSearch && (
+          {onSearch && (desktop || extension) && (
             <div className="search">
               <input
                 type="search"

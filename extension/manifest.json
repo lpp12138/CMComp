@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "CMComp · 品书助手",
-  "version": "1.2.2",
+  "version": "1.3.0",
   "description": "使用已登录的 X 和 Circle.ms 网页，在 CMComp 读取社团目录和品书，同步收藏。点击图标连接，再次点击停止。",
   "permissions": [
     "scripting",
