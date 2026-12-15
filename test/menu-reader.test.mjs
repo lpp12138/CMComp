@@ -1,0 +1,113 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { existsSync } from "node:fs";
+import { preview } from "vite";
+
+test("Adding items from a zoomed menu keeps the correct booth and scale on mobile", async (t) => {
+  const { chromium } = await import("playwright-core").catch(() => ({}));
+  const outDir = "output/mobile";
+  if (
+    !chromium ||
+    !existsSync(chromium.executablePath()) ||
+    !existsSync(outDir + "/index.html")
+  )
+    return t.skip("Build the mobile client and install Chromium first");
+  const server = await preview({
+    mode: "mobile",
+    build: { outDir },
+    preview: { host: "127.0.0.1", port: 0 },
+  });
+  t.after(() => server.close());
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const origin = server.resolvedUrls.local[0];
+  const page = await browser.newPage({
+    locale: "en",
+    viewport: { width: 320, height: 700 },
+    hasTouch: true,
+    isMobile: true,
+  });
+  page.setDefaultTimeout(6000);
+  await page.route("**/*", (r) =>
+    r.request().url().startsWith(origin) ? r.continue() : r.abort(),
+  );
+  await page.addInitScript(() =>
+    Object.defineProperty(navigator, "onLine", { value: false }),
+  );
+  await page.route("**/poster.svg?*", (r) =>
+    r.fulfill({
+      contentType: "image/svg+xml",
+      body: '<svg xmlns="http://www.w3.org/2000/svg" width="400" height="600"><rect width="400" height="600" fill="orange"/></svg>',
+    }),
+  );
+  await page.goto(origin);
+  await page.locator(".cv-find").waitFor();
+  await page.evaluate(
+    () =>
+      new Promise((resolve, reject) => {
+        const request = indexedDB.open("cmcomp-personal", 1);
+        request.onsuccess = () => {
+          const tx = request.result.transaction("workspace", "readwrite");
+          tx.objectStore("workspace").put(
+            {
+              event: "C109",
+              items: [],
+              maps: {},
+              booths: ["a", "b", "c"].map((side, index) => ({
+                id: side,
+                name: "Circle " + side,
+                space: "ケ" + (54 + index) + "a",
+                hall: "东1",
+                day: 1,
+                marked: true,
+                imageUrl: side === "b" ? "" : "/poster.svg?side=" + side,
+              })),
+            },
+            "C109",
+          );
+          tx.oncomplete = () => resolve();
+          tx.onabort = () => reject(tx.error);
+        };
+        request.onerror = () => reject(request.error);
+      }),
+  );
+  await page.reload();
+  await page.locator(".bar nav button:visible").nth(1).tap();
+  await page.locator(".reader-switch button").nth(1).tap();
+  await page.locator(".mr-poster").first().tap();
+  const zoom = page.locator(".mr-zoom[open]");
+  await zoom.locator(".mr-zoom-bar button").nth(1).tap();
+  assert.equal(await zoom.locator("strong").textContent(), "Circle c");
+  assert.match(
+    await zoom.locator(".mr-zoom-footer span").textContent(),
+    /ケ56a/,
+  );
+  await zoom.locator(".mr-zoom-bar button").nth(4).tap();
+  const image = zoom.locator("img");
+  await page.waitForFunction(
+    () => document.querySelector(".mr-zoom img")?.style.width === "150%",
+  );
+  assert.ok(
+    await zoom.evaluate(
+      (el) =>
+        el.scrollWidth <= el.clientWidth + 1 &&
+        el.scrollHeight <= el.clientHeight + 1,
+    ),
+  );
+  assert.match(
+    await zoom.locator(".mr-zoom-footer button").innerText(),
+    /Add items/,
+  );
+  await zoom.locator(".mr-zoom-footer button").tap();
+  const form = page.locator("dialog[open]:not(.mr-zoom)");
+  assert.equal(await form.locator("select[name=boothId]").inputValue(), "c");
+  await form.locator(".batch-name input").first().fill("Book");
+  await form.locator("button.primary[type=submit]").tap();
+  await form.waitFor({ state: "hidden" });
+  assert.equal(await image.evaluate((el) => el.style.width), "150%");
+  await zoom.locator(".mr-zoom-bar button").last().tap();
+  await page.locator(".bar nav button:visible").nth(3).tap();
+  const order = page.locator(".purchase-group");
+  assert.match(await order.innerText(), /Circle c/);
+  assert.match(await order.innerText(), /Book/);
+});

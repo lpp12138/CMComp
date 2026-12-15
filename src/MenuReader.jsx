@@ -201,7 +201,7 @@ function Reader({ booths, storageKey, ...props }) {
   const [unread, filter] = useState(
     () => !props.renderProgress && saved(storageKey + ".unread", false),
   );
-  const [view, setView] = useState(false);
+  const [viewId, setViewId] = useState(null);
   useEffect(() => {
     if (!props.renderProgress) store(storageKey + ".unread", unread);
   }, [unread, storageKey, props.renderProgress]);
@@ -216,6 +216,19 @@ function Reader({ booths, storageKey, ...props }) {
   const count = booths.reduce((n, b) => n + Number(seen.has(b.id)), 0);
   const order = JSON.stringify(stories.map((b) => b.id));
 
+  // A live team update can reorder or remove the open booth. Never fall
+  // back to another circle while someone is reading or adding an item.
+  const zoomIndex =
+    viewId == null
+      ? -1
+      : stories.findIndex((b) => b.id === viewId && b.imageUrl);
+  useEffect(() => {
+    if (zoomIndex < 0) setViewId(null);
+  }, [zoomIndex]);
+  function enlarge(i) {
+    jump(i);
+    setViewId(stories[i].id);
+  }
   const current = stories[index];
   const afterUpdate = useRef(null);
   afterUpdate.current = props.onUpdated;
@@ -408,10 +421,7 @@ function Reader({ booths, storageKey, ...props }) {
           <Story
             key={b.id}
             booth={b}
-            enlarge={() => {
-              jump(i);
-              setView(true);
-            }}
+            enlarge={() => enlarge(i)}
             seen={seen.has(b.id)}
             toggle={() => toggle(b.id)}
             {...props}
@@ -426,12 +436,13 @@ function Reader({ booths, storageKey, ...props }) {
           </div>
         )}
       </div>
-      {view && stories[index]?.imageUrl && (
+      {zoomIndex >= 0 && (
         <MenuZoom
           stories={stories}
-          index={index}
-          move={jump}
-          close={() => setView(false)}
+          index={zoomIndex}
+          move={enlarge}
+          onAdd={props.readOnly ? undefined : props.onAdd}
+          close={() => setViewId(null)}
         />
       )}
     </section>

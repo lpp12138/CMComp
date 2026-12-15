@@ -303,3 +303,19 @@ button.mr-name {
 .mr-links svg {
   flex: none;
 }
+.mr-zoom-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 14px;
+  padding: 8px max(12px, env(safe-area-inset-right))
+    max(8px, env(safe-area-inset-bottom)) max(12px, env(safe-area-inset-left));
+}
+.mr-zoom-footer span {
+  overflow-wrap: anywhere;
+}
+.mr-zoom-footer button {
+  min-height: 44px;
+  flex-shrink: 0;
+}

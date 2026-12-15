@@ -8,7 +8,7 @@ import {
   Maximize2,
 } from "lucide-react";
 
-export function MenuZoom({ stories, index, move, close }) {
+export function MenuZoom({ stories, index, move, close, onAdd }) {
   const dialog = useRef(null),
     pane = useRef(null),
     fingers = useRef(new Map()),
@@ -145,6 +145,16 @@ export function MenuZoom({ stories, index, move, close }) {
           draggable="false"
           style={{ width: scale * 100 + "%", height: scale * 100 + "%" }}
         />
+      </div>
+      <div className="mr-zoom-footer">
+        <span>
+          {b.hall} {b.space}
+        </span>
+        {onAdd && (
+          <button type="button" className="primary" onClick={() => onAdd(b)}>
+            <Plus /> 添加物品
+          </button>
+        )}
       </div>
     </dialog>
   );
