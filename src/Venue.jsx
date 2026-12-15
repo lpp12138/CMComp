@@ -593,6 +593,11 @@ function Atlas({
     observer.observe(port.current);
     return () => observer.disconnect();
   }, []);
+  useEffect(() => {
+    if (!expanded && (panel || target) && window.innerWidth <= 820) {
+      port.current.scrollIntoView({ block: "center" });
+    }
+  }, [panel, target, expanded]);
   const ready = size.w > 0 && size.h > 0;
   useEffect(() => {
     if (!ready) return;

@@ -193,3 +193,30 @@
   text-decoration: underline;
   text-underline-offset: 3px;
 }
+
+/* Keep long localized strategy names within the route sheet. */
+.atlas-panel .atlas-strategy {
+  flex: none;
+  align-items: stretch;
+  flex-direction: column;
+}
+.atlas-strategy select {
+  flex: none;
+  width: 100%;
+}
+.atlas-panel .atlas-destination label {
+  flex-direction: row;
+}
+@container (max-width: 360px) {
+  .atlas-presets {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .atlas-panel .atlas-destination label {
+    align-items: stretch;
+    flex-direction: column;
+  }
+  .atlas-destination input {
+    flex: none;
+    width: 100%;
+  }
+}
