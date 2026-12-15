@@ -37,6 +37,7 @@ import {
 import { c109, locate, normalize, groupForHall, resolveSpace } from "./layout";
 import { dayNumbers } from "./events";
 import { swatches } from "./circle";
+import { SocialLinks } from "./MenuReader.jsx";
 import { Progress, progressIcons } from "./Progress.jsx";
 import { progressLabels } from "./progress.js";
 import { tr } from "./i18n.js";
@@ -448,6 +449,8 @@ function Atlas({
   booths,
   selectedId,
   onSelect,
+  onInspect,
+  renderFieldActions,
   onAdd,
   onFavorite,
   onViewport,
@@ -917,6 +920,10 @@ function Atlas({
     if (p) jump(p);
     else say(detail ? "未找到摊位或设施" : "本届配置图尚未公布");
   }
+  function inspect(booth) {
+    onSelect(booth.id);
+    onInspect?.(booth);
+  }
   function hit(e, favorite = false) {
     const r = port.current.getBoundingClientRect();
     const x = view.x + (e.clientX - r.left - r.width / 2) / k,
@@ -968,7 +975,7 @@ function Atlas({
     if (b && favorite && onFavorite) onFavorite(b);
     else {
       pick(point);
-      if (b) onSelect(b.id);
+      if (b) inspect(b);
     }
   }
   function pointerDown(e) {
@@ -1148,7 +1155,7 @@ function Atlas({
                     style={{ left: b.x + "%", top: b.y + "%" }}
                     disabled={placing}
                     onPointerDown={(e) => e.stopPropagation()}
-                    onClick={() => onSelect(b.id)}
+                    onClick={() => inspect(b)}
                     aria-label={b.name}
                   >
                     <span>{b.space}</span>
@@ -1176,7 +1183,9 @@ function Atlas({
                       k={k}
                     />
                   );
-                if (list.some((b) => b.id === selectedId) && !target)
+                const selected =
+                  !target && list.find((b) => b.id === selectedId);
+                if (selected)
                   return (
                     <button
                       key={p.code}
@@ -1184,12 +1193,12 @@ function Atlas({
                       style={toPixel(p)}
                       aria-pressed="true"
                       onPointerDown={(e) => e.stopPropagation()}
-                      onClick={() => onSelect(selectedId)}
+                      onClick={() => inspect(selected)}
                     >
                       <span>
                         <MapPin size={15} />
                       </span>
-                      <strong>{list[0].name}</strong>
+                      <strong>{selected.name}</strong>
                     </button>
                   );
                 return null;
@@ -1483,8 +1492,13 @@ function Atlas({
               <X />
             </button>
             {matches.map((b) => (
-              <React.Fragment key={b.id}>
-                <button onClick={() => onSelect(b.id)}>
+              <div
+                className="cv-circle"
+                key={b.id}
+                role="group"
+                aria-label={b.name}
+              >
+                <button onClick={() => inspect(b)}>
                   {(team || b.hasItems || b.progressAt) && (
                     <Progress b={b} compact />
                   )}
@@ -1500,7 +1514,9 @@ function Atlas({
                     收藏色
                   </button>
                 )}
-              </React.Fragment>
+                <SocialLinks b={b} includeMenu />
+                {renderFieldActions?.(b)}
+              </div>
             ))}
             {matches.length === 1 && matches[0].note && (
               <small className="line-note">{matches[0].note}</small>

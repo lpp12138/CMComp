@@ -978,3 +978,28 @@ button.cv-pin {
     top: 100px;
   }
 }
+
+/* Keep each side's links and actions together when a desk has two circles. */
+.cv-circle {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  flex: 1 0 100%;
+  min-width: 0;
+  max-width: 100%;
+}
+.cv-circle + .cv-circle {
+  border-top: 1px solid var(--line);
+  padding-top: 4px;
+}
+.cv-circle .mr-links {
+  gap: 4px;
+  overflow-wrap: anywhere;
+}
+.cv-circle .mr-links a {
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--blue) 9%, transparent);
+  padding: 6px 9px;
+  min-height: 36px;
+}
