@@ -1,24 +1,21 @@
 # CMComp · Comic Market 逛展助手
 
-**在线使用**　点击仓库简介里的网址打开应用。[查看 Wiki](../../../wiki)
+[**打开网页版**](https://lpp12138.github.io/CMComp/)　·　[下载安装包](https://github.com/lpp12138/CMComp/releases/latest)　·　[新手图解](docs/wiki/Getting-Started.md)　·　[Wiki](https://github.com/lpp12138/CMComp/wiki)
 
-**macOS 13+（Apple 芯片）**　[下载 DMG](https://github.com/lpp12138/CMComp/releases/latest/download/CMComp-macOS-arm64.dmg)，打开后将 CMComp 拖进「应用程序」。使用前需[启动本地服务](docs/maintenance.md#用源码启动)。
+出发前看品书、找摊位，把想买的东西按摊记下来。到现场和朋友共用清单，知道谁在排队、还差几件、需要带多少钱。**手动记清单和加入队伍都不用登录 Circle.ms。**
 
-**Windows 10/11 x64**　[下载安装程序](https://github.com/lpp12138/CMComp/releases/latest/download/CMComp-Windows-x64-Setup.exe)，安装后从开始菜单打开 CMComp。无需配置 Node.js 或浏览器扩展。
+下图使用演示数据。地图快捷操作和逐项勾选为开发版预览。
 
-[手机 App 预览版](https://github.com/lpp12138/CMComp/releases/latest)可在手机上登录 Circle.ms。Android 下载 APK。iPhone 版需要自行签名，[查看安装说明](docs/maintenance.md#手机-app)。
+<p>
+  <img src="docs/wiki/images/batch.png" width="30%" alt="同一摊添加新刊和徽章">
+  <img src="docs/wiki/images/map.png" width="32%" alt="地图上查看桌号、社交链接和队伍进度">
+  <img src="docs/wiki/images/checklist.png" width="34%" alt="按队员逐项核对商品和待购金额">
+</p>
 
-用地图找摊，看社团发布的商品价目图（品书），和队友共用购买清单。默认活动为 **C109**，支持简中、繁中、日语和英语。
+- **自己逛**　选好日期，在「品书库」添加摊位，或[同步 Circle.ms 收藏](docs/wiki/Catalog.md)。个人清单保存在当前设备。
+- **和朋友逛**　打开邀请链接，填昵称。把要代购的摊位[加入队伍列表](docs/wiki/Team.md)，该摊的全部需求会一起分享。
+- **出发前**　[试一次断网，备份清单](docs/wiki/Offline.md)。网页和独立 App 的个人库分开保存。
 
-| 我想做什么 | 第一步 |
-|---|---|
-| 第一次使用 | [打开应用，记录第一件想买的东西](docs/wiki/Getting-Started.md) |
-| 和朋友一起买 | [用邀请链接入队，或自己建队](docs/wiki/Team.md) |
-| 找社团、看品书 | [查目录、同步收藏、在地图定位](docs/wiki/Catalog.md) |
-| 去现场前做准备 | [下载离线图片，备份清单](docs/wiki/Offline.md) |
+默认活动为 **C109**，支持简中、繁中、日语和英语。手机网页可直接组队。手机上连接 Circle.ms 请用独立 App，iPhone 版需自行签名。[平台选择与安装](docs/wiki/Getting-Started.md) · [常见问题](docs/wiki/Troubleshooting.md) · [开发与部署](docs/maintenance.md)
 
-收到队友邀请，直接打开链接即可。**入队不需要 Circle.ms 账号**。个人清单默认保存在当前设备，想让队友看到某个摊位时，点「加入队伍列表」。
-
-[完整使用指南](docs/wiki/Home.md) · [常见问题](docs/wiki/Troubleshooting.md) · [安装与部署参考](docs/maintenance.md)
-
-项目原创代码采用 [MIT 许可](LICENSE)。[场馆图资料](docs/venue.md)、[企业目录](docs/corporate.md)和社团图片等第三方内容的权利归各自权利人。CMComp 是非官方工具。
+非官方项目。原创代码采用 [MIT 许可](LICENSE)。[场馆资料](docs/venue.md)、[企业目录](docs/corporate.md)和社团图片等内容归各自权利人所有。
