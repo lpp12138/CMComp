@@ -84,7 +84,9 @@ test("mobile app reads synthetic Circle pages, retains scroll and verifies favor
       body: !signedIn
         ? "<input type=password>"
         : r.request().url().endsWith("/user/favorites")
-          ? favorite
+          ? `<a href="/account/login">Sign in</a><script>
+                setTimeout(() => document.body.innerHTML = '${favorite}', 420)
+              </script>`
           : list,
     }),
   );

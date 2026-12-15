@@ -23,6 +23,28 @@ async function read(input) {
     document.querySelector('input[type=password],a[href*="/account/login" i]');
   if (action === "tiles")
     return (await mapTiles(target)) || { status: "unavailable" };
+  // The mobile shell can briefly show the signed-out header before it
+  // restores a session. Wait for the actual list or export UI before
+  // asking the shared reader to decide whether sign-in is needed.
+  if (action === "refreshFavorites") {
+    const end = Date.now() + 21000;
+    while (Date.now() < end) {
+      if (document.querySelector(selector)) break;
+      if (document.querySelector("input[type=password]")) return login;
+      const controls = document.querySelectorAll('button, a, [role="button"]');
+      if (
+        Array.from(controls).some(
+          (el) =>
+            el.getClientRects().length &&
+            /^(?:CSV|外部連携|お気に入りデータ|Webカタログで作成したお気に入りを書き出す)/i.test(
+              (el.innerText || "").trim(),
+            ),
+        )
+      )
+        break;
+      await wait(250);
+    }
+  }
   let panel;
   if (action === "refreshFavorites" || action === "mapCuts") {
     panel = await catalogPanel({ action, ...target });
