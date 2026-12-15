@@ -42,6 +42,15 @@
   white-space: nowrap;
   text-overflow: ellipsis;
 }
+.ac-head small {
+  display: flex;
+  gap: 4px;
+}
+.ac-head small span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
 .ac-head button {
   border: none;
   padding: 7px;

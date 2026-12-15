@@ -14,7 +14,8 @@ export function Totals({ t, day, locate }) {
         <Wallet size={15} /> 当日预算与结算{" "}
         {budget && me && (
           <b className={budget < me.amount ? "danger" : ""}>
-            剩余 {yen(budget - me.amount)}
+            {tr("剩余 ")}
+            {yen(budget - me.amount)}
           </b>
         )}
       </summary>
@@ -41,7 +42,9 @@ export function Totals({ t, day, locate }) {
         <div className="balance" key={m.id}>
           <strong>{m.name}</strong>
           <span>
-            {m.count} 件 · {yen(m.amount)} / {yen(m.plan)}
+            {m.count}
+            {tr(" 件 · ")}
+            {yen(m.amount)} / {yen(m.plan)}
           </span>
         </div>
       ))}
@@ -59,7 +62,8 @@ export function Totals({ t, day, locate }) {
               {yen(p.price)} × {p.total}{" "}
               {p.limit > 0 && (
                 <b className={p.total > p.limit ? "danger" : ""}>
-                  限购 {p.limit}
+                  {tr("限购 ")}
+                  {p.limit}
                 </b>
               )}
             </small>

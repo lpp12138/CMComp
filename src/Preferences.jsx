@@ -1,3 +1,4 @@
+import "./team-mobile.css";
 import { GoogleOAuthSettings } from "./SheetsTeam.jsx";
 import { mobile } from "./runtime.js";
 import { Install } from "./Install";
@@ -99,7 +100,8 @@ export function Preferences({ inherit, t, local, preference, onLanguage }) {
           </select>
         </label>
         <label>
-          字号 {Math.round(scale * 100)}%
+          {tr("字号 ")}
+          {Math.round(scale * 100)}%
           <input
             type="range"
             min=".9"

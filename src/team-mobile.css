@@ -1,0 +1,49 @@
+@media (max-width: 740px) {
+  .team-list .team-filters select {
+    min-width: 0;
+    max-width: 100%;
+    flex: 1 1 5.75em;
+    min-height: 42px;
+  }
+  :root:is([lang="en"], [lang="ja"]) .team-list .team-filters select {
+    flex-basis: 8.5em;
+  }
+  :root:is([lang="en"], [lang="ja"])
+    .team-list
+    .team-filters
+    select:nth-of-type(2) {
+    flex-basis: 10.75em;
+  }
+
+  .shopping .sectiontitle {
+    flex-wrap: wrap;
+  }
+  .shopping .check input {
+    flex: none;
+  }
+  .shopping .totals summary,
+  .shopping .balance {
+    flex-wrap: wrap;
+  }
+  .shopping .balance strong,
+  .shopping .totals input {
+    min-width: 0;
+    max-width: 100%;
+  }
+  .shopping .totals label,
+  .preferences .pref-options label {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .preferences .pref-options select {
+    min-width: 0;
+    max-width: 100%;
+  }
+  .preferences > .pref-options label {
+    flex-basis: 13em;
+  }
+  .preferences .pref-language button {
+    min-width: 0;
+    max-width: 100%;
+    white-space: normal;
+  }
+}

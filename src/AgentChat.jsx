@@ -344,7 +344,7 @@ export function AgentChat({
           <div>
             <strong>品书助手</strong>
             <small>
-              {ctx.t.name} · {ctx.t.event}
+              <span>{ctx.t.name}</span> · {ctx.t.event}
             </small>
           </div>
           <button

@@ -149,3 +149,24 @@
     white-space: nowrap;
   }
 }
+
+/* Measure the actual team card, which can be narrower than the viewport. */
+@media (max-width: 740px) {
+  .booth-progress {
+    container-type: inline-size;
+    font-size: calc(var(--type-scale, 1) * 13px);
+  }
+  [data-density="field"] .booth-progress {
+    font-size: calc(var(--type-scale, 1) * 16px);
+  }
+  @container (max-width: 25em) {
+    :root[lang="en"] .progress-options {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+  }
+  @container (max-width: 18em) {
+    .progress-options {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+  }
+}
