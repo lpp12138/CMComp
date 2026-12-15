@@ -16,6 +16,7 @@
     "build:pages": "vite build --mode pages --base=/CMComp/ --outDir output/pages",
     "build:all": "npm run build && npm run build:pages",
     "preview:pages": "vite preview --mode pages --base=/CMComp/ --outDir output/pages --host 127.0.0.1 --port 4173 --strictPort",
+    "build:windows": "node scripts/mobile-reader.mjs && vite build --mode windows --outDir output/windows",
     "build:mobile": "node scripts/mobile-reader.mjs && vite build --mode mobile --outDir output/mobile",
     "mobile": "npm run build:mobile && cap sync"
   },

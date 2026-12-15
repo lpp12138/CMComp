@@ -2,23 +2,28 @@ import { languagePlugin } from "./scripts/ui-language.mjs";
 import { readFileSync, readdirSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { fileURLToPath } from "node:url";
+const native = (mode) => mode === "mobile" || mode === "windows";
 export default ({ mode }) => ({
   resolve: {
-    alias:
-      mode === "mobile"
-        ? {
-            "virtual:native-session": fileURLToPath(
-              new URL("./src/nativeSession.js", import.meta.url),
+    alias: native(mode)
+      ? {
+          "virtual:native-session": fileURLToPath(
+            new URL(
+              mode === "windows"
+                ? "./src/windowsSession.js"
+                : "./src/nativeSession.js",
+              import.meta.url,
             ),
-            "virtual:mobile-reader": fileURLToPath(
-              new URL("./output/mobile-reader.js", import.meta.url),
-            ),
-          }
-        : {},
+          ),
+          "virtual:mobile-reader": fileURLToPath(
+            new URL("./output/mobile-reader.js", import.meta.url),
+          ),
+        }
+      : {},
   },
   plugins: [
     languagePlugin,
-    mode !== "mobile" && {
+    !native(mode) && {
       name: "omit-mobile-reader",
       resolveId(id) {
         if (id === "virtual:native-session") return "\0omit-reader";
@@ -28,7 +33,7 @@ export default ({ mode }) => ({
           return "export const runCatalog = undefined";
       },
     },
-    mode !== "mobile" && {
+    !native(mode) && {
       name: "offline-buyer",
       apply: "build",
       generateBundle(_, bundle) {
