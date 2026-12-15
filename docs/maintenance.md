@@ -32,7 +32,9 @@ npm start
 
 安装桌面 Chrome 扩展时在 `chrome://extensions` 打开开发者模式，加载已解压的 `output/CMComp-X`。登录 X 或 Circle.ms 后，在 CMComp 标签页点扩展图标，确认显示 ON。扩展默认只启用本机页面。给静态站打包前，在本机未跟踪的 `.env.local` 设置 `CMCOMP_PAGES_URL=https://example.org/CMComp/`，换成实际网址再构建。GitHub Actions 可从 GITHUB_REPOSITORY 推导默认 Pages 地址。更换地址后重新加载扩展。
 
-构建工作流可分别生成网站、macOS 客户端和 Docker 镜像。构建与站点发布分别手动触发，发布站点仅生成静态网页。发布前需在仓库配置 Pages 来源及站点可见性，不要把队伍数据放进静态文件夹。
+只有推送到 `release` 分支才会自动运行测试和构建。全部通过后，最新提交会自动发布到 [GitHub Releases](../../../releases)，版本号使用 `release-运行编号`。每次发布提供 Chrome 扩展、静态网页、macOS 客户端（文件名标明芯片架构）和 Linux AMD64 Docker 镜像。失败时可在 Actions 里重跑失败的任务。
+
+线上站点仍通过 Publish CMComp website 手动部署。发布前需在仓库配置 Pages 来源及站点可见性，不要把队伍数据放进静态文件夹。
 
 ## macOS 登录启动项
 
