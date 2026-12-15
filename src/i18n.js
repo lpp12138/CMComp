@@ -36,3 +36,8 @@ export function localDate(date) {
     timeZone: "Asia/Tokyo",
   }).format(new Date(date + "T12:00:00+09:00"));
 }
+
+export function wikiUrl(page = "Home", lang = language) {
+  const suffix = { "zh-TW": "-zh-Hant", ja: "-ja", en: "-en" }[lang] ?? "";
+  return "https://github.com/lpp12138/CMComp/wiki/" + page + suffix;
+}

@@ -5,7 +5,7 @@ import { useVisibleCuts } from "./useVisibleCuts.js";
 import { indexCuts, attachCuts } from "./mapCuts";
 import { inLibrary } from "./library";
 import { activeEvent, events, eventKey, dayNumbers } from "./events.js";
-import { tr, syncLanguage, localDate } from "./i18n.js";
+import { tr, syncLanguage, localDate, wikiUrl } from "./i18n.js";
 import { Preferences, applyAppearance } from "./Preferences.jsx";
 import { TeamDirectory } from "./TeamDirectory.jsx";
 import { Totals, InlineNote, BoothOrder } from "./Shopping.jsx";
@@ -2139,7 +2139,7 @@ function App() {
                         >
                           粘贴表格
                         </button>
-                        <Link url="https://github.com/lpp12138/CMComp/wiki/Getting-Started">
+                        <Link url={wikiUrl("Getting-Started")}>
                           新手指南
                         </Link>
                       </div>
@@ -2340,7 +2340,7 @@ function App() {
                   tr("{n} 个摊位").replace("{n}", t.booths.length)
                 : "● " + (offline ? "离线" : "实时同步") + " · " + t.me.name}
           </span>
-          <Link url="https://github.com/lpp12138/CMComp/wiki">新手指南</Link>
+          <Link url={wikiUrl()}>新手指南</Link>
           <Link url="https://webcatalog.circle.ms/">Circle.ms 官方目录</Link>
         </footer>
       </main>

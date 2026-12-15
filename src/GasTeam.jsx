@@ -1,6 +1,7 @@
 import React, { useState } from "react";
 import { Copy, ExternalLink, Users } from "lucide-react";
 import code from "../google-apps-script/Code.gs?raw";
+import { wikiUrl } from "./i18n.js";
 import { gasSession, gasUrl } from "./gasClient.js";
 import { googleTemplateUrl } from "./client.js";
 import { SheetsFields } from "./SheetsTeam.jsx";
@@ -189,7 +190,7 @@ function GasFields({ event, invite, run, done }) {
       <details className="gas-guide">
         <summary>队长首次设置</summary>
         <a
-          href="https://github.com/lpp12138/CMComp/wiki/Apps-Script"
+          href={wikiUrl("Apps-Script")}
           target="_blank"
           rel="noreferrer"
         >

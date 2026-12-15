@@ -303,8 +303,9 @@ export function GitManage({
       )}
       {records.map((r) => (
         <div key={r.login}>
-          @{r.login}　{r.table.booths.length} 个摊位 · {r.table.items.length}{" "}
-          项物品
+          @{r.login}　{tr("{booths} 个摊位 · {items} 项物品")
+            .replace("{booths}", r.table.booths.length)
+            .replace("{items}", r.table.items.length)}
         </div>
       ))}
       {!client.offline && (
@@ -366,7 +367,7 @@ export function GitManage({
         查看合并地图
       </button>
       <button disabled={connection.syncing} type="button" onClick={disconnect}>
-        断开 {connection.kind === "sheets" ? "Google 表格" : "GitHub"}
+        {connection.kind === "sheets" ? "断开 Google 表格" : "断开 GitHub"}
       </button>
     </>
   );
