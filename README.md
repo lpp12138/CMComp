@@ -2,6 +2,8 @@
 
 **在线使用**　点击仓库简介里的网址打开应用。[查看 Wiki](../../../wiki)
 
+**macOS 13+（Apple 芯片）**　[下载 DMG](https://github.com/lpp12138/CMComp/releases/latest/download/CMComp-macOS-arm64.dmg)，打开后将 CMComp 拖进「应用程序」。使用前需[启动本地服务](docs/maintenance.md#用源码启动)。
+
 **Windows 10/11 x64**　[下载安装程序](https://github.com/lpp12138/CMComp/releases/latest/download/CMComp-Windows-x64-Setup.exe)，安装后从开始菜单打开 CMComp。无需配置 Node.js 或浏览器扩展。
 
 [手机 App 预览版](https://github.com/lpp12138/CMComp/releases/latest)可在手机上登录 Circle.ms。Android 下载 APK。iPhone 版需要自行签名，[查看安装说明](docs/maintenance.md#手机-app)。
