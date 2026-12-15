@@ -345,6 +345,29 @@ function mutate(state, path, method, data, images, deleted) {
     images.delete(key);
     deleted.push(key);
   }
+  if (route === "booth-social" && method === "PATCH") {
+    // A directory response can race a local edit, move or deletion. Only
+    // fill missing links on the original booth; never import a second row.
+    const b = state.booths.find((v) => v.id === data.id);
+    if (
+      !b ||
+      b.webId !== data.webId ||
+      b.day !== data.day ||
+      b.space !== data.space
+    )
+      return { changed: false };
+    let changed = false;
+    if (!b.menuUrl && data.menuUrl) {
+      b.menuUrl = data.menuUrl;
+      changed = true;
+    }
+    if (data.links.length && !socialLinks(b).length) {
+      b.socialUrls = data.links;
+      b.socialUrl = data.links[0];
+      changed = true;
+    }
+    return { changed };
+  }
   if (route === "webcatalog" && method === "POST") {
     const result = mutate(
       state,

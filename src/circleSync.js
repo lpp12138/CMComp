@@ -109,6 +109,94 @@ export async function refreshCircle({
   };
 }
 
+// Explicit detail opens only. The viewport and HD queues must not trigger
+// profile lookups, even if hundreds of preview cards lack external links.
+const profileReads = new Map();
+export async function fetchBoothSocial({
+  booth,
+  signal,
+  request = agentRequest,
+  api = personalApi,
+}) {
+  if (
+    activeEvent() !== "C109" ||
+    globalThis.document?.hidden ||
+    !booth?.id ||
+    !booth.webId ||
+    !booth.name?.trim() ||
+    booth.corporate ||
+    socialLinks(booth).length
+  )
+    return false;
+  signal?.throwIfAborted();
+  const { day, webId, id, name } = booth;
+  const desk = resolveSpace(booth.space, day);
+  if (!desk || desk.corporate) return false;
+  const key = JSON.stringify([id, webId, day, desk.code, desk.side]);
+  const now = Date.now();
+  for (const [k, read] of profileReads)
+    if (read.expires <= now || read.signal?.aborted) profileReads.delete(k);
+  const existing = profileReads.get(key);
+  if (existing) return existing.task;
+  async function read() {
+    const result = await request(
+      "webcatalog",
+      {
+        action: "mapCuts",
+        day,
+        block: desk.code.slice(0, -2),
+        spaces: [desk.code],
+        query: name,
+      },
+      signal,
+    );
+    signal?.throwIfAborted();
+    if (result.status !== "ready") return false;
+    const row = result.rows?.find((candidate) => {
+      if (candidate.day !== day || String(candidate.webId) !== String(webId))
+        return false;
+      const point = resolveSpace(candidate.space, day);
+      return (
+        point?.code === desk.code && (!desk.side || desk.side === point.side)
+      );
+    });
+    if (!row) return false;
+    const links = socialLinks(row).map(({ href }) => href);
+    const menuUrl =
+      /^https?:\/\//i.test(row.menuUrl) && URL.canParse(row.menuUrl)
+        ? row.menuUrl
+        : "";
+    if (!links.length && (!menuUrl || booth.menuUrl)) return false;
+    const saved = await api(
+      "booth-social",
+      "PATCH",
+      {
+        id,
+        webId,
+        day,
+        space: booth.space,
+        links,
+        menuUrl,
+      },
+      "C109",
+    );
+    return saved.changed;
+  }
+  const entry = { task: read(), signal, expires: Infinity };
+  profileReads.set(key, entry);
+  try {
+    const changed = await entry.task;
+    // Briefly coalesce double taps even if the official card has no profiles.
+    entry.task = false;
+    entry.signal = undefined;
+    entry.expires = Date.now() + 60000;
+    return changed;
+  } catch (error) {
+    if (profileReads.get(key) === entry) profileReads.delete(key);
+    throw error;
+  }
+}
+
 // A moving map should neither wake a signed-out browser nor replace its
 // current search. The connector additionally checks the active session.
 const recent = new Map();
