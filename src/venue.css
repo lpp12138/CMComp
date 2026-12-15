@@ -916,9 +916,16 @@ button.cv-pin {
   padding: env(safe-area-inset-top) env(safe-area-inset-right)
     env(safe-area-inset-bottom) env(safe-area-inset-left);
 }
-@media (max-width: 820px) {
+/* Dock the assistant beside navigation while map actions need the canvas. */
+@media (max-width: 740px) {
+  body:has(.atlas :is(.atlas-panel, .cv-info)) .bar nav {
+    padding-right: calc(54px + env(safe-area-inset-right));
+  }
   body:has(.atlas :is(.atlas-panel, .cv-info)) .ac-launch {
-    visibility: hidden;
+    right: calc(7px + env(safe-area-inset-right));
+    bottom: calc(7px + env(safe-area-inset-bottom));
+    width: 44px;
+    height: 44px;
   }
 }
 @media (max-height: 480px) {

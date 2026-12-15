@@ -302,7 +302,10 @@ function App() {
     };
   }, []);
   const canBrowse =
-    activeEvent() === "C109" && isLocal && connected && (mobile || desktop || extension);
+    activeEvent() === "C109" &&
+    isLocal &&
+    connected &&
+    (mobile || desktop || extension);
   function gitUpdated(next, message) {
     setGit(next);
     gitMode(true);
@@ -1329,7 +1332,10 @@ function App() {
                   onClick={() => (viewGit ? manageGit() : open("我的队伍"))}
                 >
                   <Users />
-                  {viewGit ? backend : t.name} · {t.members.length}
+                  <span className="team-name">
+                    {viewGit ? backend : t.name}
+                  </span>
+                  <span>· {t.members.length}</span>
                   {badge}
                 </button>
                 <button className="primary" onClick={() => switchTo(local)}>
@@ -1952,7 +1958,9 @@ function App() {
               <section className="panel shopping">
                 <div className="sectiontitle">
                   <strong>
-                    已购买 {paid.length} / {groups.length} 摊 · 已花{" "}
+                    {tr("已购买 {paid} / {total} 摊 · 已花")
+                      .replace("{paid}", paid.length)
+                      .replace("{total}", groups.length)}{" "}
                     {yen(
                       groups.reduce(
                         (total, g) =>
@@ -1979,26 +1987,23 @@ function App() {
                   )}
                 </div>
                 <div className="sumline">
-                  <span>预计 {totalPrice(groups)}</span>
                   <span>
-                    未购买{" "}
-                    {
-                      groups.filter(
-                        (g) => (g.booth.progress || "pending") === "pending",
-                      ).length
-                    }{" "}
-                    摊
+                    {tr("预计")} {totalPrice(groups)}
                   </span>
-                  <span>
-                    在排{" "}
-                    {groups.filter((g) => g.booth.progress === "queued").length}{" "}
-                    摊
-                  </span>
-                  <span>
-                    其他{" "}
-                    {groups.filter((g) => g.booth.progress === "other").length}{" "}
-                    摊
-                  </span>
+                  {[
+                    ["pending", "未购买"],
+                    ["queued", "在排"],
+                    ["other", "其他"],
+                  ].map(([state, label]) => (
+                    <span key={state}>
+                      {tr(label)}{" "}
+                      {
+                        groups.filter(
+                          (g) => (g.booth.progress || "pending") === state,
+                        ).length
+                      }
+                    </span>
+                  ))}
                 </div>
                 <Totals
                   key={t.id + ":" + day + ":" + t.me.id}
@@ -2030,7 +2035,7 @@ function App() {
                 ))}
                 {!groups.length && (
                   <p className="empty">
-                    当天暂无{mine ? "与我相关的" : ""}购买需求
+                    {mine ? "当天暂无与我相关的购买需求" : "当天暂无购买需求"}
                   </p>
                 )}
               </section>
@@ -2052,8 +2057,7 @@ function App() {
               : isLocal
                 ? (gitStatus || "仅保存在本机") +
                   " · " +
-                  t.booths.length +
-                  " 个摊位"
+                  tr("{n} 个摊位").replace("{n}", t.booths.length)
                 : "● " + (offline ? "离线" : "实时同步") + " · " + t.me.name}
           </span>
           <Link url="https://webcatalog.circle.ms/">Circle.ms 官方目录</Link>
@@ -2551,8 +2555,16 @@ function App() {
                   )}
                 </div>
                 {progressControl(b)}
-                {b.author && <small>作者　{b.author}</small>}
-                {b.genre && <small>题材　{b.genre}</small>}
+                {b.author && (
+                  <small>
+                    {tr("作者")} {b.author}
+                  </small>
+                )}
+                {b.genre && (
+                  <small>
+                    {tr("题材")} {b.genre}
+                  </small>
+                )}
                 {!viewGit && (
                   <div className="links">
                     <button type="button" onClick={() => star(b)}>
@@ -2941,12 +2953,12 @@ function App() {
       {(busy || starCount > 0) && !modal && (
         <div className="toast" role="status">
           {starCount
-            ? "正在同步 " + starCount + " 个 Circle.ms 收藏…"
+            ? tr("正在同步 {n} 个 Circle.ms 收藏…").replace("{n}", starCount)
             : "正在保存…"}
         </div>
       )}
       {notice && !starCount && !busy && (
-        <div className="toast">
+        <div className="toast" role="status">
           <CheckCircle2 />
           {tr(notice)}
         </div>

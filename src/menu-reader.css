@@ -293,3 +293,13 @@ button.mr-name {
     justify-content: center;
   }
 }
+
+.mr-links,
+.mr-links a {
+  min-width: 0;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+.mr-links svg {
+  flex: none;
+}

@@ -92,13 +92,22 @@
 .circle-result button {
   padding: 4px;
 }
-@media (max-width: 640px) {
+@media (max-width: 740px) {
   .circle-result {
     position: fixed;
     top: auto;
     inset-inline: 0;
     margin: auto;
-    bottom: calc(env(safe-area-inset-bottom) + 80px);
+    bottom: calc(env(safe-area-inset-bottom) + 134px);
     z-index: 90;
   }
+}
+main .top .actions .circle-result button {
+  flex: none;
+  max-width: 45%;
+  min-width: 36px;
+  padding: 6px;
+}
+main .top .actions .circle-result button svg {
+  display: block;
 }

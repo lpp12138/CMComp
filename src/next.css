@@ -593,3 +593,76 @@ nav .more-pages {
 .native header {
   padding-top: env(safe-area-inset-top);
 }
+
+.bar .team-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.bar .actions .flat:has(.team-name) {
+  gap: 4px;
+}
+.toast {
+  width: max-content;
+  max-width: min(92vw, 38rem);
+  overflow-wrap: anywhere;
+  pointer-events: none;
+}
+@media (max-width: 740px) {
+  .toast {
+    top: auto;
+    bottom: calc(134px + env(safe-area-inset-bottom));
+    z-index: 21;
+  }
+  .bar:has(.team-name) .brand {
+    font-size: 0;
+    gap: 0;
+  }
+  .bar .actions .flat:has(.team-name) {
+    max-width: min(40vw, 12rem);
+  }
+  .top .days button {
+    padding-inline: 2px;
+    gap: 4px;
+    flex-wrap: wrap;
+    line-height: 1.25;
+    min-height: 40px;
+  }
+  .top .days button small {
+    white-space: nowrap;
+  }
+  .dialogtitle h2 {
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
+  .dialogtitle button {
+    flex: none;
+  }
+  dialog fieldset button {
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+  dialog .search:has(input[type="search"]) {
+    flex-wrap: wrap;
+    padding: 6px;
+  }
+  dialog .search input[type="search"] {
+    flex: 1 1 13rem;
+  }
+  dialog .search:has(input[type="search"]) button {
+    flex: 1 0 auto;
+    max-width: 100%;
+  }
+}
+@media (max-width: 480px) {
+  .top .days:has(:nth-child(4)) button {
+    flex-direction: column;
+  }
+}
+
+/* Keep the viewport stable when WebKit focuses an editable field. */
+@media (pointer: coarse) {
+  :root body :is(main, dialog, .bar, .ac-panel) :is(input, textarea, select):enabled {
+    font-size: max(16px, calc(var(--type-scale, 1) * var(--size, 14px)));
+  }
+}

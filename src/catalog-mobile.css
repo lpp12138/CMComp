@@ -47,3 +47,9 @@
     max-width: 100%;
   }
 }
+@media (max-width: 480px) {
+  [data-density="field"] .filterbar {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}

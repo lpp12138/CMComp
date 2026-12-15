@@ -36,6 +36,14 @@ export function CircleRefresh({ event = "C109", onUpdated, onLogin }) {
   const [phase, set] = useState("");
   const [message, say] = useState("");
   React.useEffect(() => () => ctrl.current?.abort(), []);
+  React.useEffect(() => {
+    if (phase !== "done") return;
+    const timer = setTimeout(() => {
+      say("");
+      set("");
+    }, 6000);
+    return () => clearTimeout(timer);
+  }, [phase]);
   if (event !== "C109") return null;
   async function refresh() {
     if (ctrl.current) {
@@ -58,21 +66,14 @@ export function CircleRefresh({ event = "C109", onUpdated, onLogin }) {
         return;
       }
       const { added, updated, matched, skipped, partial } = result;
-      set("done");
+      set(partial || skipped ? "partial" : "done");
       say(
         (partial ? tr("仅更新当前可见收藏") + " · " : "") +
-          tr("新增 ") +
-          added +
-          " · " +
-          tr("更新 ") +
-          updated +
-          " · " +
-          tr("社交主页") +
-          " " +
-          result.linked +
-          " · " +
-          tr("配图 ") +
-          matched +
+          tr("新增 {added} · 更新 {updated} · 社交主页 {linked} · 配图 {matched}")
+            .replace("{added}", added)
+            .replace("{updated}", updated)
+            .replace("{linked}", result.linked)
+            .replace("{matched}", matched) +
           (skipped ? " · " + tr("未匹配 ") + skipped : ""),
       );
     } catch (error) {

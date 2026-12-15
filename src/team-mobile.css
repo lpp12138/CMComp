@@ -47,3 +47,13 @@
     white-space: normal;
   }
 }
+
+@media (max-width: 740px) {
+  .settings-title {
+    flex-wrap: wrap;
+  }
+  .agent-local button {
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+}

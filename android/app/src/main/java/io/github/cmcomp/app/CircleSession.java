@@ -44,7 +44,7 @@ public class CircleSession extends Plugin {
             if (destroyed || (!"list".equals(slot) && !"work".equals(slot))
                     || (url != null && !url.startsWith(ORIGIN + "/"))
                     || call.getString("script") == null) {
-                call.reject("CircleSession: invalid request");
+                call.reject("无法读取官网，请确认目录已加载");
                 return;
             }
             Reader reader = readers.get(slot);
@@ -73,7 +73,7 @@ public class CircleSession extends Plugin {
     private final class Reader extends WebViewClient {
         final String slot;
         final WebView page = new WebView(getActivity());
-        final Runnable timeout = () -> fail("Circle.ms timeout");
+        final Runnable timeout = () -> fail("官网加载超时，请在目录窗口查看");
         PluginCall pending;
         AlertDialog login;
         boolean loading;
@@ -133,7 +133,7 @@ public class CircleSession extends Plugin {
 
         void start(PluginCall call, String url) {
             if (pending != null) {
-                call.reject("Circle.ms busy");
+                call.reject("正在读取网页，请稍后再试");
                 return;
             }
             pending = call;
@@ -186,7 +186,7 @@ public class CircleSession extends Plugin {
             page.evaluateJavascript(script, ok -> {
                 if (pending != call) return;
                 if ("true".equals(ok)) poll(call, key);
-                else fail("Circle.ms script unavailable");
+                else fail("无法读取官网，请确认目录已加载");
             });
         }
 
@@ -203,7 +203,7 @@ public class CircleSession extends Plugin {
                     if (response.has("error")) fail(response.getString("error"));
                     else finish(JSObject.fromJSONObject(response.getJSONObject("result")));
                 } catch (JSONException error) {
-                    fail("Circle.ms invalid result");
+                    fail("无法读取官网，请确认目录已加载");
                 }
             });
         }
