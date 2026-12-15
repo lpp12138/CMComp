@@ -49,7 +49,7 @@ export function GoogleOAuthSettings({ onSave }) {
     onSave?.(client);
   }
   return (
-    <details ref={panel} open={open || undefined}>
+    <details className="oauth-settings" ref={panel} open={open || undefined}>
       <summary>Google 表格 · 自用 OAuth</summary>
       <div className="pref-options">
         <label>
@@ -79,9 +79,8 @@ export function GoogleOAuthSettings({ onSave }) {
         {
           "启用 Google Sheets API，将下方地址添加到 Web 客户端的已授权 JavaScript 来源。只需填写公开的客户端 ID，留空保存可清除。"
         }
-        <br />
-        <code>{location.origin}</code>
       </small>
+      <code>{location.origin}</code>
     </details>
   );
 }

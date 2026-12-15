@@ -59,6 +59,38 @@ nav .more-pages {
   color: initial;
   min-height: 40px;
 }
+.oauth-settings {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.oauth-settings .pref-options {
+  align-items: end;
+}
+.oauth-settings .pref-options label {
+  flex: 1 1 18rem;
+  min-width: 0;
+  grid-template-columns: minmax(0, 1fr);
+}
+.oauth-settings input {
+  width: 100%;
+  min-width: 0;
+}
+.oauth-settings small {
+  line-height: 1.6;
+}
+.oauth-settings code {
+  display: block;
+  width: fit-content;
+  max-width: 100%;
+  line-height: 1.45;
+  font-size: 0.9rem;
+  user-select: all;
+  -webkit-user-select: all;
+}
+:root[data-theme="dark"] .oauth-settings code {
+  color: #ebedff;
+  background: #202536;
+}
 .team-list {
   overflow: hidden;
 }

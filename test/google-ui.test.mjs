@@ -208,6 +208,27 @@ test("Google 表格只使用本机 ID，忽略服务端与静态构建的旧配�
       assert.equal(await page.evaluate(() => !!window.authorizations), false);
       await page.locator("[name=sheet]").fill(sheet);
       await button(page, "配置自己的 OAuth").click();
+      const oauth = page.locator(".oauth-settings[open]");
+      await oauth.locator("code").waitFor();
+      assert.equal(await oauth.locator("code").textContent(), origin);
+      for (const width of [320, 390, 1280]) {
+        await page.setViewportSize({ width, height: 840 });
+        await page.evaluate(() =>
+          document.documentElement.style.setProperty("--type-scale", "1.4"),
+        );
+        const [hint, address] = await Promise.all([
+          oauth.locator("small").boundingBox(),
+          oauth.locator("code").boundingBox(),
+        ]);
+        assert.ok(
+          address.y >= hint.y + hint.height + 6,
+          "origin clears instructions",
+        );
+        assert.ok(address.x >= 0 && address.x + address.width <= width);
+        assert.ok(
+          await oauth.evaluate((el) => el.scrollWidth <= el.clientWidth),
+        );
+      }
       await page.getByLabel("Google OAuth 客户端 ID").fill(client);
       await button(page, "保存到本机").click();
       await page.reload();
