@@ -70,6 +70,7 @@ test("static site extension uses a tab grant and dispatches catalog calls withou
       chrome,
       URL,
       importScripts() {},
+      sameReaderURL: (a, b) => a === b,
       cmcompCatalog: async (input) => ({ message: input.query }),
     },
   );

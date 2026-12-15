@@ -376,6 +376,17 @@ test("missing tiles fall back once, while named searches and repairs skip the ti
   assert.equal(new URL(tabs.get(1).url()).searchParams.get("keyword"), "test");
   assert.deepEqual([...tabs.keys()], [7, 1]);
   const repair = { ...input, force: true };
+  const reordered = new URL(tabs.get(1).url());
+  reordered.searchParams.sort();
+  await tabs.get(1).goto(reordered.href);
+  assert.equal((await run({ ...input, query: "test" })).status, "ready");
+  assert.equal(tabs.get(1).url(), reordered.href);
+  assert.equal(
+    (await run({ ...repair, spaces: ["ス26"], day: 1 })).status,
+    "ready",
+  );
+  assert.equal(new URL(tabs.get(1).url()).searchParams.get("block"), "ス");
+  assert.equal(created.length, 1);
   await tabs.get(1).goto(origin + "/user/favorites");
   assert.equal((await run(repair)).status, "paused");
   assert.equal(tabs.get(1).url(), origin + "/user/favorites");

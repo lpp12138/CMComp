@@ -108,7 +108,12 @@ async function releaseTab(id) {
   const reader = state.mapReader;
   const tab = await chrome.tabs.get(reader.id).catch(() => null);
   await chrome.storage.session.remove("mapReader");
-  if (tab && !tab.active && !tab.pendingUrl && tab.url === reader.url)
+  if (
+    tab &&
+    !tab.active &&
+    !tab.pendingUrl &&
+    globalThis.sameReaderURL(tab.url, reader.url)
+  )
     await chrome.tabs.remove(tab.id).catch(() => {});
 }
 chrome.tabs.onRemoved.addListener(releaseTab);

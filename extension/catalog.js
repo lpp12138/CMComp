@@ -398,6 +398,17 @@
       throw Error("Circle.ms 回读结果与修改不一致，未确认同步");
     return confirmed;
   }
+  // Circle rewrites ?day=1&view=web&block=… to ?day=1&block=…&view=web.
+  // Only parameter order and equivalent URL encodings may differ.
+  function readerURL(value) {
+    const url = URL.parse(value);
+    if (!url) return null;
+    url.searchParams.sort();
+    return url.href;
+  }
+  globalThis.sameReaderURL = (actual, expected) =>
+    !!actual && !!expected && readerURL(actual) === readerURL(expected);
+
   // Keep a single reader across viewport changes and MV3 worker restarts.
   // A missing saved tab means the user closed it. Only an explicit retry
   // may create a replacement, never a background repair or a zoom upgrade.
@@ -407,12 +418,17 @@
     if (previous) {
       tab = await chrome.tabs.get(previous.id).catch(() => null);
       if (tab?.active || tab?.pendingUrl) return null;
-      if (!tab || tab.url !== previous.url) {
+      if (!globalThis.sameReaderURL(tab?.url, previous.url)) {
         if (!retry) return null;
         tab = null;
       }
     }
-    if (tab?.url === url && !saved.mapLoginRequired && !retry) return tab;
+    if (
+      globalThis.sameReaderURL(tab?.url, url) &&
+      !saved.mapLoginRequired &&
+      !retry
+    )
+      return tab;
     tab = tab
       ? await chrome.tabs.update(tab.id, { url })
       : await chrome.tabs.create({ url, active: false });
