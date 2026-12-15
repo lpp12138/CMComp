@@ -2,7 +2,7 @@
 
 **在线使用**　点击仓库简介里的网址打开应用。[查看 Wiki](../../../wiki)
 
-[手机 App 预览版](../../releases/latest)可在手机上登录 Circle.ms。Android 下载 APK。iPhone 版需要自行签名，[查看安装说明](docs/maintenance.md#手机-app)。
+[手机 App 预览版](https://github.com/lpp12138/CMComp/releases/latest)可在手机上登录 Circle.ms。Android 下载 APK。iPhone 版需要自行签名，[查看安装说明](docs/maintenance.md#手机-app)。
 
 用地图找摊，看社团发布的商品价目图（品书），和队友共用购买清单。默认活动为 **C109**，支持简中、繁中、日语和英语。
 

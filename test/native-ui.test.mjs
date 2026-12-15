@@ -33,6 +33,8 @@ test("mobile bundle signs in on the device without an extension, a localhost ser
     await page.addInitScript((platform) => {
       if (platform === "android") window.androidBridge = {};
       else window.webkit = { messageHandlers: { bridge: {} } };
+      delete URL.parse;
+      delete URL.canParse;
       window.testCalls = [];
       window.Capacitor = {
         PluginHeaders: [

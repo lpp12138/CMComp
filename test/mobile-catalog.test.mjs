@@ -62,13 +62,16 @@ test("mobile app reads synthetic Circle pages, retains scroll and verifies favor
     offline: true,
     viewport: { width: 390, height: 450 },
   });
+  await context.addInitScript(() => {
+    delete URL.parse;
+  });
   const csv = "Header,ComicMarketCD-ROMCatalog,109";
   const favorite = '<a href="data:text/csv,' + csv + '">CSVを保存</a>';
   const list = `<!doctype html><style>body{margin:0}[data-webcatalog-wcid]{height:460px}</style>
    <div data-webcatalog-wcid="43">
     <button class="menu-favorite text-favorite3"></button>
     <button class="circle-favorite-menu-button" onclick="document.querySelector('section').hidden=false">+</button>
-    <div>2日目 西「え」17ab</div><div>Test</div>
+    <div>2日目 西「え」17ab</div><div>Test</div><a href="https://example.org/">Homepage</a>
    </div>
    <div data-webcatalog-wcid="44"><div>2日目 西「え」18a</div><div>More</div></div>
    <section hidden class="menu-favorite-card-root"><textarea onblur="localStorage.memo=this.value"></textarea>

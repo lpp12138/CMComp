@@ -13,7 +13,7 @@ final class CatalogViewController: CAPBridgeViewController {
 final class CircleSession: CAPPlugin, CAPBridgedPlugin {
     let identifier = "CircleSession"
     let jsName = "CircleSession"
-    let pluginMethods = [CAPPluginMethod(name: "run", returnType: CAPPluginReturnPromise)]
+    let pluginMethods: [CAPPluginMethod] = [CAPPluginMethod(name: "run", returnType: CAPPluginReturnPromise)]
 
     // The scrolling directory remains in place while a second view reads
     // a map region or verifies a favorite. Both use WebKit's default store.

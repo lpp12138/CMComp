@@ -2,6 +2,7 @@
 // The resulting strings run in the official page's JavaScript context.
 import { mkdir, writeFile } from "node:fs/promises";
 import { pathToFileURL } from "node:url";
+import { urlMethods } from "../src/urlMethods.js";
 import { matches, editor } from "../agent/catalogEditor.js";
 import {
   mapRequest,
@@ -91,6 +92,7 @@ async function read(input) {
 export const reader = {
   mapRequest,
   script: [
+    "const URL = (" + urlMethods.toString() + ")(globalThis.URL);",
     parseCard,
     readCards,
     mapTiles,

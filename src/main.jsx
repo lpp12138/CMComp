@@ -1,3 +1,4 @@
+import "./webview.js";
 import { supportsWebSearch } from "../agent/webSearch.js";
 import { Art } from "./Art.jsx";
 import { useVisibleCuts } from "./useVisibleCuts.js";
