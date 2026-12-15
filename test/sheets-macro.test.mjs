@@ -91,7 +91,7 @@ test("并发初始化后依据最新分页重建，扩容且不改已有成员",
   assert.ok(!fx.includes(","));
   assert.match(
     fx,
-    /HSTACK\(cleaned\(1\);cleaned\(2\);cleaned\(3\);cleaned\(5\);prices;statuses\)/,
+    /HSTACK\(cleaned\(1\);cleaned\(2\);cleaned\(3\);cleaned\(5\);prices;statuses;cleaned\(13\)\)/,
   );
   assert.ok(fx.includes("unitPrices*counts"));
   assert.ok(fx.includes('person&" × "&SUM('));
@@ -184,4 +184,26 @@ test("总表按个人摊位归并进度，保留备注及旧状态兼容", () =>
     assert.ok(depth >= 0);
   }
   assert.equal(depth, 0);
+});
+
+test("套装独立参与分组，既有 19 列个人页只提供空套装，保持总表 11 列", () => {
+  const tabs = additions(initRequests([], "Alice"));
+  const [summary, alice] = tabs;
+  alice.properties.gridProperties.columnCount = 19;
+  const initial = initRequests(tabs, "Bob");
+  const fx = formula(initial);
+  assert.ok(!fx.includes("'CM·Alice'!U2:U"));
+  assert.ok(fx.includes("'CM·Bob'!U2:U"));
+  assert.ok(
+    fx.includes("prices,statuses,cleaned(13)),distinctRows,UNIQUE(fields)"),
+  );
+  assert.ok(fx.includes("bundles,INDEX(distinctRows,0,7)"));
+  assert.ok(fx.includes('IF(bundles="","","【"&bundles&"】")'));
+  assert.ok(fx.includes("productNames,unitPrices,counts"));
+  assert.equal(summary.properties.gridProperties.columnCount, 11);
+  const upgraded = formula(
+    initRequests([...tabs, ...additions(initial)], "Alice"),
+  );
+  for (const id of ["Alice", "Bob"])
+    assert.ok(upgraded.includes("'CM·" + id + "'!U2:U"));
 });

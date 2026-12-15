@@ -836,7 +836,7 @@ function summaryFormula(members, separator = ",", language = "zh") {
           : ['"' + word + '"', '"' + labels.zh[i] + '"'],
       ),
   );
-  const sources = members.map(({ title, id, oldGrid, noTime }) => {
+  const sources = members.map(({ title, id, oldGrid, noTime, noBundle }) => {
     const ref = "'" + title.replaceAll("'", "''") + "'!";
     // Other members may not have reconnected to expand their old A:Q grid.
     const notes = oldGrid
@@ -846,7 +846,11 @@ function summaryFormula(members, separator = ",", language = "zh") {
       noTime || oldGrid
         ? "ARRAYFORMULA(IF(" + ref + 'A2:A<>"","",""))'
         : ref + "S2:S";
-    return `HSTACK(${ref}A2:H,ARRAYFORMULA(IF(${ref}A2:A<>"","${id}","")),${ref}O2:O,${notes},${time})`;
+    const bundle =
+      noBundle || noTime || oldGrid
+        ? "ARRAYFORMULA(IF(" + ref + 'A2:A<>"","",""))'
+        : ref + "U2:U";
+    return `HSTACK(${ref}A2:H,ARRAYFORMULA(IF(${ref}A2:A<>"","${id}","")),${ref}O2:O,${notes},${time},${bundle})`;
   });
   if (!sources.length) return '=""';
   const source =
@@ -887,11 +891,11 @@ function summaryFormula(members, separator = ",", language = "zh") {
         IFNA("${sold}"&TEXTJOIN("、",TRUE,FILTER(colText(5),matching,missing,hasItem)),""))
     ))),
     editors,MAP(itemKeys,LAMBDA(booth,LET(pos,lastEdit(sameBooth(booth)),IF(pos>0,INDEX(colText(9),pos),"")))),
-    cleaned,LAMBDA(pos,ARRAYFORMULA(TRIM(INDEX(entries,0,pos)&""))),
+    cleaned,LAMBDA(pos,ARRAYFORMULA(REGEXREPLACE(INDEX(entries,0,pos)&"","^\\s+|\\s+$",""))),
     prices,ARRAYFORMULA(IF(cleaned(6)="",0,VALUE(cleaned(6)))),
     amounts,ARRAYFORMULA(IF(cleaned(7)="",1,VALUE(cleaned(7)))),
     people,INDEX(entries,0,9),
-    fields,HSTACK(cleaned(1),cleaned(2),cleaned(3),cleaned(5),prices,statuses),
+    fields,HSTACK(cleaned(1),cleaned(2),cleaned(3),cleaned(5),prices,statuses,cleaned(13)),
     distinctRows,UNIQUE(fields),
     allKeys,BYROW(fields,LAMBDA(oneRow,TEXTJOIN(CHAR(29),FALSE,oneRow))),
     uniqueKeys,BYROW(distinctRows,LAMBDA(oneRow,TEXTJOIN(CHAR(29),FALSE,oneRow))),
@@ -906,8 +910,10 @@ function summaryFormula(members, separator = ",", language = "zh") {
     comments,MAP(uniqueKeys,LAMBDA(keyText,IFNA(TEXTJOIN("、",TRUE,UNIQUE(
       FILTER(ARRAYFORMULA(editors&"："&progressNotes),sameGroup(keyText),progressNotes<>""))),""))),
     unitPrices,INDEX(distinctRows,0,5),
+    bundles,INDEX(distinctRows,0,7),
+    productNames,ARRAYFORMULA(INDEX(distinctRows,0,4)&IF(bundles="","","【"&bundles&"】")),
     SORT(HSTACK(INDEX(distinctRows,0,1),INDEX(distinctRows,0,2),INDEX(distinctRows,0,3),names,
-      INDEX(distinctRows,0,4),unitPrices,counts,ARRAYFORMULA(unitPrices*counts),
+      productNames,unitPrices,counts,ARRAYFORMULA(unitPrices*counts),
       INDEX(distinctRows,0,6),allocation,comments),1,TRUE,2,TRUE,3,TRUE,5,TRUE)
   ),"")`.replace(/\n\s*/g, "");
   return separator === ";" ? formula.replaceAll(",", ";") : formula;

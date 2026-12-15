@@ -545,3 +545,41 @@ for (const [locale, label, values] of [
     },
   );
 }
+test("两人同一摊位的套装、字面括号与已购 0 件保持独立", async (t) => {
+  const g = google(t);
+  const alice = await sheetsSession(auth);
+  const table = decodeRows(
+    [
+      [...manual, "新刊", 600, 2, "已购买"],
+      [...manual, "新刊", 600, 1],
+      [...manual, "新刊【海报】", 600, 1],
+    ],
+    "Alice",
+  );
+  Object.assign(table.items[0], { bundle: "海报", purchased: 0 });
+  table.items[1].bundle = "明信片";
+  await alice.client.write(table, alice.records[0].sha);
+  const bob = await sheetsSession({ ...auth, id: "Bob" });
+  const their = decodeRows([[...manual, "新刊", 600, 3]], "Bob");
+  their.items[0].bundle = "海报";
+  await bob.client.write(their, bob.records.find((r) => r.login === "Bob").sha);
+  const { team } = await sheetsSession(auth);
+  assert.equal(team.booths.length, 1);
+  assert.deepEqual(
+    team.items.map((i) => [
+      i.requesterId,
+      i.name,
+      i.bundle,
+      i.quantity,
+      i.purchased,
+    ]),
+    [
+      ["Alice", "新刊", "海报", 2, 0],
+      ["Alice", "新刊", "明信片", 1, undefined],
+      ["Alice", "新刊【海报】", undefined, 1, undefined],
+      ["Bob", "新刊", "海报", 3, undefined],
+    ],
+  );
+  assert.equal(g.rows.get("CM·Alice")[0][21], 0);
+  assert.equal(g.rows.get("CM·Alice")[1][21] ?? "", "");
+});
