@@ -387,7 +387,7 @@ function App() {
   const canBuy = !viewGit || !git?.client.offline;
   const [cutRevision, refreshCuts] = useState(0);
   const viewport = React.useCallback(
-    ({ day, codes, signal, force, upgrades }) => {
+    ({ day, codes, signal, force, retry, upgrades }) => {
       if (!connected) return { status: "offline" };
       if (!desktop && !extension) return { status: "unavailable" };
       const read = upgrades ? upgradeMapCuts : fetchMapCuts;
@@ -398,6 +398,7 @@ function App() {
         requirePair: true,
         signal,
         force,
+        retry,
         onBatch: async () => {
           // A pan can abort the next request while this IDB commit finishes.
           // Refresh the current view so it never keeps a revoked image URL.

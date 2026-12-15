@@ -32,8 +32,14 @@ export async function probeExtension() {
   }
 }
 export async function browserRequest(route, body, signal) {
-  if (route === "webcatalog")
+  if (route === "webcatalog") {
+    if (
+      body.action === "mapCuts" &&
+      !(await request({ action: "status" }, signal)).reusableMap
+    )
+      return { status: "updateExtension" };
     return request({ action: "catalog", input: body }, signal);
+  }
   const enabled = await probeExtension();
   if (route === "x") {
     if (enabled) window.dispatchEvent(new Event("cmcomp-extension"));
@@ -56,8 +62,8 @@ export async function connectExtension(language) {
   if (!status)
     throw Error("请在同一桌面浏览器安装 CMComp 扩展，然后重新打开应用。");
   if (status.enabled) return;
-  if (!status.canConnect)
-    throw Error("请更新 CMComp 扩展至 1.3.0 或更高版本，然后重新打开应用。");
+  if (!status.canConnect || !status.reusableMap)
+    throw Error("请更新 CMComp 扩展至 1.3.1 或更高版本，然后重新打开应用。");
   const result = await request({ action: "connect", language });
   if (!result.enabled) throw Error("未授权连接，请重试。");
   window.dispatchEvent(new Event("cmcomp-extension"));

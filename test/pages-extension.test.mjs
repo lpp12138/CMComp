@@ -16,6 +16,12 @@ test("static site extension uses a tab grant and dispatches catalog calls withou
   };
   const chrome = {
     tabs: {
+      async get(id) {
+        return { id, url: "https://webcatalog.circle.ms/circle/list" };
+      },
+      async remove(id) {
+        assert.equal(id, 76);
+      },
       onRemoved: {
         addListener(fn) {
           removed = fn;
@@ -84,7 +90,12 @@ test("static site extension uses a tab grant and dispatches catalog calls withou
   await click();
   assert.equal(await probeExtension(), false);
   await click();
+  sessions.mapReader = {
+    id: 76,
+    url: "https://webcatalog.circle.ms/circle/list",
+  };
   await removed(17);
+  assert.equal(sessions.mapReader, undefined);
   assert.equal(await probeExtension(), false);
 });
 
@@ -103,4 +114,22 @@ test("the packaged extension uses only the configured Pages deployment and local
   });
   assert.deepEqual(custom, [...matches({}), "https://example.org/app/*"]);
   assert.deepEqual(matches({}), ["http://127.0.0.1/*", "http://localhost/*"]);
+});
+
+test("older extensions never receive automatic map requests", async (t) => {
+  const calls = [];
+  globalThis.chrome = {
+    runtime: {
+      async sendMessage(id, req) {
+        calls.push(req.action);
+        return { enabled: true };
+      },
+    },
+  };
+  t.after(() => delete globalThis.chrome);
+  assert.equal(
+    (await browserRequest("webcatalog", { action: "mapCuts" })).status,
+    "updateExtension",
+  );
+  assert.deepEqual(calls, ["status"]);
 });

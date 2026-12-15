@@ -780,8 +780,9 @@ function Atlas({
     const timer = setTimeout(
       () => {
         if (document.hidden) return;
+        const manual = retryOnce.current;
         retryOnce.current = false;
-        queue.update(codes, force);
+        queue.update(codes, force, manual);
       },
       force ? 0 : 70,
     );
@@ -1284,6 +1285,10 @@ function Atlas({
                 <span className="cut-spinner" />
                 正在加载摊位图…
               </>
+            ) : cutState === "updateExtension" ? (
+              <button type="button" onClick={onConnect}>请更新扩展</button>
+            ) : cutState === "paused" ? (
+              "后台读图已暂停"
             ) : cutState === "offline" ? (
               "离线中"
             ) : ["idle", "login", "unavailable"].includes(cutState) ? (

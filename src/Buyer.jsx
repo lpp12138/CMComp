@@ -208,33 +208,33 @@ export function CirclePanel({ t, run, done, initial, onSearch, extension }) {
               {desktop || extension ? "登录 Circle.ms" : "连接 Circle.ms"}{" "}
               <ExternalLink />
             </button>
-            {!desktop &&
-              (extension ? (
-                <button
-                  type="button"
-                  onClick={() =>
-                    run(async () => {
-                      waitForLogin(false);
-                      await disconnectExtension();
-                      report("");
-                    })
-                  }
-                >
-                  断开扩展
-                </button>
-              ) : (
-                <a
-                  href="https://github.com/lpp12138/CMComp/releases/latest/download/CMComp-X.zip"
-                  target="_blank"
-                  rel="noreferrer"
-                >
-                  下载 Chrome 扩展 <Download />
-                </a>
-              ))}
+            {!desktop && extension && (
+              <button
+                type="button"
+                onClick={() =>
+                  run(async () => {
+                    waitForLogin(false);
+                    await disconnectExtension();
+                    report("");
+                  })
+                }
+              >
+                断开扩展
+              </button>
+            )}
             <a href={favorites} target="_blank" rel="noreferrer">
               官方收藏 <ExternalLink />
             </a>
           </div>
+          {!desktop && (
+            <a
+              target="_blank"
+              rel="noreferrer"
+              href="https://github.com/lpp12138/CMComp/releases/latest/download/CMComp-X.zip"
+            >
+              下载 Chrome 扩展 <Download size={14} />
+            </a>
+          )}
           {connection && <small role="status">{tr(connection)}</small>}
           {onSearch && (desktop || extension) && (
             <div className="search">

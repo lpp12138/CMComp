@@ -126,7 +126,9 @@
     if (tab?.url && !official(tab)) tab = null;
     const passive = action === "watch" || action === "next";
     if (!tab && !passive) {
-      const tabs = await chrome.tabs.query({ url: origin + "/*" });
+      const tabs = (await chrome.tabs.query({ url: origin + "/*" })).filter(
+        (t) => t.id !== saved.mapReader?.id,
+      );
       tab = tabs.find((t) => t.url === url) || (!search && tabs.find(listing));
     }
     if (!tab && passive) return idle;
@@ -396,6 +398,27 @@
       throw Error("Circle.ms 回读结果与修改不一致，未确认同步");
     return confirmed;
   }
+  // Keep a single reader across viewport changes and MV3 worker restarts.
+  // A missing saved tab means the user closed it. Only an explicit retry
+  // may create a replacement, never a background repair or a zoom upgrade.
+  async function mapReader(saved, url, retry) {
+    const previous = saved.mapReader;
+    let tab;
+    if (previous) {
+      tab = await chrome.tabs.get(previous.id).catch(() => null);
+      if (tab?.active || tab?.pendingUrl) return null;
+      if (!tab || tab.url !== previous.url) {
+        if (!retry) return null;
+        tab = null;
+      }
+    }
+    if (tab?.url === url && !saved.mapLoginRequired && !retry) return tab;
+    tab = tab
+      ? await chrome.tabs.update(tab.id, { url })
+      : await chrome.tabs.create({ url, active: false });
+    await chrome.storage.session.set({ mapReader: { id: tab.id, url } });
+    return tab;
+  }
   let mapSequence = 0;
   globalThis.cmcompCatalog = async (input) => {
     if (
@@ -428,6 +451,7 @@
         "lastList",
         "limitedUntil",
         "mapLoginRequired",
+        "mapReader",
       ]);
       until = Math.max(until, saved.limitedUntil || 0);
       limited = false;
@@ -469,10 +493,13 @@
         }
         // The extension was explicitly connected in this CMComp tab. Try
         // the regular Chrome session without activating any login window.
-        const work = await chrome.tabs.create({
-          url: target?.url || origin + "/user/favorites",
-          active: false,
-        });
+        const work = map
+          ? await mapReader(saved, target.url, input.retry)
+          : await chrome.tabs.create({
+              url: origin + "/user/favorites",
+              active: false,
+            });
+        if (!work) return { ...idle, status: "paused" };
         try {
           const tab = await loaded(work.id);
           if (!official(tab)) return signedOut();
@@ -503,7 +530,7 @@
           if (current && !official(current)) return signedOut();
           throw error;
         } finally {
-          await chrome.tabs.remove(work.id).catch(() => {});
+          if (!map) await chrome.tabs.remove(work.id).catch(() => {});
         }
       }
       return input.action === "favorite"

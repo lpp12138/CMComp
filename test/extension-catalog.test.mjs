@@ -287,7 +287,7 @@ test("both readers collect favorite CSV and social data in a temporary tab witho
       block: "ア",
     });
     assert.equal(map.rows[0].space, "ア16ab");
-    assert.equal(context.pages().length, 1);
+    assert.equal(context.pages().length, extension ? 2 : 1);
     assert.equal(context.pages()[0].url(), start.url);
     await context.close();
   }
@@ -372,9 +372,19 @@ test("missing tiles fall back once, while named searches and repairs skip the ti
     assert.equal((await run({ ...input, ...params })).status, "ready");
   }
   assert.equal(attempts, 1);
-  assert.equal(created.length, 3);
-  assert.equal(new URL(created[2]).searchParams.get("keyword"), "test");
-  assert.deepEqual([...tabs.keys()], [7]);
+  assert.equal(created.length, 1);
+  assert.equal(new URL(tabs.get(1).url()).searchParams.get("keyword"), "test");
+  assert.deepEqual([...tabs.keys()], [7, 1]);
+  const repair = { ...input, force: true };
+  await tabs.get(1).goto(origin + "/user/favorites");
+  assert.equal((await run(repair)).status, "paused");
+  assert.equal(tabs.get(1).url(), origin + "/user/favorites");
+  tabs.delete(1);
+  assert.equal((await run(repair)).status, "paused");
+  assert.equal((await run({ ...input, tiles: false })).status, "paused");
+  assert.equal(created.length, 1);
+  assert.equal((await run({ ...repair, retry: true })).status, "ready");
+  assert.equal(created.length, 2);
 });
 
 test("cold map readers use the block filter, follow a page boundary and wake just the requested cuts", async (t) => {
@@ -475,8 +485,13 @@ ${Array.from({ length: images }, (_, i) => `<img class="circle-image native-cut-
         ["ケ55ab", "Circle 102", 0, 2],
       ],
     );
-    assert.equal(context.pages().length, extension ? 0 : 1);
-    if (!extension) {
+    assert.equal(context.pages().length, 1);
+    if (extension) {
+      const neighbor = await run({ ...query, spaces: ["ケ56"] });
+      assert.equal(neighbor.rows[0].space, "ケ56a");
+      assert.equal(visits, 1);
+      await context.pages()[0].reload();
+    } else {
       const neighbor = await run({ ...query, spaces: ["ケ56"] });
       assert.deepEqual(
         neighbor.rows.map((row) => row.space),
@@ -495,7 +510,7 @@ ${Array.from({ length: images }, (_, i) => `<img class="circle-image native-cut-
     assert.equal(visits, 2);
     assert.equal((await run({ ...query, force: true })).status, "ready");
     assert.equal(visits, 3);
-    assert.equal(context.pages().length, extension ? 0 : 1);
+    assert.equal(context.pages().length, 1);
     if (!extension) {
       // An ab desk with only the first image must not pin a stale warm tab.
       const partial = await run({ ...query, spaces: ["ケ57"] });

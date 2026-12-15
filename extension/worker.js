@@ -95,13 +95,27 @@ function staticSite(value) {
   );
 }
 const activeKey = (id) => "pages:" + id;
-chrome.tabs.onRemoved.addListener((id) =>
-  chrome.storage.session.remove(activeKey(id)),
-);
+async function releaseTab(id) {
+  const key = activeKey(id);
+  const state = await chrome.storage.session.get(null);
+  if (!state[key]) return;
+  await chrome.storage.session.remove(key);
+  if (
+    !state.mapReader ||
+    Object.keys(state).some((k) => k !== key && k.startsWith("pages:"))
+  )
+    return;
+  const reader = state.mapReader;
+  const tab = await chrome.tabs.get(reader.id).catch(() => null);
+  await chrome.storage.session.remove("mapReader");
+  if (tab && !tab.active && !tab.pendingUrl && tab.url === reader.url)
+    await chrome.tabs.remove(tab.id).catch(() => {});
+}
+chrome.tabs.onRemoved.addListener(releaseTab);
 async function setEnabled(id, origin, enabled) {
   const key = activeKey(id);
   if (enabled) await chrome.storage.session.set({ [key]: origin });
-  else await chrome.storage.session.remove(key);
+  else await releaseTab(id);
   await chrome.action.setBadgeText({ tabId: id, text: enabled ? "ON" : "" });
 }
 
@@ -151,7 +165,8 @@ async function fromSite(request, sender) {
   const key = activeKey(sender.tab.id);
   const enabled =
     (await chrome.storage.session.get(key))[key] === new URL(sender.url).origin;
-  if (request.action === "status") return { enabled, canConnect: true };
+  if (request.action === "status")
+    return { enabled, canConnect: true, reusableMap: true };
   if (request.action === "connect")
     return enabled ? { enabled } : askToConnect(sender, request.language);
   if (request.action === "disconnect") {

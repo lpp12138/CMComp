@@ -21,7 +21,7 @@
 
 **桌面 Chrome 或 Edge 安装的 PWA** 可以在应用窗口内连接官网。
 
-1. 下载并解压 [CMComp-X.zip](https://github.com/lpp12138/CMComp/releases/latest/download/CMComp-X.zip)。已有扩展请更新到 1.3.0 或以上。
+1. 下载并解压 [CMComp-X.zip](https://github.com/lpp12138/CMComp/releases/latest/download/CMComp-X.zip)。已有扩展请更新到 1.3.1 或以上。
 2. 在安装 PWA 的同一浏览器和用户配置中打开扩展管理页，开启开发者模式，点击「加载已解压的扩展程序」，选中含 manifest.json 的 CMComp-X 文件夹。更新时可替换原文件夹内容，再点扩展的重新加载按钮。
 3. 重新打开 PWA，点击「Circle.ms → 连接 Circle.ms」，在扩展窗口确认允许。若官网提示登录，请在官网完成登录，再返回应用浏览社团。连接仅在当前窗口有效，点「断开扩展」或关闭窗口即可结束。
 

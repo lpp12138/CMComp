@@ -117,6 +117,7 @@ export async function fetchMapCuts({
   spaces,
   onBatch,
   force = false,
+  retry = false,
   query = "",
   requirePair = false,
   signal,
@@ -166,10 +167,12 @@ export async function fetchMapCuts({
         spaces: desks,
         ...(tiles ? { tiles } : {}),
         ...(force ? { force: true } : {}),
+        ...(retry ? { retry: true } : {}),
         ...(query ? { query } : {}),
       },
       signal,
     );
+    retry = false;
     signal?.throwIfAborted();
     if (!["ready", "empty"].includes(result.status))
       return { ...total, status: result.status, message: result.message };
@@ -241,12 +244,12 @@ export function createCutQueue(read, setState) {
   }
   async function drain() {
     while (pending.length && !active) {
-      const { codes, force } = pending.shift();
+      const { codes, force, retry } = pending.shift();
       const ctrl = new AbortController();
       active = { codes, abort: () => ctrl.abort() };
       setState("loading");
       try {
-        const result = await read({ codes, force, signal: ctrl.signal });
+        const result = await read({ codes, force, retry, signal: ctrl.signal });
         if (ctrl.signal.aborted) return;
         active = undefined;
         if (result?.status !== "ready") {
@@ -274,7 +277,7 @@ export function createCutQueue(read, setState) {
       }
     }
   }
-  function update(codes, force = false) {
+  function update(codes, force = false, retry = false) {
     visible = new Set(codes);
     if (force || !active?.codes.some((code) => visible.has(code))) stop();
     const busy = new Set(active?.codes);
@@ -283,7 +286,7 @@ export function createCutQueue(read, setState) {
     for (const code of visible) {
       if (busy.has(code)) continue;
       if (!pending.length || pending.at(-1).codes.length >= 80)
-        pending.push({ codes: [], force });
+        pending.push({ codes: [], force, retry: retry && !pending.length });
       pending.at(-1).codes.push(code);
     }
     if (!active && !pending.length) setState("");
