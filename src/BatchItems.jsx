@@ -106,11 +106,20 @@ export default function BatchItems({ booth, options }) {
       scan(false);
     }
   }
+  // Focus newly inserted fields as soon as React mounts them. A later frame
+  // can steal focus back from a user already entering the price.
+  const pendingFocus = useRef(null);
   function focus(id) {
-    requestAnimationFrame(() =>
-      list.current?.querySelector('[data-item="' + id + '"] input')?.focus(),
-    );
+    const input = list.current?.querySelector('[data-item="' + id + '"] input');
+    if (input) input.focus();
+    else pendingFocus.current = id;
   }
+  React.useLayoutEffect(() => {
+    if (pendingFocus.current == null) return;
+    const id = pendingFocus.current;
+    pendingFocus.current = null;
+    focus(id);
+  }, [rows]);
   function add() {
     const row = blank(next.current++);
     setRows([...rows, row]);
@@ -233,6 +242,12 @@ export default function BatchItems({ booth, options }) {
             <div className="batch-sum">
               小计<b>{yen(row.quantity * row.price)}</b>
             </div>
+            {Number(row.limit) > 0 &&
+              Number(row.quantity) > Number(row.limit) && (
+                <small className="batch-limit danger">
+                  {tr("超过限购数量")} {row.limit}
+                </small>
+              )}
             <details
               className="item-extra"
               open={row.limit || row.bundle ? true : undefined}

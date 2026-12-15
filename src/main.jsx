@@ -9,7 +9,7 @@ import { tr, syncLanguage, localDate } from "./i18n.js";
 import { Preferences, applyAppearance } from "./Preferences.jsx";
 import { TeamDirectory } from "./TeamDirectory.jsx";
 import { Totals, InlineNote, BoothOrder } from "./Shopping.jsx";
-import { purchasedQuantity } from "./shopping.js";
+import { orderLines, purchasedQuantity } from "./shopping.js";
 import { CircleRefresh } from "./Buyer.jsx";
 import { SocialLinks } from "./MenuReader.jsx";
 import { useTeamList } from "./useTeamList.js";
@@ -64,6 +64,8 @@ import {
   Layers,
   UserPlus,
   ArrowDownToLine,
+  Circle,
+  CircleMinus,
   CheckCircle2,
 } from "lucide-react";
 import { personalApi } from "./personal";
@@ -262,6 +264,8 @@ function App() {
     [prefill, setPrefill] = useState(null),
     [edit, setEdit] = useState(null),
     [offline, setOffline] = useState(false),
+    [orderQuery, setOrderQuery] = useState(""),
+    [remainingOnly, setRemainingOnly] = useState(false),
     [mine, personal] = useState(false),
     [notice, tell] = useState("");
   const version = useRef(0),
@@ -846,6 +850,24 @@ function App() {
         ]
       : [];
   });
+  function clearOrdersFilter() {
+    setOrderQuery("");
+    setRemainingOnly(false);
+  }
+  useEffect(clearOrdersFilter, [day, t.id, t.me.id]);
+  const term = orderQuery.trim().normalize("NFKC").toLowerCase();
+  const shownOrders =
+    page === 2
+      ? groups.flatMap(({ booth, rows }) => {
+          const lines = orderLines(
+            rows,
+            booth,
+            term && !boothMatches(booth, orderQuery.trim()) ? term : "",
+            remainingOnly,
+          );
+          return lines.rows.length ? [{ booth, ...lines }] : [];
+        })
+      : [];
   const paid = groups.filter((g) => g.booth.progress === "bought");
   const totalPrice = (rows) => yen(rows.reduce((n, g) => n + g.total, 0));
   function progressControl(booth) {
@@ -1045,6 +1067,7 @@ function App() {
   }
   function submit(e) {
     e.preventDefault();
+    const addAfterSave = e.nativeEvent.submitter?.value === "continue-order";
     const shareOrder =
       e.nativeEvent.submitter?.value === "share-order" && canShare;
     const fields = new FormData(e.currentTarget);
@@ -1155,7 +1178,12 @@ function App() {
         reset();
         date(data.day);
         select(result.id);
-        if (page !== 1) {
+        if (!existing && addAfterSave) {
+          addItem(result.id);
+          fromList.current = true;
+          return;
+        }
+        if (![1, 2, 6].includes(page)) {
           focusBooth(result);
           go(0);
         }
@@ -1182,6 +1210,7 @@ function App() {
           const choice = extra.find((v) => v.id === data.boothId);
           if (choice && !isLocal) data.boothId = (await materialize(choice)).id;
           await api("items/batch", "POST", { boothId: data.boothId, rows });
+          if (page === 2) clearOrdersFilter();
           if (shareOrder && b && b.id === data.boothId) {
             try {
               notify(await sharingList.setShared(b, true));
@@ -1245,8 +1274,48 @@ function App() {
   function purchase(i) {
     const member = t.members.find((m) => m.id === i.requesterId)?.name;
     const v = t.booths.find((v) => v.id === i.boothId);
+    const editable = canBuy && (!viewGit || i.requesterId === t.me.id);
+    const bought = purchasedQuantity(i, v);
+    const complete = bought === i.quantity;
+    const Mark = complete ? CheckCircle2 : bought ? CircleMinus : Circle;
+    const label = [
+      member,
+      i.name,
+      i.bundle,
+      tr("已购") + " " + bought + "/" + i.quantity,
+    ]
+      .filter(Boolean)
+      .join(" · ");
     return (
       <article className="item" key={i.id}>
+        {editable && (
+          <button
+            type="button"
+            className="line-check flat"
+            aria-pressed={complete ? true : bought ? "mixed" : false}
+            aria-label={label}
+            disabled={busy}
+            title={complete ? "撤销此项购买" : "标记此项已买齐"}
+            onClick={() =>
+              mutate(
+                "items/" + i.id,
+                "PATCH",
+                {
+                  purchased: complete
+                    ? v.progress === "bought"
+                      ? 0
+                      : null
+                    : v.progress === "bought"
+                      ? null
+                      : i.quantity,
+                },
+                modal,
+              )
+            }
+          >
+            <Mark />
+          </button>
+        )}
         <div className="grow">
           <strong>{i.name}</strong>
           <small>
@@ -1258,11 +1327,17 @@ function App() {
                 · 限购 {i.limit}
               </span>
             )}{" "}
-            {i.bundle} {i.purchased != null && <> · 已购 {i.purchased}</>}
+            {i.bundle}{" "}
+            {(i.purchased != null || bought || !editable) && (
+              <>
+                {" "}
+                · 已购 {bought}/{i.quantity}
+              </>
+            )}
           </small>
         </div>
         <b>{yen(i.price * i.quantity)}</b>
-        {canBuy && (!viewGit || i.requesterId === t.me.id) && (
+        {editable && (
           <button
             type="button"
             className="flat"
@@ -2029,25 +2104,34 @@ function App() {
                     </div>
                   )}
                   {!list.length &&
-                    (isLocal && c109(t.event) && !t.booths.length ? (
+                    (isLocal && !t.booths.length ? (
                       <div className="empty start">
                         <BookOpen />
                         <h3>开始本届计划</h3>
-                        <button onClick={() => open("组队服务")}>
-                          创建或加入队伍
+                        <p>
+                          {c109(t.event)
+                            ? "知道摊位号就能记下想买的商品，无需登录。"
+                            : "官方配置图待公布，可先手动安排两天的购买计划。"}
+                        </p>
+                        <button
+                          className="primary"
+                          onClick={() => need("添加摊位")}
+                        >
+                          <Plus />
+                          添加第一个摊位
                         </button>
-                        {c109(t.event) ? (
-                          <>
-                            <p>打开官网目录，按日期和颜色在地图找摊。</p>
-                            <button
-                              className="primary"
-                              onClick={() => open("Circle.ms")}
-                            >
-                              连接 Circle.ms
-                            </button>
-                          </>
-                        ) : (
-                          <p>官方配置图待公布，可先手动安排两天的购买计划。</p>
+                        {c109(t.event) && (
+                          <button onClick={() => change(5)}>浏览企业摊</button>
+                        )}
+                        {!linkedTeam && (
+                          <button onClick={() => open("组队服务")}>
+                            创建或加入队伍
+                          </button>
+                        )}
+                        {c109(t.event) && (
+                          <button onClick={() => open("Circle.ms")}>
+                            连接 Circle.ms
+                          </button>
                         )}
                         <button
                           className="flat"
@@ -2055,6 +2139,9 @@ function App() {
                         >
                           粘贴表格
                         </button>
+                        <Link url="https://github.com/lpp12138/CMComp/wiki/Getting-Started">
+                          新手指南
+                        </Link>
                       </div>
                     ) : (
                       empty("没有符合条件的摊位")
@@ -2117,45 +2204,119 @@ function App() {
                   t={t}
                   day={day}
                   locate={showOnMap}
+                  mine={mine}
                 />
-                {groups.map(({ booth, rows, total }) => (
-                  <section className="purchase-group" key={booth.id}>
-                    <div className="purchase-heading">
-                      <button
-                        type="button"
-                        className="flat purchase-link"
-                        onClick={() => active(booth.id)}
-                      >
-                        <Art b={booth} />
-                        <div>
-                          <strong>{booth.name}</strong>
-                          <small>
-                            {booth.hall} {booth.space} · {rows.length} 项 ·{" "}
-                            {yen(total)}
-                          </small>
-                        </div>
-                      </button>
-                      {locate(booth) && (
+                {!!groups.length && (
+                  <div className="order-filters">
+                    <input
+                      type="search"
+                      aria-label={tr("搜索摊位或商品")}
+                      placeholder={tr("搜索摊位或商品")}
+                      value={orderQuery}
+                      onChange={(e) => setOrderQuery(e.target.value)}
+                    />
+                    <button
+                      type="button"
+                      aria-pressed={remainingOnly}
+                      onClick={() => setRemainingOnly(!remainingOnly)}
+                    >
+                      仅看待购
+                    </button>
+                    {(term || remainingOnly) && (
+                      <small aria-live="polite">
+                        {tr("显示 {count} / {total} 摊，金额按全天计算")
+                          .replace("{count}", shownOrders.length)
+                          .replace("{total}", groups.length)}{" "}
                         <button
                           type="button"
-                          className="order-locate"
-                          title="在地图查看"
-                          aria-label={tr("在地图查看") + " " + booth.name}
-                          onClick={() => showOnMap(booth)}
+                          className="flat"
+                          onClick={clearOrdersFilter}
                         >
-                          <LocateFixed />
+                          清除筛选
+                        </button>
+                      </small>
+                    )}
+                  </div>
+                )}
+                {shownOrders.map(
+                  ({ booth, rows, units, missing, outstanding }) => (
+                    <section className="purchase-group" key={booth.id}>
+                      <div className="purchase-heading">
+                        <button
+                          type="button"
+                          className="flat purchase-link"
+                          onClick={() => active(booth.id)}
+                        >
+                          <Art b={booth} />
+                          <div>
+                            <strong>{booth.name}</strong>
+                            <small>
+                              {booth.hall} {booth.space} · {tr("合计")}{" "}
+                              {yen(
+                                rows.reduce(
+                                  (total, row) =>
+                                    total + row.price * row.quantity,
+                                  0,
+                                ),
+                              )}
+                            </small>
+                            <small>
+                              {tr("已购")} {units - missing}/{units} ·{" "}
+                              {missing
+                                ? tr("待购 {n} 件 · {amount}")
+                                    .replace("{n}", missing)
+                                    .replace("{amount}", yen(outstanding))
+                                : tr("已买齐")}
+                            </small>
+                          </div>
+                        </button>
+                        {locate(booth) && (
+                          <button
+                            type="button"
+                            className="order-locate"
+                            title="在地图查看"
+                            aria-label={tr("在地图查看") + " " + booth.name}
+                            onClick={() => showOnMap(booth)}
+                          >
+                            <LocateFixed />
+                          </button>
+                        )}
+                        {progressControl(booth)}
+                      </div>
+                      {teamButton(booth)}
+                      {rows.map(purchase)}
+                      {canBuy && (
+                        <button
+                          type="button"
+                          className="flat append-order"
+                          onClick={() => addItem(booth.id)}
+                        >
+                          <Plus />
+                          追加物品
                         </button>
                       )}
-                      {progressControl(booth)}
-                    </div>
-                    {teamButton(booth)}
-                    {rows.map(purchase)}
-                  </section>
-                ))}
+                    </section>
+                  ),
+                )}
                 {!groups.length && (
-                  <p className="empty">
+                  <div className="empty">
                     {mine ? "当天暂无与我相关的购买需求" : "当天暂无购买需求"}
-                  </p>
+                    {mine ? (
+                      <button onClick={() => personal(false)}>
+                        查看全队需求
+                      </button>
+                    ) : (
+                      isLocal && (
+                        <button
+                          onClick={() =>
+                            todays.length ? change(1) : need("添加摊位")
+                          }
+                        >
+                          {todays.length ? "品书库" : "添加第一个摊位"}
+                        </button>
+                      )
+                    )}
+                  </div>
                 )}
               </section>
             )}
@@ -2179,6 +2340,7 @@ function App() {
                   tr("{n} 个摊位").replace("{n}", t.booths.length)
                 : "● " + (offline ? "离线" : "实时同步") + " · " + t.me.name}
           </span>
+          <Link url="https://github.com/lpp12138/CMComp/wiki">新手指南</Link>
           <Link url="https://webcatalog.circle.ms/">Circle.ms 官方目录</Link>
         </footer>
       </main>
@@ -2581,27 +2743,30 @@ function App() {
                   placeholder="https://x.com/…"
                   value={editing?.socialUrl}
                 />
-                <Field
-                  name="circleUrl"
-                  type="url"
-                  label="Circle.ms 详情链接"
-                  value={editing?.circleUrl}
-                />
-                <Field
-                  name="menuUrl"
-                  type="url"
-                  label="品书原帖链接"
-                  value={editing?.menuUrl}
-                />
-                {!isLocal && (
+                <details className="optional-links" open={!!editing}>
+                  <summary>品书和目录链接（选填）</summary>
                   <Field
-                    name="imageUrl"
+                    name="circleUrl"
                     type="url"
-                    label="品书图片链接"
-                    placeholder="https://…"
-                    value={editing?.imageUrl}
+                    label="Circle.ms 详情链接"
+                    value={editing?.circleUrl}
                   />
-                )}
+                  <Field
+                    name="menuUrl"
+                    type="url"
+                    label="品书原帖链接"
+                    value={editing?.menuUrl}
+                  />
+                  {!isLocal && (
+                    <Field
+                      name="imageUrl"
+                      type="url"
+                      label="品书图片链接"
+                      placeholder="https://…"
+                      value={editing?.imageUrl}
+                    />
+                  )}
+                </details>
                 <label>
                   采购备注
                   <textarea name="note" defaultValue={editing?.note} rows="3" />
@@ -2675,7 +2840,9 @@ function App() {
                 </div>
                 <SocialLinks b={b} includeMenu />
                 {progressControl(b)}
-                {!isLocal && <BoothOrder booth={b} rows={entries.get(b.id)} />}
+                {(!isLocal || entries.get(b.id)?.length > 1) && (
+                  <BoothOrder booth={b} rows={entries.get(b.id)} />
+                )}
                 <div className="sectiontitle">
                   <strong>购买需求</strong>
                   {canBuy && (
@@ -3081,6 +3248,16 @@ function App() {
                           : "保存"}
                 </button>
               )}
+            {modal === "添加摊位" && canBuy && (
+              <button
+                className="continue-order"
+                type="submit"
+                value="continue-order"
+              >
+                <Plus />
+                保存并添加物品
+              </button>
+            )}
             {offerShare && (
               <button type="submit" className="share-order" value="share-order">
                 <Users />

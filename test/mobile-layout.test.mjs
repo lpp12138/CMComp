@@ -62,7 +62,7 @@ test("phone layouts keep localized controls, long links and item fields usable",
     await dialog
       .locator('[name="socialUrl"]')
       .fill("https://very-long-social-profile-domain.example.org/");
-    await dialog.locator('button[type="submit"]').tap();
+    await dialog.locator('button[type="submit"].primary').tap();
     await fit(".gallery .entry");
     await fit(".gallery .mr-links a");
     await fit(".filterbar button");
@@ -84,6 +84,23 @@ test("phone layouts keep localized controls, long links and item fields usable",
       .getByText("Badge", { exact: true })
       .first()
       .waitFor();
+    await fit(".purchase-group .item");
+    await fit(".purchase-link");
+    await fit(".order-filters");
+    await fit(".bar nav button:visible");
+    const group = page.locator(".purchase-group");
+    const badge = group.locator(".item").filter({ hasText: "Badge" });
+    await badge.locator(".line-check").tap();
+    await badge.locator('.line-check[aria-pressed="true"]').waitFor();
+    await page.locator(".order-filters button[aria-pressed]").tap();
+    await badge.waitFor({ state: "hidden" });
+    assert.equal(await group.locator(".item").count(), 1);
+    await fit(".order-filters small");
+    await page.locator(".order-filters button.flat").tap();
+    await badge.waitFor();
+    await group.locator(".append-order").tap();
+    await fit("dialog[open] .batch-row");
+    await dialog.locator(".dialogtitle button").tap();
     await page.locator(".bar .agent-link").tap();
     await page.evaluate(() => {
       document.documentElement.dataset.density = "field";

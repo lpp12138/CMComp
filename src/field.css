@@ -112,3 +112,103 @@
     display: none;
   }
 }
+.continue-order {
+  border-color: var(--blue);
+  color: var(--blue);
+  min-height: 44px;
+}
+.optional-links summary {
+  cursor: pointer;
+  color: var(--blue);
+  padding: 5px 0;
+}
+.optional-links label {
+  margin-top: 12px;
+}
+.order-filters {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  padding: 12px;
+  border-top: 1px solid var(--line);
+}
+.order-filters input {
+  flex: 1 1 120px;
+  min-width: 0;
+  font-size: 16px;
+}
+.order-filters > button {
+  padding: 8px;
+  min-height: 42px;
+  white-space: normal;
+}
+.order-filters > button[aria-pressed="true"] {
+  color: white;
+  background: var(--blue);
+}
+.order-filters small {
+  flex: 1 0 100%;
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  justify-content: space-between;
+}
+.order-filters small button {
+  flex: none;
+  color: var(--blue);
+  padding: 6px;
+}
+.item .line-check {
+  flex: none;
+  width: 38px;
+  min-height: 44px;
+  color: var(--gray);
+  padding: 6px;
+}
+.item .line-check svg {
+  width: 21px;
+  height: 21px;
+}
+.item .line-check[aria-pressed="true"] {
+  color: #078964;
+}
+.item .line-check[aria-pressed="mixed"] {
+  color: var(--blue);
+}
+.item .grow {
+  min-width: 0;
+}
+.purchase-group .append-order {
+  color: var(--blue);
+  width: 100%;
+  min-height: 42px;
+  border-top: 1px solid var(--line);
+  border-radius: 0;
+}
+@media (max-width: 740px) {
+  :is(.purchase-group, .team-list, .booth-sheet) .item:has(.line-check) {
+    gap: 5px;
+  }
+  :is(.purchase-group, .team-list, .booth-sheet) .item > b {
+    max-width: 32%;
+    overflow-wrap: anywhere;
+  }
+  body:has(:is(.shopping, .team-list)):has(.ac-launch:not([style])) .bar nav {
+    padding-right: calc(54px + env(safe-area-inset-right));
+  }
+  body:has(:is(.shopping, .team-list)) .ac-launch:not([style]) {
+    right: calc(7px + env(safe-area-inset-right));
+    bottom: calc(7px + env(safe-area-inset-bottom));
+    width: 44px;
+    height: 44px;
+  }
+}
+
+.batch-row .batch-limit {
+  grid-column: 1/-1;
+  color: var(--danger, #bc3535);
+}
+:root[data-theme="dark"] .batch-row .batch-limit {
+  color: #ffabaa;
+}

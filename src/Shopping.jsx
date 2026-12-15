@@ -170,12 +170,26 @@ export function BoothOrder({ booth, rows }) {
     { booths: [booth], members: [], items: rows },
     booth.day,
   );
+  const left = products.reduce((sum, p) => sum + p.total - p.count, 0);
+  const remaining = products.reduce(
+    (sum, p) => sum + (p.total - p.count) * p.price,
+    0,
+  );
   const total = products.reduce((sum, p) => sum + p.total * p.price, 0);
   return (
     <section className="booth-order">
       <strong>
         {tr("整摊合计")} · {yen(total)}
       </strong>
+      {products.some((p) => p.count > 0) && (
+        <small>
+          {left
+            ? tr("待购 {n} 件 · {amount}")
+                .replace("{n}", left)
+                .replace("{amount}", yen(remaining))
+            : tr("已买齐")}
+        </small>
+      )}
       {products.map((p, index) => (
         <div key={index}>
           <span>

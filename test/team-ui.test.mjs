@@ -337,3 +337,144 @@ test("personal pick to team purchase on two phones, including failed share retry
   ]);
   assert.deepEqual(errors, []);
 });
+
+test("first booth opens item entry, filters keep partial purchases visible and preserve daily totals", async (t) => {
+  const context = await setup(t);
+  if (!context) return;
+  const { base, member, errors } = context;
+  const page = await member(390);
+  await page.goto(base);
+  await button(page, "购买清单").tap();
+  await page.locator(".shopping .empty button").tap();
+  const dialog = page.locator("dialog[open]");
+  await dialog.locator('[name="name"]').fill("星屑工房");
+  await dialog.locator('[name="space"]').fill("ケ54a");
+  await dialog.locator(".continue-order").tap();
+  await dialog.locator(".batch-name input").first().fill("新刊");
+  assert.match(
+    await dialog.locator("select[name=boothId] option:checked").innerText(),
+    /星屑工房/,
+  );
+  await dialog.locator('[name="quantity"]').first().fill("2");
+  await dialog.locator('[name="price"]').first().fill("500");
+  await dialog.locator("button.primary[type=submit]").tap();
+  const group = page.locator(".purchase-group");
+  await visible(group, "新刊");
+  await page.locator(".totals summary").tap();
+  await page.locator(".totals input").fill("８００");
+  await visible(page.locator(".totals"), /全部买齐将超出预算.*200/);
+  await page.locator(".totals summary").tap();
+  const filters = page.locator(".order-filters");
+  await filters.locator("input").fill("新刊");
+  await group.locator(".item button[title=编辑物品]").tap();
+  await dialog.locator("[name=purchased]").fill("1");
+  await dialog.locator("button.primary[type=submit]").tap();
+  await group.locator("button.p-bought").tap();
+  await filters.locator("button[aria-pressed]").tap();
+  await visible(group, "新刊");
+  await visible(page.locator(".shopping .sectiontitle"), /已花.*500/);
+  await filters.locator("input").fill("不存在");
+  await group.waitFor({ state: "hidden" });
+  await visible(page.locator(".sumline"), /预计.*1,000/);
+  await filters.locator("button.flat").tap();
+  await group.waitFor();
+  await group.locator(".item button[title=编辑物品]").tap();
+  await dialog.locator("[name=purchased]").fill("");
+  await dialog.locator("button.primary[type=submit]").tap();
+  await filters.locator("button[aria-pressed]").tap();
+  await group.waitFor({ state: "hidden" });
+  await visible(page.locator(".shopping .sectiontitle"), /已花.*1,000/);
+  assert.deepEqual(errors, []);
+});
+
+test("one booth keeps several items, bundles, members and per-item purchases separate", async (t) => {
+  const context = await setup(t);
+  if (!context) return;
+  const { base, token, member, code, errors, snapshot, api } = context;
+  const page = await member(390);
+  await page.goto(
+    base + "/?join=" + code + "&server=" + encodeURIComponent(base),
+  );
+  await page.locator("[name=nickname]").fill("乙");
+  await page.locator("dialog button[type=submit]").tap();
+  await page.locator(".team-list").waitFor();
+  await button(page, "品书库").tap();
+  await page.locator(".top .primary").tap();
+  const dialog = page.locator("dialog[open]");
+  await dialog.locator("[name=name]").fill("星屑工房");
+  await dialog.locator("[name=space]").fill("ケ54a");
+  await dialog.locator("[name=socialUrl]").fill("https://x.com/example");
+  await dialog.locator(".continue-order").tap();
+  const rows = dialog.locator(".batch-row");
+  for (const [i, name, qty, price, bundle] of [
+    [0, "新刊", "2", "500"],
+    [1, "徽章", "1", "300"],
+    [2, "套装", "1", "1200", "蓝色"],
+    [3, "套装", "1", "1200", "红色"],
+  ]) {
+    if (i) await dialog.locator(".batch-total button").tap();
+    const row = rows.nth(i);
+    await row.locator("[name=name]").fill(name);
+    await row.locator("[name=quantity]").fill(qty);
+    await row.locator("[name=price]").fill(price);
+    if (bundle || !i) {
+      await row.locator("summary").tap();
+      if (bundle) await row.locator("[name=bundle]").fill(bundle);
+      else await row.locator("[name=limit]").fill("2");
+    }
+  }
+  await visible(dialog.locator(".batch-total"), /3,700/);
+  await dialog.locator(".share-order").tap();
+  await dialog.waitFor({ state: "hidden" });
+  const initial = await snapshot();
+  assert.equal(initial.booths.length, 1);
+  assert.equal(initial.items.length, 4);
+  const boothId = initial.booths[0].id;
+  await api("items/batch", token, {
+    boothId,
+    rows: [
+      { name: "新刊", quantity: 1, price: 500 },
+      { name: "徽章", quantity: 1, price: 400 },
+    ],
+  });
+  await button(page, "队伍列表").tap();
+  const story = page.locator(".team-list .mr-story").first();
+  await visible(story.locator(".booth-order"), /4,600/);
+  assert.equal(await story.locator(".booth-order > div").count(), 5);
+  await visible(story.locator(".booth-order"), /超过限购数量/);
+  await button(page, "购买清单").tap();
+  const group = page.locator(".purchase-group");
+  const lines = group.locator(".item");
+  await lines.nth(5).waitFor();
+  const red = lines.filter({ hasText: "红色" });
+  await red.locator(".line-check").tap();
+  await visible(group, /待购 6 件.*3,400/);
+  assert.deepEqual(
+    (await snapshot()).items.filter((i) => i.purchased).map((i) => i.bundle),
+    ["红色"],
+  );
+  const filters = page.locator(".order-filters");
+  await filters.locator("button[aria-pressed]").tap();
+  await red.waitFor({ state: "hidden" });
+  assert.equal(await lines.count(), 5);
+  await filters.locator("input").fill("红色");
+  await group.waitFor({ state: "hidden" });
+  await filters.locator("input").fill("徽章");
+  await lines.nth(1).waitFor();
+  assert.equal(await lines.count(), 2);
+  await filters.locator("button.flat").tap();
+  await red.locator(".line-check").tap();
+  await visible(group, /待购 7 件.*4,600/);
+  await page.locator(".shopping .sectiontitle input").check();
+  await page.locator(".totals summary").tap();
+  assert.equal(await page.locator(".totals button.balance").count(), 4);
+  assert.equal(await lines.count(), 4);
+  await page.locator(".totals summary").tap();
+  await group.locator(".append-order").tap();
+  assert.equal(
+    await dialog.locator("select[name=boothId]").inputValue(),
+    boothId,
+  );
+  await dialog.locator(".dialogtitle button").tap();
+  assert.deepEqual(errors, []);
+});

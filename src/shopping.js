@@ -87,3 +87,30 @@ export function recognizedRows(text) {
   if (!rows.length) throw Error("没有识别到商品，请换一张清晰的品书");
   return rows;
 }
+
+// Search and "still needed" operate on the same rows, not two different
+// products at a matching booth. The per-day settlement keeps its own scope.
+export function orderLines(rows, booth, term, remainingOnly) {
+  const result = [];
+  let missing = 0,
+    outstanding = 0,
+    units = 0;
+  for (const item of rows) {
+    const left = item.quantity - purchasedQuantity(item, booth);
+    if (remainingOnly && !left) continue;
+    if (
+      term &&
+      ![item.name, item.bundle]
+        .join(" ")
+        .normalize("NFKC")
+        .toLowerCase()
+        .includes(term)
+    )
+      continue;
+    result.push(item);
+    units += item.quantity;
+    missing += left;
+    outstanding += left * item.price;
+  }
+  return { rows: result, units, missing, outstanding };
+}
