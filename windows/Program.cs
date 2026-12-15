@@ -70,6 +70,9 @@ internal sealed class MainWindow : Form
         catch (Exception ex)
         {
             if (IsDisposed) return;
+            var directory = Directory.CreateDirectory(Path.Combine(
+                Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "CMComp"));
+            File.WriteAllText(Path.Combine(directory.FullName, "startup.log"), ex.ToString());
             MessageBox.Show(this, ex.Message, "CMComp · WebView2", MessageBoxButtons.OK, MessageBoxIcon.Error);
             Close();
         }

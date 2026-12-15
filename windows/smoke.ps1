@@ -8,9 +8,11 @@ $installer = Resolve-Path './output/CMComp-Windows-x64-Setup.exe'
 Invoke-Setup $installer
 try {
     Invoke-Setup $installer
-    node windows/smoke.mjs "$dir\CMComp.exe"
+    powershell.exe -NoProfile -NonInteractive -File windows/check-window.ps1 -Executable "$dir\CMComp.exe"
     if ($LASTEXITCODE -ne 0) { throw 'Installed app startup test failed.' }
 } finally {
+    $log = "$env:LOCALAPPDATA\CMComp\startup.log"
+    if (Test-Path $log) { Get-Content $log -Tail 20 }
     Invoke-Setup "$dir\unins000.exe"
 }
 if (Test-Path "$dir\CMComp.exe") { throw 'Uninstall left the executable behind.' }
