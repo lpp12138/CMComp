@@ -354,7 +354,7 @@ test("browser → local chat gateway → model tool call → local library → a
   );
   assert.ok(!JSON.stringify(sent).includes("test-only"));
 });
-test("offline linked star changes update only the local workspace after approval", async () => {
+test("offline linked stars require Circle before asking for approval or writing", async () => {
   const ctx = workspace();
   ctx.t.booths = [{ ...booth, webId: "999" }];
   const operations = [];
@@ -363,13 +363,15 @@ test("offline linked star changes update only the local workspace after approval
     operations.push([path, method, body]);
   };
   ctx.load = async () => {};
+  let approvals = 0;
   const { results } = await action(
     ctx,
     [call("set_mark", { id, marked: false })],
-    { approve: async (review) => !review.official },
+    { approve: async () => ++approvals },
   );
-  assert.equal(results[0].ok, true);
-  assert.deepEqual(operations, [["booths/circle", "PATCH", { marked: false }]]);
+  assert.match(results[0].error, /请连接 Circle/);
+  assert.equal(approvals, 0);
+  assert.deepEqual(operations, []);
 });
 
 test("name-only preference requests send no artwork or private fields, can search Circle, and follow the current language", async () => {

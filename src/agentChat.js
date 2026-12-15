@@ -78,7 +78,9 @@ export function chatTools({
         description =
           "按 query 从 Circle.ms 官网搜索一屏社团，可用 day 限定日期。结果自动在本机缓存并显示摊位卡片，无需 apply。省略 query 和 day 时读取当前网页。";
       if (name === "set_mark" && (!isLocal || !capabilities.catalog))
-        description = "修改当前清单中的星标。";
+        description = isLocal
+          ? "只能修改未关联 Circle.ms 的本地摊位星标。"
+          : "修改当前队伍中的星标。";
       if (viewGit && optionalWrite.has(name)) {
         const { apply, ...properties } = inputSchema.properties;
         inputSchema = { ...inputSchema, properties };
@@ -343,6 +345,8 @@ export async function runAgentTurn({
         const id = args.id || args.boothId;
         const booth = id ? ctx.t.booths.find((b) => b.id === id) : null;
         if (id && !booth) throw Error("没有找到该摊位");
+        if (name === "set_mark" && ctx.isLocal && linked(booth) && !ctx.capabilities?.catalog)
+          throw Error("请连接 Circle.ms 后重试");
         const image = name === vision.name;
         const write = writes(tool, args);
         const official =

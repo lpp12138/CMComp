@@ -1,4 +1,10 @@
 {
+  "请在摊位详情中修改 Circle.ms 收藏。": ["Edit Circle.ms favorites in booth details.","Circle.ms のお気に入りはスペースの詳細から変更できます。","請在攤位詳情中修改 Circle.ms 收藏。"],
+  "收起摊位列表": ["Hide booth list","スペース一覧を閉じる","收合攤位清單"],
+  "展开摊位列表": ["Show booth list","スペース一覧を開く","展開攤位清單"],
+  "方向键移动地图，按住 Shift 加速": ["Pan with arrow keys. Hold Shift to move faster.","矢印キーで地図を移動。Shift キーで加速。","方向鍵移動地圖，按住 Shift 加速"],
+  "取消 Circle.ms 收藏": ["Remove from Circle.ms favorites","Circle.ms のお気に入りから削除","取消 Circle.ms 收藏"],
+  "收藏到 Circle.ms": ["Add to Circle.ms favorites","Circle.ms のお気に入りに追加","收藏到 Circle.ms"],
   "请更新扩展": ["Update extension","拡張機能を更新","請更新擴充套件"],
   "后台读图已暂停": ["Background image loading paused","画像のバックグラウンド読み込みを一時停止しました","背景讀圖已暫停"],
   "请在 Circle.ms 标签页登录，登录后自动同步": ["Sign in on the Circle.ms tab. Sync will start automatically.","Circle.ms のタブでログインすると、自動的に同期します。","請在 Circle.ms 分頁登入，登入後自動同步"],

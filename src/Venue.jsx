@@ -156,6 +156,15 @@ function Cut({ src, row, missing, onBroken }) {
   );
 }
 
+// Use the same CSS-pixel threshold for cached art, downloads and HD upgrades.
+const thumbnailSize = 64;
+const arrowPan = {
+  ArrowLeft: [-1, 0],
+  ArrowRight: [1, 0],
+  ArrowUp: [0, -1],
+  ArrowDown: [0, 1],
+};
+
 function SplitDesk({ p, slots, layers, style, k, selected, onBroken }) {
   const px = Math.min(p.w, p.h) * k;
   return (
@@ -171,7 +180,9 @@ function SplitDesk({ p, slots, layers, style, k, selected, onBroken }) {
       {slots.map((row, i) => {
         const side = i ? "b" : "a";
         const src =
-          layers.thumbnails && px >= 30 && (row?.thumbnailUrl || row?.imageUrl);
+          layers.thumbnails &&
+          px >= thumbnailSize &&
+          (row?.thumbnailUrl || row?.imageUrl);
         const color = layers.colors && swatches[row?.color];
         const status =
           layers.progress &&
@@ -278,7 +289,8 @@ function BoothTile({ p, rows, layers, style, k, selected, onBroken }) {
     px = Math.min(w, h);
   const corporate = p.cell.corporate;
   const showPhoto =
-    (corporate ? layers.companyMenus : layers.thumbnails) && px >= 30;
+    (corporate ? layers.companyMenus : layers.thumbnails) &&
+    px >= thumbnailSize;
   const photos =
     showPhoto && rows.some((v) => v.thumbnailUrl || v.imageUrl)
       ? rows.slice(0, 2)
@@ -619,6 +631,44 @@ function Atlas({
   }, [expanded, panel, target]);
   useEffect(() => {
     const node = port.current;
+    function pan(e) {
+      const direction = arrowPan[e.key];
+      if (
+        !direction ||
+        e.defaultPrevented ||
+        e.altKey ||
+        e.ctrlKey ||
+        e.metaKey ||
+        e.isComposing ||
+        panel ||
+        pointers.current.size ||
+        document.querySelector("dialog[open]")
+      )
+        return;
+      if (
+        e.target !== document.body &&
+        (!node.closest(".canvas")?.contains(e.target) ||
+          e.target.closest(
+            "input, textarea, select, [contenteditable], [role=slider], [role=combobox]",
+          ))
+      )
+        return;
+      e.preventDefault();
+      const [dx, dy] = direction;
+      move((old) => {
+        const v =
+          custom && old?.floor !== 0
+            ? fit(customBox, size)
+            : old || fit(world, size);
+        const step = (e.shiftKey ? 160 : 48) / v.k;
+        return { ...v, x: v.x + dx * step, y: v.y + dy * step };
+      });
+    }
+    window.addEventListener("keydown", pan);
+    return () => window.removeEventListener("keydown", pan);
+  }, [size, custom, ratio, panel]);
+  useEffect(() => {
+    const node = port.current;
     function wheel(e) {
       e.preventDefault();
       const r = node.getBoundingClientRect();
@@ -748,7 +798,7 @@ function Atlas({
             .filter(
               (t) =>
                 !t.cell.corporate &&
-                Math.min(t.w, t.h) * k >= 30 &&
+                Math.min(t.w, t.h) * k >= thumbnailSize &&
                 (!hallFilter || t.cell.hall === hallFilter),
             )
             .map((t) => t.code)
@@ -922,6 +972,7 @@ function Atlas({
       show("");
       return;
     }
+    e.currentTarget.focus({ preventScroll: true });
     pointers.current.set(e.pointerId, e);
     tap.current = pointers.current.size === 1 ? e : null;
     e.currentTarget.setPointerCapture(e.pointerId);
@@ -1047,6 +1098,10 @@ function Atlas({
       <div className="cv-frame">
         <div
           ref={port}
+          tabIndex={0}
+          role="region"
+          aria-label="方向键移动地图，按住 Shift 加速"
+          aria-keyshortcuts="ArrowUp ArrowDown ArrowLeft ArrowRight"
           className={"cm-venue" + (blocking || placing ? " is-placing" : "")}
           onPointerDown={pointerDown}
           onPointerMove={pointerMove}
@@ -1286,7 +1341,9 @@ function Atlas({
                 正在加载摊位图…
               </>
             ) : cutState === "updateExtension" ? (
-              <button type="button" onClick={onConnect}>请更新扩展</button>
+              <button type="button" onClick={onConnect}>
+                请更新扩展
+              </button>
             ) : cutState === "paused" ? (
               "后台读图已暂停"
             ) : cutState === "offline" ? (

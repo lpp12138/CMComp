@@ -31,6 +31,8 @@ import React, { useEffect, useState, useRef } from "react";
 import { createRoot } from "react-dom/client";
 import {
   Map as MapIcon,
+  PanelRightClose,
+  PanelRightOpen,
   Ellipsis,
   Building2,
   Sparkles,
@@ -166,9 +168,7 @@ function CircleEdit({ b, online }) {
       <small>
         {online
           ? "保存后直接同步到 Circle.ms，并核对官网记录。单独填写的采购备注保持不变。取消收藏范围沿用官网设置。"
-          : linked(b)
-            ? "此设备未连接桌面官网窗口，修改仅保存在本地。"
-            : "保存后为此社团添加本地星标，随时可以在列表取消。"}
+          : "保存后为此社团添加本地星标，随时可以在列表取消。"}
       </small>
     </>
   );
@@ -243,6 +243,9 @@ function App() {
     [quick, setQuick] = useState(initialFilters?.quick || ""),
     [color, setColor] = useState(initialFilters?.color || 0),
     [receipt, setReceipt] = useState(null),
+    [hideList, setHideList] = useState(
+      () => localStorage["cmcomp.map.hideList"] === "1",
+    ),
     [stars, filter] = useState(!!initialFilters?.stars),
     [error, fail] = useState(""),
     [busy, lock] = useState(false),
@@ -589,13 +592,14 @@ function App() {
     if (isLocal) {
       select(v.id);
       setOfficialEdit(null);
-      if (canBrowse && linked(v)) {
+      if (linked(v)) {
+        if (!canBrowse) return open("Circle.ms");
         open("修改 Circle 收藏");
         run(async () => {
           const actual = await syncFavorite(api, v, { inspect: true });
           setOfficialEdit({ ...v, ...actual });
         });
-      } else open(linked(v) ? "修改 Circle 收藏" : "标记本地社团");
+      } else open("标记本地社团");
     } else star(v);
   }
   function directoryOpen(v) {
@@ -945,8 +949,9 @@ function App() {
     });
   }
   async function star(v) {
-    if (!canBrowse || !linked(v))
+    if (!isLocal || !linked(v))
       return mutate("booths/" + v.id, "PATCH", { marked: !v.marked }, modal);
+    if (!canBrowse) return open("Circle.ms");
     if (pendingStars.current.has(v.id)) return;
     pendingStars.current.add(v.id);
     setStarCount(pendingStars.current.size);
@@ -1046,33 +1051,22 @@ function App() {
         return;
       }
       if (modal === "修改 Circle 收藏") {
-        if (canBrowse) {
-          if (!officialEdit) throw Error("尚未读取官网收藏");
-          const patch = { marked: true };
-          if (!officialEdit.marked || officialEdit.color !== +data.color)
-            patch.color = +data.color;
-          if (data.circleNote !== (officialEdit.circleNote || ""))
-            patch.circleNote = data.circleNote;
-          await syncFavorite(api, officialEdit, patch);
-          notify("已同步并核对 Circle.ms 收藏");
-          open("");
-          return;
-        }
-        await api("circle/" + b.id, "PATCH", {
-          circleNote: data.circleNote,
-          color: +data.color,
-        });
-        notify("收藏修改已保存在本机");
-        open("摊位详情");
+        if (!canBrowse) throw Error("请连接 Circle.ms 后重试");
+        if (!officialEdit) throw Error("尚未读取官网收藏");
+        const patch = { marked: true };
+        if (!officialEdit.marked || officialEdit.color !== +data.color)
+          patch.color = +data.color;
+        if (data.circleNote !== (officialEdit.circleNote || ""))
+          patch.circleNote = data.circleNote;
+        await syncFavorite(api, officialEdit, patch);
+        notify("已同步并核对 Circle.ms 收藏");
+        open("");
         return;
       }
       if (modal === "添加摊位" || modal === "编辑摊位") {
         const existing = modal === "编辑摊位" ? b : null;
-        data.marked = !!data.marked;
-        if (canBrowse && linked(existing) && data.marked !== existing.marked) {
-          await syncFavorite(api, existing, { marked: data.marked });
-          notify("已同步 Circle.ms 收藏");
-        }
+        if (isLocal && linked(existing)) delete data.marked;
+        else data.marked = !!data.marked;
         data.day = +data.day;
         if (
           !existing ||
@@ -1610,7 +1604,15 @@ function App() {
                 readOnly={viewGit}
               />
             ) : page !== 2 ? (
-              <div className={page === 0 ? "layout" : "gallery"}>
+              <div
+                className={
+                  page === 0
+                    ? hideList
+                      ? "layout map-only"
+                      : "layout"
+                    : "gallery"
+                }
+              >
                 {page === 0 && (
                   <div className="canvas panel">
                     <div className="maphead">
@@ -1629,6 +1631,26 @@ function App() {
                           </button>
                         )
                       )}
+                      <button
+                        type="button"
+                        className="toggle-map-list"
+                        aria-controls="map-list"
+                        aria-expanded={!hideList}
+                        aria-label={
+                          hideList ? tr("展开摊位列表") : tr("收起摊位列表")
+                        }
+                        title={
+                          hideList ? tr("展开摊位列表") : tr("收起摊位列表")
+                        }
+                        onClick={() => {
+                          localStorage["cmcomp.map.hideList"] = hideList
+                            ? "0"
+                            : "1";
+                          setHideList(!hideList);
+                        }}
+                      >
+                        {hideList ? <PanelRightOpen /> : <PanelRightClose />}
+                      </button>
                     </div>
                     {placing && (
                       <div className="placing">
@@ -1690,7 +1712,11 @@ function App() {
                     </div>
                   </div>
                 )}
-                <aside className="panel">
+                <aside
+                  className="panel"
+                  id={page === 0 ? "map-list" : undefined}
+                  hidden={page === 0 && hideList}
+                >
                   <div className="tools">
                     <div className="search">
                       <Search />
@@ -2454,16 +2480,18 @@ function App() {
                   采购备注
                   <textarea name="note" defaultValue={editing?.note} rows="3" />
                 </label>
-                <label className="check">
-                  <input
-                    type="checkbox"
-                    name="marked"
-                    defaultChecked={editing?.marked ?? true}
-                  />
-                  {canBrowse && linked(editing)
-                    ? "同步 Circle.ms 收藏（取消范围沿用官网设置）"
-                    : "星标并纳入品书同步"}
-                </label>
+                {isLocal && linked(editing) ? (
+                  <small>请在摊位详情中修改 Circle.ms 收藏。</small>
+                ) : (
+                  <label className="check">
+                    <input
+                      type="checkbox"
+                      name="marked"
+                      defaultChecked={editing?.marked ?? true}
+                    />
+                    星标并纳入品书同步
+                  </label>
+                )}
                 <small>
                   {c109(t.event)
                     ? "按 C109 桌号自动匹配展馆，区分 A 和 a。未匹配的记录只显示在列表里。"
@@ -2488,7 +2516,11 @@ function App() {
             )}
             {["标记本地社团", "修改 Circle 收藏"].includes(modal) &&
               b &&
-              (canBrowse && linked(b) && !officialEdit ? (
+              (linked(b) && !canBrowse ? (
+                <button type="button" onClick={() => open("Circle.ms")}>
+                  连接 Circle.ms
+                </button>
+              ) : linked(b) && !officialEdit ? (
                 <p>{busy ? "正在读取 Circle.ms 收藏…" : "未能读取官网收藏"}</p>
               ) : (
                 <CircleEdit
@@ -2522,11 +2554,17 @@ function App() {
                   <div className="links">
                     <button type="button" onClick={() => star(b)}>
                       <Star fill={b.marked ? "#ffbe3a" : "none"} />
-                      {b.marked
-                        ? "取消星标"
-                        : b.corporate
-                          ? "星标企业"
-                          : "星标社团"}
+                      {isLocal && linked(b)
+                        ? !canBrowse
+                          ? "连接 Circle.ms"
+                          : b.marked
+                            ? "取消 Circle.ms 收藏"
+                            : "收藏到 Circle.ms"
+                        : b.marked
+                          ? "取消星标"
+                          : b.corporate
+                            ? "星标企业"
+                            : "星标社团"}
                     </button>
                     <button
                       type="button"
@@ -2878,7 +2916,10 @@ function App() {
                 </button>
               )}
             {form &&
-              !(modal === "修改 Circle 收藏" && canBrowse && !officialEdit) && (
+              !(
+                modal === "修改 Circle 收藏" &&
+                (!canBrowse || !officialEdit)
+              ) && (
                 <button type="submit" className="primary">
                   {busy
                     ? "保存中…"

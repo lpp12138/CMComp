@@ -880,3 +880,34 @@ button.cv-pin {
   height: 10px;
   border-radius: 3px;
 }
+
+.layout.map-only {
+  grid-template-columns: minmax(0, 1fr);
+}
+.layout > #map-list[hidden] {
+  display: none;
+}
+.layout .canvas .maphead .toggle-map-list {
+  flex: none;
+  width: 36px;
+  height: 34px;
+  padding: 0;
+  justify-content: center;
+}
+.layout .canvas .maphead .toggle-map-list svg {
+  display: block;
+  width: 18px;
+  height: 18px;
+}
+.cm-venue:focus-visible {
+  outline: 2px solid var(--blue);
+  outline-offset: -3px;
+}
+@media (max-width: 620px) {
+  .layout .canvas .maphead {
+    grid-template-columns: auto minmax(0, 1fr) auto auto;
+  }
+  .layout .canvas .maphead .toggle-map-list {
+    grid-column: 4;
+  }
+}

@@ -328,6 +328,8 @@ export async function dispatchTool(name, args = {}, ctx, signal) {
   } else if (name === "edit_favorite") {
     if (!isLocal || !linked(booth(args.id)))
       throw Error("请选择个人库中的 Circle 收藏");
+    if (ctx.capabilities?.catalog === false)
+      throw Error("请连接 Circle.ms 后重试");
     if (args.color == null && args.circleNote == null)
       throw Error("请填写色号或备注");
     await syncFavorite(
@@ -339,9 +341,11 @@ export async function dispatchTool(name, args = {}, ctx, signal) {
   } else if (name === "set_mark") {
     if (typeof args.marked !== "boolean") throw Error("请指定星标状态");
     const target = booth(args.id);
-    if (isLocal && linked(target) && ctx.capabilities?.catalog !== false)
+    if (isLocal && linked(target)) {
+      if (ctx.capabilities?.catalog === false)
+        throw Error("请连接 Circle.ms 后重试");
       await syncFavorite(api, target, { marked: args.marked }, signal);
-    else await api("booths/" + target.id, "PATCH", { marked: args.marked });
+    } else await api("booths/" + target.id, "PATCH", { marked: args.marked });
   }
   await load();
   return { ok: true, id: args.id || args.boothId };

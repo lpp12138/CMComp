@@ -84,6 +84,16 @@ test("C109 map fetches unstarred cuts only after zoom, supports retry and distin
   await input.waitFor();
   await page.waitForTimeout(400);
   assert.equal(calls.length, 0);
+  const hide = page.getByRole("button", { name: "收起摊位列表" });
+  const reveal = page.getByRole("button", { name: "展开摊位列表" });
+  const map = page.locator(".cm-venue");
+  const width = (await map.boundingBox()).width;
+  await hide.click();
+  assert.equal(await page.locator("#map-list").isVisible(), false);
+  assert.ok((await map.boundingBox()).width > width + 250);
+  await page.reload();
+  await reveal.click();
+  assert.equal(await page.locator("#map-list").isVisible(), true);
   await input.fill("ケ54");
   await input.press("Enter");
   await page.getByRole("button", { name: "重试", exact: true }).click();
@@ -177,5 +187,33 @@ test("C109 map fetches unstarred cuts only after zoom, supports retry and distin
   await toggleGenre();
   assert.equal(await page.locator(".atlas-genre-key").count(), 0);
   assert.ok(changed(await background()) < 0.01);
+  const x = async () => (await tile("ケ54b").boundingBox()).x;
+  const origin = await x();
+  await input.focus();
+  await page.keyboard.press("ArrowRight");
+  assert.equal(await x(), origin);
+  await map.focus();
+  await page.keyboard.press("ArrowRight");
+  await page.waitForFunction((left) => {
+    const img = document.querySelector(
+      'img[alt="Test ケ54b"].atlas-photo, .atlas-photo img[alt="Test ケ54b"]',
+    );
+    return (
+      img && img.closest(".atlas-tile").getBoundingClientRect().x < left - 40
+    );
+  }, origin);
+  await page.keyboard.press("ArrowLeft");
+  await page.getByRole("button", { name: "缩小", exact: true }).click();
+  await page.getByRole("button", { name: "缩小", exact: true }).click();
+  await page.locator(".atlas-photo img").first().waitFor({ state: "hidden" });
+  await page.setViewportSize({ width: 320, height: 760 });
+  await hide.click();
+  assert.equal(await page.locator("#map-list").isVisible(), false);
+  await reveal.click();
+  assert.ok(
+    await page.evaluate(
+      () => document.documentElement.scrollWidth <= innerWidth,
+    ),
+  );
   assert.deepEqual(errors, []);
 });

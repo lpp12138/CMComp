@@ -334,3 +334,18 @@ test("an unverified Circle.ms response cannot clear a personal star or shopping 
   );
   assert.deepEqual((await api("team")).booths[0], b);
 });
+
+test("a disconnected agent cannot shadow Circle favorites with a local star", async () => {
+  const ctx = await workspace();
+  ctx.capabilities = { catalog: false };
+  const b = ctx.t.booths[0];
+  await assert.rejects(
+    dispatchTool("set_mark", { id: b.id, marked: false }, ctx),
+    /请连接 Circle/,
+  );
+  await assert.rejects(
+    dispatchTool("edit_favorite", { id: b.id, color: 2 }, ctx),
+    /请连接 Circle/,
+  );
+  assert.deepEqual((await api("team")).booths[0], b);
+});
