@@ -1,0 +1,15 @@
+services:
+  cmcomp:
+    build:
+      context: .
+      target: ${CMCOMP_MODE:-combined}
+    environment:
+      CMCOMP_MODE: ${CMCOMP_MODE:-combined}
+      GOOGLE_TEMPLATE_URL: ${GOOGLE_TEMPLATE_URL:-}
+      TEAM_SERVER: ${TEAM_SERVER:-}
+      CMCOMP_ORIGINS: ${CMCOMP_ORIGINS:-http://127.0.0.1:4317,http://localhost:4317}
+    ports:
+      - "${CMCOMP_BIND:-127.0.0.1}:${CMCOMP_PORT:-4317}:4317"
+    volumes:
+      - "${CMCOMP_DATA:-./data}:/data"
+    restart: unless-stopped

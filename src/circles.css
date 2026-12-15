@@ -1,0 +1,386 @@
+.bar {
+  gap: clamp(12px, 3vw, 50px);
+}
+.bar nav {
+  gap: clamp(5px, 1.25vw, 22px);
+}
+.agent-link {
+  padding: 10px;
+  position: relative;
+}
+.agent-link i {
+  position: absolute;
+  right: 4px;
+  top: 4px;
+  border-radius: 50%;
+  width: 7px;
+  height: 7px;
+  background: #17b487;
+}
+.directory {
+  padding: 20px 24px 4px;
+}
+.directory .discovery .discovery-search {
+  flex-direction: row;
+  align-items: center;
+  flex: 1 1 240px;
+}
+.discovery-bottom label {
+  flex: initial;
+}
+.dir-summary,
+.dir-badges,
+.dir-row,
+.dir-btns,
+.settings-title,
+.agent-box h3,
+.agent-buttons,
+.secret-entry {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.dir-summary,
+.dir-badges,
+.dir-btns,
+.agent-buttons {
+  flex-wrap: wrap;
+}
+.dir-summary {
+  gap: 7px;
+  padding-bottom: 16px;
+}
+.dir-summary strong {
+  margin-right: auto;
+  font-size: 17px;
+}
+.dir-summary select,
+.dir-summary button {
+  padding: 6px 10px;
+  font-size: 13px;
+  max-width: 200px;
+}
+.dir-summary small,
+.dir-copy small {
+  display: inline;
+}
+.dir-reason {
+  background: #efedff;
+  color: #554dc6;
+  border: 0;
+  border-radius: 7px;
+}
+.dir-row {
+  border-top: 1px solid #eaedf5;
+  min-width: 0;
+  padding: 15px 0;
+  gap: 18px;
+}
+.dir-row:hover {
+  background: #fafaff;
+}
+.dir-main.flat {
+  display: grid;
+  grid-template-columns: 110px minmax(0, 1fr);
+  flex: 1;
+  text-align: left;
+  white-space: normal;
+  padding: 0;
+  gap: 16px;
+  color: inherit;
+}
+.dir-main .art {
+  justify-self: center;
+  width: 56px;
+  border-radius: 6px;
+}
+.dir-main .art.double-cut {
+  width: 110px;
+}
+.dir-copy {
+  min-width: 0;
+}
+.dir-copy strong {
+  font-size: 17px;
+  margin-right: 12px;
+  overflow-wrap: anywhere;
+}
+.dir-copy p {
+  font-size: 13px;
+  color: #62697e;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 400;
+}
+.dir-badges {
+  margin: 6px 0;
+  gap: 8px;
+}
+.dir-badges span,
+.dir-reason,
+.dir-has {
+  padding: 2px 7px;
+  font-size: 12px;
+  border-radius: 5px;
+}
+.dir-badges span {
+  background: #f2f4f9;
+  border-left: 4px solid;
+  color: #393f5d;
+}
+.dir-badges .dir-has {
+  background: #e2f5ee;
+  color: #1c7b5a;
+}
+.dir-has svg {
+  vertical-align: middle;
+}
+.dir-btns button {
+  padding: 8px 10px;
+  font-size: 13px;
+  gap: 5px;
+}
+.settings-title {
+  padding: 24px 0;
+}
+.settings-title > div {
+  margin-right: auto;
+}
+.settings-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 20px;
+}
+.settings-grid > div {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+  min-width: 0;
+}
+.agent-box {
+  padding: 22px;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 14px;
+  line-height: 1.6;
+}
+.agent-box h3 svg {
+  color: var(--blue);
+  width: 19px;
+}
+.agent-box input:not([type="checkbox"]) {
+  width: 100%;
+  font-weight: 400;
+}
+.agent-box details p {
+  font-size: 13px;
+  padding: 8px 0;
+}
+.agent-box label:not(.check) {
+  font-weight: 550;
+  font-size: 13px;
+}
+.agent-box label.check {
+  justify-content: flex-start;
+  gap: 6px;
+  font-size: 14px;
+}
+.agent-box button svg,
+.settings-title button svg {
+  width: 17px;
+  height: 17px;
+}
+.agent-box [role="status"] {
+  color: var(--blue);
+}
+.secret-entry {
+  gap: 6px;
+}
+@media (max-width: 1080px) {
+  .bar nav button {
+    gap: 4px;
+    padding-inline: 4px;
+    font-size: 14px;
+  }
+  .bar .actions {
+    gap: 5px;
+  }
+  .bar .actions button {
+    font-size: 13px;
+    padding: 8px;
+  }
+  .bar .actions .flat {
+    max-width: 130px;
+    overflow: hidden;
+  }
+  .bar nav svg {
+    display: none;
+  }
+  .top {
+    gap: 10px;
+    flex-wrap: wrap;
+  }
+  .top .days button {
+    padding-inline: 9px;
+  }
+}
+@media (max-width: 890px) {
+  .bar {
+    height: auto;
+    flex-wrap: wrap;
+    gap: 8px;
+    padding-top: 10px;
+  }
+  .bar nav {
+    width: 100%;
+    order: 3;
+    height: 44px;
+    justify-content: space-between;
+  }
+  .bar nav button {
+    flex: 1;
+    padding-inline: 0;
+  }
+  .settings-grid {
+    grid-template-columns: 1fr;
+  }
+  .dir-main.flat {
+    grid-template-columns: 86px minmax(0, 1fr);
+    gap: 10px;
+  }
+  .dir-main .art.double-cut {
+    width: 86px;
+  }
+  .directory {
+    padding: 14px;
+  }
+  .dir-btns span {
+    display: none;
+  }
+  .dir-row {
+    gap: 8px;
+  }
+}
+@media (max-width: 620px) {
+  .bar .actions svg:not(.agent-link svg) {
+    display: none;
+  }
+  .bar .actions .flat {
+    max-width: 25vw;
+  }
+  .bar .actions button {
+    padding: 7px;
+    font-size: 12px;
+  }
+  .bar .actions .agent-link {
+    padding: 7px;
+  }
+  .bar nav {
+    gap: 4px;
+  }
+  .bar .brand {
+    font-size: 17px;
+    gap: 4px;
+  }
+  .brand img {
+    width: 25px;
+  }
+  .top .actions {
+    flex-wrap: wrap;
+    gap: 5px;
+  }
+  .top .actions button {
+    font-size: 12px;
+    padding: 7px;
+  }
+  .top .actions svg {
+    width: 15px;
+    height: 15px;
+  }
+  .directory .discovery .discovery-search {
+    flex-basis: 100%;
+  }
+  .directory {
+    padding: 12px;
+  }
+  .dir-summary select,
+  .dir-summary button {
+    font-size: 12px;
+    max-width: 28%;
+    padding: 6px;
+  }
+  .dir-summary strong {
+    flex-basis: 100%;
+  }
+  .dir-row {
+    flex-wrap: wrap;
+    gap: 10px;
+  }
+  .dir-main.flat {
+    flex-basis: 100%;
+  }
+  .dir-copy strong {
+    font-size: 15px;
+  }
+  .dir-badges {
+    gap: 4px;
+  }
+  .dir-badges small {
+    font-size: 11px;
+  }
+  .dir-btns {
+    width: 100%;
+    padding-left: 96px;
+    gap: 5px;
+  }
+  .dir-btns button {
+    padding: 6px;
+    flex: 1;
+    font-size: 12px;
+  }
+  .dir-btns button:last-child {
+    flex: none;
+  }
+  .dir-btns span {
+    display: inline;
+  }
+  .agent-box {
+    padding: 15px;
+  }
+  .agent-box input:not([type="checkbox"]) {
+    font-size: 16px;
+  }
+  .settings-title button {
+    font-size: 13px;
+    padding: 7px;
+  }
+  .top:has(+ .directory) .actions {
+    width: 100%;
+    justify-content: flex-end;
+  }
+}
+.offline-banner {
+  margin: 12px 0;
+  padding: 10px 14px;
+  color: #865217;
+  background: #fff3d9;
+  border-radius: 10px;
+  font-size: 13px;
+}
+@media (max-width: 510px) {
+  .bar .actions .connect {
+    font-size: 0;
+    gap: 0;
+    padding: 9px;
+  }
+  .bar .actions .connect .orb {
+    display: block;
+    margin: 0;
+    width: 12px;
+    height: 12px;
+  }
+  .bar .actions .agent-link svg {
+    display: block;
+  }
+}

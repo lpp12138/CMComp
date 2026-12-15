@@ -1,0 +1,190 @@
+import React, { useId, useState } from "react";
+import {
+  Search,
+  Star,
+  SlidersHorizontal,
+  Sparkles,
+  BookOpen,
+  Check,
+} from "lucide-react";
+import { swatches } from "./circle.js";
+import "./discovery.css";
+
+export default function Discovery({
+  booths,
+  filter = {},
+  onChange,
+  preferences = {},
+  onPreferences,
+}) {
+  const [expanded, setExpanded] = useState(false);
+  const settingsId = useId();
+  const colors = preferences.colors || [];
+  const marks = booths.filter((b) => b.marked).length;
+  const options = new Set(booths.map((b) => b.color).filter(Boolean));
+  const hasSignal = Boolean(
+    preferences.include?.trim() ||
+    preferences.exclude?.trim() ||
+    colors.length ||
+    (preferences.learn && marks && marks < booths.length),
+  );
+  const edit = (patch) => onChange({ ...filter, ...patch });
+  const tune = (patch) => {
+    onPreferences({ ...preferences, ...patch });
+    if (!filter.preferred) edit({ preferred: true });
+  };
+  return (
+    <section className="discovery" aria-label="查找社团">
+      <div className="discovery-tools">
+        <div className="discovery-search">
+          <Search size={18} />
+          <input
+            type="search"
+            aria-label="搜索社团、作者、题材、简介、摊位号或物品"
+            placeholder="社团、作者、题材、摊位号或物品"
+            value={filter.query || ""}
+            onChange={(e) => edit({ query: e.target.value })}
+          />
+        </div>
+        <div className="discovery-filters">
+          <button
+            type="button"
+            aria-pressed={!!filter.marked}
+            onClick={() => edit({ marked: !filter.marked })}
+          >
+            <Star fill={filter.marked ? "currentColor" : "none"} />
+            星标
+          </button>
+          <button
+            type="button"
+            aria-pressed={!!filter.hasMenu}
+            onClick={() => edit({ hasMenu: !filter.hasMenu })}
+          >
+            <BookOpen />
+            有品书
+          </button>
+          {(options.size > 0 || filter.color > 0) && (
+            <select
+              aria-label="收藏颜色"
+              value={filter.color || 0}
+              onChange={(e) => edit({ color: Number(e.target.value) })}
+            >
+              <option value={0}>全部颜色</option>
+              {swatches.map(
+                (hex, n) =>
+                  n > 0 &&
+                  (options.has(n) || filter.color === n) && (
+                    <option key={n} value={n} style={{ color: hex }}>
+                      ● 色号 {n}
+                    </option>
+                  ),
+              )}
+            </select>
+          )}
+        </div>
+        <div className="discovery-rank">
+          <button
+            type="button"
+            aria-pressed={!!filter.preferred}
+            onClick={() => {
+              if (!filter.preferred && !hasSignal) setExpanded(true);
+              edit({ preferred: !filter.preferred });
+            }}
+          >
+            <Sparkles />
+            偏好优先
+          </button>
+          <button
+            title="设置社团偏好"
+            aria-label="设置社团偏好"
+            type="button"
+            aria-expanded={expanded}
+            aria-controls={settingsId}
+            onClick={() => setExpanded(!expanded)}
+          >
+            <SlidersHorizontal />
+          </button>
+        </div>
+      </div>
+      <div className="discovery-settings" id={settingsId} hidden={!expanded}>
+        <div className="discovery-heading">
+          <strong>社团偏好</strong>
+          <small>
+            多个词组用逗号或换行分隔。修改后自动开启偏好优先，关闭可查看全部社团。
+          </small>
+        </div>
+        <div className="discovery-text">
+          <label>
+            优先显示
+            <textarea
+              rows={2}
+              placeholder="例如 原画集、写真集、アクリル"
+              value={preferences.include || ""}
+              onChange={(e) => tune({ include: e.target.value })}
+            />
+          </label>
+          <label>
+            暂时隐藏
+            <textarea
+              rows={2}
+              placeholder="不想看到的词组"
+              value={preferences.exclude || ""}
+              onChange={(e) => tune({ exclude: e.target.value })}
+            />
+          </label>
+        </div>
+        <div
+          className="discovery-colors"
+          role="group"
+          aria-label="优先显示的收藏颜色"
+        >
+          <span>偏好颜色</span>
+          {swatches.map(
+            (hex, n) =>
+              n > 0 && (
+                <button
+                  type="button"
+                  key={n}
+                  aria-label={"色号 " + n}
+                  aria-pressed={colors.includes(n)}
+                  style={{ "--swatch": hex }}
+                  onClick={() =>
+                    tune({
+                      colors: colors.includes(n)
+                        ? colors.filter((c) => c !== n)
+                        : [...colors, n],
+                    })
+                  }
+                >
+                  {colors.includes(n) && <Check />}
+                  {n}
+                </button>
+              ),
+          )}
+        </div>
+        <div className="discovery-bottom">
+          <label className="check">
+            <input
+              type="checkbox"
+              checked={!!preferences.learn}
+              onChange={(e) => tune({ learn: e.target.checked })}
+            />
+            参考星标社团、作者、题材和颜色
+          </label>
+          <button
+            className="flat"
+            type="button"
+            onClick={() => setExpanded(false)}
+          >
+            收起设置
+          </button>
+        </div>
+        {preferences.learn && (!marks || marks === booths.length) && (
+          <small>
+            当前社团的星标状态都一样。区分星标后，排序会参考你的选择。
+          </small>
+        )}
+      </div>
+    </section>
+  );
+}

@@ -1,0 +1,7 @@
+{
+  "source": "https://www.comiket.co.jp/info-a/C109/C109kigyou/C109_Kigyou_Booth_Pamphlet.pdf",
+  "groups": [
+    {"id":"w34","name":"西 3·4","width":1250,"height":1179,"obstacles":[],"labels":[],"booths":[]},
+    {"id":"s34","name":"南 3·4","width":680,"height":1179,"obstacles":[],"labels":[],"booths":[]}
+  ]
+}

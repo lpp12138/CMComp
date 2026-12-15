@@ -1,0 +1,372 @@
+import "fake-indexeddb/auto";
+import test from "node:test";
+import assert from "node:assert/strict";
+import {
+  fetchMapCuts,
+  createCutQueue,
+  upgradeMapCuts,
+} from "../src/circleSync.js";
+import { personalApi } from "../src/personal.js";
+import {
+  needsLargerCut,
+  needsCut,
+  indexCuts,
+  attachCuts,
+} from "../src/mapCuts.js";
+import { inLibrary } from "../src/library.js";
+
+const row = (space, webId) => ({
+  name: "同名",
+  day: 1,
+  space,
+  webId,
+  images: ["data:image/jpeg;base64,YQ=="],
+  favoriteColor: 0,
+  menuUrl: "https://example.org/menu",
+});
+test("two unstarred namesakes retain distinct sides without populating a personal list", async () => {
+  const rows = [row("ケ54a", "111"), row("ケ54b", "112")];
+  const saved = await personalApi("webcatalog", "POST", { rows });
+  assert.equal(saved.matched, 2);
+  const { booths } = await personalApi("team");
+  assert.equal(booths.length, 2);
+  const [a, b] = booths.sort((a, b) => a.space.localeCompare(b.space));
+  assert.ok(a.thumbnailUrl && b.thumbnailUrl);
+  assert.notEqual(a.thumbnailUrl, b.thumbnailUrl);
+  assert.equal(
+    attachCuts({ ...b, space: "ケ54" }, indexCuts([a, b])).space,
+    "ケ54b",
+  );
+  assert.equal(needsCut([a]), true);
+  assert.equal(needsCut([a], true), false);
+  assert.equal(needsCut([a, b]), false);
+  assert.equal(needsCut([{ ...a, space: "ケ54ab" }]), true);
+  assert.equal(inLibrary(a), false);
+  assert.equal(inLibrary(a, true), true);
+  assert.equal(inLibrary({ ...a, note: "买" }), true);
+  assert.equal(attachCuts(rows[1], indexCuts([a])).thumbnailUrl, undefined);
+  assert.equal(
+    attachCuts(rows[1], indexCuts(booths)).thumbnailUrl,
+    b.thumbnailUrl,
+  );
+  await assert.rejects(
+    personalApi("catalog", "POST", { rows: [{ ...a, day: 3 }] }, "C110"),
+    /日期/,
+  );
+});
+
+test("visible blocks stay ordered, omit unrelated rows, retry gaps and cancel stale responses", async () => {
+  const calls = [],
+    saved = [];
+  const options = {
+    day: 1,
+    spaces: ["ケ54", "コ07", "ケ55", "ケ54b"],
+    request: async (_, body) => {
+      calls.push(body.spaces);
+      return {
+        status: "ready",
+        rows: [
+          row("ケ54a", "11"),
+          row("コ07b", "12"),
+          row("ケ56a", "13"),
+          { ...row("ケ55a", "14"), day: 2 },
+        ],
+      };
+    },
+    api: async (_, method, { rows }) => {
+      saved.push(...rows);
+      return { matched: rows.length };
+    },
+  };
+  const result = await fetchMapCuts(options);
+  assert.deepEqual(calls, [["ケ54", "ケ55"], ["コ07"]]);
+  assert.deepEqual(
+    saved.map((r) => r.webId),
+    ["11", "12"],
+  );
+  assert.equal(result.missing, 1);
+  await fetchMapCuts(options);
+  assert.deepEqual(calls.slice(2), [["ケ55"]]);
+  const ctrl = new AbortController();
+  await assert.rejects(
+    fetchMapCuts({
+      ...options,
+      force: true,
+      signal: ctrl.signal,
+      request: async (...args) => {
+        ctrl.abort();
+        return options.request(...args);
+      },
+    }),
+    { name: "AbortError" },
+  );
+  assert.equal(saved.length, 2);
+});
+
+test("partial desk cuts retry immediately while complete neighbours stay cached", async () => {
+  const calls = [];
+  const options = {
+    day: 1,
+    spaces: ["ア16", "ア17", "ア18", "ア19"],
+    request: async (_, body) => {
+      calls.push(body.spaces);
+      const retry = calls.length > 1;
+      const [image] = row().images;
+      return {
+        status: "ready",
+        rows: [
+          row("ア16a", "201"),
+          { ...row("ア16b", "202"), images: retry ? [image] : [] },
+          { ...row("ア17ab", "203"), images: retry ? [image, image] : [image] },
+          { ...row("ア18a", "204"), images: [retry ? image : "bad-data"] },
+          {
+            ...row("ア19ab", "205"),
+            images: [],
+            thumbnailUrl: "https://example.org/a.jpg",
+            secondThumbnailUrl: "https://example.org/b.jpg",
+          },
+        ],
+      };
+    },
+  };
+  const first = await fetchMapCuts(options);
+  assert.equal(first.missing, 3);
+  const before = (await personalApi("team")).booths;
+  assert.ok(before.find((b) => b.webId === "201").thumbnailUrl);
+  const remote = before.find((b) => b.webId === "205");
+  assert.equal(remote.thumbnailUrl, "https://example.org/a.jpg");
+  assert.equal(remote.secondThumbnailUrl, "https://example.org/b.jpg");
+  assert.equal((await fetchMapCuts(options)).missing, 0);
+  assert.deepEqual(calls[1], ["ア16", "ア17", "ア18"]);
+  const after = (await personalApi("team")).booths;
+  assert.ok(after.find((b) => b.webId === "203").secondThumbnailUrl);
+  assert.ok(after.find((b) => b.webId === "204").thumbnailUrl);
+  await fetchMapCuts(options);
+  assert.equal(calls.length, 2);
+});
+async function loadViewport({ spaces, ...options }) {
+  let status;
+  const queue = createCutQueue(
+    ({ codes, force, signal }) =>
+      fetchMapCuts({
+        ...options,
+        spaces: codes,
+        force,
+        signal,
+        requirePair: true,
+      }),
+    (s) => {
+      status = typeof s === "function" ? s(status) : s;
+    },
+  );
+  await queue.update(spaces);
+  return status;
+}
+
+test("viewport repairs only incomplete desks once after painting complete neighbours", async () => {
+  const calls = [];
+  const status = await loadViewport({
+    day: 1,
+    spaces: ["ケ01", "ケ02", "ケ03", "コ04"],
+    request: async (_, body) => {
+      calls.push(body.spaces);
+      return {
+        status: "ready",
+        rows:
+          calls.length === 1
+            ? [
+                row("ケ01b", "1"),
+                row("ケ02a", "2"),
+                row("ケ02b", "3"),
+                row("ケ03ab", "4"),
+                row("コ04a", "6"),
+                row("コ04b", "7"),
+              ]
+            : [row("ケ01b", "1"), row("ケ01a", "5"), row("ケ03ab", "4")],
+      };
+    },
+    api: async () => ({ matched: 1 }),
+  });
+  assert.deepEqual(calls, [
+    ["ケ01", "ケ02", "ケ03", "コ04"],
+    ["ケ01", "ケ03"],
+  ]);
+  assert.equal(status, "partial");
+});
+
+test("a single list thumbnail never masks the missing map neighbour", async () => {
+  const calls = [];
+  const options = {
+    day: 3,
+    spaces: ["L19"],
+    request: async (_, body) => {
+      calls.push(body.spaces);
+      return {
+        status: "ready",
+        rows: (calls.length === 1 ? ["L19a"] : ["L19a", "L19b"]).map(
+          (space) => ({ ...row(space, space), day: 3 }),
+        ),
+      };
+    },
+    api: async () => ({ matched: 1 }),
+  };
+  await fetchMapCuts(options);
+  await loadViewport(options);
+  await loadViewport(options);
+  assert.deepEqual(calls, [["L19"], ["L19"]]);
+});
+
+test("a ready but unmounted map result is repaired once, an explicit empty is final", async () => {
+  for (const status of ["ready", "empty"]) {
+    const calls = [];
+    const result = await loadViewport({
+      day: 3,
+      spaces: ["M32"],
+      request: async (_, body) => {
+        calls.push(!!body.force);
+        return { status, rows: [] };
+      },
+    });
+    assert.deepEqual(calls, status === "ready" ? [false, true] : [false]);
+    assert.equal(result, "partial");
+  }
+});
+
+test("pan retains an overlapping block, drops old queued blocks and aborts on hall change", async () => {
+  const calls = [];
+  let status;
+  const queue = createCutQueue(
+    (args) => {
+      const job = Promise.withResolvers();
+      calls.push({ ...args, ...job });
+      return job.promise;
+    },
+    (s) => {
+      status = typeof s === "function" ? s(status) : s;
+    },
+  );
+  queue.update(["M32", "L19", "M31"]);
+  queue.update(["M32", "M33", "J21"]);
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].signal.aborted, false);
+  calls[0].resolve({ status: "ready" });
+  await calls[0].promise;
+  assert.deepEqual(
+    calls.map((c) => c.codes),
+    [
+      ["M32", "L19", "M31"],
+      ["M33", "J21"],
+    ],
+  );
+  queue.update(["ケ54"]);
+  assert.equal(calls[1].signal.aborted, true);
+  calls[1].resolve({ status: "login" });
+  await calls[1].promise;
+  assert.equal(status, "loading");
+  assert.deepEqual(calls[2].codes, ["ケ54"]);
+  calls[2].resolve({ status: "ready", missing: 1 });
+  await calls[2].promise;
+  assert.equal(status, "partial");
+  queue.update(["ケ54"], true);
+  assert.equal(calls[3].force, true);
+  queue.stop();
+  assert.equal(calls[3].signal.aborted, true);
+});
+
+test("a map preview cannot downgrade existing full catalog images", async () => {
+  const full = row("M21a", "123456");
+  await personalApi("webcatalog", "POST", { rows: [full] });
+  const current = async () =>
+    (await personalApi("team")).booths.find((b) => b.webId === full.webId)
+      .thumbnailUrl;
+  const image = await current();
+  assert.ok(image);
+  await personalApi("webcatalog", "POST", {
+    rows: [
+      { ...full, mapPreview: true, images: ["data:image/png;base64,Yg=="] },
+    ],
+  });
+  assert.equal(await current(), image);
+});
+
+test("map upgrade follows physical display size and handles legacy previews", () => {
+  const image = {
+    src: "blob:cached",
+    naturalWidth: 56,
+    naturalHeight: 80,
+    clientWidth: 48,
+    clientHeight: 90,
+  };
+  assert.equal(needsLargerCut(image, 1), false);
+  assert.equal(needsLargerCut(image, 2), true);
+  assert.equal(needsLargerCut({ ...image, clientHeight: 35 }, 2), false);
+  assert.equal(
+    needsLargerCut({
+      ...image,
+      naturalWidth: 90,
+      naturalHeight: 128,
+      clientWidth: 135,
+      clientHeight: 238,
+    }),
+    true,
+  );
+  assert.equal(
+    needsLargerCut({ ...image, naturalWidth: 180, naturalHeight: 256 }, 5),
+    false,
+  );
+});
+
+test("HD upgrades replace both AB previews together without changing favorites or neighbouring booths", async () => {
+  const previous = {
+    ...row("H12ab", "24017933"),
+    day: 3,
+    mapPreview: true,
+    images: ["data:image/png;base64,YQ==", "data:image/png;base64,Yg=="],
+    favoriteColor: 4,
+  };
+  await personalApi("webcatalog", "POST", { rows: [previous] });
+  const desk = async () =>
+    (await personalApi("team")).booths.find((b) => b.webId === previous.webId);
+  const before = await desk();
+  const full = "data:image/jpeg;base64,Yw==";
+  let calls = 0;
+  const run = (images) =>
+    upgradeMapCuts({
+      day: 3,
+      upgrades: [{ code: "H12", webId: previous.webId, space: previous.space }],
+      request: async (_, input) => {
+        assert.deepEqual(input, {
+          action: "mapCuts",
+          day: 3,
+          block: "H",
+          spaces: ["H12"],
+        });
+        return {
+          status: "ready",
+          rows: [
+            { ...previous, mapPreview: false, images, favoriteColor: 0 },
+            { ...row("H13a", "999888"), day: 3, images: [full] },
+          ],
+        };
+      },
+      checkImage: async (src) => src === full,
+      onBatch: () => {
+        calls++;
+      },
+    });
+  await run([full]);
+  await run([full, previous.images[0]]);
+  assert.equal((await desk()).thumbnailUrl, before.thumbnailUrl);
+  assert.equal((await desk()).secondThumbnailUrl, before.secondThumbnailUrl);
+  await run([full, full]);
+  const updated = await desk();
+  assert.equal(calls, 1);
+  assert.equal(updated.color, 4);
+  assert.equal(updated.marked, true);
+  assert.notEqual(updated.thumbnailUrl, before.thumbnailUrl);
+  assert.notEqual(updated.secondThumbnailUrl, before.secondThumbnailUrl);
+  assert.equal(
+    (await personalApi("team")).booths.some((b) => b.webId === "999888"),
+    false,
+  );
+});

@@ -1,0 +1,851 @@
+import { boothGenre } from "./venueGenres.js";
+import { activeEvent, dayNumbers, carryFavorites } from "./events.js";
+import { migrateProgress, progressLabels } from "./progress.js";
+import { companyById } from "./companies.js";
+// Personal records live entirely in this browser. Only the team client uses HTTP.
+import { resolveSpace } from "./layout.js";
+import { socialLinks } from "./social.js";
+import { lookupCircle } from "./circle.js";
+const database = "cmcomp-personal";
+const format = "cmcomp-personal-v1";
+const urls = new Map();
+
+// Browsers expose randomUUID only on HTTPS and loopback origins. The same
+// workspace should work during LAN use as well.
+function createId() {
+  return (
+    crypto.randomUUID?.() ??
+    crypto.getRandomValues(new Uint32Array(4)).join("-")
+  );
+}
+
+function openDB() {
+  return new Promise((resolve, reject) => {
+    const req = indexedDB.open(database, 1);
+    req.onupgradeneeded = () => {
+      req.result.createObjectStore("workspace");
+      req.result.createObjectStore("images");
+    };
+    req.onsuccess = () => resolve(req.result);
+    req.onerror = () => reject(req.error);
+  });
+}
+
+function requireValue(value, message) {
+  if (!value) throw Error(message);
+  return value;
+}
+
+function imageBlob(value) {
+  requireValue(
+    value instanceof Blob &&
+      value.size &&
+      /^image\/(png|jpeg|gif|webp)$/.test(value.type),
+    "请上传 PNG、JPEG、WebP 或 GIF 图片",
+  );
+  requireValue(value.size <= 16 * 1024 * 1024, "图片不能超过 16 MiB");
+  return value;
+}
+
+function objectUrl(id, blob) {
+  if (!urls.has(id)) urls.set(id, URL.createObjectURL(blob));
+  return urls.get(id);
+}
+
+function forget(id) {
+  if (urls.has(id)) URL.revokeObjectURL(urls.get(id));
+  urls.delete(id);
+}
+
+const mediaKeys = (state) => [
+  ...Object.values(state.maps),
+  ...state.booths.map((b) => b.photoId).filter(Boolean),
+  ...state.booths.flatMap((b) => b.cutIds || []),
+];
+
+function render(state, blobs) {
+  const me = { id: "self", name: "我" };
+
+  const url = (id) =>
+    blobs.has(id) ? objectUrl(id, blobs.get(id)) : urls.get(id) || "";
+  return {
+    ...state,
+    me,
+    members: [me],
+    name: "我的收藏",
+    id: state.event === "C109" ? "personal" : "personal:" + state.event,
+    personal: true,
+    event: state.event,
+    maps: Object.fromEntries(
+      Object.entries(state.maps).map(([day, id]) => [day, url(id)]),
+    ),
+    booths: state.booths.map(({ photoId, cutIds, ...b }) => {
+      if (state.event === "C109" && !b.corporate && !b.genre) {
+        const genre = boothGenre(b);
+        if (genre) b.genre = genre;
+      }
+      if (photoId) b.imageUrl = url(photoId);
+      if (cutIds?.length) b.thumbnailUrl = url(cutIds[0]);
+      if (cutIds?.[1]) b.secondThumbnailUrl = url(cutIds[1]);
+      return b;
+    }),
+  };
+}
+
+function validBooth(data, imported = false) {
+  const b = {
+    hall: "",
+    space: "",
+    day: 1,
+    note: "",
+    x: null,
+    y: null,
+    socialUrl: "",
+    circleUrl: "",
+    imageUrl: "",
+    menuUrl: "",
+    marked: false,
+    ...data,
+  };
+  requireValue(b.name?.trim(), "请填写社团名");
+  requireValue([1, 2, 3].includes(b.day), "请选择参展日期");
+  b.name = b.name.trim();
+  for (const key of [
+    "socialUrl",
+    "circleUrl",
+    "imageUrl",
+    "menuUrl",
+    "thumbnailUrl",
+    "secondThumbnailUrl",
+  ]) {
+    if (key.toLowerCase().includes("thumbnail") && !b[key]) {
+      delete b[key];
+      continue;
+    }
+    b[key] = b[key]?.trim() || "";
+    if (b[key] && (!/^https?:\/\//i.test(b[key]) || !URL.canParse(b[key]))) {
+      if (!imported) throw Error("请填写完整的 http 或 https 链接");
+      b[key] = "";
+    }
+  }
+  return b;
+}
+
+function identity(b) {
+  return JSON.stringify([
+    b.day,
+    b.name.trim().normalize("NFKC"),
+    b.space.normalize("NFKC").replace(/[\sー−-]/gu, ""),
+  ]);
+}
+
+// Printed table codes are unique across C109 halls. WebCatalog and the
+// printed map sometimes assign adjacent halls to the same table.
+function cutKey({ name, day, space }) {
+  const label = space?.normalize("NFKC").replace(/[\s「」『』‐ー–—−·-]/gu, "");
+  const desk = label?.match(
+    /([ァ-ヺぁ-ゖA-Za-z])(\d{1,2})(?:[aA][bB]|[aAbB])?$/u,
+  );
+  if (!desk || !name) return null;
+  return JSON.stringify([
+    Number(day),
+    desk[1],
+    Number(desk[2]),
+    name.normalize("NFKC").replace(/\s+/gu, ""),
+  ]);
+}
+
+function decodeImage(type, base64) {
+  const bytes = Uint8Array.from(atob(base64), (c) => c.charCodeAt(0));
+  return imageBlob(new Blob([bytes], { type }));
+}
+
+function decodeCuts(data, byWebId = false) {
+  requireValue(
+    data?.format === "cmcomp-cuts-C109" && Array.isArray(data.rows),
+    "请选择 C109 摊位缩略图文件",
+  );
+  const cuts = new Map();
+  const missingCuts = new Set();
+  for (const row of data.rows) {
+    const key = byWebId && row.webId ? "web:" + row.webId : cutKey(row);
+    if (!key || !Array.isArray(row.images) || !row.images.length) continue;
+    try {
+      const blobs = row.images.slice(0, 2).map((image) => {
+        const parts = /^data:(image\/\w+);base64,(.+)$/.exec(image);
+        requireValue(parts, "无法读取摊位缩略图");
+        return decodeImage(parts[1], parts[2]);
+      });
+      cuts.set(key, blobs);
+    } catch (error) {
+      // A broken live card can be retried without losing its neighbours.
+      // Explicit cut-file imports remain atomic.
+      if (!byWebId) throw error;
+      missingCuts.add(resolveSpace(row.space, row.day).code);
+    }
+  }
+  return { cuts, total: data.rows.length, missingCuts: [...missingCuts] };
+}
+
+const lineBreaks = (value = "") => value.replace(/\r\n?/g, "\n");
+
+// Track the last imported values only while edits are pending. Each field
+// follows the official file unless it has a distinct local edit.
+function updateCircle(booth, patch, importing = false) {
+  const note = lineBreaks(booth.circleNote);
+  const previous = booth.circleBase ?? { circleNote: note, color: booth.color };
+  const current = {
+    circleNote: lineBreaks(patch.circleNote ?? note),
+    color: Number(patch.color ?? booth.color),
+  };
+  const base = importing ? current : previous;
+  if (!importing)
+    requireValue(
+      Number.isInteger(current.color) &&
+        current.color >= 1 &&
+        current.color <= 18,
+      "收藏颜色应为 1 至 18",
+    );
+  if (!importing || note === previous.circleNote) {
+    if (lineBreaks(booth.note) === note) booth.note = current.circleNote;
+    booth.circleNote = current.circleNote;
+  }
+  if (!importing || booth.color === previous.color) booth.color = current.color;
+  booth.circleDirty =
+    booth.circleNote !== base.circleNote || booth.color !== base.color;
+  if (booth.circleDirty) booth.circleBase = base;
+  else delete booth.circleBase;
+}
+
+function favorites(state, rows, complete = false) {
+  const sources = new Map();
+  const positions = new Map();
+  const catalog = new Map();
+  function index(b) {
+    if (b.sourceId) sources.set(String(b.sourceId), b);
+    positions.set(identity(b), b);
+    if (b.catalog && cutKey(b)) catalog.set(cutKey(b), b);
+  }
+  for (const b of state.booths) index(b);
+  let added = 0,
+    updated = 0;
+  for (const row of rows) {
+    const next = validBooth({ marked: true, ...row }, true);
+    const old =
+      (next.webId && state.booths.find((v) => v.webId === next.webId)) ||
+      (next.sourceId && sources.get(String(next.sourceId))) ||
+      positions.get(identity(next)) ||
+      catalog.get(cutKey(next));
+    if (!old) {
+      const b = {
+        ...next,
+        id: createId(),
+        circleNote: next.circleNote ?? next.note,
+        circleDirty: false,
+      };
+      index(b);
+      state.booths.push(b);
+      added++;
+    } else {
+      if (!old.official && !old.catalog && !old.sourceId)
+        old.personalEntry = true;
+      if (old.catalog && !old.sourceId) {
+        old.marked = true;
+        delete old.catalog;
+      }
+      if (row.official) {
+        old.official = true;
+        if (!old.circleDirty) old.marked = next.marked;
+      }
+      if (next.socialUrls?.length) {
+        old.socialUrls = socialLinks({
+          ...next,
+          socialUrls: [...next.socialUrls, ...(old.socialUrls || [])],
+        }).map((link) => link.href);
+      }
+      if (next.webId && old.circleUrl === lookupCircle(old.name))
+        old.circleUrl = next.circleUrl;
+      if (next.webId) old.webId = next.webId;
+      if (next.color)
+        updateCircle(
+          old,
+          { circleNote: next.circleNote ?? next.note, color: next.color },
+          true,
+        );
+      if (next.rawRow) old.rawRow = next.rawRow;
+      positions.delete(identity(old));
+      if (old.sourceId && next.sourceId && old.sourceId !== next.sourceId)
+        sources.delete(String(old.sourceId));
+      Object.assign(old, {
+        sourceId: next.sourceId || old.sourceId,
+        author: next.author || old.author,
+        description: next.description || old.description,
+        name: old.renamed ? old.name : next.name,
+        ...(!old.relocated && {
+          hall: next.hall,
+          space:
+            old.webId &&
+            cutKey(old) === cutKey(next) &&
+            !/[ab]$/i.test(next.space)
+              ? old.space
+              : next.space,
+          day: next.day,
+        }),
+      });
+      for (const key of [
+        "socialUrl",
+        "circleUrl",
+        "imageUrl",
+        "menuUrl",
+        "thumbnailUrl",
+        "secondThumbnailUrl",
+      ]) {
+        if (!old[key] && next[key]) old[key] = next[key];
+      }
+      index(old);
+      updated++;
+    }
+  }
+  // Only a complete WebCatalog export can report a removed favorite.
+  // Never delete a booth, a local-only star, a note or an order.
+  if (complete) {
+    const present = new Set(rows.map((b) => b.sourceId));
+    for (const b of state.booths) {
+      if (
+        b.official &&
+        b.sourceId &&
+        b.marked &&
+        !b.circleDirty &&
+        !present.has(b.sourceId)
+      ) {
+        b.marked = false;
+        b.color = 0;
+        delete b.waitForFavorite;
+        updated++;
+      }
+    }
+  }
+  state.importedAt = new Date().toISOString();
+  return { added, updated };
+}
+
+function mutate(state, path, method, data, images, deleted) {
+  const [route, id, action] = path.split("?")[0].split("/");
+  function byId(key) {
+    const saved = state.booths.find((v) => v.id === key);
+    if (saved) return saved;
+    const entry = validBooth(
+      requireValue(state.event === "C109" && companyById(key), "摊位不存在"),
+    );
+    state.booths.push(entry);
+    return entry;
+  }
+  function discard(key) {
+    if (!key) return;
+    images.delete(key);
+    deleted.push(key);
+  }
+  if (route === "webcatalog" && method === "POST") {
+    const result = mutate(
+      state,
+      "catalog",
+      "POST",
+      { rows: data.rows },
+      images,
+      deleted,
+    );
+    const cuts = mutate(state, "cuts", "POST", data, images, deleted);
+    return {
+      ...result,
+      matched: cuts.matched,
+      skipped: data.skipped,
+      ...(data.missingCuts.length && { missingCuts: data.missingCuts }),
+    };
+  }
+  if (route === "catalog" && method === "POST") {
+    const index = new Map(
+      state.booths.map((b) => [cutKey(b) || identity(b), b]),
+    );
+    const webIndex = new Map(
+      state.booths.filter((b) => b.webId).map((b) => [b.webId, b]),
+    );
+    let added = 0,
+      enriched = 0;
+    for (const row of data.rows) {
+      requireValue(
+        dayNumbers(state.event).includes(row.day ?? 1),
+        "请选择参展日期",
+      );
+      const { favoriteColor, ...fields } = row;
+      const b = validBooth(
+        {
+          ...fields,
+          marked: !!favoriteColor,
+          catalog: true,
+          ...(favoriteColor ? { color: favoriteColor } : {}),
+        },
+        true,
+      );
+      const key = cutKey(b) || identity(b);
+      const candidate = index.get(key);
+      const old =
+        webIndex.get(b.webId) ||
+        (b.webId && candidate?.webId && b.webId !== candidate.webId
+          ? null
+          : candidate);
+      if (!old) {
+        b.id = createId();
+        state.booths.push(b);
+        index.set(key, b);
+        if (b.webId) webIndex.set(b.webId, b);
+        added++;
+        continue;
+      }
+      let changed = false;
+      if (
+        favoriteColor != null &&
+        !old.circleDirty &&
+        !old.waitForFavorite &&
+        (old.marked !== !!favoriteColor || (old.color || 0) !== favoriteColor)
+      ) {
+        old.marked = !!favoriteColor;
+        old.color = favoriteColor;
+        changed = true;
+      }
+      if (old.waitForFavorite && favoriteColor === (old.marked ? old.color : 0))
+        delete old.waitForFavorite;
+      // A visible card may expose only a subset of the full profile.
+      if (b.socialUrls?.length) {
+        const links = socialLinks({
+          ...old,
+          socialUrls: [...(old.socialUrls || []), ...b.socialUrls],
+        }).map((link) => link.href);
+        if (JSON.stringify(links) !== JSON.stringify(old.socialUrls)) {
+          old.socialUrls = links;
+          changed = true;
+        }
+      }
+      if (
+        fields.circleNote != null &&
+        !old.circleDirty &&
+        fields.circleNote !== old.circleNote
+      ) {
+        old.circleNote = fields.circleNote;
+        changed = true;
+      }
+      if (b.pr?.length && JSON.stringify(old.pr) !== JSON.stringify(b.pr)) {
+        old.pr = b.pr;
+        changed = true;
+      }
+      if (
+        b.webId &&
+        !old.relocated &&
+        !old.space.match(/[ab]$/i) &&
+        b.space.match(/[ab]$/i)
+      ) {
+        old.space = b.space;
+        changed = true;
+      }
+      for (const field of [
+        "socialUrl",
+        "circleUrl",
+        "menuUrl",
+        "imageUrl",
+        "author",
+        "genre",
+        "description",
+        "webId",
+        "thumbnailUrl",
+        "secondThumbnailUrl",
+      ]) {
+        if (!old[field] && b[field]) {
+          old[field] = b[field];
+          changed = true;
+        }
+      }
+      if (changed) enriched++;
+    }
+    return { added, enriched };
+  }
+  if (route === "favorites" && method === "POST")
+    return favorites(state, data.rows, data.complete);
+  if (route === "confirmed" && method === "PATCH") {
+    const b = byId(id);
+    if (!b.note || b.note === b.circleNote) b.note = data.circleNote ?? "";
+    b.webId = data.webId;
+    b.marked = data.marked;
+    b.color = data.marked ? data.color : 0;
+    b.circleNote = data.circleNote ?? "";
+    b.circleDirty = false;
+    delete b.circleBase;
+    b.waitForFavorite = true;
+    return b;
+  }
+  if (route === "circle" && method === "PATCH") {
+    const b = byId(id);
+    requireValue(b.sourceId || b.webId, "请选择从 Circle.ms 导入的收藏");
+    updateCircle(b, data);
+    return b;
+  }
+  if (route === "cuts" && method === "POST") {
+    let matched = 0;
+    for (const b of state.booths) {
+      const key =
+        b.webId && data.cuts.has("web:" + b.webId)
+          ? "web:" + b.webId
+          : cutKey(b);
+      const blobs = data.cuts.get(key);
+      if (!blobs || (data.rows && b.cutIds?.length > blobs.length)) continue;
+      // A preview cropped from a 56×80 map cell must not replace a
+      // full catalog cut when fetching the other half of the desk.
+      if (data.previews?.has(key) && b.cutIds?.length >= blobs.length) continue;
+      data.cuts.delete(key);
+      b.cutIds?.forEach(discard);
+      b.cutIds = blobs.map((blob) => {
+        const imageId = createId();
+        images.put(blob, imageId);
+        return imageId;
+      });
+      matched++;
+    }
+    return { matched, skipped: data.total - matched };
+  }
+  if (route === "map" || (route === "booths" && action === "image")) {
+    const b = route === "map" ? null : byId(id);
+    const day = new URLSearchParams(path.split("?")[1]).get("day");
+    if (!b)
+      requireValue(dayNumbers(state.event).includes(+day), "请选择参展日期");
+    discard(b ? b.photoId : state.maps[day]);
+    if (b) {
+      delete b.photoId;
+      b.imageUrl = "";
+    } else delete state.maps[day];
+    if (method === "DELETE") return { imageUrl: "" };
+    const imageId = createId();
+    images.put(imageBlob(data), imageId);
+    if (b) {
+      b.photoId = imageId;
+      b.personalEntry = true;
+    } else state.maps[day] = imageId;
+    return { imageId };
+  }
+  if (route === "booths") {
+    const old = id ? byId(id) : {};
+    if (method === "DELETE") {
+      discard(old.photoId);
+      old.cutIds?.forEach(discard);
+      state.booths = state.booths.filter((b) => b.id !== id);
+      state.items = state.items.filter((i) => i.boothId !== id);
+      return { ok: true };
+    }
+    if (old.photoId && data.imageUrl !== undefined) {
+      if (data.imageUrl === urls.get(old.photoId))
+        data = { ...data, imageUrl: old.imageUrl };
+      else {
+        discard(old.photoId);
+        delete old.photoId;
+      }
+    }
+    const next = validBooth({ ...old, ...data, id: id || createId() });
+    if (
+      !id ||
+      ["imageUrl", "menuUrl"].some((k) => data[k] && data[k] !== old[k])
+    )
+      next.personalEntry = true;
+    if ("progress" in data || "progressNote" in data) {
+      requireValue(
+        Object.hasOwn(progressLabels, next.progress),
+        "摊位进度错误",
+      );
+      next.progressNote =
+        next.progress === "other" ? String(next.progressNote || "").trim() : "";
+      if (
+        next.progress !== (old.progress || "pending") ||
+        next.progressNote !== (old.progressNote || "")
+      ) {
+        next.progressBy = "我";
+        next.progressAt = new Date().toISOString();
+      }
+    }
+    if (old.sourceId) {
+      if (next.name !== old.name) next.renamed = true;
+      if (
+        next.hall !== old.hall ||
+        next.space !== old.space ||
+        next.day !== old.day
+      )
+        next.relocated = true;
+    }
+    requireValue(
+      dayNumbers(state.event).includes(next.day),
+      "请选择本届参展日期",
+    );
+    if (!id) state.booths.push(next);
+    else Object.assign(old, next);
+    return next;
+  }
+  if (path === "items/batch" && method === "POST") {
+    requireValue(
+      Array.isArray(data.rows) && data.rows.length,
+      "请添加至少一件物品",
+    );
+    return data.rows.map(
+      ({ name, quantity, price, limit, bundle, purchased }) =>
+        mutate(
+          state,
+          "items",
+          "POST",
+          {
+            name,
+            ...(limit ? { limit } : {}),
+            ...(bundle ? { bundle } : {}),
+            ...(purchased != null ? { purchased } : {}),
+            quantity: quantity ?? 1,
+            price: price ?? 0,
+            boothId: data.boothId,
+          },
+          images,
+          deleted,
+        ),
+    );
+  }
+  if (route === "items") {
+    const old = id
+      ? requireValue(
+          state.items.find((i) => i.id === id),
+          "购买项不存在",
+        )
+      : {};
+    if (method === "DELETE") {
+      state.items = state.items.filter((i) => i.id !== id);
+      return { ok: true };
+    }
+    const i = {
+      price: 0,
+      quantity: 1,
+
+      ...old,
+      ...data,
+      id: id || createId(),
+      requesterId: "self",
+    };
+    byId(i.boothId);
+    requireValue(i.name?.trim(), "请填写物品名");
+    requireValue(
+      Number.isInteger(i.price) &&
+        i.price >= 0 &&
+        Number.isInteger(i.quantity) &&
+        i.quantity > 0,
+      "请检查价格和数量",
+    );
+    requireValue(
+      i.limit == null || (Number.isInteger(i.limit) && i.limit >= 0),
+      "请检查限购数量",
+    );
+    requireValue(
+      i.purchased == null ||
+        (Number.isInteger(i.purchased) &&
+          i.purchased >= 0 &&
+          i.purchased <= i.quantity),
+      "已购数量应在需求数量以内",
+    );
+    delete i.status;
+    delete i.buyerId;
+    if (!id) state.items.push(i);
+    else Object.assign(old, i);
+    return i;
+  }
+  throw Error("个人清单不支持此操作");
+}
+
+async function backup(workspace, blobs) {
+  const images = {};
+  for (const [id, blob] of blobs) {
+    const bytes = new Uint8Array(await blob.arrayBuffer());
+    let binary = "";
+    for (let start = 0; start < bytes.length; start += 16384)
+      binary += String.fromCharCode(...bytes.subarray(start, start + 16384));
+    images[id] = { type: blob.type, base64: btoa(binary) };
+  }
+  return { format, workspace, images };
+}
+
+function decodeBackup(data) {
+  requireValue(data?.format === format, "请选择 CMComp 个人清单备份");
+  const state = structuredClone(data.workspace);
+  state.booths = state.booths.map((b) => validBooth(b));
+  requireValue(
+    state.items.every((i) => state.booths.some((b) => b.id === i.boothId)),
+    "备份中有缺少摊位的物品",
+  );
+  const blobs = new Map();
+  for (const id of mediaKeys(state)) {
+    const { type, base64 } = requireValue(data.images[id], "备份缺少图片");
+    blobs.set(id, decodeImage(type, base64));
+  }
+  return { state, blobs };
+}
+
+// A request observes and writes the latest workspace in one short IDB transaction.
+// Decoding and encoding backup images happens outside the transaction.
+export async function personalApi(
+  path,
+  method = "GET",
+  data,
+  event = activeEvent(),
+) {
+  if (event !== "C109" && ["webcatalog", "cuts", "favorites"].includes(path))
+    throw Error("本届官方目录尚未开放");
+  if (path === "inherit" && method === "POST") {
+    const previous = await personalApi("team", "GET", undefined, data.from);
+    data = previous.booths
+      .filter((b) => b.marked && !b.corporate)
+      .map(({ name, author, note, color }) => ({ name, author, note, color }));
+  }
+
+  if (path === "cuts" && method === "POST") {
+    if (data.upgrade) {
+      const { rows } = data;
+      data = { ...decodeCuts(data, true), rows };
+    } else data = decodeCuts(data);
+  }
+  if (path === "webcatalog" && method === "POST") {
+    const previews = new Set();
+    const rows = [];
+    const accepted = [];
+    for (const {
+      name,
+      day,
+      space,
+      webId,
+      mapPreview,
+      genre,
+      images,
+      thumbnailUrl,
+      secondThumbnailUrl,
+      pr,
+      favoriteColor,
+      socialUrls,
+      socialUrl,
+      menuUrl,
+      imageUrl,
+      description,
+      author,
+      circleNote,
+      circleUrl,
+    } of data.rows) {
+      const p = resolveSpace(space, day);
+      if (!p || !name?.trim()) continue;
+      const row = {
+        name,
+        day: +day,
+        ...(genre ? { genre: boothGenre({ genre }) } : {}),
+        webId,
+        thumbnailUrl,
+        secondThumbnailUrl,
+        ...(favoriteColor != null ? { favoriteColor } : {}),
+        ...(pr?.length ? { pr } : {}),
+        space: p.code + p.side,
+        hall: p.hall,
+        circleUrl: circleUrl || lookupCircle(name),
+        socialUrls,
+        socialUrl,
+        menuUrl,
+        imageUrl,
+        description,
+        author,
+        circleNote,
+      };
+      rows.push(row);
+      if (mapPreview && webId) previews.add("web:" + webId);
+      accepted.push({ ...row, images });
+    }
+    requireValue(rows.length, "未找到与 C109 会场匹配的摊位");
+    data = {
+      ...decodeCuts({ format: "cmcomp-cuts-C109", rows: accepted }, true),
+      rows,
+      previews,
+      skipped: data.rows.length - rows.length,
+    };
+  }
+  const restore =
+    path === "restore" && method === "POST" ? decodeBackup(data) : null;
+  if (restore && (restore.state.event || "C109") !== event)
+    throw Error("请切换到备份所属的活动后再恢复");
+  const db = await openDB();
+  const read = method === "GET";
+  const blobs = new Map(),
+    deleted = [];
+  let state, result;
+  try {
+    await new Promise((resolve, reject) => {
+      const tx = db.transaction(
+        ["workspace", "images"],
+        read ? "readonly" : "readwrite",
+      );
+      tx.oncomplete = resolve;
+      tx.onabort = () => reject(tx.error || Error("未能保存本地数据"));
+      const records = tx.objectStore("workspace"),
+        images = tx.objectStore("images");
+      const get = records.get(event);
+      get.onsuccess = () => {
+        try {
+          state = get.result || {
+            booths: [],
+            items: [],
+            maps: {},
+            importedAt: null,
+          };
+          state.event = event;
+          migrateProgress(state);
+          if (read) {
+            for (const id of mediaKeys(state)) {
+              if (path !== "backup" && urls.has(id)) continue;
+              const req = images.get(id);
+              req.onsuccess = () => {
+                if (req.result) blobs.set(id, req.result);
+              };
+            }
+            return;
+          }
+          if (restore) {
+            for (const id of mediaKeys(state)) {
+              deleted.push(id);
+              images.delete(id);
+            }
+            for (const [id, blob] of restore.blobs) images.put(blob, id);
+            state = migrateProgress(restore.state);
+            result = { ok: true };
+          } else if (path === "inherit") {
+            state.following = data;
+            result = { count: data.length };
+          } else result = mutate(state, path, method, data, images, deleted);
+          state.event = event;
+          if (
+            state.following?.length &&
+            [
+              "inherit",
+              "catalog",
+              "favorites",
+              "webcatalog",
+              "booths",
+              "import",
+            ].includes(path.split("/")[0])
+          )
+            carryFavorites(state);
+          records.put(state, event);
+        } catch (e) {
+          tx.abort();
+          reject(e);
+        }
+      };
+    });
+  } finally {
+    db.close();
+  }
+  for (const id of deleted) forget(id);
+  if (read)
+    return path === "backup" ? backup(state, blobs) : render(state, blobs);
+  if (result.imageId) return { imageUrl: objectUrl(result.imageId, data) };
+  return result;
+}

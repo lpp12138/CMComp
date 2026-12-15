@@ -1,0 +1,641 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { chatTools, runAgentTurn } from "../src/agentChat.js";
+const id = "circle";
+const booth = {
+  id,
+  name: "お花",
+  space: "A01a",
+  hall: "東1",
+  day: 1,
+  marked: true,
+  menuUrl: "https://example.org/post",
+};
+function workspace(overrides = {}) {
+  const t = {
+    id: "personal",
+    name: "个人版",
+    event: "C109",
+    booths: [booth],
+    items: [],
+  };
+  return {
+    t,
+    isLocal: true,
+    viewGit: false,
+    capabilities: { catalog: false, scan: false },
+    ...overrides,
+  };
+}
+const call = (name, args) => ({
+  id: crypto.randomUUID(),
+  type: "function",
+  function: { name, arguments: JSON.stringify(args) },
+});
+async function action(ctx, calls, options = {}) {
+  const requests = [];
+  const answer = await runAgentTurn({
+    question: "读取品书",
+    getContext: () => ctx,
+    signal: new AbortController().signal,
+    complete: async (body) => {
+      requests.push(body);
+      return requests.length === 1
+        ? { content: null, tool_calls: calls }
+        : { content: "已完成 お花" };
+    },
+    ...options,
+  });
+  assert.equal(answer, "已完成 お花");
+  const result = requests[1].messages.filter((m) => m.role === "tool");
+  assert.deepEqual(
+    result.map((m) => m.tool_call_id),
+    calls.map((c) => c.id),
+  );
+  return { requests, results: result.map((m) => JSON.parse(m.content)) };
+}
+test("web tools use the current library with no running MCP and keep results in protocol order", async () => {
+  let located;
+  const ctx = workspace({
+    showOnMap: (b) => {
+      located = b.id;
+    },
+  });
+  const { requests, results } = await action(ctx, [
+    call("search_circles", { marked: true, hasMenu: true }),
+    call("get_circle", { id }),
+    call("locate_circle", { id }),
+  ]);
+  assert.deepEqual(
+    requests[0].messages.map((m) => m.role),
+    ["system", "user"],
+  );
+  assert.equal(results[0].results[0].id, id);
+  assert.equal(results[1].menuUrl, booth.menuUrl);
+  assert.equal(located, id);
+  assert.equal(
+    requests[0].tools.some((t) => t.function.name === "web_catalog"),
+    false,
+  );
+});
+test("Circle.ms search from an empty library shows linked cards, reuses one screen and withholds thumbnail data", async () => {
+  const calls = [],
+    steps = [];
+  const ctrl = new AbortController();
+  const found = {
+    ...booth,
+    thumbnailUrl: "blob:browser-cache",
+    images: ["data:image/jpeg;base64,QUJD"],
+  };
+  const ctx = workspace({
+    capabilities: { catalog: true },
+    searchOfficial: async (...args) => {
+      calls.push(args);
+      return { message: "官网一屏", total: 1, results: [found] };
+    },
+  });
+  ctx.t.booths = [];
+  ctx.api = async (path) => {
+    assert.equal(path, "team");
+    return { ...ctx.t, booths: [found] };
+  };
+  const { requests, results } = await action(
+    ctx,
+    [
+      call("web_catalog", { query: " ブルアカ ", day: 1 }),
+      call("web_catalog", { query: "ブルアカ", day: 1, apply: false }),
+      call("get_circle", { id }),
+      call("web_catalog", { query: "ブルアカ", day: 4 }),
+    ],
+    {
+      signal: ctrl.signal,
+      approve: () =>
+        assert.fail("Read-only official search should not ask to write"),
+      report: (step) => steps.push(step),
+    },
+  );
+  assert.deepEqual(calls, [["ブルアカ", 1, ctrl.signal]]);
+  assert.match(requests[0].messages[0].content, /web_catalog/);
+  assert.equal(steps[0].matches[0].id, id);
+  assert.equal(steps.length, 1);
+  assert.deepEqual(steps[0].catalogQuery, { query: "ブルアカ", day: 1 });
+
+  assert.equal(results[0].results[0].name, booth.name);
+  assert.deepEqual(results[1], results[0]);
+  assert.equal(results[2].id, id);
+  assert.match(results[3].error, /参数/);
+  assert.doesNotMatch(JSON.stringify(requests), /blob:browser-cache|base64/);
+});
+
+test("Circle.ms searches distinguish days and preserve approval for explicit imports", async () => {
+  const days = [],
+    steps = [];
+  const ctx = workspace({
+    capabilities: { catalog: true },
+    searchOfficial: async (q, day) => {
+      days.push(day);
+      return { message: "请登录", results: [] };
+    },
+  });
+  let approvals = 0;
+  const { results } = await action(
+    ctx,
+    [
+      call("web_catalog", { query: "ブルアカ", day: 1 }),
+      call("web_catalog", { query: "ブルアカ", apply: true }),
+      call("web_catalog", { query: "ブルアカ", day: 2 }),
+    ],
+    {
+      report: (step) => steps.push(step),
+      approve: () => {
+        approvals++;
+        return false;
+      },
+    },
+  );
+  assert.deepEqual(days, [1, 2]);
+  assert.ok(steps.every((step) => !step.catalogQuery));
+  assert.equal(approvals, 1);
+  assert.equal(results[0].message, "请登录");
+  assert.match(results[1].error, /拒绝/);
+});
+
+test("approval is per operation, and a second tool can read a just-written purchase before React renders", async () => {
+  const ctx = workspace({ load: async () => {} });
+  const saved = [];
+  ctx.api = async (path, method, data) => {
+    if (path === "team") return { ...ctx.t, items: saved };
+    assert.equal(path, "items/batch");
+    assert.equal(method, "POST");
+    saved.push(...data.rows.map((row) => ({ ...row, boothId: data.boothId })));
+  };
+  let approvals = 0;
+  const row = { name: "新刊", price: 500, quantity: 2 };
+  const add = () => call("add_items", { boothId: id, rows: [row] });
+  const { results } = await action(
+    ctx,
+    [add(), add(), call("list_items", { boothId: id })],
+    {
+      approve: async (review) => {
+        assert.match(review.target, /お花/);
+        return ++approvals === 1;
+      },
+    },
+  );
+  assert.equal(approvals, 2);
+  assert.equal(results[0].ok, true);
+  assert.match(results[1].error, /拒绝/);
+  assert.deepEqual(results[2], [{ ...row, boothId: id, progress: "pending" }]);
+});
+test("unsupported calls and malformed arguments cannot trigger writes on GitHub merged maps", async () => {
+  const ctx = workspace({
+    viewGit: true,
+    isLocal: false,
+    capabilities: { scan: true },
+  });
+  const names = chatTools(ctx).map((t) => t.function.name);
+  assert.ok(!names.includes("set_mark"));
+  let approvals = 0;
+  const { results } = await action(
+    ctx,
+    [
+      call("scan_menus", { apply: true }),
+      call("set_mark", { id, marked: false }),
+      call("list_items", { x: true }),
+    ],
+    { approve: () => approvals++ },
+  );
+  assert.equal(approvals, 0);
+  assert.ok(results.every((r) => r.error));
+});
+test("vision sends only explicitly approved images, after all tool results", async (t) => {
+  const url = URL.createObjectURL(new Blob(["PNG"], { type: "image/png" }));
+  t.after(() => URL.revokeObjectURL(url));
+  const ctx = workspace();
+  ctx.t.booths = [{ ...booth, imageUrl: url }];
+  const image = () => call("read_menu_image", { id });
+  let approvals = 0;
+  const { requests, results } = await action(
+    ctx,
+    [call("get_circle", { id }), image(), image()],
+    {
+      approve: async (review) => {
+        assert.equal(review.imageUrl, url);
+        return ++approvals === 2;
+      },
+    },
+  );
+  assert.equal(results[0].hasImage, true);
+  assert.match(results[1].error, /拒绝/);
+  assert.equal(JSON.stringify(requests).includes(url), false);
+  const last = requests[1].messages.at(-1);
+  assert.equal(last.role, "user");
+  assert.deepEqual(
+    last.content.filter((p) => p.type === "image_url"),
+    [{ type: "image_url", image_url: { url: "data:image/png;base64,UE5H" } }],
+  );
+});
+test("aborting before confirmation or switching workspace prevents later dispatch", async () => {
+  const ctx = workspace();
+  let writes = 0;
+  ctx.api = async () => writes++;
+  const ctrl = new AbortController();
+  const calls = [call("set_mark", { id, marked: false })];
+  await assert.rejects(
+    action(ctx, calls, {
+      signal: ctrl.signal,
+      approve: () => {
+        ctrl.abort();
+        return true;
+      },
+    }),
+    { name: "AbortError" },
+  );
+  let latest = ctx;
+  await assert.rejects(
+    action(ctx, calls, {
+      getContext: () => latest,
+      approve: () => {
+        latest = workspace({ viewGit: true });
+        return true;
+      },
+    }),
+    /已切换/,
+  );
+  assert.equal(writes, 0);
+});
+test("vision prefers the offline trip cache without re-fetching linked media", async (t) => {
+  const url = "https://example.org/menu.jpg";
+  const ctx = workspace();
+  ctx.t.booths = [{ ...booth, imageUrl: url }];
+  const savedCache = globalThis.caches;
+  const savedWorker = navigator.serviceWorker;
+  t.after(() => {
+    if (savedCache) globalThis.caches = savedCache;
+    else delete globalThis.caches;
+    if (savedWorker) navigator.serviceWorker = savedWorker;
+    else delete navigator.serviceWorker;
+  });
+  navigator.serviceWorker = {
+    controller: { scriptURL: "https://example.org/CMComp/sw.js" },
+  };
+  globalThis.caches = {
+    open: async (name) => {
+      assert.match(name, /CMComp/);
+      return {
+        match: async (key) =>
+          key === url
+            ? new Response(new Blob(["cached"], { type: "image/jpeg" }))
+            : null,
+      };
+    },
+  };
+  const lookup = t.mock.method(globalThis, "fetch", () => {
+    throw Error("unexpected network");
+  });
+  const { requests } = await action(ctx, [call("read_menu_image", { id })], {
+    approve: async () => true,
+  });
+  assert.equal(lookup.mock.calls.length, 0);
+  assert.match(
+    requests[1].messages.at(-1).content[1].image_url.url,
+    /^data:image\/jpeg;base64,/,
+  );
+});
+test("browser → local chat gateway → model tool call → local library → approved image, without an MCP session", async (t) => {
+  const { createApp } = await import("../server.mjs");
+  const { once } = await import("node:events");
+  const { chatCompletion } = await import("../src/model.js");
+  const server = createApp(undefined, { CMCOMP_MODE: "web" });
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  const base = "http://127.0.0.1:" + server.address().port;
+  const imageUrl = URL.createObjectURL(
+    new Blob([new Uint8Array(300 * 1024)], { type: "image/png" }),
+  );
+  t.after(() => {
+    server.close();
+    URL.revokeObjectURL(imageUrl);
+  });
+  const ctx = workspace();
+  ctx.t.booths = [{ ...booth, imageUrl }];
+  const sent = [];
+  const native = globalThis.fetch;
+  t.mock.method(globalThis, "fetch", async (url, init) => {
+    if (url === imageUrl) return native(url, init);
+    if (url === "/api/agent/chat") return native(new URL(url, base), init);
+    assert.equal(String(url), "https://test.invalid/v1/chat/completions");
+    const body = JSON.parse(init.body);
+    sent.push(body);
+    const message =
+      sent.length === 1
+        ? { content: null, tool_calls: [call("read_menu_image", { id })] }
+        : { content: "一本新刊" };
+    return Response.json({ choices: [{ message }] });
+  });
+  const answer = await runAgentTurn({
+    question: "读这张品书",
+    getContext: () => ctx,
+    signal: new AbortController().signal,
+    approve: async () => true,
+    complete: (payload, signal) =>
+      chatCompletion(
+        { base: "https://test.invalid/v1", model: "vision", key: "test-only" },
+        payload,
+        signal,
+      ),
+  });
+  assert.equal(answer, "一本新刊");
+  assert.equal(sent.length, 2);
+  assert.ok(sent[0].tools.some((t) => t.function.name === "read_menu_image"));
+  assert.equal(
+    sent[1].messages.at(-1).content[1].image_url.url.length > 300 * 1024,
+    true,
+  );
+  assert.ok(!JSON.stringify(sent).includes("test-only"));
+});
+test("offline linked star changes update only the local workspace after approval", async () => {
+  const ctx = workspace();
+  ctx.t.booths = [{ ...booth, webId: "999" }];
+  const operations = [];
+  ctx.api = async (path, method, body) => {
+    if (path === "team") return ctx.t;
+    operations.push([path, method, body]);
+  };
+  ctx.load = async () => {};
+  const { results } = await action(
+    ctx,
+    [call("set_mark", { id, marked: false })],
+    { approve: async (review) => !review.official },
+  );
+  assert.equal(results[0].ok, true);
+  assert.deepEqual(operations, [["booths/circle", "PATCH", { marked: false }]]);
+});
+
+test("name-only preference requests send no artwork or private fields, can search Circle, and follow the current language", async () => {
+  const ctx = workspace({
+    capabilities: { catalog: true },
+    searchOfficial: async (q) => {
+      assert.equal(q, "お花");
+      return { total: 0, results: [], message: "no results" };
+    },
+  });
+  ctx.t.booths = [
+    {
+      ...booth,
+      note: "secret-note",
+      thumbnailUrl: "https://example.org/private.png",
+      imageUrl: "https://example.org/book.jpg",
+    },
+    { ...booth, id: "other", name: "not-starred", marked: false },
+  ];
+  const { results, requests } = await action(
+    ctx,
+    [
+      call("get_starred_preferences", {}),
+      call("web_catalog", { query: "お花" }),
+    ],
+    {
+      question: "What kinds of circles might I like?",
+      history: [{ role: "user", content: "前の質問" }],
+      approve: () => assert.fail("No approval prompt for name-only analysis"),
+    },
+  );
+  assert.deepEqual(results[0].names, [booth.name]);
+  assert.match(requests[0].messages[0].content, /用户当前提问的语言/);
+  assert.doesNotMatch(
+    JSON.stringify(requests),
+    /secret-note|not-starred|example\.org|base64|image_url/,
+  );
+});
+
+test("with permission, preference analysis automatically sends both starred cuts and no menu images", async () => {
+  const ctx = workspace({ capabilities: { starredCuts: true } });
+  ctx.t.booths = [
+    {
+      ...booth,
+      thumbnailUrl: "data:image/png;base64,QQ==",
+      secondThumbnailUrl: "data:image/png;base64,Qg==",
+      imageUrl: "data:image/png;base64,Qw==",
+    },
+    {
+      ...booth,
+      id: "other",
+      name: "not-starred",
+      marked: false,
+      thumbnailUrl: "data:image/png;base64,RA==",
+    },
+  ];
+  const { requests, results } = await action(
+    ctx,
+    [call("get_starred_preferences", {})],
+    { approve: () => assert.fail("already authorized") },
+  );
+  assert.equal(results[0].sent, 2);
+  assert.deepEqual(
+    requests[1].messages
+      .at(-1)
+      .content.filter((p) => p.type === "image_url")
+      .map((p) => p.image_url.url),
+    [ctx.t.booths[0].thumbnailUrl, ctx.t.booths[0].secondThumbnailUrl],
+  );
+  assert.doesNotMatch(
+    JSON.stringify(requests),
+    /not-starred|base64,Qw==|base64,RA==/,
+  );
+  ctx.capabilities.starredCuts = false;
+  const { requests: fallback } = await action(
+    ctx,
+    [call("web_catalog", { query: "sample" })],
+    { analyzeStars: true },
+  );
+  assert.match(fallback[0].messages.at(-1).content, /お花/);
+  assert.doesNotMatch(JSON.stringify(fallback), /base64/);
+});
+
+test("a burst of tool calls is bounded and only the final unstarred choices appear once", async () => {
+  const ctx = workspace({ capabilities: { catalog: true } });
+  const calls = [],
+    reports = [],
+    requests = [];
+  ctx.searchOfficial = async (query) => {
+    calls.push(query);
+    return {
+      results: [
+        booth,
+        ...["Alpha", "Beta", "Gamma", "Delta"].map((name) => ({
+          id: name,
+          name,
+        })),
+      ],
+    };
+  };
+  const answer = await runAgentTurn({
+    question: "推荐 3 个新社团",
+    analyzeStars: true,
+    getContext: () => ctx,
+    signal: new AbortController().signal,
+    report: (row) => reports.push(row),
+    complete: async (body) => {
+      requests.push(body);
+      assert.equal(reports.length, 0);
+      if (requests.length === 1)
+        return {
+          content: "intermediate",
+          tool_calls: Array.from({ length: 12 }, (_, i) =>
+            call("web_catalog", { query: String(i) }),
+          ),
+        };
+      assert.deepEqual(body.tools, []);
+      assert.equal(body.messages.filter((m) => m.role === "tool").length, 6);
+      assert.doesNotMatch(JSON.stringify(body), /intermediate/);
+      return { content: "<think>hidden</think>Beta、Alpha、Gamma" };
+    },
+  });
+  assert.equal(answer, "Beta、Alpha、Gamma");
+  assert.deepEqual(calls, ["0", "1"]);
+  assert.deepEqual(
+    reports.map((r) => r.matches.map((m) => m.id)),
+    [["Beta", "Alpha", "Gamma"]],
+  );
+});
+test("forces a final response after three tool rounds and bounds long text", async () => {
+  const ctx = workspace();
+  let requests = 0;
+  const answer = await runAgentTurn({
+    question: "查找",
+    getContext: () => ctx,
+    signal: new AbortController().signal,
+    complete: async (body) => {
+      requests++;
+      return body.tools.length
+        ? { tool_calls: [call("search_circles", {})] }
+        : { content: "private</think>" + "🌸".repeat(1200) };
+    },
+  });
+  assert.equal(requests, 4);
+  assert.equal(answer, "🌸".repeat(899) + "…");
+});
+
+test("web-first recommendation waits for a matching event booth, never renders web hits or rejected matches", async (t) => {
+  const config = { base: "https://ollama.com/v1", key: "fixture-search-key" };
+  const order = [],
+    reports = [];
+  t.mock.method(globalThis, "fetch", async (url, init) => {
+    assert.equal(url, "/api/agent/websearch");
+    assert.deepEqual(JSON.parse(init.body), { ...config, query: "C109 花" });
+    order.push("web");
+    return Response.json({
+      results: [
+        {
+          title: "Unverified",
+          snippet: "Look for Target",
+          url: "https://example.org",
+        },
+      ],
+    });
+  });
+  const ctx = workspace({
+    capabilities: { catalog: true, webSearch: true },
+    modelSettings: () => config,
+    searchOfficial: async (query) => {
+      order.push(query);
+      return {
+        results: [
+          { name: "Unrelated", id: "skip" },
+          { name: "Target", id: "match" },
+        ],
+      };
+    },
+  });
+  const answer = await runAgentTurn({
+    question: "推荐 3 个新社团",
+    analyzeStars: true,
+    getContext: () => ctx,
+    signal: new AbortController().signal,
+    report: (row) => reports.push(row),
+    complete: async ({ tools, messages }) => {
+      assert.equal(reports.length, 0);
+      assert.doesNotMatch(JSON.stringify(messages), /fixture-search-key/);
+      const names = tools.map((t) => t.function.name);
+      if (!order.length) {
+        assert.deepEqual(names, ["web_search"]);
+        return { tool_calls: [call("web_search", { query: "C109 花" })] };
+      }
+      assert.ok(!names.includes("web_search"));
+      if (order.length === 1) {
+        assert.match(messages.at(-1).content, /Look for Target/);
+        return { tool_calls: [call("web_catalog", { query: "Target" })] };
+      }
+      return { content: "推荐 Target" };
+    },
+  });
+  assert.equal(answer, "推荐 Target");
+  assert.deepEqual(order, ["web", "Target"]);
+  assert.deepEqual(
+    reports.map((g) => g.matches.map((m) => m.id)),
+    [["match"]],
+  );
+  const { finalCards } = await import("../src/chatResults.js");
+  assert.equal(
+    finalCards(
+      [{ matches: [{ name: "Unrelated", id: "skip" }] }],
+      "没有找到",
+      false,
+    ),
+    undefined,
+  );
+});
+test("Ollama Cloud uses the official Web Search protocol with only its own API key", async (t) => {
+  const { searchWeb, supportsWebSearch } =
+    await import("../agent/webSearch.js");
+  const config = {
+    base: "https://ollama.com/v1",
+    key: "fixture-key",
+    query: "夏コミ",
+  };
+  assert.equal(supportsWebSearch(config), true);
+  assert.equal(
+    supportsWebSearch({ ...config, base: "https://other.example/v1" }),
+    false,
+  );
+  assert.equal(supportsWebSearch({ ...config, key: "" }), false);
+  t.mock.method(globalThis, "fetch", async (url, init) => {
+    assert.equal(url, "https://ollama.com/api/web_search");
+    assert.equal(init.headers.Authorization, "Bearer fixture-key");
+    assert.deepEqual(JSON.parse(init.body), {
+      query: "夏コミ",
+      max_results: 6,
+    });
+    return Response.json({
+      results: [{ title: "星花", content: "夏", url: "https://example.org" }],
+    });
+  });
+  assert.deepEqual((await searchWeb(config)).results, [
+    { title: "星花", snippet: "夏", url: "https://example.org" },
+  ]);
+});
+test("search follows provider origin, regardless of the selected model", async (t) => {
+  const { searchWeb } = await import("../agent/webSearch.js");
+  const config = {
+    base: "https://api.deepseek.com/v1",
+    key: "test-key",
+    query: "星花",
+  };
+  t.mock.method(globalThis, "fetch", async (url, init) => {
+    assert.equal(url, "https://api.deepseek.com/v1/tools/search");
+    assert.deepEqual(JSON.parse(init.body), { query: "星花", count: 6 });
+    return Response.json({
+      results: [{ title: "花", snippet: "夏", content: "" }],
+    });
+  });
+  assert.equal((await searchWeb(config)).results[0].snippet, "夏");
+  await assert.rejects(
+    searchWeb({
+      ...config,
+      base: "https://proxy.example/v1",
+      model: "deepseek-flash",
+    }),
+    /未启用/,
+  );
+});

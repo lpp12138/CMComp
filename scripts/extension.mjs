@@ -1,0 +1,41 @@
+import { copyFile, mkdir, readFile, writeFile } from "node:fs/promises";
+import { existsSync } from "node:fs";
+import { extensionManifest } from "./extension-config.mjs";
+import {
+  mapRequest,
+  mapTiles,
+  parseCard,
+  readCards,
+  catalogPanel,
+} from "../agent/webcatalog.mjs";
+
+import { extensionScript } from "../agent/xpage.mjs";
+const dir = new URL("../output/CMComp-X/", import.meta.url);
+await mkdir(dir, { recursive: true });
+const localEnv = new URL("../.env.local", import.meta.url);
+if (existsSync(localEnv)) process.loadEnvFile(localEnv);
+await writeFile(
+  new URL("manifest.json", dir),
+  JSON.stringify(extensionManifest(process.env), null, 2) + "\n",
+);
+await copyFile(
+  new URL("../extension/worker.js", import.meta.url),
+  new URL("worker.js", dir),
+);
+await writeFile(new URL("reader.js", dir), extensionScript());
+
+const catalog = await readFile(
+  new URL("../extension/catalog.js", import.meta.url),
+  "utf8",
+);
+await writeFile(
+  new URL("catalog.js", dir),
+  [
+    mapRequest.toString(),
+    mapTiles.toString(),
+    parseCard.toString(),
+    readCards.toString(),
+    catalogPanel.toString(),
+    catalog,
+  ].join("\n"),
+);

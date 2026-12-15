@@ -1,0 +1,197 @@
+// Normalize kana and text for free text only. A, a, ア and あ are four
+// independent hall blocks, so location tokens have a separate parser.
+function fold(value) {
+  return String(value ?? "")
+    .normalize("NFKC")
+    .toLowerCase()
+    .replace(/[ァ-ヶ]/gu, (ch) => String.fromCharCode(ch.charCodeAt(0) - 96))
+    .replace(/[\s・·]+/gu, "");
+}
+
+function location(value) {
+  return String(value ?? "")
+    .normalize("NFKC")
+    .replace(/東/g, "东")
+    .replace(/ホール|馆|[\s「」『』‐ー–—−·-]/gu, "");
+}
+
+function desk(value) {
+  const m = location(value).match(
+    /^([东西南][1-9]?)?([ァ-ヺぁ-ゖA-Za-z])(\d{1,2})([aA][bB]|[aAbB])?$/u,
+  );
+  return (
+    m && { hall: m[1], code: m[2] + Number(m[3]), side: m[4]?.toLowerCase() }
+  );
+}
+
+function queryTokens(query) {
+  const input = String(query || "")
+    .normalize("NFKC")
+    .trim();
+  const fullDesk = desk(input);
+  if (fullDesk) return [{ desk: fullDesk }];
+  return input
+    .split(/[\s,、]+/u)
+    .filter(Boolean)
+    .map((part) => {
+      const place = desk(part);
+      if (place) return { desk: place };
+      const hall = location(part);
+      if (/^[东西南][1-9]?$/.test(hall)) return { hall };
+      return { text: fold(part) };
+    });
+}
+
+export function isTextQuery(query) {
+  const tokens = queryTokens(query);
+  return tokens.length > 0 && tokens.every((part) => !!part.text);
+}
+
+function phrases(list) {
+  const terms = new Map();
+  for (const label of (list || "").split(/[,，、\n]/u)) {
+    const text = fold(label);
+    if (text) terms.set(text, label.trim());
+  }
+  return [...terms];
+}
+
+// Compare each group's star rate against the whole collection. Bulk imports
+// start with every booth starred, which carries no ranking signal.
+function learnStars(booths) {
+  const stars = booths.filter((b) => b.marked);
+  if (!stars.length || stars.length === booths.length) return null;
+  const authors = new Set(stars.map((b) => fold(b.author)).filter(Boolean));
+  function favored(key) {
+    const rates = new Map();
+    for (const b of booths) {
+      const value = key(b);
+      if (!value) continue;
+      const group = rates.get(value) || { all: 0, stars: 0 };
+      group.all++;
+      if (b.marked) group.stars++;
+      rates.set(value, group);
+    }
+    const result = new Set();
+    for (const [value, group] of rates) {
+      if (group.stars / group.all > stars.length / booths.length)
+        result.add(value);
+    }
+    return result;
+  }
+  return {
+    authors,
+    colors: favored((b) => b.color),
+    genres: favored((b) => fold(b.genre)),
+  };
+}
+
+export function searchCircles(
+  booths,
+  items = [],
+  filter = {},
+  preferences = {},
+  aliases = [],
+) {
+  const queries = [filter.query, ...aliases].map(queryTokens);
+  const preferred = Boolean(filter.preferred);
+  const include = phrases(preferred && preferences.include);
+  const exclude = phrases(preferred && preferences.exclude);
+  const colors = new Set(preferences.colors || []);
+  const learned = preferred && preferences.learn && learnStars(booths);
+  const purchases = new Map();
+  for (const item of items) {
+    const list = purchases.get(item.boothId) || [];
+    list.push(item.name);
+    purchases.set(item.boothId, list);
+  }
+  const results = [],
+    additional = [];
+  for (const b of booths) {
+    if (filter.day && b.day !== filter.day) continue;
+    if (filter.marked && !b.marked) continue;
+    if (filter.color && b.color !== filter.color) continue;
+    if (filter.hasMenu && !(b.menuUrl || b.imageUrl)) continue;
+    const name = fold(b.name);
+    const author = fold(b.author);
+    const genre = fold(b.genre);
+    const fields = [
+      name,
+      author,
+      genre,
+      ...[
+        b.rawRow?.[11],
+        b.description,
+        b.circleNote,
+        b.note,
+        ...(purchases.get(b.id) || []),
+      ].map(fold),
+    ].filter(Boolean);
+    const matches = (term) => fields.some((field) => field.includes(term));
+    const seat = desk(b.space);
+    const hall = location(b.hall || seat?.hall);
+    const parts = queries.find((tokens) =>
+      tokens.every((part) => {
+        if (part.hall) return hall.startsWith(part.hall);
+        const d = part.desk;
+        if (!d) return matches(part.text);
+        return (
+          d.code === seat?.code &&
+          (!d.hall || hall.startsWith(d.hall)) &&
+          (!d.side || !seat.side || seat.side.includes(d.side))
+        );
+      }),
+    );
+    if (!parts) continue;
+    if (exclude.some(([term]) => matches(term))) continue;
+    // Keep exact name and author searches ahead of preference hints.
+    let score = 0;
+    const reasons = [];
+    for (const { text } of parts) {
+      if (!text) continue;
+      if (name === text || author === text) score += 200;
+      else if (name.includes(text) || author.includes(text)) score += 100;
+    }
+    if (preferred) {
+      const hits = include.filter(([term]) => matches(term));
+      if (hits.length) {
+        score += Math.min(hits.length, 4) * 16;
+        reasons.push(...hits.slice(0, 2).map(([, label]) => label));
+      }
+      if (colors.has(b.color)) {
+        score += 12;
+        reasons.push("偏好色 " + b.color);
+      }
+      if (learned) {
+        if (b.marked) {
+          score += 8;
+          reasons.push("已星标");
+        } else {
+          if (learned.authors.has(author)) {
+            score += 6;
+            reasons.push("星标作者");
+          }
+          if (learned.genres.has(genre)) {
+            score += 5;
+            reasons.push("常标题材 " + b.genre);
+          }
+          if (!colors.has(b.color) && learned.colors.has(b.color)) {
+            score += 3;
+            reasons.push("常标颜色 " + b.color);
+          }
+        }
+      }
+    }
+    (parts === queries[0] ? results : additional).push({
+      ...b,
+      score,
+      reasons,
+    });
+  }
+  const byScore = (a, b) => b.score - a.score;
+  results.sort(byScore);
+  for (const hit of additional.sort(byScore)) results.push(hit);
+  return Number.isInteger(filter.limit) && filter.limit >= 0
+    ? results.slice(0, filter.limit)
+    : results;
+}

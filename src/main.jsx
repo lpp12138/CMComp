@@ -1,0 +1,2929 @@
+import { supportsWebSearch } from "../agent/webSearch.js";
+import { Art } from "./Art.jsx";
+import { useVisibleCuts } from "./useVisibleCuts.js";
+import { indexCuts, attachCuts } from "./mapCuts";
+import { inLibrary } from "./library";
+import { activeEvent, events, eventKey, dayNumbers } from "./events.js";
+import { tr, syncLanguage, localDate } from "./i18n.js";
+import { Preferences, applyAppearance } from "./Preferences.jsx";
+import { TeamDirectory } from "./TeamDirectory.jsx";
+import { Totals, InlineNote } from "./Shopping.jsx";
+import { purchasedQuantity } from "./shopping.js";
+import { CircleRefresh } from "./Buyer.jsx";
+import { SocialLinks } from "./MenuReader.jsx";
+import { useTeamList } from "./useTeamList.js";
+import { fetchMapCuts, upgradeMapCuts } from "./circleSync.js";
+
+import { Progress } from "./Progress.jsx";
+import { Companies } from "./Companies.jsx";
+import { missingCompanies } from "./companies.js";
+import { GoogleTeam, takeGasInvite } from "./GasTeam.jsx";
+import {
+  desktop,
+  basePath,
+  pages as staticBuild,
+  discoverModelTransport,
+} from "./runtime.js";
+import { probeExtension } from "./browserTools.js";
+import { ChatLauncher } from "./ChatLauncher.jsx";
+import { AgentChat } from "./AgentChat.jsx";
+import React, { useEffect, useState, useRef } from "react";
+import { createRoot } from "react-dom/client";
+import {
+  Map as MapIcon,
+  Ellipsis,
+  Building2,
+  Sparkles,
+  List,
+  Settings,
+  BookOpen,
+  ShoppingBag,
+  Users,
+  Plus,
+  Star,
+  Search,
+  X,
+  ChevronRight,
+  MapPin,
+  Upload,
+  ExternalLink,
+  RefreshCw,
+  Copy,
+  Pencil,
+  Trash2,
+  LocateFixed,
+  Layers,
+  UserPlus,
+  ArrowDownToLine,
+  CheckCircle2,
+} from "lucide-react";
+import { personalApi } from "./personal";
+import BatchItems from "./BatchItems";
+import MenuReader from "./MenuReader";
+import Venue from "./Venue";
+import { halls, locate, c109, boothMatches, resolveSpace } from "./layout";
+import {
+  api as request,
+  teamRoot,
+  normalizeServer,
+  local,
+  configure,
+  parseRows,
+  yen,
+} from "./client";
+import "./style.css";
+import "./next.css";
+import { Circles, LocalSettings } from "./Circles.jsx";
+import { canExpand, findWords } from "./queryExpansion.js";
+import { searchCircles } from "./discovery.js";
+import MenusScan from "./MenusScan.jsx";
+import { connectBridge } from "./bridge.js";
+import {
+  snapshot,
+  linked,
+  syncFavorite,
+  settings,
+  saveSettings,
+  dispatchTool,
+  scanSocial,
+  applyMenus,
+} from "./agent.js";
+
+import {
+  useGitSync,
+  GitFields,
+  GitManage,
+  GitPublish,
+  githubSession,
+} from "./GitTeam";
+import { useFeed } from "./WebCatalog.jsx";
+import { CirclePanel } from "./Buyer";
+import { swatches, readFavorites, shareFields } from "./circle";
+const loadingTeam = {
+  id: "loading",
+  event: activeEvent(),
+  name: "",
+  me: {},
+  members: [],
+  booths: [],
+  items: [],
+  maps: {},
+};
+const modeKey = eventKey("cmcomp.mode");
+const shortcut = new URLSearchParams(location.search).get("open");
+function getSession() {
+  if (gasInvite || (shortcut === "menus" && !invite)) return local;
+  return localStorage[modeKey] === "personal"
+    ? local
+    : localStorage[key] || local;
+}
+const pages = [
+  "摊位地图",
+  "品书库",
+  "购买清单",
+  "社团列表",
+  "本地设置",
+  "企业摊",
+  "队伍列表",
+];
+const key = eventKey("cmcomp.token");
+let gasInvite = takeGasInvite();
+const invite = new URLSearchParams(location.search).get("join");
+function CircleEdit({ b, online }) {
+  const [choice, pick] = useState(b.color || 1);
+  return (
+    <>
+      <strong>
+        {b.name} · {b.hall} {b.space}
+      </strong>
+      <input type="hidden" name="color" value={choice} />
+      <span>收藏颜色 · {choice}</span>
+      <div className="circle-colors">
+        {swatches.map(
+          (hex, i) =>
+            i > 0 && (
+              <button
+                type="button"
+                key={i}
+                style={{ "--tone": hex }}
+                aria-label={"收藏色 " + i}
+                aria-pressed={choice === i}
+                onClick={() => pick(i)}
+              >
+                {i}
+              </button>
+            ),
+        )}
+      </div>
+      <label>
+        {linked(b) ? "Circle 备注" : "本地备注"}
+        <textarea
+          rows="4"
+          name="circleNote"
+          defaultValue={linked(b) ? b.circleNote : b.note}
+        />
+      </label>
+      <small>
+        {online
+          ? "保存后直接同步到 Circle.ms，并核对官网记录。单独填写的采购备注保持不变。取消收藏范围沿用官网设置。"
+          : linked(b)
+            ? "此设备未连接桌面官网窗口，修改仅保存在本地。"
+            : "保存后为此社团添加本地星标，随时可以在列表取消。"}
+      </small>
+    </>
+  );
+}
+function Field({ label, name, type = "text", value, ...props }) {
+  return (
+    <label>
+      {tr(label)}
+      <input name={name} type={type} defaultValue={value} {...props} />
+    </label>
+  );
+}
+function Link({ url, children }) {
+  return (
+    url && (
+      <a target="_blank" rel="noreferrer" href={url}>
+        {children}
+        <ExternalLink size={14} />
+      </a>
+    )
+  );
+}
+function App() {
+  const [{ preference, language }, updateLanguage] = useState(syncLanguage);
+  useEffect(() => {
+    document.documentElement.lang = language;
+    document.title = "CMComp · " + tr("摊位地图");
+  }, [language]);
+  useEffect(() => {
+    function refresh(e) {
+      if (
+        e.type === "languagechange" ||
+        e.key === "cmcomp.lang" ||
+        e.key === null
+      )
+        updateLanguage(syncLanguage());
+    }
+    window.addEventListener("languagechange", refresh);
+    window.addEventListener("storage", refresh);
+    return () => {
+      window.removeEventListener("languagechange", refresh);
+      window.removeEventListener("storage", refresh);
+    };
+  }, []);
+
+  const [initialFilters] = useState(() => {
+    try {
+      return shortcut === "menus" && !invite
+        ? JSON.parse(localStorage[eventKey("cmcomp.menus.filters.1")] || "{}")
+        : {};
+    } catch {
+      return {};
+    }
+  });
+  const [team, setTeam] = useState(null),
+    [token, session] = useState(getSession),
+    [modal, show] = useState(
+      gasInvite ? "连接 Google 表格" : invite ? "加入队伍" : "",
+    ),
+    [page, go] = useState(
+      invite ? 0 : shortcut === "shopping" ? 2 : shortcut === "menus" ? 1 : 0,
+    ),
+    [day, date] = useState(1),
+    [selected, select] = useState(""),
+    [query, search] = useState(initialFilters?.query || ""),
+    [git, setGit] = useState(null),
+    [viewGit, gitMode] = useState(false),
+    [hallFilter, byHall] = useState(initialFilters?.hallFilter || ""),
+    [reading, setReading] = useState(
+      () => localStorage["cmcomp.reading"] === "on",
+    ),
+    [quick, setQuick] = useState(initialFilters?.quick || ""),
+    [color, setColor] = useState(initialFilters?.color || 0),
+    [receipt, setReceipt] = useState(null),
+    [stars, filter] = useState(!!initialFilters?.stars),
+    [error, fail] = useState(""),
+    [busy, lock] = useState(false),
+    [placing, place] = useState(false),
+    [focus, focusBooth] = useState(null),
+    [prefill, setPrefill] = useState(null),
+    [edit, setEdit] = useState(null),
+    [offline, setOffline] = useState(false),
+    [mine, personal] = useState(false),
+    [notice, tell] = useState("");
+  const version = useRef(0),
+    dialog = useRef(null);
+  useEffect(() => {
+    function switched(e) {
+      if (e.key !== key && e.key !== modeKey) return;
+      version.current++;
+      setTeam(null);
+      gitMode(false);
+      session(getSession());
+      change(0);
+      open("");
+    }
+    window.addEventListener("storage", switched);
+    return () => window.removeEventListener("storage", switched);
+  }, []);
+  const isLocal = token === local && !viewGit;
+  const gitStatus = useGitSync(
+    git,
+    setGit,
+    token === local ? team : null,
+    busy || modal === "发布我的表格" || modal === "GitHub 队伍",
+  );
+  const [chat, openChat] = useState(false);
+  const [connected, online] = useState(navigator.onLine);
+  const [extension, detected] = useState(false);
+  useEffect(() => {
+    function refresh() {
+      online(navigator.onLine);
+      if (!desktop) probeExtension().then(detected);
+    }
+    refresh();
+    window.addEventListener("online", refresh);
+    window.addEventListener("offline", refresh);
+    window.addEventListener("focus", refresh);
+    window.addEventListener("cmcomp-extension", refresh);
+    return () => {
+      window.removeEventListener("online", refresh);
+      window.removeEventListener("offline", refresh);
+      window.removeEventListener("focus", refresh);
+      window.removeEventListener("cmcomp-extension", refresh);
+    };
+  }, []);
+  const canBrowse =
+    activeEvent() === "C109" && isLocal && connected && (desktop || extension);
+  function gitUpdated(next, message) {
+    setGit(next);
+    gitMode(true);
+    change(6);
+    open("");
+    notify(message);
+  }
+  const sheets = git?.kind === "sheets";
+  const backend = sheets ? "Google 表格" : "GitHub";
+  function manageGit() {
+    open(git ? "GitHub 队伍" : "连接 GitHub");
+  }
+  const sharingList = useTeamList({
+    token,
+    serverToken: localStorage[key],
+    isLocal,
+    team,
+    git,
+    setGit,
+    viewGit,
+    load,
+    busy,
+    event: activeEvent(),
+  });
+  const [sheetTask, setSheetTask] = useState(false);
+  const sheetLock = useRef(false);
+  const dialogVersion = useRef(0);
+  const taskDialog = dialogVersion.current;
+  const sameDialog = () => taskDialog === dialogVersion.current;
+  const sessionRef = useRef(null);
+  sessionRef.current = { client: git?.client, token };
+  const sheetModal =
+    modal === "连接 Google 表格" ||
+    (sheets && ["GitHub 队伍", "发布我的表格"].includes(modal));
+  const sheetBusy = sheetTask || sharingList.sheetWorking;
+  async function runSheet(task) {
+    if (sheetLock.current) return;
+    sheetLock.current = true;
+    setSheetTask(true);
+    fail("");
+    try {
+      if (sharingList.sheets && modal !== "连接 Google 表格")
+        await sharingList.sheets.exclusive(task);
+      else await task();
+    } catch (error) {
+      if (sameDialog()) fail(error.message);
+      else notify(error.message);
+    } finally {
+      setSheetTask(false);
+      sheetLock.current = false;
+    }
+  }
+  function updatedSheet(next, message) {
+    if (sessionRef.current.client !== next.client) return;
+    if (sharingList.sheets)
+      sharingList.sheets.adopt(next, modal === "GitHub 队伍");
+    else setGit(next);
+    if (sameDialog()) {
+      gitMode(true);
+      change(6);
+      open("");
+    }
+    notify(message);
+  }
+  const linkedTeam = sharingList.target;
+  const linkStatus = git?.client.offline
+    ? "离线只读"
+    : !connected || sharingList.status?.startsWith("离线")
+      ? "离线"
+      : sharingList.status
+        ? "同步异常"
+        : sheetBusy
+          ? "后台同步中"
+          : "已链接";
+  const linkTitle =
+    linkedTeam &&
+    [
+      tr(linkStatus),
+      git ? tr(backend) : tr("队伍服务器"),
+      git?.repo || linkedTeam.name,
+    ].join(" · ");
+  const badge = linkedTeam && (
+    <span className="team-link-badge" data-live={linkStatus === "已链接"}>
+      {tr(linkStatus)}
+    </span>
+  );
+  const api = sharingList.api;
+  const canBuy = !viewGit || !git?.client.offline;
+  const [cutRevision, refreshCuts] = useState(0);
+  const viewport = React.useCallback(
+    ({ day, codes, signal, force, upgrades }) => {
+      if (!connected) return { status: "offline" };
+      if (!desktop && !extension) return { status: "unavailable" };
+      const read = upgrades ? upgradeMapCuts : fetchMapCuts;
+      return read({
+        upgrades,
+        day,
+        spaces: codes,
+        requirePair: true,
+        signal,
+        force,
+        onBatch: async () => {
+          // A pan can abort the next request while this IDB commit finishes.
+          // Refresh the current view so it never keeps a revoked image URL.
+          if (currentPersonal.current) await currentPersonal.current();
+          else refreshCuts((v) => v + 1);
+        },
+      });
+    },
+    [connected, extension],
+  );
+  const [cuts, keepCuts] = useState(new Map());
+  const base = viewGit ? git.team : team || loadingTeam;
+  useEffect(() => {
+    if (isLocal || !c109(base.event)) return;
+    let gone = false;
+    personalApi("team")
+      .then((state) => {
+        if (!gone) keepCuts(indexCuts(state.booths));
+      })
+      .catch(() => {
+        if (!gone) keepCuts(new Map());
+      });
+    return () => {
+      gone = true;
+    };
+  }, [isLocal, base.id, base.event, cutRevision]);
+  const workspace = React.useMemo(
+    () =>
+      !isLocal && c109(base.event) && cuts.size
+        ? {
+            ...base,
+            booths: base.booths.map((v) => attachCuts(v, cuts)),
+          }
+        : base,
+    [isLocal, base, cuts],
+  );
+  const pendingStars = useRef(new Set());
+  const [starCount, setStarCount] = useState(0);
+  const currentPersonal = useRef(null);
+  currentPersonal.current = isLocal ? load : null;
+  const t = React.useMemo(
+    () => ({
+      ...workspace,
+      booths: workspace.booths.map((b) => ({
+        ...snapshot(b),
+        syncing: isLocal && pendingStars.current.has(b.id),
+      })),
+    }),
+    [workspace, isLocal, starCount],
+  );
+  const [options, configureAgent] = useState(settings);
+  const [prefs, setPrefs] = useState(() => {
+    try {
+      return JSON.parse(localStorage["cmcomp.preference"]) || { learn: true };
+    } catch {
+      return { learn: true };
+    }
+  });
+  const [criteria, criteriaChange] = useState({});
+  const [bridgeStatus, setStatus] = useState("未开启");
+  const [returnPage, rememberPage] = useState(0);
+  const invoke = useRef();
+  function settingsPage() {
+    rememberPage(page === 4 ? 3 : page);
+    open("");
+    go(4);
+    window.scrollTo(0, 0);
+  }
+  function storeOptions(value) {
+    const next = { ...value, enabled: !!(value.enabled && value.bridgeKey) };
+    saveSettings(next);
+    configureAgent(next);
+    notify("已保存本地设置");
+  }
+  function scan(booths, signal) {
+    return scanSocial(booths, t.event, signal);
+  }
+  const companies = React.useMemo(
+    () => (c109(t.event) ? missingCompanies(t.booths) : []),
+    [t],
+  );
+  const ctx = {
+    t: companies.length ? { ...t, booths: [...t.booths, ...companies] } : t,
+    preferences: prefs,
+    showOnMap,
+    api: writeWorkspace,
+    load,
+    isLocal,
+    viewGit,
+    scan,
+    capabilities: {
+      catalog: canBrowse,
+      webSearch: connected && supportsWebSearch(options),
+      scan: connected,
+      starredCuts: isLocal && options.starredCuts === true,
+    },
+    modelSettings: () => options,
+    searchOfficial: (query, selectedDay, signal) =>
+      feed.searchForChat(query, selectedDay, signal),
+    writable: options.writable,
+  };
+  invoke.current = async (name, args, signal) => {
+    if (!team) throw Error("当前清单仍在加载");
+    if (modal && name === "locate_circle")
+      throw Error("请先关闭当前弹窗再定位");
+    const result = await dispatchTool(name, args, ctx, signal);
+    if (result?.ok || result?.updated) notify("MCP 已更新当前清单");
+    return result;
+  };
+  useEffect(() => {
+    if (!desktop || !options.enabled || !options.bridgeKey) {
+      setStatus("未开启");
+      return;
+    }
+    setStatus("正在连接…");
+    return connectBridge(
+      options.bridgeKey,
+      (...args) => invoke.current(...args),
+      (_, msg) => setStatus(msg),
+    );
+  }, [options.enabled, options.bridgeKey]);
+
+  const [source, setSource] = useState("local");
+  useVisibleCuts(
+    canBrowse &&
+      !modal &&
+      ((page === 1 && !reading) || (page === 3 && source === "local")),
+    t.booths,
+    load,
+  );
+  const browsing = canBrowse && source === "web";
+  const [typedQuery, setTypedQuery] = useState("");
+  const [expanded, setExpanded] = useState(null);
+  const expandLocal =
+    page === 3 &&
+    !browsing &&
+    typedQuery === criteria.query &&
+    canExpand(options, typedQuery);
+  useEffect(() => {
+    if (
+      !expandLocal ||
+      (expanded?.query === typedQuery && expanded.options === options)
+    )
+      return;
+    const ctrl = new AbortController();
+    const timer = setTimeout(async () => {
+      const words = await findWords(options, typedQuery, ctrl.signal);
+      if (!ctrl.signal.aborted)
+        setExpanded({ query: typedQuery, options, words });
+    }, 600);
+    return () => {
+      clearTimeout(timer);
+      ctrl.abort();
+    };
+  }, [expandLocal, typedQuery, options, expanded]);
+  const aliases =
+    expandLocal &&
+    expanded?.query === typedQuery &&
+    expanded.options === options
+      ? expanded.words
+      : [];
+  const feed = useFeed(
+    browsing && page === 3 && !modal && !!team,
+    t.booths,
+    load,
+    options,
+  );
+  const circles =
+    browsing && page === 3
+      ? feed.rows
+      : page === 3
+        ? searchCircles(t.booths, t.items, criteria, prefs, aliases).filter(
+            (v) => !criteria.genre || criteria.genre === v.genre,
+          )
+        : [];
+  if (!browsing && criteria.order === "space")
+    circles.sort(
+      (a, b) =>
+        a.day - b.day ||
+        halls.indexOf(a.hall) - halls.indexOf(b.hall) ||
+        a.space.localeCompare(b.space, "ja", { numeric: true }),
+    );
+  if (!browsing && criteria.order === "name")
+    circles.sort((a, b) => a.name.localeCompare(b.name, "ja"));
+  const [officialEdit, setOfficialEdit] = useState(null);
+  function favorite(v) {
+    if (busy) return;
+    if (isLocal) {
+      select(v.id);
+      setOfficialEdit(null);
+      if (canBrowse && linked(v)) {
+        open("修改 Circle 收藏");
+        run(async () => {
+          const actual = await syncFavorite(api, v, { inspect: true });
+          setOfficialEdit({ ...v, ...actual });
+        });
+      } else open(linked(v) ? "修改 Circle 收藏" : "标记本地社团");
+    } else star(v);
+  }
+  function directoryOpen(v) {
+    date(v.day);
+    active(v.id);
+  }
+  function directoryBuy(v) {
+    date(v.day);
+    addItem(v.id);
+  }
+  function switchTo(next) {
+    criteriaChange({});
+    gitMode(false);
+    version.current++;
+    localStorage[modeKey] = next === local ? "personal" : "team";
+    if (next !== token) setTeam(null);
+    if (next !== local) setGit(null);
+    session(next);
+    setOffline(false);
+    change(0);
+    open("");
+  }
+  function imported(msg) {
+    switchTo(local);
+    notify(msg);
+  }
+  useEffect(() => {
+    function receive(e) {
+      try {
+        setReceipt(readFavorites(e.detail));
+        open("Circle.ms");
+      } catch (err) {
+        open("Circle.ms");
+        fail(err.message);
+      }
+    }
+    window.addEventListener("cmcomp:csv", receive);
+    return () => window.removeEventListener("cmcomp:csv", receive);
+  }, []);
+  function showTeam() {
+    if (!isLocal) return change(6);
+    if (git && sharingList.target) return gitUpdated(git, "已打开队伍列表");
+    if (localStorage[key] && sharingList.target) {
+      switchTo(localStorage[key]);
+      go(6);
+      return;
+    }
+    open("组队服务");
+  }
+  function navTo(n) {
+    if (n === 6) return showTeam();
+    if (!isLocal && (n === 3 || n === 1)) switchTo(local);
+    change(n);
+  }
+  function teamButton(v) {
+    if (!isLocal || !sharingList.target || git?.client.offline) return null;
+    const joined = sharingList.shared(v);
+    return (
+      <button
+        type="button"
+        className="share-toggle"
+        disabled={busy}
+        aria-pressed={joined}
+        onClick={() => run(async () => notify(await sharingList.toggle(v)))}
+      >
+        <Users size={15} />
+        {joined ? "移出队伍列表" : "加入队伍列表"}
+      </button>
+    );
+  }
+  function browse(v) {
+    if (!isLocal) switchTo(local);
+    setSource("local");
+    criteriaChange({ query: v.name, day: v.day });
+    open("");
+    change(3);
+  }
+  function searchOfficial(keyword, selectedDay = 0) {
+    criteriaChange({ query: keyword, day: selectedDay });
+    open("");
+    change(3);
+    setSource(canBrowse ? "web" : "local");
+    if (
+      canBrowse &&
+      !(
+        feed.keyword === keyword &&
+        feed.day === selectedDay &&
+        feed.rows.length
+      )
+    )
+      feed.run("search", keyword, selectedDay);
+  }
+  // A company is virtual until the first purchase, note or progress change.
+  async function materialize(v) {
+    if (isLocal || !extra.includes(v)) return v;
+    const created = await api("booths", "POST", {
+      ...shareFields(v),
+      marked: false,
+    });
+    select(created.id);
+    return created;
+  }
+  async function writeWorkspace(path, method = "GET", data) {
+    if (!isLocal && method !== "GET") {
+      const virtual = extra.find(
+        (v) => v.id === data?.boothId || path === "booths/" + v.id,
+      );
+      if (virtual) {
+        const created = await materialize(virtual);
+        if (data?.boothId === virtual.id)
+          data = { ...data, boothId: created.id };
+        else path = "booths/" + created.id;
+      }
+    }
+    return api(path, method, data);
+  }
+  const todays = React.useMemo(
+    () => t.booths.filter((b) => b.day === day),
+    [t, day],
+  );
+  const extra = React.useMemo(
+    () => companies.filter((v) => v.day === day),
+    [companies, day],
+  );
+  const entries = React.useMemo(() => {
+    const entries = new Map();
+    for (const item of t.items) {
+      if (!entries.has(item.boothId)) entries.set(item.boothId, []);
+      entries.get(item.boothId).push(item);
+    }
+    return entries;
+  }, [t.items]);
+  const seen = React.useMemo(() => {
+    try {
+      return new Set(
+        JSON.parse(
+          localStorage[
+            "cmcomp.reader." + t.id + ":" + day + "." + day + ".seen"
+          ] || "[]",
+        ),
+      );
+    } catch {
+      return new Set();
+    }
+  }, [page, day, t.id]);
+  const currentHalls = [...new Set(todays.map((v) => v.hall))].sort(
+    (a, b) => halls.indexOf(a) - halls.indexOf(b),
+  );
+  const filtered = (rows) =>
+    rows.filter(
+      (b) =>
+        (!hallFilter || b.hall === hallFilter) &&
+        (!quick ||
+          (quick === "note"
+            ? b.note || b.circleNote
+            : quick === "menu"
+              ? b.imageUrl || b.menuUrl
+              : entries.has(b.id) && b.progress !== "bought")) &&
+        (!color || b.color === color) &&
+        (!stars || b.marked) &&
+        boothMatches(b, query),
+    );
+  const list = filtered(
+    page === 0 && query
+      ? [...todays, ...extra]
+      : page === 1
+        ? todays.filter((v) => !isLocal || inLibrary(v, entries.has(v.id)))
+        : todays,
+  );
+  function showOnMap(v) {
+    date(v.day);
+    go(0);
+    reset();
+    select(v.id);
+    focusBooth({ ...v });
+    open("");
+    requestAnimationFrame(() =>
+      document
+        .querySelector(".layout .canvas")
+        ?.scrollIntoView({ block: "center" }),
+    );
+  }
+  const b =
+    t.booths.find((v) => v.id === selected) ||
+    extra.find((v) => v.id === selected);
+  const groups = todays.flatMap((booth) => {
+    const rows = (entries.get(booth.id) || []).filter(
+      (i) => !mine || i.requesterId === t.me.id,
+    );
+    return rows.length
+      ? [
+          {
+            booth,
+            rows,
+            total: rows.reduce((n, i) => n + i.quantity * i.price, 0),
+          },
+        ]
+      : [];
+  });
+  const paid = groups.filter((g) => g.booth.progress === "bought");
+  const totalPrice = (rows) => yen(rows.reduce((n, g) => n + g.total, 0));
+  function progressControl(booth) {
+    return (
+      <Progress
+        key={booth.id}
+        b={booth}
+        busy={busy}
+        onChange={
+          !sharingList.canProgress
+            ? undefined
+            : (v, patch) => mutate("booths/" + v.id, "PATCH", patch, modal)
+        }
+      />
+    );
+  }
+  function open(m) {
+    dialogVersion.current++;
+    if (sheets && modal === "发布我的表格" && git.personal && m !== modal) {
+      setGit((current) =>
+        current?.client === git.client && current.personal
+          ? { ...current, personal: null }
+          : current,
+      );
+    }
+    if (m !== "添加摊位") setPrefill(null);
+    if (m !== "Circle.ms") setReceipt(null);
+    fail("");
+    show(m);
+  }
+  function need(m) {
+    open(team ? m : "创建队伍");
+  }
+  function reset() {
+    search("");
+    filter(false);
+    setColor(0);
+    byHall("");
+    setQuick("");
+    select("");
+    place(false);
+    focusBooth(null);
+  }
+  function active(id) {
+    select(id);
+    open("摊位详情");
+  }
+  // Save library filters independently of map controls. Restore before the
+  // reader mounts so it can locate its previous scroll anchor.
+  const libraryKey = (n) => eventKey("cmcomp.menus.filters." + n);
+  useEffect(() => {
+    if (page !== 1 || !isLocal) return;
+    try {
+      localStorage[libraryKey(day)] = JSON.stringify({
+        query,
+        stars,
+        hallFilter,
+        quick,
+        color,
+      });
+    } catch {}
+  }, [page, isLocal, day, query, stars, hallFilter, quick, color]);
+  function restoreLibrary(n) {
+    try {
+      const saved = JSON.parse(localStorage[libraryKey(n)] || "null");
+      if (!saved) return;
+      search(saved.query || "");
+      filter(!!saved.stars);
+      byHall(saved.hallFilter || "");
+      setQuick(saved.quick || "");
+      setColor(saved.color || 0);
+    } catch {}
+  }
+  function change(n) {
+    personal(false);
+    go(n);
+    reset();
+    if (n === 1) restoreLibrary(day);
+    window.scrollTo(0, 0);
+  }
+  function notify(msg) {
+    tell(msg);
+    setTimeout(() => tell(""), 3200);
+  }
+  async function load() {
+    const seq = ++version.current;
+    try {
+      const next = await api("team");
+      if (version.current === seq) {
+        setTeam(next);
+        setOffline(false);
+      }
+    } catch (e) {
+      if (seq !== version.current) return;
+      if (e.status === 401) {
+        logout();
+        open("加入队伍");
+        fail("请重新加入队伍");
+      } else setOffline(true);
+    }
+  }
+  function logout() {
+    version.current++;
+    localStorage.removeItem(key);
+    session(local);
+    localStorage[modeKey] = "personal";
+    setTeam(null);
+    setOffline(false);
+    change(0);
+    open("");
+  }
+  useEffect(() => {
+    if (!token || busy || viewGit) return;
+    load();
+    if (isLocal) {
+      const refresh = () => {
+        if (!document.hidden) load();
+      };
+      document.addEventListener("visibilitychange", refresh);
+      return () => document.removeEventListener("visibilitychange", refresh);
+    }
+    const timer = setInterval(() => {
+      if (!document.hidden && !busy) load();
+    }, 8000);
+    return () => clearInterval(timer);
+  }, [token, busy, viewGit]);
+  useEffect(() => {
+    if (modal) dialog.current?.showModal();
+    else dialog.current?.close();
+  }, [modal]);
+  async function run(action) {
+    if (busy) return;
+    lock(true);
+    fail("");
+    try {
+      await action();
+    } catch (e) {
+      fail(e.message);
+    } finally {
+      lock(false);
+    }
+  }
+  function mutate(path, method, data, next = "") {
+    if (!team) return need("");
+    run(async () => {
+      await writeWorkspace(path, method, data);
+      open(next);
+    });
+  }
+  async function star(v) {
+    if (!canBrowse || !linked(v))
+      return mutate("booths/" + v.id, "PATCH", { marked: !v.marked }, modal);
+    if (pendingStars.current.has(v.id)) return;
+    pendingStars.current.add(v.id);
+    setStarCount(pendingStars.current.size);
+    fail("");
+    try {
+      await syncFavorite(api, v, { marked: !v.marked });
+      await currentPersonal.current?.();
+      notify(
+        v.name +
+          (v.marked ? " · 已取消 Circle.ms 收藏" : " · 已收藏到 Circle.ms"),
+      );
+    } catch (err) {
+      fail(v.name + " · " + err.message);
+    } finally {
+      pendingStars.current.delete(v.id);
+      setStarCount(pendingStars.current.size);
+    }
+  }
+  function addItem(id) {
+    select(id);
+    setEdit(null);
+    need("添加物品");
+  }
+  function remove(path, msg) {
+    if (confirm(msg)) mutate(path, "DELETE");
+  }
+  function submit(e) {
+    e.preventDefault();
+    const fields = new FormData(e.currentTarget);
+    const data = Object.fromEntries(fields);
+    run(async () => {
+      if (modal === "连接 GitHub") {
+        const next = await githubSession({ ...data, event: activeEvent() });
+        localStorage["cmcomp.repo"] = next.repo;
+        localStorage["cmcomp.branch"] = next.branch;
+        setGit(next);
+        open("GitHub 队伍");
+        return;
+      }
+      if (
+        viewGit &&
+        (!canBuy || !["添加摊位", "添加物品", "编辑物品"].includes(modal))
+      )
+        return;
+      if (["创建队伍", "加入队伍"].includes(modal)) {
+        if (
+          modal === "加入队伍" &&
+          !data.resume &&
+          (!data.code.trim() || !data.nickname.trim())
+        )
+          throw Error("请输入邀请码和昵称");
+        const root = normalizeServer(data.server);
+        delete data.server;
+        const r = data.resume
+          ? { token: data.resume.trim() }
+          : await request(
+              modal === "创建队伍" ? "teams" : "join",
+              "POST",
+              data,
+              "",
+              root,
+            );
+        const joined = await request("team", "GET", undefined, r.token, root);
+        const targetEvent = Object.hasOwn(events, joined.event)
+          ? joined.event
+          : activeEvent();
+        if (targetEvent !== activeEvent()) {
+          localStorage[eventKey("cmcomp.server", targetEvent)] = root;
+          localStorage[eventKey("cmcomp.mode", targetEvent)] = "team";
+          localStorage[eventKey("cmcomp.token", targetEvent)] = r.token;
+          localStorage["cmcomp.event"] = targetEvent;
+          location.replace(basePath + "?event=" + targetEvent);
+          return;
+        }
+        setGit(null);
+        localStorage["cmcomp.event"] = targetEvent;
+        localStorage[eventKey("cmcomp.server")] = root;
+        localStorage[modeKey] = "team";
+        localStorage[key] = r.token;
+        session(r.token);
+        setTeam(joined);
+        history.replaceState(null, "", basePath + "?event=" + targetEvent);
+        change(6);
+        date(1);
+        open("");
+        return;
+      }
+      if (!team) return;
+      if (modal === "标记本地社团") {
+        await api("booths/" + b.id, "PATCH", {
+          marked: true,
+          note: data.circleNote,
+          color: +data.color,
+        });
+        notify("已标记 " + b.name);
+        open("");
+        return;
+      }
+      if (modal === "修改 Circle 收藏") {
+        if (canBrowse) {
+          if (!officialEdit) throw Error("尚未读取官网收藏");
+          const patch = { marked: true };
+          if (!officialEdit.marked || officialEdit.color !== +data.color)
+            patch.color = +data.color;
+          if (data.circleNote !== (officialEdit.circleNote || ""))
+            patch.circleNote = data.circleNote;
+          await syncFavorite(api, officialEdit, patch);
+          notify("已同步并核对 Circle.ms 收藏");
+          open("");
+          return;
+        }
+        await api("circle/" + b.id, "PATCH", {
+          circleNote: data.circleNote,
+          color: +data.color,
+        });
+        notify("收藏修改已保存在本机");
+        open("摊位详情");
+        return;
+      }
+      if (modal === "添加摊位" || modal === "编辑摊位") {
+        const existing = modal === "编辑摊位" ? b : null;
+        data.marked = !!data.marked;
+        if (canBrowse && linked(existing) && data.marked !== existing.marked) {
+          await syncFavorite(api, existing, { marked: data.marked });
+          notify("已同步 Circle.ms 收藏");
+        }
+        data.day = +data.day;
+        if (
+          !existing ||
+          existing.hall !== data.hall ||
+          existing.space !== data.space ||
+          existing.day !== data.day
+        )
+          Object.assign(data, { x: null, y: null });
+        if (c109(t.event)) {
+          const point = resolveSpace(data.space, data.day);
+          if (point) data.hall = point.hall;
+        }
+        if (modal === "编辑摊位" && !existing) throw Error("该摊位已被移除");
+        const result = await writeWorkspace(
+          existing ? "booths/" + b.id : "booths",
+          existing ? "PATCH" : "POST",
+          data,
+        );
+        reset();
+        date(data.day);
+        select(result.id);
+        if (page !== 1) {
+          focusBooth(result);
+          go(0);
+        }
+      } else if (modal === "添加物品" || modal === "编辑物品") {
+        if (edit) {
+          await writeWorkspace("items/" + edit.id, "PATCH", {
+            ...data,
+            price: +data.price,
+            quantity: +data.quantity,
+            limit: +data.limit || 0,
+            purchased: data.purchased === "" ? null : +data.purchased,
+          });
+          notify("已保存到购买清单");
+        } else {
+          const q = fields.getAll("quantity"),
+            p = fields.getAll("price");
+          const rows = fields.getAll("name").map((name, i) => ({
+            name: name.trim(),
+            quantity: +q[i],
+            price: +p[i],
+            limit: +fields.getAll("limit")[i] || 0,
+            bundle: fields.getAll("bundle")[i]?.trim() || "",
+          }));
+          const choice = extra.find((v) => v.id === data.boothId);
+          if (choice && !isLocal) data.boothId = (await materialize(choice)).id;
+          await api("items/batch", "POST", { boothId: data.boothId, rows });
+          notify(tr("已添加 {n} 种物品").replace("{n}", rows.length));
+        }
+        select(data.boothId);
+        if (page !== 2) {
+          open("摊位详情");
+          return;
+        }
+      } else if (modal === "导入社团目录") {
+        const rows = parseRows(data.raw, true);
+        if (!rows.length) throw Error("目录里没有数据行");
+        if (c109(t.event))
+          for (const row of rows)
+            row.hall = resolveSpace(row.space, row.day)?.hall || row.hall;
+        let count = 0,
+          extra = 0;
+        for (let i = 0; i < rows.length; i += 250) {
+          const result = await personalApi("catalog", "POST", {
+            rows: rows.slice(i, i + 250),
+          });
+          count += result.added;
+          extra += result.enriched;
+        }
+        setSource("local");
+        criteriaChange({});
+        notify("新增 " + count + " 个社团，补充 " + extra + " 条资料");
+      } else if (modal === "批量导入") {
+        const known = new Set((await api("team")).booths.map(identity));
+        let count = 0;
+        for (const row of parseRows(data.raw)) {
+          if (c109(t.event))
+            row.hall = resolveSpace(row.space, row.day)?.hall || row.hall;
+          if (known.has(identity(row))) continue;
+          await api("booths", "POST", row);
+          known.add(identity(row));
+          count++;
+        }
+        reset();
+        notify("已导入 " + count + " 个摊位，重复项已跳过");
+      }
+      open("");
+    });
+  }
+  function identity(v) {
+    return JSON.stringify([v.name, v.day, v.hall, v.space]);
+  }
+  function purchase(i) {
+    const member = t.members.find((m) => m.id === i.requesterId)?.name;
+    const v = t.booths.find((v) => v.id === i.boothId);
+    return (
+      <article className="item" key={i.id}>
+        <div className="grow">
+          <strong>{i.name}</strong>
+          <small>
+            {!isLocal && member ? member + " · " : ""}
+            {yen(i.price)} × {i.quantity}{" "}
+            {i.limit > 0 && (
+              <span className={i.quantity > i.limit ? "danger" : ""}>
+                {" "}
+                · 限购 {i.limit}
+              </span>
+            )}{" "}
+            {i.bundle} {i.purchased != null && <> · 已购 {i.purchased}</>}
+          </small>
+        </div>
+        <b>{yen(i.price * i.quantity)}</b>
+        {canBuy && (!viewGit || i.requesterId === t.me.id) && (
+          <button
+            type="button"
+            className="flat"
+            title="编辑物品"
+            onClick={() => {
+              setEdit(i);
+              select(v.id);
+              need("编辑物品");
+            }}
+          >
+            <Pencil size={15} />
+          </button>
+        )}
+      </article>
+    );
+  }
+  function empty(msg) {
+    return (
+      <div className="empty">
+        <MapPin />
+        <p>{tr(msg)}</p>
+        <button
+          onClick={() =>
+            list.length < todays.length
+              ? reset()
+              : viewGit
+                ? manageGit()
+                : need("添加摊位")
+          }
+        >
+          {list.length < todays.length
+            ? "清除筛选"
+            : viewGit
+              ? "管理表格"
+              : "添加摊位"}
+        </button>
+      </div>
+    );
+  }
+  const editing = modal === "编辑摊位" ? b : null;
+  const form = [
+    "标记本地社团",
+    "修改 Circle 收藏",
+    "连接 GitHub",
+    "创建队伍",
+    "加入队伍",
+    "添加摊位",
+    "编辑摊位",
+    "编辑物品",
+    "添加物品",
+    "批量导入",
+    "导入社团目录",
+  ].includes(modal);
+  if (token && !team && !modal)
+    return (
+      <div className="empty">
+        {offline ? (
+          <>
+            <p>未能连接服务器</p>
+            <button onClick={load}>重试</button>
+            {!isLocal && (
+              <button onClick={() => switchTo(local)}>返回个人版</button>
+            )}
+          </>
+        ) : (
+          "正在载入…"
+        )}
+      </div>
+    );
+  return (
+    <>
+      <header>
+        <div className="bar">
+          <div className="brand">
+            <img src={basePath + "logo.svg"} />
+            CMComp
+          </div>
+          <nav>
+            {[
+              [MapIcon, 0],
+              [List, 3],
+              ...(c109(t.event) ? [[Building2, 5]] : []),
+              [BookOpen, 1],
+              [Users, 6],
+              [ShoppingBag, 2],
+            ].map(([Icon, i]) => (
+              <button
+                key={i}
+                className={
+                  (page === i ? "current " : "") +
+                  ([3, 5].includes(i) ? "optional-tab" : "")
+                }
+                onClick={() => navTo(i)}
+              >
+                <Icon />
+                {tr(pages[i])}
+              </button>
+            ))}
+            <button
+              className={
+                "more-pages " + ([3, 4, 5].includes(page) ? "current" : "")
+              }
+              onClick={() => open("更多")}
+            >
+              <Ellipsis />
+              更多
+            </button>
+          </nav>
+          <div className="actions">
+            <button
+              className="agent-link"
+              title="本地设置"
+              aria-label="本地设置"
+              onClick={settingsPage}
+            >
+              <Settings size={18} />
+              {bridgeStatus === "MCP 已连接" && <i />}
+            </button>
+            <button
+              className="connect"
+              aria-label="Circle.ms"
+              title="Circle.ms"
+              onClick={() => open("Circle.ms")}
+            >
+              <span className="orb" />
+              Circle.ms
+            </button>
+            {isLocal ? (
+              <button
+                className="primary"
+                aria-label="我的队伍"
+                title={linkTitle || undefined}
+                onClick={() => open("组队服务")}
+              >
+                <Users />
+                我的队伍{badge}
+              </button>
+            ) : (
+              <>
+                <button
+                  className="flat"
+                  onClick={() => (viewGit ? manageGit() : open("我的队伍"))}
+                >
+                  <Users />
+                  {viewGit ? backend : t.name} · {t.members.length}
+                  {badge}
+                </button>
+                <button className="primary" onClick={() => switchTo(local)}>
+                  个人版
+                </button>
+              </>
+            )}
+          </div>
+        </div>
+      </header>
+      {!chat && <ChatLauncher onOpen={() => openChat(true)} />}
+      {chat && (
+        <AgentChat
+          key={String(t.id) + ":" + String(viewGit) + ":" + String(t.me?.id)}
+          options={options}
+          ctx={ctx}
+          onDetails={directoryOpen}
+          onCatalog={searchOfficial}
+          canLoadCuts={canBrowse && !modal}
+          onSettings={() => {
+            openChat(false);
+            settingsPage();
+          }}
+          onClose={() => openChat(false)}
+        />
+      )}
+      <main>
+        {!connected && (
+          <div className="offline-banner" role="status">
+            {isLocal
+              ? "离线中 · 个人清单保存在本机"
+              : viewGit
+                ? "离线中 · 正在查看已载入的队伍表格"
+                : "离线中 · 队伍修改将在恢复连接后同步"}
+          </div>
+        )}
+        {page === 4 ? (
+          <>
+            <Preferences
+              preference={preference}
+              onLanguage={(value) => {
+                localStorage["cmcomp.lang"] = value;
+                updateLanguage(syncLanguage());
+              }}
+              local={isLocal}
+              t={t}
+              inherit={() =>
+                run(async () => {
+                  const result = await personalApi("inherit", "POST", {
+                    from: "C109",
+                  });
+                  notify("已继承 " + result.count + " 个关注");
+                })
+              }
+            />
+            <LocalSettings
+              t={t}
+              onChat={() => openChat(true)}
+              options={options}
+              save={storeOptions}
+              status={bridgeStatus}
+              onBack={() => go(returnPage)}
+              onScan={viewGit ? null : () => open("从社交媒体寻找品书")}
+              onExplore={() => {
+                setSource("local");
+                criteriaChange({ preferred: true });
+                go(3);
+              }}
+            />
+          </>
+        ) : (
+          <>
+            <section className="top">
+              <div>
+                <div className="eyebrow">
+                  <span>{t.event}</span> TOKYO BIG SIGHT
+                </div>
+                <h1>
+                  {tr(pages[page])}
+                  <em>{viewGit ? backend : isLocal ? "个人版" : "队伍版"}</em>
+                </h1>
+              </div>
+              <div className="days">
+                {(page === 3
+                  ? [0, ...dayNumbers(t.event)]
+                  : dayNumbers(t.event)
+                ).map((n) => (
+                  <button
+                    key={n}
+                    className={
+                      (page === 3
+                        ? browsing
+                          ? feed.day
+                          : criteria.day || 0
+                        : day) === n
+                        ? "active"
+                        : ""
+                    }
+                    onClick={() => {
+                      if (page === 3) {
+                        if (browsing) {
+                          feed.searchDirectory(feed.keyword.trim(), n);
+                          return;
+                        }
+                        criteriaChange({ ...criteria, day: n });
+                        return;
+                      }
+                      date(n);
+                      reset();
+                      if (page === 1) restoreLibrary(n);
+                    }}
+                  >
+                    {n ? "Day " + n : "全部"}
+                    {n !== 0 && events[t.event]?.dates[n - 1] && (
+                      <small>{localDate(events[t.event].dates[n - 1])}</small>
+                    )}
+                  </button>
+                ))}
+              </div>
+              <div className="actions">
+                {page === 5 ? (
+                  <a
+                    href="https://www.comiket.co.jp/info-a/C109/C109kigyou/"
+                    target="_blank"
+                    rel="noreferrer"
+                  >
+                    官方企业手册 ↗
+                  </a>
+                ) : page === 6 ? (
+                  <>
+                    {canBuy && (
+                      <button
+                        className="primary"
+                        onClick={() => need("添加摊位")}
+                      >
+                        <Plus />
+                        添加摊位
+                      </button>
+                    )}
+                    <button
+                      onClick={() => (viewGit ? manageGit() : open("我的队伍"))}
+                    >
+                      <Users />
+                      管理队伍
+                    </button>
+                  </>
+                ) : viewGit ? (
+                  <button className="primary" onClick={manageGit}>
+                    <RefreshCw />
+                    管理表格
+                  </button>
+                ) : (
+                  <>
+                    {isLocal &&
+                      page === 0 &&
+                      !t.booths.length &&
+                      c109(t.event) && (
+                        <button onClick={() => open("Circle.ms")}>
+                          导入收藏
+                        </button>
+                      )}
+                    {page !== 2 &&
+                      !(page === 3 && isLocal) &&
+                      (!isLocal || t.booths.length > 0 || page === 1) && (
+                        <button
+                          title="批量导入"
+                          onClick={() => need("批量导入")}
+                        >
+                          <ArrowDownToLine />
+                          导入
+                        </button>
+                      )}
+                    {page === 3 && isLocal && (
+                      <>
+                        <button onClick={() => open("导入社团目录")}>
+                          导入目录
+                        </button>
+                      </>
+                    )}
+                    {(page === 1 || page === 3) && (
+                      <button onClick={() => open("从社交媒体寻找品书")}>
+                        <Sparkles />
+                        从社交媒体寻找品书
+                      </button>
+                    )}
+                    {page === 1 && isLocal && events[t.event]?.catalog && (
+                      <CircleRefresh
+                        event={t.event}
+                        onUpdated={load}
+                        onLogin={() => open("Circle.ms")}
+                      />
+                    )}
+                    <button
+                      className="primary"
+                      onClick={() =>
+                        page === 2 && todays.length
+                          ? addItem(todays[0].id)
+                          : need("添加摊位")
+                      }
+                    >
+                      <Plus />
+                      {page === 2 && todays.length ? "添加物品" : "添加摊位"}
+                    </button>
+                  </>
+                )}
+              </div>
+            </section>
+            {(offline || (error && !modal)) && (
+              <p role="alert">{offline ? "同步中断，正在重连…" : tr(error)}</p>
+            )}
+            {sharingList.status && (
+              <p className="sync-note" role="status">
+                {tr(sharingList.status)}
+              </p>
+            )}
+            {page === 6 ? (
+              <TeamDirectory
+                key={t.id + ":" + day}
+                team={t}
+                day={day}
+                rows={todays}
+                entries={entries}
+                onOpen={directoryOpen}
+                onAdd={directoryBuy}
+                onLocate={showOnMap}
+                readOnly={!canBuy}
+                renderProgress={progressControl}
+                renderItems={(v) => (
+                  <div>{(entries.get(v.id) || []).map(purchase)}</div>
+                )}
+              />
+            ) : page === 5 ? (
+              <Companies
+                readOnly={!canBuy}
+                teamButton={teamButton}
+                rows={[...todays, ...extra]}
+                day={day}
+                entries={entries}
+                open={active}
+                map={showOnMap}
+                buy={addItem}
+                star={viewGit ? null : star}
+              />
+            ) : page === 3 ? (
+              <Circles
+                scope={t.id}
+                source={canBrowse ? source : null}
+                setSource={(n) => {
+                  setSource(n);
+                  criteriaChange({});
+                }}
+                feed={feed}
+                onFavorite={isLocal ? favorite : null}
+                booths={t.booths}
+                results={circles}
+                items={t.items}
+                filter={criteria}
+                aliases={browsing ? feed.aliases : aliases}
+                onQuery={setTypedQuery}
+                change={criteriaChange}
+                prefs={prefs}
+                setPrefs={(v) => {
+                  setPrefs(v);
+                  localStorage["cmcomp.preference"] = JSON.stringify(v);
+                }}
+                onOpen={directoryOpen}
+                onLocate={showOnMap}
+                star={star}
+                onAdd={directoryBuy}
+                Art={Art}
+                readOnly={viewGit}
+              />
+            ) : page !== 2 ? (
+              <div className={page === 0 ? "layout" : "gallery"}>
+                {page === 0 && (
+                  <div className="canvas panel">
+                    <div className="maphead">
+                      <MapPin />
+                      <strong>东京国际展示场</strong>
+                      <span className="grow"> · {list.length} 个摊位</span>
+                      {viewGit ? (
+                        <small>{canBuy ? "共享进度" : "离线只读"}</small>
+                      ) : placing ? (
+                        <button onClick={() => place(false)}>取消定位</button>
+                      ) : (
+                        isLocal && (
+                          <button onClick={() => need("地图设置")}>
+                            <Layers />
+                            底图
+                          </button>
+                        )
+                      )}
+                    </div>
+                    {placing && (
+                      <div className="placing">
+                        点击地图，设置「{b?.name}」的位置
+                      </div>
+                    )}
+                    <div className="stage">
+                      <Venue
+                        key={t.id + ":" + day}
+                        scope={t.id}
+                        day={day}
+                        onDay={(n) => {
+                          date(n);
+                          reset();
+                        }}
+                        onFavorite={isLocal ? favorite : null}
+                        event={t.event}
+                        team={!isLocal}
+                        onViewport={viewport}
+                        onConnect={() => open("Circle.ms")}
+                        connecting={modal === "Circle.ms"}
+                        restricted={!!(query || quick || stars || color)}
+                        focus={focus}
+                        hallFilter={hallFilter}
+                        clearHall={() => byHall("")}
+                        onSettings={isLocal ? () => need("地图设置") : null}
+                        onAdd={
+                          !canBuy
+                            ? null
+                            : (point) => {
+                                setPrefill(point);
+                                need("添加摊位");
+                              }
+                        }
+                        booths={(query
+                          ? list
+                          : [...list, ...filtered(extra)]
+                        ).map((v) => ({
+                          ...v,
+                          hasItems: entries.has(v.id),
+                          quantity: (entries.get(v.id) || []).reduce(
+                            (n, i) => n + i.quantity,
+                            0,
+                          ),
+                          team: !isLocal || sharingList.shared(v),
+                          seen: seen.has(v.id),
+                        }))}
+                        selectedId={b?.id}
+                        onSelect={active}
+                        placing={placing}
+                        onPlace={(x, y) => {
+                          if (placing && b) {
+                            mutate("booths/" + b.id, "PATCH", { x, y });
+                            place(false);
+                          }
+                        }}
+                        imageUrl={t.maps?.[day]}
+                      />
+                    </div>
+                  </div>
+                )}
+                <aside className="panel">
+                  <div className="tools">
+                    <div className="search">
+                      <Search />
+                      <input
+                        type="search"
+                        placeholder="搜索社团、摊位号"
+                        value={query}
+                        onChange={(e) => search(e.target.value)}
+                      />
+                    </div>
+                    <button
+                      aria-label="仅看星标"
+                      aria-pressed={stars}
+                      title="仅看星标"
+                      onClick={() => filter(!stars)}
+                    >
+                      <Star fill={stars ? "#ffb027" : "none"} />
+                    </button>
+                  </div>
+                  {todays.length > 0 && (
+                    <div className="filterbar">
+                      <select
+                        aria-label="筛选展馆"
+                        value={hallFilter}
+                        onChange={(e) => {
+                          focusBooth(null);
+                          byHall(e.target.value);
+                        }}
+                      >
+                        <option value="">全部展馆</option>
+                        {currentHalls.map((h) => (
+                          <option key={h} value={h}>
+                            {h} · {todays.filter((v) => v.hall === h).length}
+                          </option>
+                        ))}
+                      </select>
+                      {Object.entries({
+                        note: "有备注",
+                        menu: "有品书",
+                        todo: "待购",
+                      }).map(([k, title]) => (
+                        <button
+                          key={k}
+                          aria-pressed={quick === k}
+                          onClick={() => setQuick(quick === k ? "" : k)}
+                        >
+                          {tr(title)}
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                  {todays.some((v) => v.color) && (
+                    <div className="palette">
+                      {swatches.map(
+                        (hex, i) =>
+                          (!i || todays.some((v) => v.color === i)) && (
+                            <button
+                              key={i}
+                              aria-label={i ? "颜色 " + i : "全部颜色"}
+                              aria-pressed={color === i}
+                              style={{ "--tone": hex }}
+                              onClick={() => setColor(i === color ? 0 : i)}
+                            >
+                              {i || "全"}
+                            </button>
+                          ),
+                      )}
+                    </div>
+                  )}
+                  <div className="sectiontitle">
+                    <strong>
+                      {page === 0
+                        ? "摊位列表"
+                        : isLocal
+                          ? "我的品书"
+                          : "共享品书"}{" "}
+                      <span>{list.length}</span>
+                    </strong>
+                    {page === 1 && (
+                      <div className="reader-switch">
+                        {["网格", "连续浏览"].map((label, i) => (
+                          <button
+                            key={tr(label)}
+                            aria-pressed={reading === !!i}
+                            onClick={() => {
+                              setReading(!!i);
+                              localStorage["cmcomp.reading"] = i ? "on" : "off";
+                            }}
+                          >
+                            {tr(label)}
+                          </button>
+                        ))}
+                      </div>
+                    )}
+                    {page === 0 && viewGit && <small>按成员合并</small>}
+                  </div>
+                  {page === 1 && reading && list.length > 0 ? (
+                    <MenuReader
+                      key={t.id + ":" + day}
+                      scope={t.id + ":" + day}
+                      booths={list}
+                      onOpen={(v) => active(v.id)}
+                      onLocate={showOnMap}
+                      onAdd={(v) => addItem(v.id)}
+                      readOnly={viewGit}
+                      renderTeam={teamButton}
+                      onBrowse={browse}
+                      onUpdated={isLocal && canBrowse ? load : null}
+                    />
+                  ) : (
+                    <div className="rows">
+                      {list.map((v, i) => {
+                        const requests = entries.get(v.id) || [];
+                        return (
+                          <div
+                            className={
+                              "entry " + (v.id === selected ? "chosen" : "")
+                            }
+                            data-cut-id={page === 1 ? v.id : undefined}
+                            key={v.id}
+                          >
+                            <button
+                              className="flat row"
+                              onClick={() => active(v.id)}
+                            >
+                              <Art b={v} menu={page === 1} />
+                              <div className="grow">
+                                <strong>{v.name}</strong>
+                                <div className="meta">
+                                  <span className={"tag zone" + v.hall[0]}>
+                                    {v.hall} {v.space}
+                                  </span>
+                                  {page === 0 ? (
+                                    requests.length ||
+                                    v.progressAt ||
+                                    v.progress === "other" ? (
+                                      <Progress b={v} compact />
+                                    ) : (
+                                      v.author || v.owner || ""
+                                    )
+                                  ) : v.menuUrl || v.imageUrl ? (
+                                    "查看品书"
+                                  ) : (
+                                    "待补充品书"
+                                  )}
+                                </div>
+                                {v.note && (
+                                  <small className="line-note">{v.note}</small>
+                                )}
+                              </div>
+                              {page === 0 && (
+                                <i style={{ background: swatches[v.color] }}>
+                                  {v.color || i + 1}
+                                </i>
+                              )}
+                            </button>
+                            {page === 1 && (
+                              <div className="menu-extras">
+                                <SocialLinks b={v} includeMenu />
+                                {teamButton(v)}
+                              </div>
+                            )}
+                            {page === 0 && c109(t.event) && (
+                              <button
+                                className="flat aim"
+                                title={
+                                  locate(v)
+                                    ? "在地图定位 " + v.name
+                                    : "核对展馆和桌号"
+                                }
+                                onClick={() =>
+                                  locate(v) ? showOnMap(v) : active(v.id)
+                                }
+                              >
+                                {locate(v) ? <LocateFixed /> : "待核"}
+                              </button>
+                            )}
+                            {!viewGit && (
+                              <button
+                                className="flat fav"
+                                aria-label={v.marked ? "取消星标" : "星标摊位"}
+                                onClick={() => star(v)}
+                              >
+                                <Star
+                                  color={v.marked ? "#f5a623" : "#adb4c6"}
+                                  fill={v.marked ? "#ffbe3a" : "none"}
+                                />
+                              </button>
+                            )}
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+                  {!list.length &&
+                    (isLocal && c109(t.event) && !t.booths.length ? (
+                      <div className="empty start">
+                        <BookOpen />
+                        <h3>开始本届计划</h3>
+                        <button onClick={() => open("组队服务")}>
+                          创建或加入队伍
+                        </button>
+                        {c109(t.event) ? (
+                          <>
+                            <p>打开官网目录，按日期和颜色在地图找摊。</p>
+                            <button
+                              className="primary"
+                              onClick={() => open("Circle.ms")}
+                            >
+                              连接 Circle.ms
+                            </button>
+                          </>
+                        ) : (
+                          <p>官方配置图待公布，可先手动安排两天的购买计划。</p>
+                        )}
+                        <button
+                          className="flat"
+                          onClick={() => open("批量导入")}
+                        >
+                          粘贴表格
+                        </button>
+                      </div>
+                    ) : (
+                      empty("没有符合条件的摊位")
+                    ))}
+                </aside>
+              </div>
+            ) : (
+              <section className="panel shopping">
+                <div className="sectiontitle">
+                  <strong>
+                    已购买 {paid.length} / {groups.length} 摊 · 已花{" "}
+                    {yen(
+                      groups.reduce(
+                        (total, g) =>
+                          total +
+                          g.rows.reduce(
+                            (sum, item) =>
+                              sum +
+                              purchasedQuantity(item, g.booth) * item.price,
+                            0,
+                          ),
+                        0,
+                      ),
+                    )}
+                  </strong>
+                  {!isLocal && (
+                    <label className="check">
+                      <input
+                        type="checkbox"
+                        checked={mine}
+                        onChange={() => personal(!mine)}
+                      />
+                      只看我想买的
+                    </label>
+                  )}
+                </div>
+                <div className="sumline">
+                  <span>预计 {totalPrice(groups)}</span>
+                  <span>
+                    未购买{" "}
+                    {
+                      groups.filter(
+                        (g) => (g.booth.progress || "pending") === "pending",
+                      ).length
+                    }{" "}
+                    摊
+                  </span>
+                  <span>
+                    在排{" "}
+                    {groups.filter((g) => g.booth.progress === "queued").length}{" "}
+                    摊
+                  </span>
+                  <span>
+                    其他{" "}
+                    {groups.filter((g) => g.booth.progress === "other").length}{" "}
+                    摊
+                  </span>
+                </div>
+                <Totals
+                  key={t.id + ":" + day + ":" + t.me.id}
+                  t={t}
+                  day={day}
+                  locate={showOnMap}
+                />
+                {groups.map(({ booth, rows, total }) => (
+                  <section className="purchase-group" key={booth.id}>
+                    <div className="purchase-heading">
+                      <button
+                        type="button"
+                        className="flat purchase-link"
+                        onClick={() => active(booth.id)}
+                      >
+                        <Art b={booth} />
+                        <div>
+                          <strong>{booth.name}</strong>
+                          <small>
+                            {booth.hall} {booth.space} · {rows.length} 项 ·{" "}
+                            {yen(total)}
+                          </small>
+                        </div>
+                      </button>
+                      {progressControl(booth)}
+                    </div>
+                    {rows.map(purchase)}
+                  </section>
+                ))}
+                {!groups.length && (
+                  <p className="empty">
+                    当天暂无{mine ? "与我相关的" : ""}购买需求
+                  </p>
+                )}
+              </section>
+            )}
+          </>
+        )}
+        <footer>
+          <span>
+            {viewGit
+              ? git.repo +
+                " · " +
+                (sharingList.status
+                  ? tr(sharingList.status)
+                  : !connected
+                    ? tr("离线")
+                    : gitStatus || tr("前台每分钟同步")) +
+                " · " +
+                git.client.login
+              : isLocal
+                ? (gitStatus || "仅保存在本机") +
+                  " · " +
+                  t.booths.length +
+                  " 个摊位"
+                : "● " + (offline ? "离线" : "实时同步") + " · " + t.me.name}
+          </span>
+          <Link url="https://webcatalog.circle.ms/">Circle.ms 官方目录</Link>
+        </footer>
+      </main>
+      <dialog
+        className={modal === "摊位详情" ? "booth-sheet" : ""}
+        ref={dialog}
+        onCancel={(e) => {
+          e.preventDefault();
+          if (!busy) open("");
+        }}
+      >
+        <div className="dialogtitle">
+          <h2>
+            {modal === "GitHub 队伍" ? tr(backend) + tr(" 队伍") : tr(modal)}
+          </h2>
+          <button
+            className="flat"
+            disabled={busy}
+            onClick={() => open("")}
+            aria-label="关闭"
+          >
+            <X />
+          </button>
+        </div>
+        <form key={modal} onSubmit={submit}>
+          {sheetModal && sheetBusy && (
+            <small role="status">
+              表格正在后台同步，可关闭此窗口继续操作。
+            </small>
+          )}
+          <fieldset disabled={busy || (sheetModal && sheetTask)}>
+            {modal === "更多" && (
+              <>
+                <button
+                  type="button"
+                  onClick={() => {
+                    open("");
+                    navTo(3);
+                  }}
+                >
+                  <List />
+                  社团列表
+                </button>
+                {c109(t.event) && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      open("");
+                      navTo(5);
+                    }}
+                  >
+                    <Building2 />
+                    企业摊
+                  </button>
+                )}
+                <button type="button" onClick={settingsPage}>
+                  <Settings />
+                  本地设置
+                </button>
+              </>
+            )}
+            {modal === "查找该社团品书" && b && (
+              <MenusScan
+                booths={[b]}
+                event={t.event}
+                scan={scan}
+                apply={(rows) => applyMenus(rows, ctx)}
+                onSettings={settingsPage}
+                onClose={() => open("摊位详情")}
+              />
+            )}
+            {modal === "从社交媒体寻找品书" && (
+              <MenusScan
+                booths={page === 3 ? circles : page === 4 ? t.booths : list}
+                event={t.event}
+                scan={scan}
+                apply={(rows) => applyMenus(rows, ctx)}
+                onSettings={settingsPage}
+                onClose={() => open("")}
+              />
+            )}
+            {modal === "Circle.ms" && canBrowse && (
+              <button
+                type="button"
+                onClick={() => {
+                  setSource("web");
+                  criteriaChange({});
+                  open("");
+                  change(3);
+                }}
+              >
+                浏览官网社团列表
+              </button>
+            )}
+            {modal === "Circle.ms" && (
+              <CirclePanel
+                onSearch={searchOfficial}
+                t={t}
+                run={run}
+                initial={receipt}
+                done={imported}
+              />
+            )}
+            {linkedTeam &&
+              ["组队服务", "我的队伍", "GitHub 队伍"].includes(modal) && (
+                <div className="team-link-info" role="status">
+                  {badge}
+                  <strong>
+                    {git ? tr(backend) : tr("队伍服务器")} ·{" "}
+                    {git?.repo || linkedTeam.name}
+                  </strong>
+                </div>
+              )}
+            {modal === "连接 Google 表格" && (
+              <GoogleTeam
+                invite={gasInvite}
+                onSettings={settingsPage}
+                event={activeEvent()}
+                run={runSheet}
+                done={(next) => {
+                  if (
+                    sessionRef.current.token !== token ||
+                    sessionRef.current.client !== git?.client
+                  )
+                    return;
+                  gasInvite = "";
+                  setGit(next);
+                  if (sameDialog()) open("GitHub 队伍");
+                  else notify("已链接");
+                }}
+              />
+            )}
+            {modal === "连接 GitHub" && <GitFields />}
+            {modal === "GitHub 队伍" && git && (
+              <GitManage
+                connection={git}
+                run={sheets ? runSheet : run}
+                done={sheets ? updatedSheet : gitUpdated}
+                disconnect={() => {
+                  if (git.gas)
+                    sessionStorage.removeItem(eventKey("cmcomp.gas"));
+                  setGit(null);
+                  switchTo(local);
+                }}
+                publish={(next) => {
+                  if (sheets && !sameDialog()) return;
+                  setGit(next);
+                  open("发布我的表格");
+                }}
+                view={() => gitUpdated(git, "已打开合并地图")}
+              />
+            )}
+            {modal === "发布我的表格" && git && (
+              <GitPublish
+                connection={git}
+                run={sheets ? runSheet : run}
+                done={sheets ? updatedSheet : gitUpdated}
+              />
+            )}
+            {modal === "组队服务" && (
+              <>
+                <p>
+                  队伍成员都能更新整摊购买进度，清单显示最后修改人和时间。个人版记录需另行分享。
+                </p>
+                {localStorage[key] && (
+                  <button
+                    type="button"
+                    className="primary"
+                    onClick={() => switchTo(localStorage[key])}
+                  >
+                    进入上次的队伍
+                  </button>
+                )}
+                <button type="button" onClick={() => open("创建队伍")}>
+                  <Plus />
+                  创建队伍
+                </button>
+                <button type="button" onClick={() => open("加入队伍")}>
+                  <UserPlus />
+                  加入队伍
+                </button>
+                <small>
+                  当前服务　
+                  {teamRoot() ||
+                    (staticBuild
+                      ? "尚未配置，可直接使用下方共享表格"
+                      : location.origin)}
+                </small>
+                <button
+                  type="button"
+                  onClick={() =>
+                    sheets ? manageGit() : open("连接 Google 表格")
+                  }
+                >
+                  Google 表格
+                </button>
+                <small>
+                  每人维护一个分页，总表汇总同类商品和每人数量。队伍进度共享，各自维护购买需求。
+                </small>
+                <button
+                  type="button"
+                  onClick={() => (sheets ? open("连接 GitHub") : manageGit())}
+                >
+                  GitHub 加密表格
+                </button>
+                <small>
+                  每人维护一张加密表格，队伍进度共享。可自动发布所选摊位，离线时可解锁上次的快照。
+                </small>
+              </>
+            )}
+            {["创建队伍", "加入队伍"].includes(modal) && (
+              <>
+                <Field
+                  label="队伍服务器"
+                  name="server"
+                  type="url"
+                  value={
+                    (invite &&
+                      new URLSearchParams(location.search).get("server")) ||
+                    teamRoot() ||
+                    (staticBuild ? "" : location.origin)
+                  }
+                  required
+                />
+                {modal === "创建队伍" ? (
+                  <>
+                    <Field
+                      name="name"
+                      label="队伍名称"
+                      required
+                      placeholder="例如 冬日远征队"
+                    />
+                    <input type="hidden" name="event" value={activeEvent()} />
+                    <small>{activeEvent()}</small>
+                  </>
+                ) : (
+                  <Field name="code" label="邀请码" value={invite || ""} />
+                )}
+                <Field
+                  name="nickname"
+                  label="你的昵称"
+                  required={modal === "创建队伍"}
+                />
+                {modal === "加入队伍" && (
+                  <details>
+                    <summary>已有成员身份？跨设备恢复</summary>
+                    <Field
+                      name="resume"
+                      type="password"
+                      label="仅填写个人恢复码即可"
+                      autoComplete="off"
+                    />
+                  </details>
+                )}
+                <button
+                  type="button"
+                  className="flat"
+                  onClick={() =>
+                    open(modal === "创建队伍" ? "加入队伍" : "创建队伍")
+                  }
+                >
+                  {modal === "创建队伍"
+                    ? "已有邀请码？加入队伍"
+                    : "还没有队伍？创建队伍"}
+                  <ChevronRight />
+                </button>
+              </>
+            )}
+            {modal === "我的队伍" && (
+              <>
+                <h3>
+                  {t.name} · {t.event}
+                </h3>
+                <small>{teamRoot() || location.origin}</small>
+                <button type="button" onClick={() => switchTo(local)}>
+                  返回个人版
+                </button>
+                <div className="code">
+                  邀请码　{t.code}
+                  <button
+                    type="button"
+                    onClick={() =>
+                      run(async () => {
+                        await navigator.clipboard.writeText(
+                          location.origin +
+                            basePath +
+                            "?join=" +
+                            t.code +
+                            "&event=" +
+                            encodeURIComponent(t.event) +
+                            "&server=" +
+                            encodeURIComponent(teamRoot() || location.origin),
+                        );
+                        open("");
+                        notify("邀请链接已复制");
+                      })
+                    }
+                  >
+                    <Copy />
+                    复制链接
+                  </button>
+                </div>
+                <small>
+                  本机地址仅限本机使用。远程队友需通过同一台可访问的服务器加入。
+                </small>
+                <p>队员 · {t.members.map((m) => m.name).join("、")}</p>
+                <details>
+                  <summary>跨设备恢复成员身份</summary>
+                  <p>
+                    请私下保存个人恢复码。换设备或迁移后在「加入队伍」中使用，勿分享给队友。
+                  </p>
+                  <input
+                    aria-label="个人恢复码"
+                    value={token || ""}
+                    type="password"
+                    readOnly
+                    onFocus={(e) => e.target.select()}
+                  />
+                  <button
+                    type="button"
+                    onClick={() =>
+                      run(async () => {
+                        await navigator.clipboard.writeText(token);
+                        open("");
+                        notify("个人恢复码已复制");
+                      })
+                    }
+                  >
+                    复制个人恢复码
+                  </button>
+                </details>
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (
+                      confirm(
+                        "清除本机登录？请先保存个人恢复码。仅用邀请码重新加入会生成新身份。",
+                      )
+                    )
+                      logout();
+                  }}
+                >
+                  清除本机登录
+                </button>
+              </>
+            )}
+            {["添加摊位", "编辑摊位"].includes(modal) && (
+              <>
+                <Field
+                  name="name"
+                  label="社团名"
+                  value={editing?.name || prefill?.name}
+                  required
+                />
+                <div className="fields">
+                  <label>
+                    日期
+                    <select name="day" defaultValue={editing?.day || day}>
+                      {dayNumbers(t.event).map((n) => (
+                        <option key={n} value={n}>
+                          Day {n}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                  <label>
+                    展馆
+                    <input
+                      name="hall"
+                      list="halls"
+                      required
+                      defaultValue={
+                        editing?.hall ||
+                        prefill?.hall ||
+                        events[t.event]?.halls[0] ||
+                        ""
+                      }
+                    />
+                    <datalist id="halls">
+                      {(events[t.event]?.halls || []).map((h) => (
+                        <option key={h}>{h}</option>
+                      ))}
+                    </datalist>
+                  </label>
+                  <Field
+                    name="space"
+                    label="摊位号"
+                    required
+                    value={
+                      editing?.space ||
+                      (prefill ? prefill.code + (prefill.side || "") : "")
+                    }
+                    placeholder="カ23a"
+                  />
+                </div>
+                <Field
+                  name="socialUrl"
+                  type="url"
+                  label="社交主页"
+                  placeholder="https://x.com/…"
+                  value={editing?.socialUrl}
+                />
+                <Field
+                  name="circleUrl"
+                  type="url"
+                  label="Circle.ms 详情链接"
+                  value={editing?.circleUrl}
+                />
+                <Field
+                  name="menuUrl"
+                  type="url"
+                  label="品书原帖链接"
+                  value={editing?.menuUrl}
+                />
+                {!isLocal && (
+                  <Field
+                    name="imageUrl"
+                    type="url"
+                    label="品书图片链接"
+                    placeholder="https://…"
+                    value={editing?.imageUrl}
+                  />
+                )}
+                <label>
+                  采购备注
+                  <textarea name="note" defaultValue={editing?.note} rows="3" />
+                </label>
+                <label className="check">
+                  <input
+                    type="checkbox"
+                    name="marked"
+                    defaultChecked={editing?.marked ?? true}
+                  />
+                  {canBrowse && linked(editing)
+                    ? "同步 Circle.ms 收藏（取消范围沿用官网设置）"
+                    : "星标并纳入品书同步"}
+                </label>
+                <small>
+                  {c109(t.event)
+                    ? "按 C109 桌号自动匹配展馆，区分 A 和 a。未匹配的记录只显示在列表里。"
+                    : "请填写展馆和摊位号。"}
+                </small>
+                {editing && (
+                  <button
+                    className="danger"
+                    type="button"
+                    onClick={() =>
+                      remove(
+                        "booths/" + b.id,
+                        "删除该摊位和关联的所有购买记录？",
+                      )
+                    }
+                  >
+                    <Trash2 />
+                    删除摊位
+                  </button>
+                )}
+              </>
+            )}
+            {["标记本地社团", "修改 Circle 收藏"].includes(modal) &&
+              b &&
+              (canBrowse && linked(b) && !officialEdit ? (
+                <p>{busy ? "正在读取 Circle.ms 收藏…" : "未能读取官网收藏"}</p>
+              ) : (
+                <CircleEdit
+                  b={officialEdit || b}
+                  online={canBrowse && linked(b)}
+                />
+              ))}
+            {modal === "摊位详情" && b && (
+              <>
+                <div className="detail">
+                  <Art b={b} />
+                  <div className="grow">
+                    <h3>{b.name}</h3>
+                    <small>
+                      Day {b.day} · {b.hall} {b.space}
+                    </small>
+                  </div>
+                  {viewGit ? (
+                    <small>{b.owners?.join(" · ")}</small>
+                  ) : (
+                    <button type="button" onClick={() => need("编辑摊位")}>
+                      <Pencil />
+                      编辑
+                    </button>
+                  )}
+                </div>
+                {progressControl(b)}
+                {b.author && <small>作者　{b.author}</small>}
+                {b.genre && <small>题材　{b.genre}</small>}
+                {!viewGit && (
+                  <div className="links">
+                    <button type="button" onClick={() => star(b)}>
+                      <Star fill={b.marked ? "#ffbe3a" : "none"} />
+                      {b.marked
+                        ? "取消星标"
+                        : b.corporate
+                          ? "星标企业"
+                          : "星标社团"}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => open("查找该社团品书")}
+                    >
+                      查找品书
+                    </button>
+                  </div>
+                )}
+                {!viewGit ? (
+                  <InlineNote
+                    key={b.id}
+                    b={b}
+                    save={async (note) => {
+                      await writeWorkspace("booths/" + b.id, "PATCH", { note });
+                      await load();
+                    }}
+                  />
+                ) : (
+                  b.note && <p className="memo">{b.note}</p>
+                )}
+                {isLocal && (
+                  <label className="check">
+                    <input
+                      type="checkbox"
+                      checked={!!b.priority}
+                      onChange={(e) =>
+                        mutate(
+                          "booths/" + b.id,
+                          "PATCH",
+                          { priority: e.target.checked ? 1 : 0 },
+                          modal,
+                        )
+                      }
+                    />
+                    优先前往
+                  </label>
+                )}
+                {isLocal && (
+                  <button
+                    type="button"
+                    className="edit-circle"
+                    onClick={() => favorite(b)}
+                  >
+                    <span style={{ background: swatches[b.color] }}>
+                      {b.color}
+                    </span>
+                    {linked(b) ? "修改 Circle 备注和颜色" : "标记颜色和备注"}{" "}
+                    <Pencil size={14} />
+                    {b.circleDirty && <small>待同步</small>}
+                  </button>
+                )}
+                {b.circleNote && b.circleNote !== b.note && (
+                  <small>Circle 备注　{b.circleNote}</small>
+                )}
+                {b.description && (
+                  <details>
+                    <summary>社团介绍</summary>
+                    <p>{b.description}</p>
+                  </details>
+                )}
+                <div className="links">
+                  <SocialLinks b={b} includeMenu />
+                  {!b.corporate && (
+                    <button type="button" onClick={() => browse(b)}>
+                      在社团列表查看
+                    </button>
+                  )}
+                </div>
+                {b.imageUrl && (
+                  <a href={b.imageUrl} target="_blank" rel="noreferrer">
+                    <img
+                      className="poster"
+                      src={b.imageUrl}
+                      alt="打开品书原图"
+                      referrerPolicy="no-referrer"
+                    />
+                  </a>
+                )}
+                <div className="links">
+                  {teamButton(b)}
+                  {isLocal && (
+                    <button type="button" onClick={() => need("上传品书")}>
+                      <Upload />
+                      上传品书
+                    </button>
+                  )}
+                  {c109(t.event) && locate(b) && (
+                    <button type="button" onClick={() => showOnMap(b)}>
+                      <LocateFixed />
+                      在地图查看
+                    </button>
+                  )}
+                  {t.maps?.[day] && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (!team) return need("");
+                        go(0);
+                        search("");
+                        filter(false);
+                        place(true);
+                        open("");
+                        window.scrollTo(0, 0);
+                      }}
+                    >
+                      <LocateFixed />
+                      底图定位
+                    </button>
+                  )}
+                </div>
+                <div className="sectiontitle">
+                  <strong>购买需求</strong>
+                  {canBuy && (
+                    <button
+                      className="flat"
+                      type="button"
+                      onClick={() => addItem(b.id)}
+                    >
+                      <Plus />
+                      添加物品
+                    </button>
+                  )}
+                </div>
+                {t.items.filter((i) => i.boothId === b.id).map(purchase)}
+              </>
+            )}
+            {["添加物品", "编辑物品"].includes(modal) && (
+              <>
+                <label>
+                  摊位
+                  <select
+                    name="boothId"
+                    value={b?.id || ""}
+                    onChange={(e) => select(e.target.value)}
+                  >
+                    {(extra.includes(b) ? [b, ...todays] : todays).map((v) => (
+                      <option key={v.id} value={v.id}>
+                        {v.hall} {v.space} · {v.name}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                {!edit &&
+                  b &&
+                  c109(t.event) &&
+                  (b.corporate || locate(b)?.corporate) && (
+                    <label>
+                      购买日期
+                      <select
+                        aria-label="购买日期"
+                        value={day}
+                        onChange={(e) => {
+                          const n = Number(e.target.value);
+                          const booth = [...t.booths, ...companies].find(
+                            (v) =>
+                              v.day === n &&
+                              v.hall === b.hall &&
+                              v.space === b.space,
+                          );
+                          if (booth) {
+                            date(n);
+                            select(booth.id);
+                          }
+                        }}
+                      >
+                        {dayNumbers(t.event).map((n) => (
+                          <option key={n} value={n}>
+                            Day {n} · {localDate(events[t.event].dates[n - 1])}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                  )}
+                {!edit ? (
+                  <BatchItems booth={b} options={options} />
+                ) : (
+                  <>
+                    {" "}
+                    <Field
+                      label="物品名称"
+                      required
+                      name="name"
+                      value={edit?.name}
+                    />
+                    <div className="fields">
+                      <Field
+                        label="单价（日元）"
+                        required
+                        type="number"
+                        min="0"
+                        name="price"
+                        value={edit?.price ?? 0}
+                      />
+                      <Field
+                        label="数量"
+                        required
+                        type="number"
+                        min="1"
+                        name="quantity"
+                        value={edit?.quantity ?? 1}
+                      />
+                    </div>
+                    <div className="fields">
+                      <Field
+                        name="limit"
+                        label="限购数量"
+                        type="number"
+                        min="1"
+                        value={edit.limit || ""}
+                      />
+                      <Field
+                        name="purchased"
+                        label="部分购入数量"
+                        type="number"
+                        min="0"
+                        value={edit.purchased ?? ""}
+                        placeholder="跟随整摊进度"
+                      />
+                    </div>
+                    <Field
+                      name="bundle"
+                      label="套装说明"
+                      value={edit.bundle || ""}
+                    />
+                  </>
+                )}
+                {edit && (
+                  <button
+                    type="button"
+                    className="danger"
+                    onClick={() =>
+                      remove("items/" + edit.id, "删除这项购买需求？")
+                    }
+                  >
+                    删除物品
+                  </button>
+                )}
+              </>
+            )}
+            {["地图设置", "上传品书"].includes(modal) && (
+              <>
+                <p>
+                  {modal === "地图设置"
+                    ? "替换 Day " + day + " 的本地底图后，请核对各摊位的位置。"
+                    : "图片仅保存在当前设备。队友可以通过共享的原帖和图片链接查看品书。"}
+                </p>
+                <label>
+                  选择图片（最大 16 MiB）
+                  <input
+                    type="file"
+                    accept="image/png,image/jpeg,image/webp,image/gif"
+                    onChange={(e) => {
+                      const file = e.target.files[0];
+                      if (file)
+                        mutate(
+                          modal === "地图设置"
+                            ? "map?day=" + day
+                            : "booths/" + b.id + "/image",
+                          "POST",
+                          file,
+                        );
+                    }}
+                  />
+                </label>
+                {modal === "地图设置" && t.maps?.[day] && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (confirm("移除当天底图？"))
+                        mutate("map?day=" + day, "DELETE");
+                    }}
+                  >
+                    恢复示意图
+                  </button>
+                )}
+                {modal === "上传品书" && b?.imageUrl && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (confirm("移除品书图片？"))
+                        mutate("booths/" + b.id, "PATCH", { imageUrl: "" });
+                    }}
+                  >
+                    移除图片
+                  </button>
+                )}
+              </>
+            )}
+            {modal === "导入社团目录" && (
+              <>
+                <p>
+                  用 CSV
+                  或制表符表格补充本地社团。前四列必填，后续列可留空。新记录默认不加星标，已有收藏只补缺失的资料。
+                </p>
+                <code>
+                  社团名,天数,展馆,摊位号,社交主页,Circle.ms,品书原帖,作者,题材,简介,社团图,右侧社团图
+                </code>
+                <small>
+                  社团图请填写图片链接，也可以在 Circle.ms
+                  面板单独导入本地图包。
+                </small>
+                <label className="picker">
+                  选择目录文件
+                  <input
+                    type="file"
+                    accept=".csv,.tsv,.txt"
+                    onChange={(e) => {
+                      const f = e.target.files[0],
+                        field = e.target.form.elements.raw;
+                      if (f)
+                        run(async () => {
+                          field.value = await f.text();
+                        });
+                    }}
+                  />
+                </label>
+                <textarea
+                  aria-label="社团目录"
+                  required
+                  name="raw"
+                  rows="6"
+                  placeholder="社团名,1,东1,ア16a"
+                />
+                {c109(t.event) && (
+                  <button type="button" onClick={() => open("Circle.ms")}>
+                    从 Circle.ms 导入官方收藏
+                  </button>
+                )}
+              </>
+            )}
+            {modal === "批量导入" && (
+              <>
+                <p>
+                  按模板粘贴 CSV
+                  或表格。后面三列链接可省略，导入的摊位将自动星标。
+                </p>
+                <code>社团名,天数,展馆,摊位号,社交主页,Circle.ms,品书原帖</code>
+                <textarea required name="raw" placeholder="白夜,1,东1,カ-23a" />
+              </>
+            )}
+            {error && <p role="alert">{tr(error)}</p>}
+            {modal === "修改 Circle 收藏" &&
+              canBrowse &&
+              !officialEdit &&
+              !busy && (
+                <button type="button" onClick={() => favorite(b)}>
+                  重新读取官网收藏
+                </button>
+              )}
+            {form &&
+              !(modal === "修改 Circle 收藏" && canBrowse && !officialEdit) && (
+                <button type="submit" className="primary">
+                  {busy
+                    ? "保存中…"
+                    : modal === "修改 Circle 收藏" && canBrowse
+                      ? "保存到 Circle.ms"
+                      : modal === "添加物品"
+                        ? "全部添加到清单"
+                        : modal.includes("队伍") || modal === "连接 GitHub"
+                          ? tr(modal)
+                          : "保存"}
+                </button>
+              )}
+          </fieldset>
+        </form>
+      </dialog>
+      {(busy || starCount > 0) && !modal && (
+        <div className="toast" role="status">
+          {starCount
+            ? "正在同步 " + starCount + " 个 Circle.ms 收藏…"
+            : "正在保存…"}
+        </div>
+      )}
+      {notice && !starCount && !busy && (
+        <div className="toast">
+          <CheckCircle2 />
+          {tr(notice)}
+        </div>
+      )}
+    </>
+  );
+}
+if (
+  shortcut ||
+  (activeEvent() === "C110" && !location.search.includes("event="))
+) {
+  const url = new URL(location.href);
+  url.searchParams.delete("open");
+  url.searchParams.set("event", activeEvent());
+  history.replaceState(null, "", url);
+}
+applyAppearance();
+Promise.all([configure(), discoverModelTransport()]).then(() =>
+  createRoot(document.getElementById("root")).render(<App />),
+);
+
+if (import.meta.env.PROD && "serviceWorker" in navigator) {
+  const inform = () =>
+    navigator.serviceWorker.controller?.postMessage({ season: activeEvent() });
+  inform();
+  navigator.serviceWorker.addEventListener("controllerchange", inform);
+  navigator.serviceWorker
+    .register(basePath + "sw.js", { updateViaCache: "none" })
+    .then(inform)
+    .catch((error) => console.warn("离线缓存不可用", error));
+}

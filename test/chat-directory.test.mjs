@@ -1,0 +1,186 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { once } from "node:events";
+import { existsSync } from "node:fs";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { createApp } from "../server.mjs";
+
+import { readFileSync } from "node:fs";
+test("empty chat searches Circle by day, then saves and revokes automatic starred cut access", async (t) => {
+  if (!existsSync(new URL("../dist/index.html", import.meta.url)))
+    return t.skip("Run npm run build first");
+  const { chromium } = await import("playwright-core").catch(() => ({}));
+  let browser;
+  if (chromium) {
+    for (const channel of [undefined, "chrome", "msedge"]) {
+      try {
+        browser = await chromium.launch({ channel, headless: true });
+        break;
+      } catch {}
+    }
+  }
+  if (!browser) return t.skip("Chrome / Chromium unavailable");
+
+  const dir = await mkdtemp(join(tmpdir(), "cmcomp-chat-ui-"));
+  const app = createApp(dir, { CMCOMP_MODE: "combined" });
+  t.after(async () => {
+    await browser.close();
+    const closed = once(app, "close");
+    app.close();
+    app.closeAllConnections();
+    await closed;
+    await rm(dir, { recursive: true, force: true });
+  });
+  app.listen(0, "127.0.0.1");
+  await once(app, "listening");
+  const base = "http://127.0.0.1:" + app.address().port;
+  const errors = [];
+  const page = await browser.newPage({
+    viewport: { width: 390, height: 865 },
+    locale: "zh-CN",
+    serviceWorkers: "block",
+  });
+  page.setDefaultTimeout(12000);
+  page.on("pageerror", (e) => errors.push(e.message));
+  const img =
+    "data:image/png;base64," +
+    readFileSync(new URL("../public/icon-180.png", import.meta.url)).toString(
+      "base64",
+    );
+  const button = (name) =>
+    page.getByRole("button", { name, exact: true }).first();
+  const asks = [],
+    searches = [];
+  const query = "ブルアカ";
+  const circle = "Snow Garden";
+  await page.route("**/api/agent/webcatalog", (route) => {
+    const body = route.request().postDataJSON();
+    searches.push(body);
+    return route.fulfill({
+      json: {
+        status: "ready",
+        url:
+          "https://webcatalog.circle.ms/circle/list?day=2&keyword=" +
+          encodeURIComponent(query),
+        rows: [
+          {
+            webId: "9901",
+            name: circle,
+            day: 2,
+            space: "ア16ab",
+            favoriteColor: 2,
+            images: [img, img],
+          },
+        ],
+        visibleIds: ["9901"],
+        more: true,
+      },
+    });
+  });
+  await page.route("**/api/agent/chat", (route) => {
+    const request = route.request().postDataJSON();
+    asks.push(request);
+    const message =
+      asks.length === 1
+        ? {
+            role: "assistant",
+            content: "INTERMEDIATE",
+            tool_calls: [
+              {
+                id: "q",
+                type: "function",
+                function: {
+                  name: "web_catalog",
+                  arguments: JSON.stringify({ query, day: 2 }),
+                },
+              },
+            ],
+          }
+        : {
+            role: "assistant",
+            content:
+              "<think>HIDDEN</think>OK" +
+              asks.length +
+              (asks.length === 2 ? " " + circle : ""),
+          };
+    return route.fulfill({ json: { message } });
+  });
+  await page.goto(base);
+  const launcher = page.locator(".ac-launch");
+  await launcher.waitFor();
+  assert.equal(await page.locator("header .chat-open").count(), 0);
+  const start = await launcher.boundingBox();
+  assert.equal(start.width, 48);
+  assert.ok(start.y + start.height < 865 - 64);
+  assert.ok(start.x + start.width <= 390 - 70);
+  await page.mouse.move(start.x + 24, start.y + 24);
+  await page.mouse.down();
+  await page.mouse.move(start.x - 70, start.y - 90, { steps: 6 });
+  await page.mouse.up();
+  const moved = await launcher.boundingBox();
+  assert.ok(moved.x < start.x - 60 && moved.y < start.y - 90);
+  await launcher.click();
+  await button("收起助手").click();
+  await page.locator(".ac-mini").waitFor();
+  assert.deepEqual(await launcher.boundingBox(), moved);
+  await launcher.click();
+  await button("关闭助手").click();
+  await page.setViewportSize({ width: 1280, height: 820 });
+  assert.ok((await launcher.boundingBox()).width > 90);
+  await page.setViewportSize({ width: 390, height: 865 });
+  await button("本地设置").click();
+  const permission = page.getByRole("checkbox", {
+    name: "允许助手读取星标社团头图",
+  });
+  assert.equal(await permission.isChecked(), false);
+  await page.getByLabel("接口地址", { exact: true }).fill(base + "/v1");
+  await page.getByLabel("模型名称", { exact: true }).fill("fixture");
+  await button("保存并打开品书助手").click();
+  await page.getByText("当前接口未启用联网搜索", { exact: true }).waitFor();
+  await button("在 Circle 搜索第二天的蔚蓝档案社团").click();
+  await page.getByText("OK2 " + circle, { exact: true }).waitFor();
+  assert.doesNotMatch(
+    await page.locator(".ac-panel").innerText(),
+    /HIDDEN|INTERMEDIATE|读取官网目录/,
+  );
+  assert.equal(await page.locator(".ac-result").count(), 1);
+  assert.equal(searches.length, 1);
+  assert.deepEqual(
+    [searches[0].action, searches[0].query, searches[0].day],
+    ["search", query, 2],
+  );
+  assert.equal(await page.locator(".ac-card img").count(), 2);
+  assert.doesNotMatch(JSON.stringify(asks), /base64/);
+  await page.locator(".ac-open").click();
+  assert.equal(
+    await page.locator("dialog[open] h3").first().innerText(),
+    circle,
+  );
+  await page.locator('dialog[open] button[aria-label="关闭"]').first().click();
+  await button("清空对话").click();
+  await button("偏好推荐").click();
+  await page.getByText("OK3").waitFor();
+  assert.match(asks[2].messages.at(-1).content, /Snow Garden/);
+  assert.doesNotMatch(JSON.stringify(asks[2]), /base64|blob:|9901|ア16/);
+  await button("模型设置").click();
+  await permission.check();
+  await button("保存并打开品书助手").click();
+  await button("偏好推荐").click();
+  await page.getByText("OK4").waitFor();
+  assert.equal(
+    asks[3].messages.at(-1).content.filter((p) => p.type === "image_url")
+      .length,
+    2,
+  );
+  await page.reload();
+  await button("本地设置").click();
+  assert.equal(await permission.isChecked(), true);
+  await permission.uncheck();
+  await button("保存并打开品书助手").click();
+  await button("偏好推荐").click();
+  await page.getByText("OK5").waitFor();
+  assert.doesNotMatch(JSON.stringify(asks[4]), /base64|blob:/);
+  assert.deepEqual(errors, []);
+});

@@ -1,0 +1,588 @@
+import { language, tr } from "./i18n.js";
+import {
+  memberId,
+  memberTitle,
+  memberColumns,
+  sheetHeaders,
+  labelsByLanguage,
+  headerLanguage,
+  summaryHeaders,
+  initRequests,
+  macroScript,
+  validatedSheets,
+} from "./sheetsMacro.js";
+import { combined } from "./tables.js";
+
+import { legacyProgress, progressLabels } from "./progress.js";
+
+const phases = new Map(
+  Object.values(labelsByLanguage).flatMap((labels) =>
+    Object.entries(labels).map(([key, value]) => [value, key]),
+  ),
+);
+
+const legacy = new Map([
+  ["待购", "open"],
+  ["待认领", "open"],
+  ["已认领", "claimed"],
+  ["已购", "bought"],
+  ["缺货", "soldout"],
+  ["完售", "soldout"],
+  ...["open", "claimed", "bought", "soldout"].map((v) => [v, v]),
+]);
+const link = (v) => (/^https?:\/\//i.test(v) && URL.canParse(v) ? v : "");
+export function sheetKey(url) {
+  const key = url
+    .trim()
+    .match(
+      /^https:\/\/docs\.google\.com\/spreadsheets\/(?:u\/\d+\/)?d\/([\w-]+)(?:[/?#]|$)/i,
+    )?.[1];
+  if (!key) throw Error("请粘贴 Google 表格的完整共享链接");
+  return key;
+}
+export function encodeRows(table, login, lang = "zh") {
+  const labels = labelsByLanguage[lang] || progressLabels;
+  const byBooth = new Map();
+  for (const item of table.items) {
+    if (!byBooth.has(item.boothId)) byBooth.set(item.boothId, []);
+    byBooth.get(item.boothId).push(item);
+  }
+  const rows = table.booths.flatMap((b) => {
+    const products = byBooth.get(b.id) || [];
+    const state = b.progress ? b : legacyProgress(products);
+    // A booth has one progress cell, so editing it once updates every product.
+    return (products.length ? products : [null]).map((i, index) =>
+      [
+        b.day,
+        b.hall,
+        b.space,
+        b.name,
+        i?.name,
+        i?.price,
+        i?.quantity,
+        index ? "" : labels[state.progress],
+        login,
+        b.menuUrl,
+        link(b.imageUrl),
+        b.socialUrl,
+        b.circleUrl,
+        b.note,
+        b.id,
+        i?.id,
+        b.sourceId,
+        index ? "" : state.progressNote,
+        index ? "" : b.progressAt,
+        i?.limit,
+        i?.bundle,
+        i?.purchased,
+        b.socialUrls?.filter(link).join("\n"),
+        link(b.thumbnailUrl),
+        link(b.secondThumbnailUrl),
+        index || (!b.progressAt && state.progress === "pending")
+          ? ""
+          : b.progressBy || login,
+      ].map((v) => v ?? ""),
+    );
+  });
+  // A progress-only row can update another member's stall while leaving their
+  // purchases and formulas untouched. No item name means no demand in totals.
+  for (const b of table.updates || []) {
+    const row = Array(memberColumns).fill("");
+    Object.assign(row, {
+      0: b.day,
+      1: b.hall,
+      2: b.space,
+      3: b.name,
+      7: labels[b.progress],
+      8: login,
+      14: "@CMComp-progress",
+      17: b.progressNote || "",
+      18: b.progressAt,
+      25: b.progressBy || login,
+    });
+    rows.push(row);
+  }
+  return rows;
+}
+export function decodeRows(rows, login, event = "C109") {
+  const updates = [];
+  const booths = new Map(),
+    items = [],
+    seen = new Set(),
+    states = new Map();
+  rows.forEach((row, index) => {
+    if (!row.some((v) => String(v).trim())) return;
+    const [
+      d,
+      hall,
+      space,
+      name,
+      itemName,
+      p,
+      q,
+      s,
+      ,
+      menu,
+      image,
+      social,
+      circle,
+      note = "",
+      bid,
+      iid,
+      sourceId,
+      progressNote,
+      progressAt,
+      limit,
+      bundle,
+      purchased,
+      socialUrls,
+      thumbnailUrl,
+      secondThumbnailUrl,
+      progressBy,
+    ] = row.map((v) => String(v).trim());
+    const day = Number(d),
+      price = Number(p || 0),
+      quantity = Number(q || 1),
+      status = legacy.get(s || "待购");
+    const problem = (msg) => {
+      throw Error(
+        memberTitle(login, event) + " 第 " + (index + 2) + " 行" + msg,
+      );
+    };
+    if (
+      !Number.isInteger(day) ||
+      day < 1 ||
+      day > (event === "C110" ? 2 : 3) ||
+      !name ||
+      !space ||
+      !hall
+    )
+      problem("请填写本届日期、馆、摊号和摊位名");
+    if (bid === "@CMComp-progress" && !itemName) {
+      if (!phases.has(s) || !Date.parse(progressAt))
+        problem("请检查共享进度和更新时间");
+      updates.push({
+        day,
+        hall,
+        space,
+        name,
+        progress: phases.get(s),
+        progressNote: progressNote || "",
+        progressAt,
+        progressBy: progressBy || login,
+      });
+      return;
+    }
+    const id = bid || JSON.stringify([day, hall, space, name]);
+    const b = {
+      id,
+      day,
+      hall,
+      space,
+      name,
+      note,
+      menuUrl: link(menu),
+      imageUrl: link(image),
+      ...(link(thumbnailUrl) ? { thumbnailUrl } : {}),
+      ...(link(secondThumbnailUrl) ? { secondThumbnailUrl } : {}),
+      socialUrl: link(social),
+      ...(socialUrls
+        ? { socialUrls: socialUrls.split(/\s+/).filter(link) }
+        : {}),
+      circleUrl: link(circle),
+      sourceId: sourceId || undefined,
+    };
+    if (booths.has(id) && JSON.stringify(booths.get(id)) !== JSON.stringify(b))
+      problem("同一摊位的资料不一致");
+    booths.set(id, b);
+    if (!states.has(id)) states.set(id, { previous: [] });
+    const state = states.get(id);
+    if (s && !status && !phases.has(s)) problem("请检查摊位进度");
+    // A manual edit can be on any product row. Keep the winning status,
+    // timestamp, editor and note together, including intentionally empty notes.
+    if (
+      phases.has(s) &&
+      (!state.progress ||
+        (Date.parse(progressAt) || 0) > (Date.parse(state.at) || 0))
+    ) {
+      state.progress = phases.get(s);
+      state.note = progressNote;
+      state.at = progressAt;
+      state.by = progressBy;
+    }
+    if (!itemName) return;
+    state.previous.push({ name: itemName, status });
+    if (
+      !Number.isSafeInteger(price) ||
+      price < 0 ||
+      !Number.isSafeInteger(quantity) ||
+      quantity < 1
+    )
+      problem("请检查单价和数量");
+    const itemId = iid || "row-" + (index + 2);
+    if (seen.has(itemId)) problem("物品编号重复");
+    seen.add(itemId);
+    if (limit && (!Number.isSafeInteger(+limit) || +limit < 1))
+      problem("请检查限购数量");
+    if (
+      purchased &&
+      (!Number.isSafeInteger(+purchased) ||
+        +purchased < 0 ||
+        +purchased > quantity)
+    )
+      problem("请检查已购数量");
+    items.push({
+      ...(limit ? { limit: +limit } : {}),
+      ...(bundle ? { bundle } : {}),
+      ...(purchased ? { purchased: +purchased } : {}),
+      id: itemId,
+      boothId: id,
+      name: itemName,
+      quantity,
+      price,
+    });
+  });
+  for (const [id, booth] of booths) {
+    const state = states.get(id);
+    const { progress, progressNote } = state.progress
+      ? state
+      : legacyProgress(state.previous);
+    Object.assign(booth, {
+      progress,
+      progressNote: state.note || progressNote || "",
+      progressBy: state.by || login,
+      progressAt: state.at || "",
+    });
+  }
+  return {
+    version: 1,
+    booths: [...booths.values()],
+    items,
+    ...(updates.length ? { updates } : {}),
+  };
+}
+
+const macroKey = "cmcomp-macro";
+async function installMacro(call, key, batch) {
+  const projects = "https://script.googleapis.com/v1/projects";
+  const { scriptId } = await call(projects, { parentId: key, title: "CMComp" });
+  const manifest = {
+    timeZone: "Asia/Tokyo",
+    runtimeVersion: "V8",
+    sheets: {
+      macros: [{ menuName: "合并同类项", functionName: "CMCompRefresh" }],
+    },
+  };
+  // Only populate a project just created here. updateContent replaces every file.
+  await call(
+    projects + "/" + scriptId + "/content",
+    {
+      files: [
+        { name: "appsscript", type: "JSON", source: JSON.stringify(manifest) },
+        { name: "Code", type: "SERVER_JS", source: macroScript },
+      ],
+    },
+    "PUT",
+  );
+  await batch([
+    {
+      createDeveloperMetadata: {
+        developerMetadata: {
+          metadataKey: macroKey,
+          metadataValue: "1",
+          visibility: "DOCUMENT",
+          location: { spreadsheet: true },
+        },
+      },
+    },
+  ]);
+}
+
+// Inspect only CMComp-owned tabs for this event. Formula rendering lets an
+// empty, working summary be distinguished from a missing spill formula.
+async function checkFormat(doc, login, event, readRanges) {
+  const { summary, members } = validatedSheets(doc.sheets, event);
+  const mine = members.find((s) => memberId(s, event) === login);
+  // Validate reserved names before offering a setup action that would fail.
+  if (!summary || !mine)
+    initRequests(doc.sheets, login, doc.properties.locale, 1000, event);
+  if (!summary || !members.length) return { setup: "missing" };
+  const tabs = [summary, ...members];
+  const ranges = tabs.map((s) => {
+    const grid = s.properties.gridProperties;
+    const cols = Math.min(
+      grid.columnCount,
+      s === summary ? summaryHeaders.length : memberColumns,
+    );
+    const endRow = s === summary && grid.rowCount >= 2 ? 2 : 1;
+    return (
+      "'" +
+      s.properties.title +
+      "'!A1:" +
+      String.fromCharCode(64 + cols) +
+      endRow
+    );
+  });
+  const values = await readRanges(ranges, "FORMULA");
+  const lang = headerLanguage(values[0]?.[0]?.[0]) || "zh";
+  const expected = sheetHeaders(lang);
+  let repair = false;
+  for (const [i, sheet] of tabs.entries()) {
+    const grid = sheet.properties.gridProperties;
+    const headers =
+      sheet === summary ? expected.summaryHeaders : expected.personalHeaders;
+    // Legacy tabs may have unused columns beyond their last header.
+    // Only the owner's tab can be upgraded during initialization.
+    const actual = values[i]?.[0] || [];
+    const legacy = sheet !== summary && sheet !== mine;
+    const required = legacy
+      ? Math.max(17, Math.min(grid.columnCount, actual.length, headers.length))
+      : headers.length;
+    if (
+      grid.rowCount < 2 ||
+      grid.columnCount < required ||
+      headers
+        .slice(0, required)
+        .some(
+          (title, col) =>
+            actual[col] !== title &&
+            !(legacy && col === 18 && actual[col] === "应用更新时间"),
+        )
+    ) {
+      if (sheet !== summary && sheet !== mine)
+        throw Error(
+          sheet.properties.title +
+            " " +
+            tr("的表头不匹配，请该成员初始化自己的分页"),
+        );
+      repair = true;
+    }
+  }
+  const formula = String(values[0]?.[1]?.[0] || "");
+  if (
+    !/^=IFNA\(\s*LET\(/i.test(formula) ||
+    !members.every((s) => formula.includes("'" + s.properties.title + "'!A2:H"))
+  )
+    repair = true;
+  return { lang, setup: repair ? "format" : !mine ? "member" : null };
+}
+
+export async function sheetsSession({
+  url,
+  id,
+  token,
+  native = false,
+  mode = "add",
+  locale = language,
+  event = "C109",
+}) {
+  const key = sheetKey(url),
+    login = id.trim().normalize("NFKC"),
+    branch = memberTitle(login, event);
+  const base = "https://sheets.googleapis.com/v4/spreadsheets/" + key;
+  async function call(endpoint, body, method = body ? "POST" : "GET") {
+    const res = await fetch(endpoint, {
+      method,
+      headers: {
+        Authorization: "Bearer " + token,
+        ...(body ? { "Content-Type": "application/json" } : {}),
+      },
+      body: body ? JSON.stringify(body) : undefined,
+    });
+    const data = await res.json();
+    if (!res.ok)
+      throw Object.assign(
+        Error(
+          res.status === 401
+            ? "Google 授权已过期，请重新连接"
+            : data.error?.message || "Google 请求失败 " + res.status,
+        ),
+        { status: res.status },
+      );
+    return data;
+  }
+  const metadata = () =>
+    call(
+      base +
+        "?fields=properties(title,locale),sheets(properties(sheetId,title,gridProperties),developerMetadata(metadataKey,metadataValue)),developerMetadata(metadataKey,metadataValue)",
+    );
+  const batch = (requests) =>
+    requests.length
+      ? call(base + ":batchUpdate", { requests })
+      : Promise.resolve();
+  let doc = await metadata();
+  let lang =
+    { "zh-CN": "zh", "zh-TW": "tw", en: "en", ja: "ja" }[locale] || "zh";
+  if (mode !== "initialize") {
+    const checked = await checkFormat(doc, login, event, readRanges);
+    if (checked.setup) return { setup: checked.setup };
+    lang = checked.lang;
+  }
+  // Two users can pick the same unused sheetId. Google applies a batch
+  // atomically, so rebuild the failed plan against the winning user's tabs.
+  for (let retry = 0; mode === "initialize"; retry++) {
+    // Match the existing workbook even when a teammate uses another UI locale.
+    const { summary, members } = validatedSheets(doc.sheets, event);
+    const existing = summary || members[0];
+    if (existing) {
+      const [head] = await readRanges(
+        ["'" + existing.properties.title + "'!A1:A1"],
+        "FORMULA",
+      );
+      lang = headerLanguage(head[0]?.[0]) || "zh";
+    }
+    const requests = initRequests(
+      doc.sheets,
+      login,
+      doc.properties.locale,
+      1000,
+      event,
+      lang,
+    );
+    try {
+      await batch(requests);
+      break;
+    } catch (error) {
+      if (
+        retry >= 3 ||
+        ![400, 409].includes(error.status) ||
+        !requests.some((r) => r.addSheet)
+      )
+        throw error;
+      const latest = await metadata();
+      if (JSON.stringify(latest.sheets) === JSON.stringify(doc.sheets))
+        throw error;
+      doc = latest;
+    }
+  }
+  let installed = doc.developerMetadata?.some(
+      (m) => m.metadataKey === macroKey,
+    ),
+    warning = "";
+  if (native && !installed) {
+    if (mode === "add") return { setup: "macro" };
+    try {
+      await installMacro(call, key, batch);
+      installed = true;
+    } catch (e) {
+      warning = "实时汇总公式已启用，原生宏未确认安装。" + e.message;
+    }
+  }
+  let records = [];
+  async function readRanges(ranges, mode) {
+    const result = [];
+    for (let n = 0; n < ranges.length; n += 32) {
+      const params = new URLSearchParams({ valueRenderOption: mode });
+      const chunk = ranges.slice(n, n + 32);
+      for (const range of chunk) params.append("ranges", range);
+      const data = await call(base + "/values:batchGet?" + params);
+      if (data.valueRanges?.length !== chunk.length)
+        throw Error("Google 表格读取不完整，请重试");
+      result.push(...data.valueRanges.map((r) => r.values || []));
+    }
+    return result;
+  }
+  function values(sheets, mode = "UNFORMATTED_VALUE") {
+    return readRanges(
+      sheets.map(
+        (s) =>
+          "'" +
+          s.properties.title +
+          "'!A2:" +
+          String.fromCharCode(
+            64 +
+              Math.min(s.properties.gridProperties.columnCount, memberColumns),
+          ),
+      ),
+      mode,
+    );
+  }
+  async function read() {
+    const { members } = validatedSheets((await metadata()).sheets, event);
+    const all = await values(members);
+    const next = members.map((sheet, i) => {
+      const owner = memberId(sheet, event);
+      return {
+        login: owner,
+        sha: JSON.stringify(all[i]),
+        table: decodeRows(all[i], owner, event),
+      };
+    });
+    records = next;
+    return records;
+  }
+  async function write(table, expected) {
+    const current = await metadata();
+    const mine = validatedSheets(current.sheets, event).members.find(
+      (s) => memberId(s, event) === login,
+    );
+    if (!mine)
+      throw Object.assign(Error("个人分页已移除，请重新连接"), { status: 401 });
+    const [old] = await values([mine], "FORMULA");
+    if (JSON.stringify(old) !== expected) {
+      await read();
+      throw Object.assign(
+        Error(
+          "个人分页已变更或包含公式，请拉取后核对。个人分页仅支持直接填写的值",
+        ),
+        { status: 409 },
+      );
+    }
+    const data = encodeRows(table, login, lang);
+    const endRowIndex = 1 + Math.max(data.length, old.length, 1);
+    const requests = initRequests(
+      current.sheets,
+      login,
+      current.properties.locale,
+      endRowIndex,
+      event,
+    ).filter((r) => r.appendDimension);
+    requests.push({
+      updateCells: {
+        range: {
+          sheetId: mine.properties.sheetId,
+          startRowIndex: 1,
+          endRowIndex,
+          startColumnIndex: 0,
+          endColumnIndex: memberColumns,
+        },
+        fields: "userEnteredValue",
+        rows: data.map((row) => ({
+          values: row.map((v) =>
+            v === ""
+              ? {}
+              : {
+                  userEnteredValue:
+                    typeof v === "number"
+                      ? { numberValue: v }
+                      : { stringValue: String(v) },
+                },
+          ),
+        })),
+      },
+    });
+    await batch(requests);
+    await read();
+  }
+  const client = {
+    login,
+    read,
+    write,
+    rows: () => records,
+    event,
+    teamId: "sheets:" + key + (event === "C109" ? "" : ":" + event),
+  };
+  await read();
+  const repo = doc.properties.title;
+  return {
+    kind: "sheets",
+    repo,
+    branch,
+    client,
+    records,
+    installed,
+    warning,
+    url: "https://docs.google.com/spreadsheets/d/" + key + "/edit",
+    team: combined(repo, login, records, client.teamId, event),
+  };
+}

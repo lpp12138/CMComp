@@ -1,0 +1,30 @@
+{
+  "manifest_version": 3,
+  "name": "CMComp · 品书助手",
+  "version": "1.2.2",
+  "description": "使用已登录的 X 和 Circle.ms 网页，在 CMComp 读取社团目录和品书，同步收藏。点击图标连接，再次点击停止。",
+  "permissions": [
+    "scripting",
+    "activeTab",
+    "storage",
+    "webRequest"
+  ],
+  "host_permissions": [
+    "https://x.com/*",
+    "http://127.0.0.1/*",
+    "https://webcatalog.circle.ms/*"
+  ],
+  "action": {
+    "default_title": "连接本机 CMComp"
+  },
+  "background": {
+    "service_worker": "worker.js"
+  },
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEA7gllgRBJnD8JAPd34Qg/0/NveoiI+Vs/x9KUQcqJuOhVY0hsgYo3qYZ8ty4Ff3UQJECQIIeNCTvkZNR09nrkH4ndjubrDEcG2T3fsO+/ogV5LXjovQ06MwRoCAyhII3rBqjRJS166u0UCYmW0qGF195783cUyeaj+/iywFwjSbC7a9NFh2ngaPK9IeI3tW+xdLL36H/2qKJSUqDddHC5aMugqs2/0Vc9g/cj34JVCxnj3BtErYi7G3u1C/yvh8L6Xb5aqe3c9LqaHUJn87PEQCbdgQcyW8Ou2l0p7FvmyvQO15OwbLZiGILmVDqgGJR//uytFGIm2pZIUlYMpJgAcwIDAQAB",
+  "externally_connectable": {
+    "matches": [
+      "http://127.0.0.1/*",
+      "http://localhost/*"
+    ]
+  }
+}

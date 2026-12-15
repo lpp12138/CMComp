@@ -1,0 +1,95 @@
+import { createExtension, extensionOrigin } from "./x-extension.mjs";
+import { openX, closeX } from "./x.mjs";
+import { fileURLToPath } from "node:url";
+import { webCatalog, closeWebCatalog } from "./webcatalog.mjs";
+import { scanMenus } from "./social.mjs";
+import { createBridge } from "./bridge.mjs";
+
+const local = new Set(["127.0.0.1", "localhost", "[::1]"]);
+import { searchWeb } from "./webSearch.js";
+import { complete } from "./model.js";
+export { complete, chatURL } from "./model.js";
+export function createGateway() {
+  const bridge = createBridge();
+  const extension = createExtension();
+  let scanning = false;
+  async function handle(req, res, path, json, readBody) {
+    const origin = req.headers.origin;
+    const extensionRoute = path === "/api/agent/x-extension";
+    const host = req.headers.host;
+    if (
+      !["127.0.0.1", "::1", "::ffff:127.0.0.1"].includes(
+        req.socket.remoteAddress,
+      ) ||
+      !local.has(new URL("http://" + host).hostname) ||
+      (extensionRoute
+        ? origin !== extensionOrigin
+        : origin && URL.parse(origin)?.host !== host)
+    )
+      return json(403, { error: "请在本机打开 CMComp 使用 Agent 服务" });
+    if (path.startsWith("/api/agent/bridge/"))
+      return bridge.handle(req, res, path, json, readBody);
+    if (path === "/api/agent/info" && req.method === "GET")
+      return json(200, {
+        modelTools: true,
+        command: process.execPath,
+        path: fileURLToPath(new URL("./mcp.mjs", import.meta.url)),
+      });
+    if (
+      req.method !== "POST" ||
+      !req.headers["content-type"]?.includes("application/json")
+    )
+      return json(400, { error: "请使用 JSON 请求" });
+    const data = await readBody(
+      req,
+      path === "/api/agent/chat" ? 16 * 1024 * 1024 : undefined,
+    );
+    const ctrl = new AbortController();
+    res.once("close", () => ctrl.abort());
+    try {
+      if (extensionRoute)
+        return json(200, await extension.exchange(data, ctrl.signal));
+      if (path === "/api/agent/x") {
+        if (extension.connected())
+          return json(200, { connected: true, open: true, stage: "extension" });
+        if (data.action === "extension")
+          return json(200, { connected: false, open: false, stage: "offline" });
+        return json(200, await openX(data.action));
+      }
+      if (path === "/api/agent/websearch")
+        return json(200, await searchWeb(data, ctrl.signal));
+      if (path === "/api/agent/webcatalog")
+        return json(200, await webCatalog(data, ctrl.signal));
+      if (path === "/api/agent/chat")
+        return json(200, await complete(data, ctrl.signal));
+      if (path === "/api/agent/scan") {
+        if (scanning)
+          return json(409, { error: "已有采集任务正在运行，请稍后再试" });
+        scanning = true;
+        try {
+          return json(
+            200,
+            await scanMenus(
+              data,
+              ctrl.signal,
+              extension.connected() ? extension.read : undefined,
+            ),
+          );
+        } finally {
+          scanning = false;
+        }
+      }
+      json(404, { error: "未找到此功能" });
+    } catch (err) {
+      if (!res.destroyed) json(400, { error: err.message });
+    }
+  }
+  return {
+    handle,
+    close() {
+      extension.stop();
+      bridge.close();
+      return Promise.all([closeWebCatalog(), closeX()]);
+    },
+  };
+}

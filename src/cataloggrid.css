@@ -1,0 +1,191 @@
+.cg-wrap {
+  container-type: inline-size;
+  padding-bottom: 12px;
+  --cg-width: 133px;
+  --cg-line: 24px;
+}
+.cg-small {
+  --cg-width: 102px;
+  --cg-line: 21px;
+}
+.cg-grid {
+  --cg-track: min(var(--cg-width), calc((100cqi - 2px) / 2));
+  display: flex;
+  flex-wrap: wrap;
+  /* A double desk stays intact. The rest of a short line absorbs the
+     remaining track proportionally, preserving reading and tab order. */
+  justify-content: center;
+  gap: 2px;
+}
+.cg-card,
+.cg-card.cg-pr,
+.cg-card .cg-open {
+  padding: 0;
+  min-width: 0;
+  display: block;
+  text-align: left;
+  font-weight: 400;
+  color: #141414;
+  background: white;
+  border: 2px solid var(--cg-color, #999);
+  border-radius: 10px;
+  overflow: hidden;
+  position: relative;
+}
+.cg-card .cg-open {
+  width: 100%;
+  border: none;
+  border-radius: 0;
+}
+.cg-card:focus-within,
+.cg-card:hover {
+  border-color: var(--blue);
+}
+.cg-grid > .cg-card {
+  box-sizing: border-box;
+  flex: 1 0 var(--cg-track);
+  content-visibility: auto;
+  contain-intrinsic-block-size: auto
+    calc(var(--cg-track) * 1.42 + 2 * var(--cg-line) + 4px);
+}
+.cg-grid > .cg-card.cg-double {
+  flex: 2 0 calc(2 * var(--cg-track) + 2px);
+}
+/* Keep one or two cards on the unfinished last line close to their intended size. */
+.cg-grid::after {
+  content: "";
+  flex: 999 0 0;
+  min-width: 0;
+  margin-inline-start: -2px;
+}
+
+.cg-images {
+  display: flex;
+  height: calc(var(--cg-track) * 1.42);
+  background: #fafafa;
+}
+.cg-images img,
+.cg-fallback {
+  min-width: 0;
+  height: 100%;
+  object-fit: contain;
+  flex: 1 1 0;
+}
+.cg-fallback {
+  display: grid;
+  place-items: center;
+  font-size: 28px;
+  color: var(--cg-color, #797e95);
+  background: color-mix(in srgb, var(--cg-color, #9799c3) 12%, white);
+}
+.cg-name,
+.cg-space {
+  display: block;
+  line-height: var(--cg-line);
+  font-size: 14px;
+  padding: 0 6px;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  overflow: hidden;
+}
+.cg-space {
+  font-size: 12px;
+  font-weight: 650;
+  padding: 0 2px;
+}
+.cg-pr .cg-space {
+  color: #696969;
+  font-weight: 400;
+  text-align: center;
+}
+.cg-small .cg-space {
+  font-size: 10px;
+  letter-spacing: -0.5px;
+}
+.cg-small .cg-name {
+  font-size: 12px;
+}
+.cg-mark,
+.cg-actions {
+  position: absolute;
+  left: 4px;
+  top: 4px;
+  display: flex;
+  box-shadow: 0 1px 4px #1113;
+  border-radius: 5px;
+}
+.cg-mark button,
+.cg-actions button {
+  padding: 0;
+  border: 0;
+  border-radius: 5px;
+  height: 28px;
+  width: 28px;
+  background: #fffffff2;
+}
+.cg-actions button:first-child,
+.cg-mark button:has(+ button) {
+  border-radius: 5px 0 0 5px;
+}
+.cg-actions button + button,
+.cg-mark button + button {
+  border-radius: 0 5px 5px 0;
+  border-left: 1px solid #e6e6e6;
+}
+.cg-mark button + button {
+  width: 20px;
+}
+.cg-mark button svg,
+.cg-actions button svg {
+  width: 15px;
+  height: 15px;
+}
+.cg-mark button:first-child {
+  color: var(--cg-color, #d94949);
+}
+.cg-mark button:hover,
+.cg-actions button:hover,
+.cg-actions .cg-purchased {
+  color: white;
+  background: var(--blue);
+}
+.cg-actions {
+  left: auto;
+  top: auto;
+  bottom: calc(2 * var(--cg-line) + 4px);
+  right: 4px;
+}
+@media (hover: hover) and (pointer: fine) {
+  .cg-card:not(:hover):not(:focus-within) .cg-actions {
+    opacity: 0;
+    pointer-events: none;
+  }
+}
+@media (pointer: coarse) {
+  .cg-mark button,
+  .cg-actions button {
+    width: 32px;
+    height: 32px;
+  }
+  .cg-mark button + button {
+    width: 28px;
+  }
+}
+dialog.cg-preview {
+  width: fit-content;
+  max-width: 94vw;
+  padding: 12px;
+}
+.cg-preview div {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+.cg-preview img {
+  display: block;
+  max-width: 85vw;
+  max-height: 74dvh;
+  object-fit: contain;
+}

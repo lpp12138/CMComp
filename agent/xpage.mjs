@@ -1,0 +1,194 @@
+import { setTimeout as wait } from "node:timers/promises";
+
+const messages = {
+  "x-login": "请在 CMComp 的 X 窗口登录后继续",
+  "x-unavailable": "此 X 账号或帖子不可用",
+  blocked: "X 暂时无法读取或已限制访问，请稍后再试",
+};
+function failure(code) {
+  return Object.assign(new Error(messages[code]), { code });
+}
+
+// Playwright serializes this function into the profile page. Inspect rendered
+// posts only. X replaces older articles in the DOM as its timeline scrolls.
+function screen(handle) {
+  if (/^\/(?:i\/flow\/login|login)(?:\/|$)/i.test(location.pathname))
+    return { error: "x-login" };
+  const visible = (node) =>
+    node.getClientRects().length &&
+    getComputedStyle(node).visibility !== "hidden";
+  const has = (selector) =>
+    Array.from(document.querySelectorAll(selector)).some(visible);
+  const notices = [
+    ...document.querySelectorAll(
+      '[role="alert"],[role="dialog"],[data-testid="emptyState"],[data-testid="error-detail"],[data-testid="primaryColumn"] h2,main [dir="auto"]',
+    ),
+  ]
+    .filter(
+      (n) =>
+        !n.closest(
+          'article,[data-testid="UserDescription"],[data-testid="UserName"]',
+        ) &&
+        !n.querySelector("article") &&
+        visible(n),
+    )
+    .map((n) => n.innerText)
+    .join("\n");
+  if (
+    /rate limit|too many requests|something went wrong|verify you are human|访问频率|超过速率|请求过多|出错了|しばらくしてから|回数制限|問題が発生/i.test(
+      notices,
+    )
+  )
+    return { error: "blocked" };
+  if (
+    !has(
+      'a[href="/home"],[data-testid="AppTabBar_Home_Link"],[data-testid="SideNav_AccountSwitcher_Button"]',
+    )
+  ) {
+    if (
+      has(
+        'a[href^="/login"],a[href^="/i/flow/login"],[data-testid="loginButton"]',
+      )
+    )
+      return { error: "x-login" };
+    return { loading: true };
+  }
+  if (location.pathname.split("/")[1]?.toLowerCase() !== handle)
+    return { error: "x-unavailable" };
+  if (
+    has('[data-testid="UserName"] [data-testid="icon-lock"]') ||
+    /posts are protected|account (?:doesn.t exist|suspended)|账号不存在|账号已被冻结|帖子受保护|非公開|アカウントは存在しません|アカウントは凍結/i.test(
+      notices,
+    )
+  )
+    return { error: "x-unavailable" };
+  const posts = [];
+  const articles = [
+    ...document.querySelectorAll('article[data-testid="tweet"]'),
+  ].filter(visible);
+  for (const article of articles) {
+    if (
+      article.parentElement.closest("article") ||
+      article.closest('[data-testid="placementTracking"]') ||
+      article.querySelector(
+        '[data-testid="promotedIndicator"],[data-testid="adMetadata"]',
+      )
+    )
+      continue;
+    const context = article
+      .querySelector('[data-testid="socialContext"]')
+      ?.innerText?.trim();
+    if (
+      context &&
+      !/^(pinned|已置顶|置顶|置頂|已置頂|固定|固定されたポスト)$/i.test(context)
+    )
+      continue;
+    // The author's time link belongs to the outer article. Quoted posts may
+    // contain their own text and media even when rendered without an article.
+    const main = (el) =>
+      el.closest("article") === article &&
+      !el.closest('div[role="link"],[data-testid="quoteTweet"]');
+    const time = [...article.querySelectorAll("time")].find(main);
+    const path = time?.closest("a")?.pathname;
+    const match = path?.match(/^\/(\w+)\/status\/(\d+)\/?$/);
+    if (!match || match[1].toLowerCase() !== handle) continue;
+    const text = [...article.querySelectorAll('[data-testid="tweetText"]')]
+      .find(main)
+      ?.innerText.trim();
+    if (!text) continue;
+    const images = new Set();
+    for (const img of article.querySelectorAll(
+      '[data-testid="tweetPhoto"] img',
+    )) {
+      const anchor = img.closest("a");
+      if (
+        !main(img) ||
+        !anchor?.pathname
+          .toLowerCase()
+          .startsWith("/" + handle + "/status/" + match[2] + "/photo/")
+      )
+        continue;
+      const url = URL.parse(img.currentSrc || img.src);
+      if (
+        url?.origin === "https://pbs.twimg.com" &&
+        url.pathname.startsWith("/media/")
+      )
+        images.add(url.href);
+    }
+    posts.push({
+      text,
+      date: time.dateTime,
+      menuUrl: "https://x.com/" + handle + "/status/" + match[2],
+      images: [...images],
+    });
+  }
+  return {
+    posts,
+    loaded: articles.length > 0,
+    empty: has('[data-testid="emptyState"]'),
+    y: window.scrollY,
+    bottom:
+      window.scrollY + innerHeight >= document.documentElement.scrollHeight - 1,
+  };
+}
+
+export async function readX(page, handle, signal) {
+  signal?.throwIfAborted();
+  const name = String(handle).replace(/^@/, "").toLowerCase();
+  if (!/^\w{1,15}$/.test(name)) throw failure("x-unavailable");
+  const deadline = Date.now() + 12000;
+  const feed = new Map();
+  let steps = 0,
+    stuck = 0,
+    previous = -1,
+    loaded = false;
+  while (Date.now() < deadline) {
+    signal?.throwIfAborted();
+    const view = await page.evaluate(screen, name);
+    signal?.throwIfAborted();
+    if (view.error) throw failure(view.error);
+    if (view.empty && !view.loaded) return [...feed.values()];
+    if (view.loaded) {
+      loaded = true;
+      const oldSize = feed.size;
+      for (const post of view.posts) {
+        const old = feed.get(post.menuUrl);
+        if (!old || post.images.length >= old.images.length)
+          feed.set(post.menuUrl, post);
+        if (feed.size >= 30) return [...feed.values()];
+      }
+      stuck = previous === view.y && oldSize === feed.size ? stuck + 1 : 0;
+      previous = view.y;
+      if (stuck >= 3 || steps >= 22) break;
+      if (!view.bottom) {
+        await page.evaluate(() =>
+          window.scrollBy({
+            top: Math.floor(innerHeight * 0.85),
+            behavior: "instant",
+          }),
+        );
+        steps++;
+      }
+    }
+    await wait(view.bottom ? 300 : 200, undefined, { signal });
+  }
+  if (!loaded) throw failure("blocked");
+  return [...feed.values()];
+}
+
+// The extension runs this as one isolated script. Its final expression resolves
+// to the scan result for chrome.scripting.executeScript.
+export function extensionScript() {
+  return `(async()=>{
+    const messages=${JSON.stringify(messages)};
+    const wait=ms=>new Promise(resolve=>setTimeout(resolve,ms));
+    ${failure}
+    ${screen}
+    ${readX}
+    try {
+      const handle=globalThis.cmcompTarget;
+      const feed=await readX({evaluate:async(fn,arg)=>fn(arg)},handle);
+      return {feed:feed.filter(post=>/品書|しながき|品がき|menu|頒布物|価格表|お品かき|ラインナップ/i.test(post.text.normalize('NFKC')))};
+    }catch(err){return {error:err.code||"blocked"}}
+  })()`;
+}

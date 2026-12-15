@@ -1,0 +1,76 @@
+export function purchasedQuantity(item, booth) {
+  return Math.min(
+    item.quantity,
+    Math.max(
+      0,
+      item.purchased ?? (booth?.progress === "bought" ? item.quantity : 0),
+    ),
+  );
+}
+export function settlement(t, day) {
+  const booths = new Map(
+    t.booths.filter((b) => b.day === day).map((b) => [b.id, b]),
+  );
+  const members = new Map(
+    t.members.map((m) => [m.id, { ...m, amount: 0, plan: 0, count: 0 }]),
+  );
+  const products = new Map();
+  for (const item of t.items) {
+    const booth = booths.get(item.boothId);
+    if (!booth) continue;
+    const owner = members.get(item.requesterId);
+    const count = purchasedQuantity(item, booth);
+    if (owner) {
+      owner.amount += count * item.price;
+      owner.plan += item.quantity * item.price;
+      owner.count += count;
+    }
+    const key = JSON.stringify([
+      booth.id,
+      item.name,
+      item.price,
+      item.bundle || "",
+    ]);
+    const row = products.get(key) || {
+      booth,
+      name: item.name,
+      bundle: item.bundle,
+      price: item.price,
+      total: 0,
+      count: 0,
+      limit: 0,
+    };
+    row.total += item.quantity;
+    row.count += count;
+    if (item.limit) row.limit = Math.min(row.limit || Infinity, item.limit);
+    products.set(key, row);
+  }
+  return { members: [...members.values()], products: [...products.values()] };
+}
+export function recognizedRows(text) {
+  const json = text.match(/\[[\s\S]*\]/)?.[0];
+  if (!json) throw Error("没有识别到商品，请换一张清晰的品书");
+  let list;
+  try {
+    list = JSON.parse(json);
+  } catch {
+    throw Error("识别结果格式有误，请重试");
+  }
+  const rows = list
+    .filter((row) => typeof row?.name === "string" && row.name.trim())
+    .map((row) => ({
+      name: row.name.trim(),
+      quantity: "1",
+      price:
+        Number.isSafeInteger(row.price) && row.price >= 0
+          ? String(row.price)
+          : "",
+      bundle: typeof row.bundle === "string" ? row.bundle : "",
+      limit:
+        Number.isSafeInteger(row.limit) && row.limit > 0
+          ? String(row.limit)
+          : "",
+    }));
+  if (!rows.length) throw Error("没有识别到商品，请换一张清晰的品书");
+  return rows;
+}

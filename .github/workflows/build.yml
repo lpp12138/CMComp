@@ -1,0 +1,46 @@
+name: CMComp builds
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  web:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npm run build:all
+        env:
+          VITE_GOOGLE_TEMPLATE_URL: ${{ vars.GOOGLE_TEMPLATE_URL }}
+      - run: npm test
+      - uses: actions/upload-artifact@v4
+        with:
+          name: buyer-and-extension
+          path: |
+            dist/
+            output/CMComp-X
+            output/pages
+  desktop:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v6
+      - run: bash mac/test.sh && bash mac/build.sh
+      - run: ditto -c -k --keepParent mac/CMComp.app CMComp-mac.zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mac-client
+          path: CMComp-mac.zip
+  docker:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - run: docker build --target combined -t cmcomp:combined .
+      - run: docker save cmcomp:combined | gzip > CMComp-docker.tar.gz
+      - uses: actions/upload-artifact@v4
+        with:
+          name: docker-combined
+          path: CMComp-docker.tar.gz

@@ -1,0 +1,151 @@
+.p-pending {
+  --pc: #525f76;
+  --pb: #ebeff5;
+}
+.p-queued {
+  --pc: #245ec1;
+  --pb: #e4efff;
+}
+.p-bought {
+  --pc: #007256;
+  --pb: #d8f6ec;
+}
+.p-other {
+  --pc: #9c4d06;
+  --pb: #ffedd7;
+}
+.booth-progress {
+  min-width: 0;
+  display: grid;
+  gap: 6px;
+  text-align: left;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.progress-options {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  background: #f5f6fa;
+  border-radius: 12px;
+  padding: 3px;
+  gap: 2px;
+}
+.progress-options button {
+  padding: 9px 2px;
+  font-size: 13px;
+  gap: 4px;
+  color: #606984;
+  justify-content: center;
+  border: 1px solid transparent;
+  background: transparent;
+}
+.progress-options button[aria-pressed="true"],
+.progress-badge {
+  background: var(--pb);
+  color: var(--pc);
+}
+.progress-options button[aria-pressed="true"] {
+  border-color: color-mix(in srgb, var(--pc) 35%, transparent);
+}
+.progress-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  width: fit-content;
+  max-width: 100%;
+  padding: 3px 7px;
+  border-radius: 8px;
+  font-size: 12px;
+  font-weight: 600;
+}
+.progress-badge span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+}
+.progress-badge svg {
+  flex: none;
+}
+.progress-by {
+  font-size: 12px;
+}
+.progress-comment {
+  color: #8e480e;
+  font-size: 14px;
+}
+.progress-note,
+.purchase-heading {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.progress-note input {
+  flex: 1;
+  min-width: 0;
+  border: 1px solid var(--line);
+  padding: 9px;
+  border-radius: 9px;
+}
+.purchase-group {
+  border-top: 1px solid var(--line);
+  padding: 16px 20px 6px;
+}
+.purchase-heading {
+  justify-content: space-between;
+  flex-wrap: wrap;
+  margin-bottom: 8px;
+  gap: 10px;
+}
+.purchase-heading .booth-progress {
+  flex: 1 1 348px;
+  max-width: 480px;
+}
+.purchase-heading .purchase-link {
+  text-align: left;
+  min-width: 0;
+  max-width: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  padding: 0;
+  gap: 10px;
+}
+.purchase-link .art {
+  width: 40px;
+}
+.purchase-link small {
+  margin-top: 3px;
+}
+.purchase-group .item {
+  padding: 9px 0;
+  gap: 10px;
+}
+@media (max-width: 600px) {
+  .purchase-group {
+    padding: 12px 12px 4px;
+  }
+  .purchase-heading .booth-progress {
+    max-width: none;
+  }
+  .progress-options button {
+    font-size: 12px;
+    gap: 3px;
+    flex-direction: column;
+    padding: 6px 1px;
+  }
+  .progress-note button {
+    padding-inline: 8px;
+  }
+}
+
+@media (max-width: 480px) {
+  .shopping .sumline {
+    justify-content: space-between;
+    padding-inline: 12px;
+    gap: 4px 8px;
+    font-size: 12px;
+  }
+  .shopping .sumline span {
+    white-space: nowrap;
+  }
+}

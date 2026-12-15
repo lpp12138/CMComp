@@ -1,0 +1,1400 @@
+import { stat, mkdir, readFile, writeFile, rename } from "node:fs/promises";
+import { homedir } from "node:os";
+import { dirname, join } from "node:path";
+
+const origin = "https://webcatalog.circle.ms";
+const selector = "[data-webcatalog-wcid]";
+const limit = 60;
+
+// The WebCatalog filter takes a printed block letter (case sensitive),
+// not the localized hall label. Sort 1 orders by table; sort 2 ranks hits.
+export function mapRequest({ day, block, spaces, query, tiles }) {
+  if (![1, 2, 3].includes(day) || !Array.isArray(spaces)) return null;
+  const desks = new Set(),
+    tileSpaces = new Set();
+  for (const space of spaces) {
+    const match = String(space)
+      .normalize("NFKC")
+      .match(/^([ァ-ヺぁ-ゖA-Za-z])(\d{1,2})(?:ab|a|b)?$/u);
+    if (!match) continue;
+    block ??= match[1];
+    if (tiles) tileSpaces.add(match[1] + match[2].padStart(2, "0"));
+    if (match[1] === block) desks.add(block + match[2].padStart(2, "0"));
+  }
+  if (!desks.size) return null;
+  const url = new URL("https://webcatalog.circle.ms/circle/list");
+  url.searchParams.set("day", day);
+  url.searchParams.set("view", "web");
+  // Circle's block filter compares full-width Latin letters literally.
+  url.searchParams.set(
+    "block",
+    block.replace(/[a-z]/gi, (c) =>
+      String.fromCharCode(c.charCodeAt(0) + 0xfee0),
+    ),
+  );
+  url.searchParams.set("sort", "1");
+  if (query?.trim()) url.searchParams.set("keyword", query.trim());
+  return {
+    url: url.href,
+    day,
+    block,
+    spaces: [...desks],
+    ...(tiles ? { tileSpaces: [...tileSpaces] } : {}),
+  };
+}
+
+// Executed on WebCatalog (also serialized for the extension). The map uses
+// a printed catalog index and a separate WCID -> grid rectangle index.
+// Keep the joined index only for the lifetime of the warm map page.
+export async function mapTiles({ day, spaces, tileSpaces = spaces }) {
+  if (
+    location.origin !== "https://webcatalog.circle.ms" ||
+    document.querySelector(
+      'input[type=password],a[href*="auth2.circle.ms/Account/Login"]',
+    )
+  )
+    return null;
+  const request = (req) =>
+    new Promise((resolve, reject) => {
+      req.onsuccess = () => resolve(req.result);
+      req.onerror = () => reject(req.error);
+    });
+  async function latest(name, store) {
+    const open = indexedDB.open(name);
+    open.onupgradeneeded = () => open.transaction.abort();
+    const db = await request(open);
+    try {
+      const cursor = await request(
+        db.transaction(store).objectStore(store).openCursor(null, "prev"),
+      );
+      return cursor?.value;
+    } finally {
+      db.close();
+    }
+  }
+  async function loadIndex() {
+    const [catalog, map] = await Promise.all([
+      latest("EventBaseDatabase240", "eventBase"),
+      latest("MapBaseDatabase240", "mapBase"),
+    ]);
+    const desks = new Map();
+    const geo = new Map();
+    for (const { area, geoDataByWcid } of map.comikeMapGeoDataList) {
+      for (const cell of geoDataByWcid.values())
+        geo.set(String(cell.wcid), { area: area.area, cut: cell.cut });
+    }
+    for (const c of catalog.eventBase.circleJyunbikais) {
+      if (!c.isMain) continue;
+      const desk = c.block.normalize("NFKC") + c.space.slice(0, 2);
+      const key = c.day + "/" + desk;
+      const parts = c.circleImages.map((img) => geo.get(String(img.wcid)));
+      if (!desks.has(key)) desks.set(key, []);
+      desks.get(key).push({
+        webId: String(c.wcid),
+        name: c.name,
+        genre: c.genre,
+        space: desk + (c.is2SP ? "ab" : c.space.slice(2)),
+        parts,
+      });
+    }
+    return {
+      desks,
+      lang: map.acceptLanguage,
+      version: map.lastModified,
+      expires: Date.now() + 60000,
+    };
+  }
+  const tiles = new Map();
+  const controller = new AbortController();
+  let limited = false;
+  async function tile(path) {
+    const response = await fetch(path, { signal: controller.signal });
+    if (response.status === 429) {
+      limited = true;
+      controller.abort();
+    }
+    if (!response.ok) throw Error("tile");
+    return createImageBitmap(await response.blob());
+  }
+  try {
+    let index = globalThis.cmcompMapIndex;
+    if (!index || index.expires < Date.now())
+      index = globalThis.cmcompMapIndex = await loadIndex();
+    const { desks, lang, version } = index;
+    // At the site's maximum zoom each half is 56 x 80 pixels. Composite
+    // the intersections when a cut straddles one or two tile seams.
+    async function crop({ area, cut: [l, t, r, b] }) {
+      const left = l * 56,
+        top = t * 80,
+        right = r * 56,
+        bottom = b * 80;
+      const canvas = document.createElement("canvas");
+      canvas.width = right - left;
+      canvas.height = bottom - top;
+      const ctx = canvas.getContext("2d");
+      const pieces = [];
+      for (let x = Math.floor(left / 256); x * 256 < right; x++)
+        for (let y = Math.floor(top / 256); y * 256 < bottom; y++) {
+          const path = `/MapTiles/tile256/${lang}/160/Day${day}-${area}_w/${x}-${y}.png?t=${version}`;
+          if (!tiles.has(path)) tiles.set(path, tile(path));
+          pieces.push(
+            tiles
+              .get(path)
+              .then((img) => ctx.drawImage(img, x * 256 - left, y * 256 - top)),
+          );
+        }
+      await Promise.all(pieces);
+      return canvas.toDataURL("image/png");
+    }
+    const wanted = tileSpaces.flatMap(
+      (code) => desks.get(day + "/" + code) || [],
+    );
+    const timeout = setTimeout(() => controller.abort(), 5000);
+    try {
+      const rows = (
+        await Promise.all(
+          wanted.map(async ({ parts, ...row }) => {
+            if (
+              parts.length !== (row.space.endsWith("ab") ? 2 : 1) ||
+              parts.some((p) => !p?.cut)
+            )
+              return;
+            try {
+              return {
+                ...row,
+                day,
+                images: await Promise.all(parts.map(crop)),
+                mapPreview: true,
+              };
+            } catch {
+              return undefined;
+            }
+          }),
+        )
+      ).filter(Boolean);
+      if (limited) return { status: "limited", rows: [] };
+      return rows.length ? { status: "ready", rows } : null;
+    } finally {
+      clearTimeout(timeout);
+    }
+  } catch {
+    return null;
+  } finally {
+    for (const task of tiles.values())
+      task.then(
+        (bitmap) => bitmap.close(),
+        () => {},
+      );
+  }
+}
+
+export function parseCard({
+  webId,
+  text,
+  images,
+  revision,
+  pr,
+  favoriteColor,
+  info,
+}) {
+  const lines = text
+    .split(/[\r\n]+/)
+    .map((s) => s.trim())
+    .filter(Boolean);
+  for (const [i, line] of lines.entries()) {
+    const match = line
+      .normalize("NFKC")
+      .match(
+        /^([123])日目\s*[東西南]\s*(?:[1237]ホール)?\s*[「『]?([ァ-ヺぁ-ゖA-Za-z])[」』]?\s*[-‐ー]?\s*(\d{1,2})\s*(ab|[ab])?$/iu,
+      );
+    if (!match || !lines[i + 1]) continue;
+    const [, day, block, number, side = ""] = match;
+    return {
+      webId,
+      day: Number(day),
+      name: lines[i + 1],
+      space: block + number.padStart(2, "0") + side.toLowerCase(),
+      images,
+      ...info,
+      ...(favoriteColor != null ? { favoriteColor } : {}),
+      ...(pr?.length ? { pr } : {}),
+      ...(revision ? { revision } : {}),
+    };
+  }
+}
+
+// Runs inside the official page. Use only painted cards and already-loaded cuts.
+// Newly scrolled cards have priority when the list grows past one batch.
+export function readCards({
+  selector,
+  limit,
+  known,
+  scroll,
+  probe,
+  targetIds,
+}) {
+  const first = document.querySelector(selector);
+  let container = first?.parentElement;
+  while (container && container !== document.scrollingElement) {
+    if (
+      /^(auto|scroll|overlay)$/.test(getComputedStyle(container).overflowY) &&
+      container.scrollHeight > container.clientHeight + 1
+    )
+      break;
+    container = container.parentElement;
+  }
+  const root = document.scrollingElement;
+  container ||= root;
+  const bounds =
+    container === root
+      ? { top: 0, bottom: innerHeight, left: 0, right: innerWidth }
+      : container.getBoundingClientRect();
+  const y0 = Math.max(bounds.top, 0),
+    y1 = Math.min(bounds.bottom, innerHeight);
+  const x0 = Math.max(bounds.left, 0),
+    x1 = Math.min(bounds.right, innerWidth);
+  const remaining =
+    container.scrollHeight - container.scrollTop - container.clientHeight;
+  if (scroll) {
+    const before = container.scrollTop;
+    if (first && remaining > 1)
+      container.scrollBy({
+        top: Math.max(1, Math.floor((y1 - y0) * 0.8)),
+        behavior: "instant",
+      });
+    return { moved: container.scrollTop > before, top: container.scrollTop };
+  }
+  // A temporary map tab can be inactive. Its logical viewport is the
+  // set of desks visible on CMComp's map, not the first screen of the list.
+  const targets = targetIds ? new Set(targetIds) : null;
+  const visibleIds = [];
+  let total = 0;
+  const cards = [];
+  const seen = new Set();
+  for (const card of document.querySelectorAll(selector)) {
+    const webId = card.getAttribute("data-webcatalog-wcid");
+    const { width, height, top, bottom, left, right } =
+      card.getBoundingClientRect();
+    if (!width || !height || !webId || seen.has(webId)) continue;
+    if (
+      targets
+        ? !targets.has(webId)
+        : bottom <= y0 || top >= y1 || right <= x0 || left >= x1
+    )
+      continue;
+    seen.add(webId);
+    total++;
+    visibleIds.push(webId);
+    cards.push({ card, webId });
+  }
+  // The official list may briefly reach its end before adding a new page.
+  // Probe readiness without encoding the same cuts on every check.
+  if (probe) {
+    if (!cards.length || remaining <= 1) return false;
+    return cards.every(({ card }) => {
+      if (!card.innerText.trim()) return false;
+      const images = card.querySelectorAll("img");
+      return (
+        images.length > 0 &&
+        Array.from(images).every(
+          (img) => img.complete && (img.currentSrc || img.src),
+        )
+      );
+    });
+  }
+  const loading =
+    remaining <= 1 &&
+    Array.from(
+      container.querySelectorAll('[aria-busy="true"], [role="progressbar"]'),
+    ).some((el) => el.getClientRects().length);
+  let changed = 0;
+  return {
+    total,
+    visibleIds,
+    atStart: container.scrollTop <= 1,
+    more: !!first && (remaining > 1 || loading),
+    login:
+      !first &&
+      !!document.querySelector(
+        'a[href*="auth2.circle.ms/Account/Login"],input[type=password]',
+      ),
+    cards: cards
+      .map(({ card, webId }) => {
+        if (changed >= limit) return null;
+        const images = [],
+          loaded = [];
+        const placement = card
+          .querySelector?.(".circle-placement")
+          ?.innerText?.trim();
+        const label = card.querySelector?.(".circle-name")?.innerText?.trim();
+        const text =
+          placement && label ? placement + "\n" + label : card.innerText;
+        const classes =
+          card.querySelector?.("button.menu-favorite")?.className || "";
+        const color = classes.match(/\btext-favorite(\d+)\b/);
+        const favoriteColor = color
+          ? Number(color[1])
+          : classes.includes("text-neutralBase")
+            ? 0
+            : undefined;
+        const urls = new Set();
+        for (const img of card.querySelectorAll("img")) {
+          if (
+            !img.complete ||
+            !img.naturalWidth ||
+            (!targets && (!img.clientWidth || !img.clientHeight))
+          )
+            continue;
+          const url = URL.parse(img.currentSrc || img.src);
+          if (
+            url?.origin !== location.origin ||
+            (!/^\/Spa\/(?:CachedImage|BigImage)\//i.test(url.pathname) &&
+              !(
+                img.matches?.("img.native-cut-image") &&
+                !url.pathname.startsWith("/images/")
+              )) ||
+            urls.has(url.href)
+          )
+            continue;
+          urls.add(url.href);
+          loaded.push(img);
+          if (loaded.length === 2) break;
+        }
+        const pr = [];
+        for (const sibling of card.parentElement.querySelectorAll(
+          ':scope > [id^="e' + CSS.escape(webId) + '_"]',
+        )) {
+          for (const img of sibling.querySelectorAll("img")) {
+            if (
+              !img.complete ||
+              !img.naturalWidth ||
+              !img.clientWidth ||
+              !img.clientHeight
+            )
+              continue;
+            const url = URL.parse(img.currentSrc || img.src);
+            if (
+              !url ||
+              !["http:", "https:"].includes(url.protocol) ||
+              pr.includes(url.href)
+            )
+              continue;
+            pr.push(url.href);
+            if (pr.length === 3) break;
+          }
+          if (pr.length === 3) break;
+        }
+        // Only author-supplied links on this card, never banners or PR.
+        const social = new Set(),
+          info = {};
+        for (const a of card.querySelectorAll("a[href]")) {
+          const target = URL.parse(a.href);
+          if (!target || !/^(https?:)$/.test(target.protocol)) continue;
+          const label = [
+            a.innerText,
+            a.title,
+            a.getAttribute?.("aria-label"),
+          ].join(" ");
+          if (/お品書き|おしながき|品書|menu$/i.test(label)) {
+            info.menuUrl = target.href;
+            const img = URL.parse(a.querySelector?.("img")?.src);
+            if (
+              img &&
+              /^https?:$/.test(img.protocol) &&
+              !img.pathname.startsWith("/Spa/CachedImage/")
+            )
+              info.imageUrl = img.href;
+          } else if (
+            target.origin !== location.origin &&
+            !/(^|\.)circle\.ms$/.test(target.hostname)
+          )
+            social.add(target.href);
+        }
+        if (social.size) {
+          info.socialUrls = [...social];
+          info.socialUrl =
+            info.socialUrls.find((href) =>
+              /^https?:\/\/(?:www\.)?(?:x\.com|twitter\.com|bsky\.app)\//i.test(
+                href,
+              ),
+            ) || info.socialUrls[0];
+        }
+        for (const [key, query] of Object.entries({
+          author: ".circle-author,.circle-penname,[data-author]",
+          description: ".circle-description,.circle-comment",
+          circleNote: ".favorite-memo,.favorite-comment",
+        })) {
+          const value = card.querySelector?.(query)?.innerText?.trim();
+          if (value) info[key] = value;
+        }
+        // A compact change token keeps repeated watch requests small.
+        let hash = 2166136261;
+        for (const ch of [
+          webId,
+          text,
+          favoriteColor,
+          ...urls,
+          ...pr,
+          JSON.stringify(info),
+        ].join("\n"))
+          hash = Math.imul(hash ^ ch.codePointAt(0), 16777619);
+        const revision = (hash >>> 0).toString(36);
+        if (known?.[webId] === revision) return null;
+        changed++;
+        for (const img of loaded) {
+          try {
+            const canvas = document.createElement("canvas");
+            const scale = Math.min(
+              1,
+              256 / img.naturalWidth,
+              360 / img.naturalHeight,
+            );
+            canvas.width = Math.round(img.naturalWidth * scale);
+            canvas.height = Math.round(img.naturalHeight * scale);
+            canvas
+              .getContext("2d")
+              .drawImage(img, 0, 0, canvas.width, canvas.height);
+            images.push(canvas.toDataURL("image/jpeg", 0.91));
+          } catch {
+            /* An unavailable cut should not hide its circle. */
+          }
+        }
+        return { webId, text, images, revision, pr, favoriteColor, info };
+      })
+      .filter(Boolean),
+  };
+}
+
+// This is evaluated in an isolated, temporary WebCatalog tab. Pick only
+// controls actually shown by the site, leaving the user's list untouched.
+export async function catalogPanel({ action, day, block, spaces }) {
+  const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+  const visible = (el) =>
+    !!el.getClientRects().length &&
+    getComputedStyle(el).visibility !== "hidden";
+  const cards = () =>
+    Array.from(document.querySelectorAll("[data-webcatalog-wcid]")).filter(
+      visible,
+    );
+  const signedOut = () =>
+    Array.from(
+      document.querySelectorAll(
+        'input[type=password],a[href*="/account/login" i]',
+      ),
+    ).some(visible);
+  const control = (pattern) =>
+    Array.from(
+      document.querySelectorAll(
+        'button,a,[role="button"],[role="menuitem"],label,summary',
+      ),
+    ).find(
+      (el) =>
+        visible(el) &&
+        !el.disabled &&
+        pattern.test(
+          (el.textContent || el.title || el.getAttribute("aria-label") || "")
+            .normalize("NFKC")
+            .replace(/\s/g, ""),
+        ),
+    );
+  async function until(find, ms = 4000) {
+    const end = Date.now() + ms;
+    do {
+      if (signedOut()) return;
+      const value = find();
+      if (value) return value;
+      await wait(90);
+    } while (Date.now() < end);
+  }
+  function wrongEvent() {
+    const event = (
+      document.title +
+      " " +
+      (document.querySelector("h1")?.innerText || "")
+    )
+      .normalize("NFKC")
+      .match(/(?:コミックマーケット|\bC)\s*(1\d{2})\b/i);
+    return event && event[1] !== "109";
+  }
+  if (action === "mapCuts") {
+    await until(() => cards().length, 8500);
+    if (signedOut()) return { status: "login" };
+    if (wrongEvent()) return { status: "wrongEvent" };
+    const wanted = new Set(spaces);
+    const last = Math.max(...spaces.map((s) => Number(s.slice(1))));
+    // The SPA can render placements, the other half of a table and its
+    // native image elements in separate updates. Re-scan after paging too.
+    const byName = new URL(location.href).searchParams.has("keyword");
+    const targets = new Map();
+    const cutSelector =
+      'img.native-cut-image,img[src*="/Spa/CachedImage/"],img[src*="/Spa/BigImage/"]';
+    let list, needMore;
+    const collect = () => {
+      list = cards();
+      targets.clear();
+      needMore = false;
+      let pending = false;
+      const halves = new Set();
+      for (const card of list) {
+        const text = (
+          card.querySelector(".circle-placement")?.textContent || card.innerText
+        )
+          .normalize("NFKC")
+          .split(/[\r\n]+/)
+          .map((line) => line.trim());
+        const match = text
+          .map((line) =>
+            line.match(
+              /^([123])日目\s*[東西南]\s*(?:[1237]ホール)?\s*[「『]?([ァ-ヺぁ-ゖA-Za-z])[」』]?\s*[-‐ー]?\s*(\d{1,2})\s*(ab|[ab])?$/iu,
+            ),
+          )
+          .find(Boolean);
+        if (!match || +match[1] !== day || match[2] !== block) continue;
+        const side = match[4]?.toLowerCase() || "a";
+        needMore =
+          Number(match[3]) < last ||
+          (Number(match[3]) === last && side === "a");
+        const desk = block + match[3].padStart(2, "0");
+        if (!wanted.has(desk)) continue;
+        targets.set(card.getAttribute("data-webcatalog-wcid"), card);
+        for (const half of side) halves.add(desk + half);
+        const cuts = card.querySelectorAll(cutSelector);
+        if (cuts.length < side.length) pending = true;
+        for (const img of cuts) {
+          if (img.loading !== "eager") {
+            img.fetchPriority = "high";
+            img.loading = "eager";
+          }
+        }
+      }
+      return (
+        !pending &&
+        (halves.size === wanted.size * 2 ||
+          (byName && targets.size > 0) ||
+          (list.length === 100 && needMore))
+      );
+    };
+    // Web view appends up to 100 circles per page. A C109 block has at
+    // most 95 desks (190 circles). A/b may straddle the page boundary.
+    for (let page = 0; page < 2; page++) {
+      await until(collect, 450);
+      if (signedOut()) return { status: "login" };
+      if (page || !needMore || list.length !== 100) break;
+      const area = list.at(-1).closest(".page-content");
+      const sentinel = area?.lastElementChild;
+      if (sentinel?.contains(list.at(-1))) break;
+      (sentinel || list.at(-1)).scrollIntoView({
+        block: "end",
+        behavior: "instant",
+      });
+      // Bring the site's load-more sentinel beneath the last row into view.
+      const root = document.scrollingElement;
+      root.scrollTop = root.scrollHeight;
+      if (!(await until(() => cards().length > list.length, 3000))) break;
+    }
+    // Native lazy images may not load in an inactive tab. Wake only the
+    // requested desks, including both halves of a double-space circle.
+    const cuts = [...targets.values()].flatMap((card) => [
+      ...card.querySelectorAll(cutSelector),
+    ]);
+    if (cuts.length)
+      await until(
+        () =>
+          cuts.every((img) => img.complete && !!(img.currentSrc || img.src)),
+        10000,
+      );
+    return { status: "ready", targetIds: [...targets.keys()] };
+  }
+  const exportButton = () =>
+    control(
+      /^(?:CSVを保存|CSV(?:ファイル)?(?:を)?(?:保存|ダウンロード|エクスポート)|Webカタログで作成したお気に入りを書き出す|お気に入り(?:データ)?を書き出す)$/i,
+    );
+  const menu = [
+    /^(?:オプション|お気に入りデータ)$/,
+    /^外部連携$/,
+    /^CSVインポート[・\/／]?エクスポート$/i,
+  ];
+  const find = () =>
+    exportButton() || menu.some((p) => control(p)) || cards().length;
+  await until(find, 6000);
+  if (signedOut()) return { status: "login" };
+  if (wrongEvent()) return { status: "wrongEvent" };
+  for (let i = 0; i < menu.length && !exportButton(); i++) {
+    const item = control(menu[i]);
+    if (!item) continue;
+    item.click();
+    await until(
+      () => exportButton() || menu.slice(i + 1).some((p) => control(p)),
+      1700,
+    );
+  }
+  const button = exportButton();
+  if (!button) return { status: "partial" };
+  // Read a real export hyperlink or the CSV download created by the
+  // page's save button. Do not modify WebCatalog data or local files.
+  async function csv(href) {
+    const url = URL.parse(href, location.href);
+    if (
+      !url ||
+      !(
+        url.origin === location.origin ||
+        /^data:(?:text\/csv|application\/octet-stream)/i.test(href)
+      )
+    )
+      return null;
+    const response = await fetch(url.href);
+    if (!response.ok) return null;
+    const bytes = await response.arrayBuffer();
+    let text = new TextDecoder().decode(bytes);
+    if (text.includes("\uFFFD"))
+      text = new TextDecoder("shift_jis").decode(bytes);
+    return text.startsWith("Header,ComicMarketCD-ROMCatalog,") ? text : null;
+  }
+  if (
+    button.tagName === "A" &&
+    button.getAttribute("href") &&
+    !button.getAttribute("href").startsWith("#")
+  ) {
+    const text = await csv(button.href).catch(() => null);
+    if (text) return { status: "ready", csv: text };
+  }
+  // The WebCatalog export already reads the full set in batches. The CSV
+  // drops external profiles. Observe just the parsed directory rows in this
+  // short-lived export tab, without requesting any additional pages.
+  const profiles = [];
+  const readJSON = Response.prototype.json;
+  async function readDetails(...args) {
+    const data = await readJSON.apply(this, args);
+    const url = URL.parse(this.url);
+    if (
+      url?.origin === location.origin &&
+      url.pathname.startsWith("/api/v3/Circle/Detail/") &&
+      Array.isArray(data?.circles)
+    ) {
+      for (const row of data.circles) {
+        if (!row?.updateId || !row.wcid) continue;
+        const links = [];
+        for (const group of [
+          row.snsExternalSites,
+          row.bookStoreExternalSites,
+        ]) {
+          if (!Array.isArray(group)) continue;
+          for (const site of group) {
+            const link = URL.parse(site?.url);
+            if (link && /^https?:$/.test(link.protocol)) links.push(link.href);
+          }
+        }
+        profiles.push({
+          updateId: String(row.updateId),
+          webId: String(row.wcid),
+          links,
+        });
+      }
+    }
+    return data;
+  }
+  Response.prototype.json = readDetails;
+  try {
+    const result = await new Promise((resolve) => {
+      const finish = (value) => {
+        clearTimeout(timer);
+        window.removeEventListener("click", capture, true);
+        resolve(
+          value ? { status: "ready", csv: value } : { status: "partial" },
+        );
+      };
+      const timer = setTimeout(() => finish(null), 20000);
+      function capture(e) {
+        const a = e.target.closest?.("a[href]");
+        if (
+          !a ||
+          a === button ||
+          (!a.hasAttribute("download") &&
+            !a.href.startsWith("blob:") &&
+            !/\.csv(?:$|\?)/i.test(a.href))
+        )
+          return;
+        e.preventDefault();
+        csv(a.href).then(finish, () => finish(null));
+      }
+      window.addEventListener("click", capture, true);
+      button.click();
+    });
+    return profiles.length ? { ...result, profiles } : result;
+  } finally {
+    if (Response.prototype.json === readDetails)
+      Response.prototype.json = readJSON;
+  }
+}
+
+export async function launch({
+  headless = false,
+  profile = "webcatalog",
+} = {}) {
+  const { chromium } = await import("playwright-core").catch(() => {
+    throw Error(
+      "未安装网页连接组件，请在 CMComp 目录运行 npm install playwright-core",
+    );
+  });
+  const path = join(homedir(), ".cmcomp", profile);
+  const choices = process.env.CMCOMP_BROWSER
+    ? [{ executablePath: process.env.CMCOMP_BROWSER }]
+    : [{ channel: "chrome" }, { channel: "msedge" }, {}];
+  for (const option of choices) {
+    try {
+      return await chromium.launchPersistentContext(path, {
+        ...option,
+        headless,
+        viewport: headless ? { width: 1440, height: 1000 } : null,
+      });
+    } catch (err) {
+      if (
+        /SingletonLock|ProcessSingleton|user data directory is already in use/i.test(
+          err.message,
+        )
+      )
+        throw Error("CMComp 的专用浏览器仍被占用，请关闭该窗口后重试");
+    }
+  }
+  throw Error(
+    "无法打开专用浏览器。请在本机桌面上使用 Chrome 或 Edge，也可通过 CMCOMP_BROWSER 指定浏览器路径。",
+  );
+}
+
+function official(page) {
+  return URL.parse(page.url())?.origin === origin;
+}
+
+// Only observe rendered controls on WebCatalog. A redirect or the absence of
+// a login form alone cannot establish that authentication succeeded.
+async function loginState(page) {
+  if (!official(page)) {
+    return /^(?:auth2?\.)circle\.ms$/i.test(URL.parse(page.url())?.hostname)
+      ? "login"
+      : "unknown";
+  }
+  return page
+    .evaluate(() => {
+      const visible = (selector) =>
+        Array.from(document.querySelectorAll(selector)).some(
+          (el) =>
+            el.getClientRects().length &&
+            getComputedStyle(el).visibility !== "hidden",
+        );
+      if (
+        visible(
+          'input[type="password"],a[href*="auth2.circle.ms/Account/Login" i],a[href*="/account/login" i]',
+        )
+      )
+        return "login";
+      if (
+        visible(
+          'a[href*="/account/logout" i],a[href*="/account/logoff" i],form[action*="/account/logout" i], [data-webcatalog-wcid] button.circle-favorite-menu-button:not(:disabled),[data-webcatalog-wcid] button.menu-favorite:not(:disabled)',
+        )
+      )
+        return "signed-in";
+      if (
+        /^\/(?:home(?:\/index)?)?\/?$/i.test(location.pathname) &&
+        visible(
+          'a[href^="/circle/list" i],a[href^="https://webcatalog.circle.ms/circle/list" i]',
+        )
+      )
+        return "signed-in";
+      return "unknown";
+    })
+    .catch(() => "unknown");
+}
+
+export function createWebCatalog(
+  start = launch,
+  now = Date.now,
+  file = start === launch
+    ? join(homedir(), ".cmcomp", "catalog-state.json")
+    : null,
+  interval = 750,
+) {
+  const list = new URL("/circle/list", origin).href;
+  const listURL = (url) => {
+    const page = URL.parse(url);
+    return page?.origin === origin && /^\/circle\/list\/?$/i.test(page.pathname)
+      ? page.href
+      : null;
+  };
+  let last = list,
+    loaded = false;
+  async function remember(url, until = next, force = false) {
+    const current = listURL(url) || last;
+    if (!force && current === last && until === next) return;
+    last = current;
+    next = until;
+    if (!file) return;
+    try {
+      await mkdir(dirname(file), { recursive: true });
+      await writeFile(
+        file + ".tmp",
+        JSON.stringify({ last, limitedUntil: next }),
+      );
+      await rename(file + ".tmp", file);
+    } catch (err) {
+      console.warn("未能保存上次浏览的社团列表", err.message);
+    }
+  }
+  let context,
+    pending,
+    busy = null,
+    next = 0;
+  let limited = false;
+  let mapLoginRequired = false;
+  // Keep at most one private headless page while panning within a block.
+  // The foreground catalog must never adopt it as its own result list.
+  let warmMap;
+  async function takeMap(url) {
+    if (!warmMap) return;
+    const { page, key, timer } = warmMap;
+    warmMap = undefined;
+    clearTimeout(timer);
+    if (key === url && !page.isClosed() && official(page)) return page;
+    await page.close().catch(() => {});
+  }
+  function keepMap(page, key) {
+    const timer = setTimeout(() => {
+      if (warmMap?.page === page) void takeMap();
+    }, 30000).unref();
+    warmMap = { page, key, timer };
+  }
+  let background = false,
+    monitor,
+    needsManual = false;
+  function stopMonitor() {
+    clearTimeout(monitor?.timer);
+    monitor = null;
+  }
+  function observeLogin(required) {
+    if (needsManual) return;
+    if (monitor) {
+      monitor.required ||= required;
+      return;
+    }
+    const watcher = (monitor = { browser: context, required });
+    const schedule = () => {
+      if (monitor === watcher)
+        watcher.timer = setTimeout(check, interval).unref();
+    };
+    const check = async () => {
+      if (monitor !== watcher) return;
+      if (busy) return schedule();
+      try {
+        const states = await Promise.all(
+          watcher.browser.pages().map(loginState),
+        );
+        if (monitor !== watcher) return;
+        if (busy) return schedule();
+        if (states.includes("signed-in")) {
+          // A manual open of an authenticated catalog must stay visible.
+          stopMonitor();
+          if (watcher.required)
+            await run({ action: "resume" }, undefined, watcher.browser);
+          return;
+        }
+        if (states.includes("login")) watcher.required = true;
+      } catch (err) {
+        if (context === watcher.browser || background)
+          console.warn("目录登录后恢复失败", err.message);
+      }
+      schedule();
+    };
+    schedule();
+  }
+  const failed = new WeakSet();
+  function recordLimit(response) {
+    if (response.status() !== 429) return;
+    limited = true;
+    const value = response.headers()["retry-after"]?.trim();
+    if (value) {
+      const until = /^\d+$/.test(value)
+        ? now() + Number(value) * 1000
+        : Date.parse(value);
+      if (Number.isFinite(until)) next = Math.max(next, until);
+    }
+  }
+  function checkLimit() {
+    if (next > now())
+      throw Error(
+        "Circle.ms 已限流，请在 " +
+          Math.ceil((next - now()) / 1000) +
+          " 秒后再试",
+      );
+    if (limited) throw Error("Circle.ms 已限流，未指定恢复时间，请稍后再试");
+  }
+  async function getBrowser(headless = false) {
+    if (context) return context;
+    pending ??= Promise.resolve()
+      .then(() => start({ headless, profile: "webcatalog" }))
+      .then((browser) => {
+        context = browser;
+        background = headless;
+        browser.on?.("response", (response) => {
+          if (
+            response.status() === 429 &&
+            URL.parse(response.url())?.origin === origin &&
+            ["xhr", "fetch"].includes(response.request().resourceType())
+          )
+            recordLimit(response);
+        });
+        browser.once("close", () => {
+          if (context === browser) {
+            context = null;
+            stopMonitor();
+          }
+        });
+        return browser;
+      })
+      .finally(() => {
+        pending = null;
+      });
+    return pending;
+  }
+  async function close() {
+    stopMonitor();
+    await takeMap();
+    const current = context || (await pending?.catch(() => null));
+    context = null;
+    await current?.close?.().catch(() => {});
+  }
+
+  async function requestLogin(url, restoreFrom) {
+    await remember(url);
+    if (restoreFrom) needsManual = true;
+    if (needsManual) return;
+    if (background) {
+      checkLimit();
+      await close();
+      const browser = await getBrowser(false);
+      const page =
+        browser.pages().find((p) => p.url() === "about:blank") ||
+        (await browser.newPage());
+      observeLogin(true);
+      const response = await page.goto(last, {
+        waitUntil: "domcontentloaded",
+        timeout: 25000,
+      });
+      if (response?.status() === 429) {
+        recordLimit(response);
+        await remember(last, next, true);
+        checkLimit();
+      }
+      await page.bringToFront();
+    } else observeLogin(true);
+  }
+
+  async function run(input, signal, restoreFrom) {
+    let { action, query, known, day } = input;
+    signal?.throwIfAborted();
+    if (
+      ![
+        "favorite",
+        "refreshFavorites",
+        "mapCuts",
+        "open",
+        "search",
+        "read",
+        "watch",
+        "resume",
+        "next",
+      ].includes(action)
+    )
+      throw Error("请选择网页操作");
+    const idle = {
+      status: "idle",
+      rows: [],
+      more: false,
+      visibleIds: [],
+      url: "",
+      message: "等待网页目录",
+    };
+    if ((action === "watch" || action === "next") && !context) return idle;
+    const target = action === "mapCuts" ? mapRequest(input) : null;
+    if (action === "mapCuts" && !target) return idle;
+    while (busy) {
+      if (action === "watch") throw Error("正在读取网页，请稍后再试");
+      await busy.promise;
+      signal?.throwIfAborted();
+    }
+    const search = action === "search";
+
+    const url = new URL(search ? "/circle/list" : "/", origin);
+    if (search && query?.trim()) {
+      url.searchParams.set("keyword", query.trim());
+    }
+    if (search && [1, 2, 3].includes(day)) {
+      url.searchParams.set("day", String(day));
+      url.searchParams.set("view", "web");
+    }
+    if (search && query?.trim()) url.searchParams.set("sort", "2");
+    busy = Promise.withResolvers();
+    try {
+      if (!loaded && file) {
+        loaded = true;
+        const saved = await readFile(file, "utf8")
+          .then(JSON.parse)
+          .catch(() => null);
+        last = listURL(saved?.last) || last;
+        next = Number(saved?.limitedUntil) || 0;
+      }
+      const login = {
+        ...idle,
+        status: "login",
+        url: last,
+        message: needsManual
+          ? "官网登录状态未能保留，请打开官网并保持窗口开启"
+          : "请在 Circle.ms 窗口登录，完成后将自动收起并在后台同步",
+      };
+      if (restoreFrom && context !== restoreFrom) return idle;
+      if (monitor?.required && !restoreFrom) {
+        if (search) await remember(url.href);
+        if (action === "favorite") throw Error(login.message);
+        if (action === "open") await context.pages().at(-1)?.bringToFront();
+        return login;
+      }
+      if (target) {
+        if ((mapLoginRequired && !input.force) || (context && !background))
+          return login;
+        // A warm browser is not required. Restore only the application's
+        // dedicated profile and never call the visible login flow for a map.
+        if (!context && start === launch) {
+          const profile = join(homedir(), ".cmcomp", "webcatalog", "Default");
+          const savedProfile = await stat(profile).catch(() => null);
+          if (!savedProfile?.isDirectory()) return login;
+        } else if (!context && !file) return idle;
+        if (input.force || (next && next <= now())) limited = false;
+        checkLimit();
+      } else if (action !== "watch") await takeMap();
+      const manual = action === "open" || (action === "read" && !context);
+      if (restoreFrom || (manual && background && context)) {
+        await close();
+        url.href = last;
+      }
+      await getBrowser(!manual);
+      signal?.throwIfAborted();
+      if (action === "mapCuts" || action === "refreshFavorites") {
+        limited = false;
+        checkLimit();
+        const map = !!target;
+        const signedOut = () => {
+          mapLoginRequired = true;
+          return login;
+        };
+        if (!background && action === "refreshFavorites")
+          return { ...login, message: "请先在当前 Circle.ms 窗口完成登录" };
+        const panel = target?.url || origin + "/user/favorites";
+        if (
+          map &&
+          input.tiles === true &&
+          !input.force &&
+          !input.query &&
+          start === launch
+        ) {
+          const home = origin + "/";
+          const existing = await takeMap(home);
+          const source = existing || (await context.newPage());
+          const cancel = () => source.close().catch(() => {});
+          signal?.addEventListener("abort", cancel, { once: true });
+          let keep = false;
+          try {
+            signal?.throwIfAborted();
+            if (!existing) {
+              const user = source
+                .waitForResponse(
+                  (r) => new URL(r.url()).pathname === "/api/v2/UserInfo",
+                  { timeout: 3500 },
+                )
+                .catch(() => null);
+              await source.goto(home, {
+                waitUntil: "domcontentloaded",
+                timeout: 6000,
+              });
+              const response = await user;
+              if (response?.status() === 401 || !official(source))
+                return signedOut();
+              if (!response?.ok()) throw Error("Catalog unavailable");
+            }
+            const result = await source.evaluate(mapTiles, target);
+            signal?.throwIfAborted();
+            if (result?.status === "limited") limited = true;
+            checkLimit();
+            if (result?.rows.length) {
+              keep = true;
+              return result;
+            }
+          } catch {
+            signal?.throwIfAborted();
+            checkLimit();
+            // No local index yet or the website changed: use the list below.
+          } finally {
+            signal?.removeEventListener("abort", cancel);
+            if (keep) keepMap(source, home);
+            else await cancel();
+            if (limited) await remember(last, next, true);
+          }
+        }
+        const existing = await takeMap(map && !input.force ? panel : undefined);
+        const work = existing || (await context.newPage());
+        let keep = false;
+        const cancel = () => work.close().catch(() => {});
+        signal?.addEventListener("abort", cancel, { once: true });
+        try {
+          signal?.throwIfAborted();
+          const response = existing
+            ? null
+            : await work.goto(panel, {
+                waitUntil: "domcontentloaded",
+                timeout: 20000,
+              });
+          if (response?.status() === 429) recordLimit(response);
+          checkLimit();
+          if (!official(work) || response?.status() === 401) return signedOut();
+          if (response && !response.ok())
+            throw Error("无法读取 Circle.ms · HTTP " + response.status());
+          // Direct attachment responses may not create an anchor in the page.
+          let attachment;
+          if (!map)
+            work.once("download", (download) => {
+              attachment = (async () => {
+                try {
+                  if (!/\.csv$/i.test(download.suggestedFilename())) return;
+                  const bytes = await readFile(await download.path());
+                  const text = bytes.toString("utf8");
+                  if (text.startsWith("Header,ComicMarketCD-ROMCatalog,"))
+                    return text.includes("\uFFFD")
+                      ? new TextDecoder("shift_jis").decode(bytes)
+                      : text;
+                } finally {
+                  await download.delete().catch(() => {});
+                }
+              })().catch(() => null);
+            });
+          const result = await work.evaluate(catalogPanel, {
+            action,
+            ...target,
+          });
+          if (result.status === "login" || !official(work)) return signedOut();
+          if (result.status === "wrongEvent") return { ...result, rows: [] };
+          if (attachment && !result.csv) {
+            result.csv = await attachment;
+            if (result.csv) result.status = "ready";
+          }
+          signal?.throwIfAborted();
+          checkLimit();
+          const { targetIds } = result;
+          delete result.targetIds;
+          const frame = await work.evaluate(readCards, {
+            selector,
+            limit: targetIds?.length ?? limit,
+            targetIds,
+          });
+          if (frame.login) return signedOut();
+          if (frame.total || result.csv) mapLoginRequired = false;
+          const rows = frame.cards.map(parseCard).filter(Boolean);
+          signal?.throwIfAborted();
+          checkLimit();
+          // Leave empty or failed cuts uncached so a retry can reload them.
+          if (
+            map &&
+            rows.length === targetIds.length &&
+            rows.every(
+              (row) => row.images?.length >= (/ab$/.test(row.space) ? 2 : 1),
+            )
+          ) {
+            const desks = new Set(
+              rows.map((row) => row.space.replace(/[ab]+$/, "")),
+            );
+            keep = target.spaces.every((space) => desks.has(space));
+          }
+          return { ...result, rows };
+        } catch (error) {
+          signal?.throwIfAborted();
+          checkLimit();
+          if (!official(work) && (await loginState(work)) === "login")
+            return signedOut();
+          throw error;
+        } finally {
+          signal?.removeEventListener("abort", cancel);
+          if (keep && !signal?.aborted && !limited) keepMap(work, panel);
+          else await cancel();
+          if (limited) await remember(last, next, true);
+        }
+      }
+      if (action === "favorite") {
+        limited = false;
+        checkLimit();
+        const { editFavorite } = await import("./favorite.mjs");
+        const result = await editFavorite(context, input, signal).catch(
+          async (err) => {
+            if (
+              /登录/.test(err.message) &&
+              !signal?.aborted &&
+              !(await Promise.all(context.pages().map(loginState))).includes(
+                "signed-in",
+              )
+            ) {
+              await requestLogin(last);
+              throw Error(login.message + "。登录后请重新确认收藏操作");
+            }
+            throw err;
+          },
+        );
+        checkLimit();
+        return result;
+      }
+      const pages = context.pages().filter((page) => page !== warmMap?.page);
+      const active = await Promise.all(
+        pages.map(async (page) => {
+          if (!official(page)) return false;
+          return page
+            .evaluate(() => document.visibilityState === "visible")
+            .catch(() => false);
+        }),
+      );
+      const current =
+        pages.find((p, i) => active[i]) || pages.findLast(official);
+      let page = search
+        ? pages.find((p) => p.url() === url.href && !failed.has(p))
+        : current;
+      if (action === "resume" && failed.has(page)) page = null;
+      if (action !== "watch" && action !== "read" && action !== "open") {
+        limited = false;
+        checkLimit();
+      }
+      if (!page && !search)
+        page = pages.findLast((p) =>
+          /(^|\.)circle\.ms$/i.test(URL.parse(p.url())?.hostname),
+        );
+      if (!page && (action === "watch" || action === "next")) return idle;
+      if (!page && action === "resume") url.href = last;
+      if (!page && action === "read") action = "open";
+      if (!page) {
+        checkLimit();
+        page =
+          pages.find((p) => p.url() === "about:blank") ||
+          current ||
+          (await context.newPage());
+        signal?.throwIfAborted();
+        limited = false;
+        const response = await page
+          .goto(url.href, { waitUntil: "domcontentloaded", timeout: 25000 })
+          .catch(() => {
+            throw Error("目录未能加载，可在网页加载完成后读取当前页");
+          });
+        if (response?.status() === 429) {
+          failed.add(page);
+          recordLimit(response);
+          await remember(url.href, next, true);
+          checkLimit();
+        }
+        failed.delete(page);
+        if (response?.status() === 401) {
+          await requestLogin(search ? url.href : last, restoreFrom);
+          return login;
+        }
+        if (response && !response.ok())
+          throw Error(
+            "Circle.ms 返回 HTTP " + response.status() + "，请在目录窗口查看",
+          );
+      }
+      signal?.throwIfAborted();
+      if (action === "open") {
+        await page.bringToFront();
+        const state = await loginState(page);
+        if (state !== "signed-in") observeLogin(state === "login");
+        return {
+          ...login,
+          url: official(page) ? page.url() : origin + "/",
+          message:
+            state === "login" && !needsManual
+              ? login.message
+              : "已打开 Circle.ms 目录窗口",
+        };
+      }
+      if (!official(page)) {
+        await requestLogin(search ? url.href : last, restoreFrom);
+        return login;
+      }
+      const result = { ...idle, url: page.url() };
+      if (search || action === "resume") {
+        await page
+          .locator(
+            selector +
+              ',input[type="password"],a[href*="auth2.circle.ms/Account/Login" i]',
+          )
+          .first()
+          .waitFor({ state: "visible", timeout: 8000 })
+          .catch(() => {});
+        await page.waitForLoadState("load", { timeout: 2500 }).catch(() => {});
+      }
+      signal?.throwIfAborted();
+      if (!official(page)) {
+        await requestLogin(search ? url.href : last, restoreFrom);
+        return login;
+      }
+
+      await remember(page.url());
+      const opts = { selector, limit, known };
+      if (action === "next") {
+        await page.evaluate(readCards, { selector, scroll: true });
+        // Return immediately for a fully painted screen. Keep waiting bounded
+        // even when some images fail. Only the original action can scroll.
+        for (const delay of [20, 30, 40, 60, 80, 100, 120]) {
+          signal?.throwIfAborted();
+          if (!official(page)) return idle;
+          if (await page.evaluate(readCards, { selector, probe: true })) break;
+          await page.waitForTimeout(delay);
+        }
+        signal?.throwIfAborted();
+        if (!official(page)) return idle;
+      }
+      if (limited && action !== "watch" && action !== "read") {
+        await remember(page.url(), next, true);
+        checkLimit();
+      }
+      const snapshot = await page.evaluate(readCards, opts);
+      if (
+        snapshot.login ||
+        ((search || action === "resume" || !snapshot.total) &&
+          (await loginState(page)) === "login")
+      ) {
+        await requestLogin(search ? url.href : last, restoreFrom);
+        return login;
+      }
+      result.atStart = !!snapshot.atStart;
+      signal?.throwIfAborted();
+      result.rows = snapshot.cards.map(parseCard).filter(Boolean);
+      result.visibleIds =
+        snapshot.visibleIds || snapshot.cards.map((c) => c.webId);
+      result.more = !!snapshot.more;
+      if (snapshot.total) {
+        needsManual = false;
+        mapLoginRequired = false;
+      }
+      result.status = snapshot.total ? "ready" : "empty";
+      result.message =
+        result.status === "empty"
+          ? "当前屏幕没有社团"
+          : result.rows.length
+            ? "已读取 " + result.rows.length + " 个社团"
+            : "当前屏幕已同步";
+      return result;
+    } finally {
+      busy.resolve();
+      busy = null;
+    }
+  }
+  async function shutdown() {
+    stopMonitor();
+    await busy?.promise;
+    return close();
+  }
+  return { run, close: shutdown };
+}
+const catalog = createWebCatalog();
+export const webCatalog = catalog.run;
+export const closeWebCatalog = catalog.close;

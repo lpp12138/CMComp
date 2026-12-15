@@ -1,0 +1,42 @@
+{
+  "name": "cmcomp",
+  "version": "1.0.0",
+  "license": "MIT",
+  "description": "Comic Market 小队地图与购物协作",
+  "scripts": {
+    "test": "node --test test/*.test.mjs skills/cmcomp-sync/scripts/*.test.mjs",
+    "build": "vite build && node scripts/extension.mjs",
+    "start": "node scripts/start.mjs web",
+    "dev": "vite",
+    "clean": "node clean.mjs && node skills/cmcomp-sync/scripts/sync.mjs clean",
+    "install:mac": "bash scripts/install-mac.sh",
+    "team": "node scripts/start.mjs team",
+    "web": "node scripts/start.mjs web",
+    "mcp": "node agent/mcp.mjs",
+    "build:pages": "vite build --mode pages --base=/CMComp/ --outDir output/pages",
+    "build:all": "npm run build && npm run build:pages",
+    "preview:pages": "vite preview --mode pages --base=/CMComp/ --outDir output/pages --host 127.0.0.1 --port 4173 --strictPort"
+  },
+  "type": "module",
+  "dependencies": {
+    "d3-delaunay": "^6.0.6",
+    "lucide-react": "^1.91.0",
+    "papaparse": "^5.7.2",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1"
+  },
+  "devDependencies": {
+    "@babel/parser": "^7.29.19",
+    "fake-indexeddb": "^6.2.9",
+    "magic-string": "^1.4.5",
+    "prettier": "^3.10.3",
+    "vite": "^8.4.3"
+  },
+  "private": true,
+  "engines": {
+    "node": ">=24"
+  },
+  "optionalDependencies": {
+    "playwright-core": "^1.66.0"
+  }
+}

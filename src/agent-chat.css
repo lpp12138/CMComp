@@ -1,0 +1,418 @@
+.ac-panel {
+  position: fixed;
+  right: max(16px, env(safe-area-inset-right));
+  bottom: max(16px, env(safe-area-inset-bottom));
+  z-index: 36;
+  box-shadow: 0 12px 45px #23285233;
+  width: min(420px, calc(100vw - 32px));
+  height: min(670px, calc(100dvh - 32px));
+  border: 1px solid var(--line);
+  border-radius: 19px;
+  background: white;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+}
+.ac-panel small {
+  display: block;
+  color: #676e88;
+  font-size: 12px;
+}
+.ac-head,
+.ac-compose > div,
+.ac-decide,
+.ac-result > div {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}
+.ac-head {
+  border-bottom: 1px solid var(--line);
+  padding: 13px;
+  color: var(--blue);
+}
+.ac-head > div {
+  flex: 1;
+  min-width: 0;
+}
+.ac-head small,
+.ac-compose small {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.ac-head button {
+  border: none;
+  padding: 7px;
+  color: #505674;
+}
+.ac-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 14px;
+  background: #f7f8fc;
+}
+.ac-welcome {
+  display: grid;
+  gap: 8px;
+  padding: 8px 2px;
+}
+.ac-welcome strong {
+  font-size: 17px;
+}
+.ac-welcome p {
+  margin: 0 0 8px;
+  color: #616782;
+}
+.ac-welcome button,
+.ac-result button {
+  white-space: normal;
+  justify-content: flex-start;
+  text-align: left;
+}
+.ac-line,
+.ac-result {
+  white-space: pre-wrap;
+  line-height: 1.65;
+  padding: 10px 13px;
+  width: fit-content;
+  border-radius: 14px;
+  margin-bottom: 12px;
+  background: white;
+  border: 1px solid var(--line);
+}
+.ac-user {
+  background: #5651df;
+  color: white;
+  border: none;
+  margin-left: auto;
+  max-width: 92%;
+  border-bottom-right-radius: 4px;
+}
+.ac-assistant {
+  border-bottom-left-radius: 4px;
+}
+.ac-result {
+  font-size: 12px;
+  color: #555f86;
+  padding: 3px 0;
+  background: transparent;
+  border: none;
+  white-space: normal;
+}
+.ac-result > div span:first-child {
+  color: var(--blue);
+  font-weight: 600;
+  flex: none;
+}
+.ac-result button {
+  margin-top: 4px;
+  font-weight: 500;
+  padding: 5px 9px;
+}
+.ac-result button svg {
+  width: 14px;
+}
+.ac-panel .ac-error,
+.ac-panel .ac-fail,
+.ac-review b {
+  color: #a32f46;
+}
+.ac-compose,
+.ac-review {
+  padding: 12px 14px;
+  border-top: 1px solid var(--line);
+}
+.ac-compose small {
+  margin: 0 0 7px;
+}
+.ac-compose textarea {
+  min-height: 46px;
+  max-height: 100px;
+  resize: none;
+  flex: 1;
+  padding: 8px 12px;
+}
+.ac-compose button {
+  padding: 11px;
+  border-radius: 50%;
+}
+.ac-review {
+  display: grid;
+  gap: 6px;
+  overflow-y: auto;
+  max-height: 55%;
+  background: #fafaff;
+}
+.ac-review img {
+  max-width: 100%;
+  max-height: 140px;
+  object-fit: contain;
+}
+.ac-review pre {
+  font: inherit;
+  max-height: 120px;
+}
+.ac-decide {
+  justify-content: flex-end;
+}
+@media (max-width: 520px) {
+  .ac-panel {
+    right: 6px;
+    bottom: max(6px, env(safe-area-inset-bottom));
+    width: calc(100vw - 12px);
+    height: calc(
+      100dvh - 20px - env(safe-area-inset-bottom) - env(safe-area-inset-top)
+    );
+  }
+  .ac-compose textarea {
+    font-size: 16px;
+  }
+  .ac-head {
+    gap: 4px;
+    padding: 10px;
+  }
+  .ac-head button {
+    padding: 8px;
+  }
+}
+.ac-panel[hidden],
+.ac-panel [hidden] {
+  display: none;
+}
+.ac-shortcuts {
+  display: flex;
+  padding: 6px 10px;
+  gap: 3px;
+  border-bottom: 1px solid var(--line);
+  overflow-x: auto;
+}
+.ac-shortcuts button {
+  flex: 1 0 auto;
+  border: 0;
+  border-radius: 9px;
+  font-size: 13px;
+  padding: 8px 7px;
+  color: #606883;
+  background: transparent;
+}
+.ac-shortcuts button:hover,
+.ac-result .ac-continue {
+  color: var(--blue);
+  background: #ececff;
+}
+.ac-result .ac-continue {
+  margin-top: 9px;
+  width: 100%;
+  justify-content: center;
+  padding: 9px;
+}
+.ac-result:has(.ac-cards) {
+  width: 100%;
+}
+.ac-cards {
+  display: grid;
+  gap: 8px;
+  margin-top: 8px;
+  grid-template-columns: minmax(0, 1fr);
+}
+.ac-card {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  background: white;
+  border: 1px solid var(--line);
+  border-radius: 13px;
+  overflow: hidden;
+  box-shadow: 0 2px 4px #26325d06;
+}
+.ac-card:focus-within,
+.ac-card:hover {
+  border-color: #aba9f0;
+}
+.ac-card button {
+  margin: 0;
+  border: 0;
+  border-radius: 10px;
+  box-shadow: none;
+}
+.ac-card .ac-open {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  gap: 11px;
+  text-align: left;
+  align-items: center;
+  justify-content: flex-start;
+  padding: 9px;
+  white-space: normal;
+}
+.ac-card .art {
+  width: 58px;
+  height: 82px;
+  border-radius: 7px;
+}
+.ac-card .art.double-cut {
+  width: min(42%, 115px);
+}
+.ac-meta {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+  line-height: 1.3;
+}
+.ac-meta strong,
+.ac-meta small {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.ac-meta strong {
+  font-size: 15px;
+  color: #242843;
+}
+.ac-space {
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--blue);
+}
+.ac-card .ac-map {
+  margin-right: 7px;
+  padding: 0;
+  width: 40px;
+  height: 44px;
+  justify-content: center;
+  color: var(--blue);
+  background: #f2f3fd;
+}
+.ac-card .ac-map svg {
+  width: 18px;
+}
+.ac-card .ac-map:hover {
+  background: #e6e6ff;
+}
+.ac-badges {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  color: #287164;
+  font-size: 11px;
+}
+.ac-badges svg {
+  width: 13px;
+  height: 13px;
+}
+.ac-badges .lucide-star {
+  color: #e4a227;
+  margin-right: 3px;
+}
+.ac-cards .ac-more {
+  justify-content: center;
+  color: var(--blue);
+  font-size: 13px;
+  min-height: 38px;
+}
+
+button.ac-launch {
+  --space: 18px;
+  --size-x: clamp(128px, 12em, 184px);
+  --size-y: 48px;
+  --floor: calc(var(--space) + env(safe-area-inset-bottom));
+  --edge: calc(var(--space) + env(safe-area-inset-right));
+  position: fixed;
+  z-index: 20;
+  right: clamp(
+    var(--edge),
+    var(--ac-x, var(--edge)),
+    calc(100vw - var(--size-x) - var(--space) - env(safe-area-inset-left))
+  );
+  bottom: clamp(
+    var(--floor),
+    var(--ac-y, var(--floor)),
+    calc(100dvh - var(--size-y) - var(--space) - env(safe-area-inset-top))
+  );
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+  width: max-content;
+  max-width: var(--size-x);
+  height: var(--size-y);
+  padding: 0 18px;
+  border: 1px solid #ffffff50;
+  border-radius: 30px;
+  color: white;
+  background: linear-gradient(125deg, #655eea, #4541bf);
+  box-shadow:
+    0 5px 16px #29256e38,
+    0 1px 4px #22225822;
+  transition: box-shadow 0.15s;
+}
+.ac-launch span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.ac-launch svg {
+  width: 21px;
+  height: 21px;
+}
+.ac-launch.ac-mini::after {
+  content: "";
+  position: absolute;
+  top: 1px;
+  right: 2px;
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: #60edcb;
+  border: 2px solid white;
+}
+.ac-launch:hover,
+.ac-launch:focus-visible {
+  box-shadow:
+    0 6px 20px #29256e55,
+    0 0 0 4px #635bff24;
+}
+@media (max-width: 820px) {
+  button.ac-launch {
+    --space: 12px;
+    --size-x: var(--size-y);
+    padding: 0;
+    width: var(--size-x);
+  }
+  .ac-launch span {
+    display: none;
+  }
+  /* Keep the map's vertical zoom controls accessible on stacked layouts. */
+  .ac-launch:has(~ main .layout .canvas) {
+    --edge: calc(78px + env(safe-area-inset-right));
+  }
+}
+@media (max-width: 740px) {
+  button.ac-launch {
+    --floor: calc(78px + env(safe-area-inset-bottom));
+  }
+}
+
+:root[data-theme="dark"]
+  :is(.ac-panel, .ac-assistant, .ac-card, .ac-review, .ac-line:not(.ac-user)) {
+  background: #202536;
+}
+:root[data-theme="dark"] .ac-scroll {
+  background: #151928;
+}
+:root[data-theme="dark"] .ac-panel :is(.ac-meta strong, .ac-welcome strong) {
+  color: #ebedff;
+}
+:root[data-theme="dark"] .ac-panel :is(small, .ac-welcome p, .ac-result) {
+  color: #bdc4dc;
+}
+:root[data-theme="dark"] .ac-panel .ac-badges {
+  color: #86deca;
+}
+:root[data-theme="dark"] .ac-panel :is(.ac-error, .ac-fail, .ac-review b) {
+  color: #ffabba;
+}

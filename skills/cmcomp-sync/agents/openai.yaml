@@ -1,0 +1,4 @@
+interface:
+  display_name: "CMComp 社团推荐与品书同步"
+  short_description: "按标记偏好查找本地社团，从社交媒体采集并核对本届品书"
+  default_prompt: "使用 $cmcomp-sync 为当前 CMComp 队伍采集并更新已标记摊位的本届品书。"

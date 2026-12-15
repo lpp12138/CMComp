@@ -1,0 +1,370 @@
+import { agentRequest } from "./agent.js";
+import { personalApi } from "./personal.js";
+import { activeEvent } from "./events.js";
+import { readFavorites } from "./circle.js";
+import { resolveSpace } from "./layout.js";
+import { hasCompleteCut } from "./mapCuts.js";
+import { socialLinks } from "./social.js";
+
+function spaceKey({ day, space, name }) {
+  return [
+    day,
+    space.replace(/[ab]+$/i, ""),
+    name.normalize("NFKC").replace(/\s/g, ""),
+  ].join("/");
+}
+
+// CSV contains the full set when offered by the signed-in website. Card
+// images stay on device and are loaded only for the visible screen.
+export async function refreshCircle({
+  event = activeEvent(),
+  signal,
+  report = () => {},
+  request = agentRequest,
+  api = personalApi,
+} = {}) {
+  if (event !== "C109") throw Error("本届官方目录尚未开放");
+  report("正在读取官方收藏…");
+  const result = await request(
+    "webcatalog",
+    { action: "refreshFavorites" },
+    signal,
+  );
+  signal?.throwIfAborted();
+  if (result.status === "login") return { login: true };
+  if (result.status === "wrongEvent") throw Error("官网当前届次与个人库不一致");
+  const cards = (result.rows || []).filter((row) =>
+    resolveSpace(row.space, row.day),
+  );
+  const byKey = new Map(cards.map((b) => [spaceKey(b), b]));
+  const profiles = new Map(
+    (result.profiles || []).map((p) => ["C109:" + p.updateId, p]),
+  );
+  const byId = new Map(cards.filter((b) => b.webId).map((b) => [b.webId, b]));
+  const imported = result.csv
+    ? readFavorites(result.csv, { allowEmpty: true })
+    : null;
+  if (!imported && !cards.length)
+    throw Error("未读取到本届收藏，请检查登录状态和官网收藏页");
+  report("正在合并收藏、颜色和备注…");
+  const changed = imported?.rows.map((row) => {
+    const profile = profiles.get(row.sourceId);
+    const card = profile ? byId.get(profile.webId) : byKey.get(spaceKey(row));
+    const webId = profile?.webId || card?.webId;
+    const urls = socialLinks({
+      ...row,
+      menuUrl: card?.menuUrl,
+      socialUrls: [
+        ...(profile?.links || []),
+        card?.socialUrl,
+        ...(card?.socialUrls || []),
+      ].filter(Boolean),
+    });
+    const preferred = urls.find(
+      ({ label }) => label === "X" || label === "Bluesky",
+    );
+    return {
+      ...row,
+      official: true,
+      webId,
+      ...(webId && {
+        circleUrl: "https://webcatalog.circle.ms/circle/" + webId,
+      }),
+      socialUrls: urls.map(({ href }) => href),
+      socialUrl: preferred?.href || row.socialUrl || urls[0]?.href,
+      menuUrl: card?.menuUrl || "",
+      imageUrl: card?.imageUrl || "",
+      circleNote: row.note,
+    };
+  });
+  const summary = changed
+    ? await api(
+        "favorites",
+        "POST",
+        {
+          rows: changed,
+          complete: result.status === "ready" && !imported.skipped.length,
+        },
+        event,
+      )
+    : { added: 0, updated: 0 };
+  signal?.throwIfAborted();
+  let count = 0;
+  if (cards.length) {
+    report("正在保存当前页社团资料和配图…");
+    const cuts = await api("webcatalog", "POST", { rows: cards }, event);
+    count = cuts.matched;
+    summary.added += cuts.added;
+    summary.updated += cuts.enriched;
+  }
+  return {
+    ...summary,
+    partial:
+      !imported || result.status !== "ready" || !!imported.skipped.length,
+    skipped: imported?.skipped.length || 0,
+    matched: count,
+    linked: (changed || cards).filter(
+      (b) => b.socialUrl || b.socialUrls?.length,
+    ).length,
+  };
+}
+
+// A moving map should neither wake a signed-out browser nor replace its
+// current search. The connector additionally checks the active session.
+const recent = new Map();
+export async function fetchMapCuts({
+  day,
+  spaces,
+  onBatch,
+  force = false,
+  query = "",
+  requirePair = false,
+  signal,
+  request = agentRequest,
+  api = personalApi,
+}) {
+  const empty = { matched: 0, added: 0, enriched: 0 };
+  if (
+    activeEvent() !== "C109" ||
+    ![1, 2, 3].includes(day) ||
+    globalThis.document?.hidden
+  )
+    return empty;
+  signal?.throwIfAborted();
+  const wanted = new Set();
+  for (const space of spaces || []) {
+    const p = resolveSpace(
+      typeof space === "string" ? space : space?.code || space?.space,
+      day,
+    );
+    if (p && !p.corporate) wanted.add(p.code);
+  }
+  if (!wanted.size) return empty;
+  const groups = new Map();
+  const tiles = requirePair && !force && !query;
+  const deskKey = (code) => JSON.stringify([day, query, requirePair, code]);
+  for (const code of wanted) {
+    const stamp = recent.get(deskKey(code));
+    if (!force && stamp && Date.now() - stamp < 30000) continue;
+    const block =
+      tiles && groups.size ? groups.keys().next().value : code.slice(0, -2);
+    if (!groups.has(block)) groups.set(block, []);
+    groups.get(block).push(code);
+  }
+  // Tile reads span blocks. List reads and repairs use one printed block at a time.
+  const total = { ...empty, status: "ready", missing: 0 };
+  const gaps = [];
+  for (const [block, desks] of groups) {
+    signal?.throwIfAborted();
+    if (globalThis.document?.hidden) break;
+    const result = await request(
+      "webcatalog",
+      {
+        action: "mapCuts",
+        day,
+        block,
+        spaces: desks,
+        ...(tiles ? { tiles } : {}),
+        ...(force ? { force: true } : {}),
+        ...(query ? { query } : {}),
+      },
+      signal,
+    );
+    signal?.throwIfAborted();
+    if (!["ready", "empty"].includes(result.status))
+      return { ...total, status: result.status, message: result.message };
+    const selected = new Set(desks);
+    const rows = (result.rows || []).filter(
+      (b) =>
+        b.day === day &&
+        (!query ||
+          b.name.normalize("NFKC").replace(/\s/g, "") ===
+            query.normalize("NFKC").replace(/\s/g, "")) &&
+        selected.has(resolveSpace(b.space, day)?.code),
+    );
+    // A successful A cut must not mask a failed B cut from the same desk.
+    const loaded = new Map();
+    for (const row of rows) {
+      const code = resolveSpace(row.space, day).code;
+      loaded.set(code, loaded.get(code) !== false && hasCompleteCut(row));
+    }
+    // A single returned side is not evidence that the neighbouring cut is absent.
+    if (requirePair && !query) {
+      const sides = new Set(
+        rows
+          .map((b) => resolveSpace(b.space, day))
+          .flatMap((p) =>
+            p.side === "ab"
+              ? [p.code + "a", p.code + "b"]
+              : [p.code + (p.side || "a")],
+          ),
+      );
+      for (const code of loaded.keys())
+        if (!sides.has(code + "a") || !sides.has(code + "b"))
+          loaded.set(code, false);
+    }
+    if (rows.length) {
+      const saved = await api("webcatalog", "POST", { rows }, "C109");
+      for (const code of saved?.missingCuts || []) loaded.set(code, false);
+      for (const field of Object.keys(empty))
+        total[field] += saved?.[field] || 0;
+      if (saved?.matched || saved?.added || saved?.enriched)
+        await onBatch?.(saved);
+    }
+    signal?.throwIfAborted();
+    for (const code of desks) {
+      const key = deskKey(code);
+      if (loaded.get(code)) recent.set(key, Date.now());
+      else {
+        recent.delete(key);
+        if (requirePair && result.status === "ready") gaps.push(code);
+        total.missing++;
+      }
+    }
+    while (recent.size > 1500) recent.delete(recent.keys().next().value);
+  }
+  if (requirePair) total.gaps = gaps;
+  return total;
+}
+
+// Share tile fetches across neighbouring blocks, bounding the work on large
+// screens. Keep an active batch as long as some of it remains visible.
+export function createCutQueue(read, setState) {
+  let active,
+    pending = [],
+    visible = new Set(),
+    partial = false;
+  function stop() {
+    active?.abort();
+    active = undefined;
+    pending = [];
+  }
+  async function drain() {
+    while (pending.length && !active) {
+      const { codes, force } = pending.shift();
+      const ctrl = new AbortController();
+      active = { codes, abort: () => ctrl.abort() };
+      setState("loading");
+      try {
+        const result = await read({ codes, force, signal: ctrl.signal });
+        if (ctrl.signal.aborted) return;
+        active = undefined;
+        if (result?.status !== "ready") {
+          pending = [];
+          setState(result?.status || "");
+          return;
+        }
+        // A ready response may arrive before the last desks mount. Paint
+        // fresh blocks first, then repair only visible gaps, at most once.
+        const gaps = force ? [] : result.gaps || [];
+        const repair = gaps.filter((code) => visible.has(code));
+        if (repair.length) pending.push({ codes: repair, force: true });
+        partial ||= result.missing > gaps.length;
+        if (!pending.length) {
+          const incomplete = partial;
+          setState((prev) =>
+            incomplete || prev === "partial" ? "partial" : "",
+          );
+        }
+      } catch (err) {
+        if (ctrl.signal.aborted) return;
+        stop();
+        setState(err.message || "error");
+        return;
+      }
+    }
+  }
+  function update(codes, force = false) {
+    visible = new Set(codes);
+    if (force || !active?.codes.some((code) => visible.has(code))) stop();
+    const busy = new Set(active?.codes);
+    partial = false;
+    pending = [];
+    for (const code of visible) {
+      if (busy.has(code)) continue;
+      if (!pending.length || pending.at(-1).codes.length >= 80)
+        pending.push({ codes: [], force });
+      pending.at(-1).codes.push(code);
+    }
+    if (!active && !pending.length) setState("");
+    else if (!active) return drain();
+  }
+  return { update, stop };
+}
+
+// Decode the new pair before releasing either preview. Older profiles can
+// contain 90×128 list icons in addition to the 56×80 map cuts.
+async function fullCut(src) {
+  if (!src?.startsWith("data:image/")) return false;
+  const img = new Image();
+  img.src = src;
+  try {
+    await img.decode();
+    return img.naturalWidth > 90 && img.naturalHeight > 128;
+  } catch {
+    return false;
+  }
+}
+
+// Only upgrade rendered preview images. A block list contains unrelated
+// favorites and notes, so this pass writes image blobs by WCID only.
+export async function upgradeMapCuts({
+  day,
+  upgrades,
+  checkImage = fullCut,
+  signal,
+  onBatch,
+  request = agentRequest,
+  api = personalApi,
+}) {
+  if (activeEvent() !== "C109") return;
+  const groups = new Map();
+  for (const target of upgrades) {
+    const block = target.code.slice(0, -2);
+    if (!groups.has(block)) groups.set(block, []);
+    groups.get(block).push(target);
+  }
+  for (const [block, targets] of groups) {
+    signal?.throwIfAborted();
+    if (globalThis.document?.hidden) return;
+    const spaces = [...new Set(targets.map((t) => t.code))];
+    const response = await request(
+      "webcatalog",
+      { action: "mapCuts", day, block, spaces },
+      signal,
+    );
+    signal?.throwIfAborted();
+    if (response.status !== "ready") return;
+    const selected = (response.rows || []).filter(
+      (row) =>
+        row.webId &&
+        row.day === day &&
+        !row.mapPreview &&
+        row.images?.length === (row.space.endsWith("ab") ? 2 : 1) &&
+        targets.some(
+          (t) =>
+            t.code === resolveSpace(row.space, day)?.code &&
+            (t.webId
+              ? String(row.webId) === t.webId
+              : t.name === row.name &&
+                resolveSpace(t.space, day)?.side ===
+                  resolveSpace(row.space, day)?.side),
+        ),
+    );
+    const verified = await Promise.all(
+      selected.map(async (row) =>
+        (await Promise.all(row.images.map(checkImage))).every(Boolean),
+      ),
+    );
+    signal?.throwIfAborted();
+    const rows = selected.filter((_, i) => verified[i]);
+    if (!rows.length) continue;
+    const result = await api(
+      "cuts",
+      "POST",
+      { format: "cmcomp-cuts-C109", rows, upgrade: true },
+      "C109",
+    );
+    if (result.matched) await onBatch?.(result);
+  }
+}

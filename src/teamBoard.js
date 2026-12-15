@@ -1,0 +1,331 @@
+import { uid } from "./teamCloud.js";
+import { boothKey } from "./tables.js";
+
+// Each offline write is durable before transport. All network IO happens outside IDB transactions.
+let database,
+  sequence = 0;
+function openDB() {
+  if (!database)
+    database = new Promise((resolve, reject) => {
+      const request = indexedDB.open("cmcomp-team-board", 1);
+      request.onupgradeneeded = () =>
+        request.result.createObjectStore("entries");
+      request.onsuccess = () => resolve(request.result);
+      request.onerror = () => reject(request.error);
+    });
+  return database;
+}
+async function operation(mode, execute) {
+  const db = await openDB();
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction("entries", mode);
+    const result = execute(tx.objectStore("entries"));
+    tx.oncomplete = () => resolve(result.result);
+    tx.onabort = () => reject(tx.error);
+  });
+}
+export function storage(scope, client) {
+  const key = JSON.stringify(scope) + ":";
+  return {
+    async read(name) {
+      const saved = await operation("readonly", (s) => s.get(key + name));
+      return client?.decryptQueue && saved ? client.decryptQueue(saved) : saved;
+    },
+    async follows() {
+      const prefix = key + "follow:";
+      const entries = await operation("readonly", (s) => {
+        const range = IDBKeyRange.bound(prefix, prefix + "\uffff");
+        const keys = s.getAllKeys(range),
+          rows = s.getAll(range);
+        return {
+          get result() {
+            return keys.result.map((k, i) => [
+              k.slice(prefix.length),
+              rows.result[i],
+            ]);
+          },
+        };
+      });
+      return new Map(entries);
+    },
+    async put(name, value) {
+      const saved = client?.encryptQueue
+        ? await client.encryptQueue(value)
+        : value;
+      return operation("readwrite", (s) => s.put(saved, key + name));
+    },
+    remove: (name) => operation("readwrite", (s) => s.delete(key + name)),
+    async list() {
+      const keys = await operation("readonly", (s) =>
+        s.getAllKeys(IDBKeyRange.bound(key + "op:", key + "op:\uffff")),
+      );
+      const rows = await Promise.all(
+        keys.map((k) => this.read(k.slice(key.length))),
+      );
+      return rows.filter(Boolean).sort((a, b) => a.time - b.time);
+    },
+  };
+}
+export function offlineError(e) {
+  return (
+    e.retryable ||
+    e.status === 429 ||
+    e.status >= 500 ||
+    (!e.status &&
+      (e instanceof TypeError ||
+        /无法连接队伍服务器|Failed to fetch|网络中断|NetworkError|Load failed/.test(
+          e.message,
+        )))
+  );
+}
+export function newAction(path, method, input = {}) {
+  const data = structuredClone(input);
+  const id = uid();
+  if (method === "POST" && ["items", "booths"].includes(path))
+    data.clientId = id;
+  if (path === "items/batch")
+    data.rows = data.rows.map((row) => ({ ...row, clientId: uid() }));
+  sequence = Math.max(Date.now(), sequence + 0.01);
+  return { id, path, method, data, time: sequence };
+}
+// Preserve the first server revision when replacing an unsubmitted progress
+// edit. The timestamp shown in a disconnected table is only a preview.
+export async function enqueue(store, action) {
+  if (action.method === "PATCH" && action.data.progress) {
+    const pending = (await store.list()).find(
+      (a) => a.method === "PATCH" && a.path === action.path && a.data.progress,
+    );
+    if (pending)
+      action = {
+        ...pending,
+        data: {
+          ...pending.data,
+          ...action.data,
+          expectedProgressAt: pending.data.expectedProgressAt,
+        },
+      };
+  }
+  await store.put("op:" + action.id, action);
+  return action;
+}
+function fallback({ path, data, id }) {
+  if (path === "items/batch")
+    return {
+      items: data.rows.map((i) => ({
+        ...i,
+        id: i.clientId,
+        boothId: data.boothId,
+      })),
+    };
+  return {
+    ...data,
+    id: data.clientId || path.split("/")[1] || id,
+    queued: true,
+  };
+}
+function reduce(state, action) {
+  const { path, method, data } = action;
+  if (path === "share") {
+    state.shares = (state.shares || []).filter(
+      (s) => s.memberId !== state.me.id || s.source !== data.source,
+    );
+    const prior = new Map();
+    state.items = state.items.filter((i) => {
+      if (i.requesterId !== state.me.id || i.source !== data.source)
+        return true;
+      prior.set(i.sourceItem, i.id);
+      return false;
+    });
+    if (!data.remove) {
+      const b = state.booths.find(
+        (b) => boothKey(b) === boothKey(data.booth),
+      ) || { ...data.booth, id: action.id };
+      if (!state.booths.includes(b)) state.booths.push(b);
+      state.shares.push({
+        boothId: b.id,
+        memberId: state.me.id,
+        source: data.source,
+      });
+      state.items.push(
+        ...data.items.map((i) => ({
+          ...i,
+          id: prior.get(i.id) || i.id,
+          sourceItem: i.id,
+          boothId: b.id,
+          requesterId: state.me.id,
+          source: data.source,
+        })),
+      );
+    }
+    return;
+  }
+  const [kind, id] = path.split("/");
+  if (!["items", "booths"].includes(kind)) return;
+  if (method === "POST") {
+    const row = fallback(action);
+    for (const item of path === "items/batch" ? row.items : [row]) {
+      if (!state[kind].some((i) => i.id === item.id))
+        state[kind].push({
+          ...item,
+          ...(kind === "items" ? { requesterId: state.me.id } : {}),
+        });
+    }
+  } else if (method === "DELETE") {
+    state[kind] = state[kind].filter((i) => i.id !== id);
+    if (kind === "booths")
+      state.items = state.items.filter((i) => i.boothId !== id);
+  } else {
+    const row = state[kind].find((b) => b.id === id);
+    if (row)
+      Object.assign(
+        row,
+        data,
+        data.progress ? { progressBy: state.me.name } : null,
+      );
+  }
+}
+
+export function createServerBoard({
+  store,
+  request,
+  update = () => {},
+  report = () => {},
+}) {
+  let serial = Promise.resolve(),
+    snapshot;
+  function run(task) {
+    const result = serial.then(task);
+    serial = result.catch(() => {});
+    return result;
+  }
+  async function flush(current) {
+    const queue = await store.list();
+    let result,
+      warning = "";
+    for (const [index, action] of queue.entries()) {
+      const { id, path, method, data } = action;
+      try {
+        const value = await request(path, method, { ...data, operationId: id });
+        if (id === current?.id) result = value;
+        // An offline share uses provisional IDs. Record every dependent
+        // rewrite before deleting its parent so retry after interruption is safe.
+        if (
+          method === "POST" &&
+          (path === "booths" || path === "share") &&
+          value.id
+        ) {
+          const provisional = path === "share" ? id : data.clientId;
+          const itemIds = new Map(
+            (value.itemIds || []).map((i) => [i.sourceItem, i.id]),
+          );
+          for (const next of queue.slice(index + 1)) {
+            let changed = false;
+            if (provisional !== value.id && next.data.boothId === provisional) {
+              next.data.boothId = value.id;
+              changed = true;
+            }
+            if (
+              provisional !== value.id &&
+              next.path === "booths/" + provisional
+            ) {
+              next.path = "booths/" + value.id;
+              changed = true;
+            }
+            if (next.path.startsWith("items/") && next.method !== "POST") {
+              const mapped = itemIds.get(next.path.slice(6));
+              if (mapped) {
+                next.path = "items/" + mapped;
+                changed = true;
+              }
+            }
+            if (changed) await store.put("op:" + next.id, next);
+          }
+        }
+      } catch (error) {
+        if (offlineError(error)) {
+          report("离线 · " + queue.length + " 项更改待同步");
+          return;
+        }
+        if (error.status === 401) throw error;
+        await store.remove("op:" + id);
+        warning = error.message;
+        report(warning);
+        if (current?.id === id) throw error;
+        continue;
+      }
+      await store.remove("op:" + id);
+    }
+    if (queue.length) report(warning);
+    return result;
+  }
+  async function get() {
+    const queue = await store.list();
+    if (queue.length) await flush();
+    try {
+      snapshot = await request("team", "GET");
+      await store.put("snapshot", snapshot);
+      if (!queue.length) report("");
+    } catch (error) {
+      if (!offlineError(error)) throw error;
+      snapshot ??= await store.read("snapshot");
+      if (!snapshot) throw error;
+      if (!queue.length) report("离线 · 显示上次的队伍列表");
+    }
+    const result = structuredClone(snapshot);
+    for (const action of await store.list()) reduce(result, action);
+    update(result);
+    return result;
+  }
+  async function send(action) {
+    action = await enqueue(store, action);
+    const result = await flush(action);
+    return result || fallback(action);
+  }
+  return {
+    get: () => run(get),
+    send: (action) => run(() => send(action)),
+  };
+}
+
+// Native EventSource cannot use the Authorization header. Stream fetch keeps
+// recovery tokens out of URLs and lets switching a team cancel immediately.
+export function watchTeam(root, token, refresh) {
+  const abort = new AbortController();
+  let timer, debounce;
+  async function connect() {
+    try {
+      const response = await fetch(root + "/api/stream", {
+        signal: abort.signal,
+        cache: "no-store",
+        headers: {
+          Authorization: "Bearer " + token,
+          Accept: "text/event-stream",
+        },
+      });
+      if (!response.ok) return;
+      const reader = response.body.getReader(),
+        decoder = new TextDecoder();
+      let buffer = "";
+      while (!abort.signal.aborted) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        buffer += decoder.decode(value, { stream: true });
+        const frames = buffer.split("\n\n");
+        buffer = frames.pop();
+        if (frames.some((line) => line.startsWith("data:"))) {
+          clearTimeout(debounce);
+          debounce = setTimeout(refresh, 100);
+        }
+      }
+    } catch {
+      /* A timed polling fallback remains active when SSE is unavailable. */
+    }
+    if (!abort.signal.aborted) timer = setTimeout(connect, 5000);
+  }
+  connect();
+  return () => {
+    abort.abort();
+    clearTimeout(debounce);
+    clearTimeout(timer);
+  };
+}

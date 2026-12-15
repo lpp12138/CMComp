@@ -1,0 +1,558 @@
+import { ChatLauncher } from "./ChatLauncher.jsx";
+import { tr } from "./i18n";
+import React, { useEffect, useRef, useState } from "react";
+import {
+  ArrowUp,
+  Check,
+  ChevronDown,
+  MapPin,
+  Star,
+  BookOpen,
+  RotateCcw,
+  Settings2,
+  Sparkles,
+  Square,
+  X,
+} from "lucide-react";
+import { runAgentTurn } from "./agentChat.js";
+import { chatCompletion } from "./model.js";
+import { purchasedQuantity } from "./shopping.js";
+import { Art } from "./Art.jsx";
+import { searchCircles } from "./discovery.js";
+import { useVisibleCuts } from "./useVisibleCuts.js";
+import "./agent-chat.css";
+
+const preferencePrompt = "分析我的星标偏好，推荐 3 个新社团";
+const examples = [
+  "查找我星标中已有品书的社团",
+  "读取第一张星标品书，列出商品和价格",
+  "按社团汇总购买清单和预算",
+];
+function reviewText({ args }) {
+  if (args.rows)
+    return args.rows
+      .map(
+        (r) =>
+          r.name +
+          " × " +
+          r.quantity +
+          " · ¥" +
+          r.price.toLocaleString("ja-JP"),
+      )
+      .join("\n");
+  const fields = {
+    marked: "星标",
+    color: "收藏色",
+    circleNote: "官网备注",
+    imageUrl: "图片",
+    socialUrl: "社交主页",
+    menuUrl: "品书原帖",
+    query: "检索",
+    ids: "摊位",
+    apply: "写入结果",
+  };
+  return Object.entries(args)
+    .filter(([key]) => key !== "id")
+    .map(([key, value]) =>
+      [
+        tr(fields[key] || key),
+        typeof value === "boolean"
+          ? value
+            ? tr("开启")
+            : tr("关闭")
+          : String(value) || tr("清空"),
+      ].join("　"),
+    )
+    .join("\n");
+}
+const shortcuts = ["偏好推荐", "星标品书", "待购摊位"];
+function reason(text) {
+  const m = text.match(/^(偏好色|常标题材|常标颜色) (.+)$/);
+  return m ? tr(m[1]) + " " + m[2] : tr(text);
+}
+function BoothCards({ matches, index, onDetails, onMap, menu, batch = 3 }) {
+  const [limit, expand] = useState(batch);
+  const rows = matches.filter((m) => index.has(m.id));
+  if (!rows.length) return null;
+  return (
+    <section className="ac-cards">
+      {rows.slice(0, limit).map(({ id, reasons }) => {
+        const b = index.get(id);
+        const hint = reasons?.length
+          ? reasons.map(reason).join(" · ")
+          : b.author || b.genre;
+        return (
+          <article className="ac-card" key={id} data-cut-id={id}>
+            <button
+              type="button"
+              className="ac-open"
+              aria-label={tr("查看摊位详情") + " · " + b.name}
+              onClick={() => onDetails(b)}
+            >
+              <Art b={b} menu={menu} />
+              <span className="ac-meta">
+                <span className="ac-space">
+                  D{b.day} · {tr(b.hall)} {b.space}
+                </span>
+                <strong>{b.name}</strong>
+                {hint && <small>{hint}</small>}
+                {(b.marked || b.menuUrl || b.imageUrl) && (
+                  <span className="ac-badges">
+                    {b.marked && (
+                      <Star
+                        size={13}
+                        fill="currentColor"
+                        aria-label={tr("已星标")}
+                      />
+                    )}
+                    {(b.menuUrl || b.imageUrl) && (
+                      <>
+                        <BookOpen size={13} />
+                        {tr("已有品书")}
+                      </>
+                    )}
+                  </span>
+                )}
+              </span>
+            </button>
+            <button
+              type="button"
+              className="ac-map"
+              aria-label={tr("在地图定位") + " · " + b.name}
+              title="在地图定位"
+              onClick={() => onMap(b)}
+            >
+              <MapPin size={18} />
+            </button>
+          </article>
+        );
+      })}
+      {rows.length > limit && (
+        <button
+          className="ac-more"
+          type="button"
+          onClick={() => expand((n) => n + batch)}
+        >
+          {tr("更多")} · {limit}/{rows.length}
+        </button>
+      )}
+    </section>
+  );
+}
+function shortcutRows(i, ctx, index) {
+  const { booths, items } = ctx.t;
+  if (i === 0)
+    return searchCircles(
+      booths,
+      items,
+      { preferred: true },
+      ctx.preferences,
+    ).filter((b) => b.reasons.length);
+  if (i === 1)
+    return booths.filter((b) => b.marked && (b.menuUrl || b.imageUrl));
+  const pending = new Set(
+    items
+      .filter(
+        (item) =>
+          purchasedQuantity(item, index.get(item.boothId)) < item.quantity,
+      )
+      .map((item) => item.boothId),
+  );
+  return booths.filter((b) => pending.has(b.id));
+}
+export function AgentChat({
+  options,
+  ctx,
+  onDetails,
+  onCatalog,
+  canLoadCuts,
+  onSettings,
+  onClose,
+}) {
+  const prompts = [
+    ...(ctx.capabilities?.catalog
+      ? ["在 Circle 搜索第二天的蔚蓝档案社团"]
+      : []),
+    ...(ctx.isLocal ? [preferencePrompt] : []),
+    ...examples,
+  ];
+  const panel = useRef(null);
+  const index = React.useMemo(
+    () => new Map(ctx.t.booths.map((b) => [b.id, b])),
+    [ctx.t.booths],
+  );
+  const [lines, setLines] = useState([]);
+  const [draft, setDraft] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [searchFailed, setSearchFailed] = useState(false);
+  const [review, setReview] = useState(null);
+  const [mini, setMini] = useState(false);
+  useVisibleCuts(canLoadCuts && !mini, ctx.t.booths, ctx.load, panel);
+  const cards = {
+    index,
+    onDetails,
+    onMap: (b) => {
+      setMini(true);
+      ctx.showOnMap(b);
+    },
+  };
+  const running = useRef(null),
+    pane = useRef(null),
+    input = useRef(null),
+    latest = useRef(ctx);
+  latest.current = ctx;
+  const configured = !!(options.model?.trim() && options.base?.trim());
+  useEffect(() => () => running.current?.abort(), []);
+  useEffect(() => {
+    if (pane.current && !mini && !document.querySelector("dialog[open]")) {
+      const log = pane.current;
+      const last = log.lastElementChild;
+      const group = last?.previousElementSibling;
+      // Keep the first recommendation in view alongside a longer reply.
+      if (
+        group?.classList.contains("ac-assistant") &&
+        last?.querySelector(".ac-cards")
+      ) {
+        log.scrollTop +=
+          group.getBoundingClientRect().top -
+          log.getBoundingClientRect().top -
+          9;
+      } else log.scrollTop = log.scrollHeight;
+    }
+  }, [lines, busy, review, mini]);
+  function approve(payload, signal) {
+    setMini(false);
+    return new Promise((resolve, reject) => {
+      const cancel = () => reject(signal.reason);
+      signal.addEventListener("abort", cancel, { once: true });
+      setReview({
+        ...payload,
+        answer(yes) {
+          signal.removeEventListener("abort", cancel);
+          setReview(null);
+          resolve(yes);
+        },
+      });
+    });
+  }
+  function append(line) {
+    setLines((old) => [...old, line]);
+  }
+  function localAnswer(i) {
+    if (i === 0 && configured && ctx.isLocal) return send(tr(preferencePrompt));
+    const matches = shortcutRows(i, ctx, index).map(({ id, reasons }) => ({
+      id,
+      reasons,
+    }));
+    append({ role: "user", content: tr(shortcuts[i]) });
+    append({
+      role: "step",
+      title: tr(shortcuts[i]),
+      menu: i === 1,
+      matches,
+      detail: matches.length
+        ? String(matches.length)
+        : tr(
+            [
+              "在社团列表设置偏好，或星标喜欢的社团后再试。",
+              "暂无已收录品书的星标摊位",
+              "暂无待购摊位",
+            ][i],
+          ),
+    });
+  }
+  async function send(text) {
+    const question = (text ?? draft).trim();
+    if (!question || running.current || !configured) return;
+    const controller = (running.current = new AbortController());
+    const history = lines.slice(-12).flatMap((l) => {
+      if (l.role === "assistant" || l.role === "user")
+        return [{ role: l.role, content: l.content }];
+      if (!l.matches?.length) return [];
+      const cards = l.matches
+        .slice(0, 12)
+        .map(({ id }) => index.get(id))
+        .filter(Boolean)
+        .map(({ id, name }) => ({ id, name }));
+      return [
+        {
+          role: "assistant",
+          content: JSON.stringify({ query: l.catalogQuery, cards }),
+        },
+      ];
+    });
+    append({ role: "user", content: question });
+    if (text == null) setDraft("");
+    setBusy(true);
+    setSearchFailed(false);
+    try {
+      let results;
+      const answer = await runAgentTurn({
+        question,
+        analyzeStars: question === tr(preferencePrompt),
+        history,
+        signal: controller.signal,
+        getContext: () => latest.current,
+        approve,
+        onSearchFailure: () => setSearchFailed(true),
+        complete: (body, signal) => chatCompletion(options, body, signal),
+        report: (line) => {
+          results = line;
+        },
+      });
+      append({ role: "assistant", content: answer });
+      if (results) append({ role: "step", ...results });
+    } catch (err) {
+      append({
+        role: "error",
+        content: controller.signal.aborted
+          ? "已停止。此前完成的操作已保留。"
+          : err.message,
+      });
+    } finally {
+      running.current = null;
+      setBusy(false);
+      setReview(null);
+    }
+  }
+  const clear = () => {
+    setLines([]);
+    setDraft("");
+    input.current?.focus();
+  };
+  const close = () => {
+    running.current?.abort();
+    onClose();
+  };
+  return (
+    <>
+      {mini && (
+        <ChatLauncher minimized busy={busy} onOpen={() => setMini(false)} />
+      )}
+      <section
+        ref={panel}
+        hidden={mini}
+        className="ac-panel"
+        aria-label="品书助手"
+        onKeyDown={(e) => {
+          e.stopPropagation();
+          if (e.key === "Escape" && !review) setMini(true);
+        }}
+      >
+        <div className="ac-head">
+          <Sparkles size={20} />
+          <div>
+            <strong>品书助手</strong>
+            <small>
+              {ctx.t.name} · {ctx.t.event}
+            </small>
+          </div>
+          <button
+            type="button"
+            aria-label="清空对话"
+            title="清空对话"
+            disabled={busy}
+            onClick={clear}
+          >
+            <RotateCcw />
+          </button>
+          <button
+            type="button"
+            aria-label="模型设置"
+            title="模型设置"
+            disabled={busy}
+            onClick={() => {
+              close();
+              onSettings();
+            }}
+          >
+            <Settings2 />
+          </button>
+          <button
+            type="button"
+            aria-label="收起助手"
+            disabled={!!review}
+            onClick={() => setMini(true)}
+          >
+            <ChevronDown />
+          </button>
+          <button type="button" aria-label="关闭助手" onClick={close}>
+            <X />
+          </button>
+        </div>
+        <div ref={pane} className="ac-scroll" role="log" aria-live="polite">
+          {!lines.length && (
+            <div className="ac-welcome">
+              <strong>
+                {configured ? "想先看看哪些社团？" : "先连接支持工具调用的模型"}
+              </strong>
+              <p>提问和查询结果会发给模型。关闭助手会清空对话。</p>
+              {configured ? (
+                prompts.map((q) => (
+                  <button
+                    key={q}
+                    type="button"
+                    onClick={() => {
+                      send(tr(q));
+                    }}
+                  >
+                    {tr(q)}
+                  </button>
+                ))
+              ) : (
+                <button
+                  type="button"
+                  className="primary"
+                  onClick={() => {
+                    close();
+                    onSettings();
+                  }}
+                >
+                  前往模型设置
+                </button>
+              )}
+            </div>
+          )}
+          {lines.map((line, i) =>
+            line.role === "step" ? (
+              <div
+                key={i}
+                className={"ac-result" + (line.failed ? " ac-fail" : "")}
+              >
+                {line.title && (
+                  <div>
+                    <span>{tr(line.title)}</span>
+                    <span>{line.detail}</span>
+                  </div>
+                )}
+                {!!line.matches.length && (
+                  <BoothCards
+                    matches={line.matches}
+                    menu={line.menu}
+                    {...cards}
+                  />
+                )}
+                {line.catalogQuery && ctx.capabilities?.catalog && (
+                  <button
+                    type="button"
+                    className="ac-continue"
+                    disabled={busy}
+                    onClick={() => {
+                      setMini(true);
+                      onCatalog(line.catalogQuery.query, line.catalogQuery.day);
+                    }}
+                  >
+                    在官网目录继续浏览
+                  </button>
+                )}
+              </div>
+            ) : (
+              <div key={i} className={"ac-line ac-" + line.role}>
+                {line.role === "error" ? tr(line.content) : line.content}
+              </div>
+            ),
+          )}
+          {busy && !review && <small role="status">正在处理…</small>}
+        </div>
+        {review && (
+          <div className="ac-review">
+            <strong>
+              {review.imageUrl
+                ? "发送给 " + options.model + " 识别？"
+                : review.title + "？"}
+            </strong>
+            <div>{review.target}</div>
+            {review.official && <b>将同步修改真实 Circle.ms 收藏</b>}
+            {review.imageUrl ? (
+              <img
+                src={review.imageUrl}
+                referrerPolicy="no-referrer"
+                alt="待发送的品书图片"
+              />
+            ) : (
+              <pre>{reviewText(review)}</pre>
+            )}
+            <div className="ac-decide">
+              <button type="button" onClick={() => review.answer(false)}>
+                拒绝本次
+              </button>
+              <button
+                type="button"
+                className="primary"
+                onClick={() => review.answer(true)}
+              >
+                <Check />
+                {review.imageUrl ? "发送这张图片" : "确认修改"}
+              </button>
+            </div>
+          </div>
+        )}
+        {!busy && (
+          <div className="ac-shortcuts">
+            {shortcuts.map((label, i) => (
+              <button key={i} type="button" onClick={() => localAnswer(i)}>
+                {tr(label)}
+              </button>
+            ))}
+          </div>
+        )}
+        <div className="ac-compose">
+          {configured && (!ctx.capabilities?.webSearch || searchFailed) && (
+            <small role="status">
+              {tr(
+                searchFailed ? "本次联网搜索不可用" : "当前接口未启用联网搜索",
+              )}
+            </small>
+          )}
+          {configured && (
+            <small>
+              {options.model} ·{" "}
+              {ctx.viewGit ? "合并地图只读" : "可查清单，写入需确认"}
+            </small>
+          )}
+          <div>
+            <textarea
+              rows="2"
+              ref={input}
+              aria-label="向品书助手提问"
+              placeholder="询问商品、价格或摊位…"
+              value={draft}
+              disabled={!configured}
+              onChange={(e) => setDraft(e.target.value)}
+              onKeyDown={(e) => {
+                if (
+                  e.key === "Enter" &&
+                  !e.shiftKey &&
+                  !e.nativeEvent.isComposing &&
+                  e.nativeEvent.keyCode !== 229
+                ) {
+                  e.preventDefault();
+                  send();
+                }
+              }}
+            />
+            {busy ? (
+              <button
+                type="button"
+                aria-label="停止生成"
+                onClick={() => running.current?.abort()}
+              >
+                <Square />
+              </button>
+            ) : (
+              <button
+                type="button"
+                className="primary"
+                aria-label="发送问题"
+                disabled={!configured || !draft.trim()}
+                onClick={() => send()}
+              >
+                <ArrowUp />
+              </button>
+            )}
+          </div>
+        </div>
+      </section>
+    </>
+  );
+}

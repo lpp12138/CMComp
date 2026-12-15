@@ -1,0 +1,80 @@
+<!doctype html><meta charset="utf-8" /><title>CMComp · 收藏缩略图打包</title>
+<style>
+  body {
+    font: 16px system-ui;
+    max-width: 680px;
+    margin: 4em auto;
+  }
+  textarea,
+  button,
+  input {
+    display: block;
+    margin: 1em 0;
+    padding: 10px;
+  }
+  textarea {
+    width: 95%;
+  }
+</style>
+<h1>打包 C109 收藏图</h1>
+<p>选择已保存的社团图，再填写摊位对应关系。所有处理都在本机完成。</p>
+<label>社团图<input type="file" multiple /></label>
+<label
+  >摊位对应表<textarea
+    rows="5"
+    placeholder='[{"day":3,"space":"東1ア16ab","name":"社团名","images":["a.webp","b.webp"]}]'
+  ></textarea>
+</label>
+<button>生成缩略图包</button><output></output>
+<script>
+  const out = document.querySelector("output");
+  document.querySelector("button").onclick = async () => {
+    try {
+      const files = new Map(
+        Array.from(document.querySelector("input").files, (f) => [f.name, f]),
+      );
+      const rows = JSON.parse(document.querySelector("textarea").value);
+      for (const row of rows) {
+        row.images = await Promise.all(
+          row.images.map(async (name) => {
+            if (name.startsWith("data:image/jpeg;base64,")) return name;
+            const f = files.get(name);
+            if (!f) throw Error("找不到 " + name);
+            const bytes = new Uint8Array(await f.arrayBuffer());
+            const type =
+              bytes[0] === 82
+                ? "webp"
+                : bytes[0] === 137
+                  ? "png"
+                  : bytes[0] === 255
+                    ? "jpeg"
+                    : bytes[0] === 71
+                      ? "gif"
+                      : null;
+            if (!type) throw Error("图片格式未知 " + name);
+            let content = "";
+            for (let i = 0; i < bytes.length; i += 16384)
+              content += String.fromCharCode(...bytes.subarray(i, i + 16384));
+            return "data:image/" + type + ";base64," + btoa(content);
+          }),
+        );
+      }
+      const a = document.createElement("a");
+      a.href = URL.createObjectURL(
+        new Blob([JSON.stringify({ format: "cmcomp-cuts-C109", rows })], {
+          type: "application/json",
+        }),
+      );
+      a.download = "CMComp-C109-cuts.json";
+      out.textContent =
+        rows.length +
+        " 个摊位，" +
+        rows.reduce((n, r) => n + r.images.length, 0) +
+        " 张图片";
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(a.href), 30000);
+    } catch (e) {
+      out.textContent = e.message;
+    }
+  };
+</script>

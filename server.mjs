@@ -1,0 +1,642 @@
+import { createServer } from 'node:http'
+import { randomBytes, randomUUID } from 'node:crypto'
+import { mkdirSync, createReadStream } from 'node:fs'
+import { stat } from 'node:fs/promises'
+import { join, resolve, extname, sep } from 'node:path'
+import { fileURLToPath, pathToFileURL } from 'node:url'
+import { DatabaseSync } from 'node:sqlite'
+
+const dist = fileURLToPath(new URL('./dist', import.meta.url))
+const types = {
+  '.html': 'text/html; charset=utf-8',
+  '.css': 'text/css',
+  '.js': 'text/javascript',
+  '.json': 'application/json',
+  '.svg': 'image/svg+xml',
+  '.png': 'image/png',
+  '.jpg': 'image/jpeg',
+  '.webp': 'image/webp',
+  '.ico': 'image/x-icon',
+  '.woff2': 'font/woff2',
+  '.webmanifest': 'application/manifest+json',
+}
+
+function fail(status, message) {
+  throw Object.assign(new Error(message), { status })
+}
+
+function text(value, required = false) {
+  if (typeof value !== 'string' || (required && !value.trim())) fail(400, '请填写必填信息')
+  return value.trim()
+}
+
+function number(value, min, max, integer = true) {
+  if (
+    !Number.isFinite(value) ||
+    value < min ||
+    value > max ||
+    (integer && !Number.isInteger(value))
+  ) {
+    fail(400, `请输入 ${min} 到 ${max} 之间的${integer ? '整数' : '数字'}`)
+  }
+  return value
+}
+
+function link(value) {
+  const url = text(value)
+  if (url && (!URL.canParse(url) || !/^https?:\/\//i.test(url)))
+    fail(400, '请填写完整的 http 或 https 链接')
+  return url
+}
+
+async function readBody(req, limit = 256 * 1024) {
+  const chunks = []
+  let length = 0
+  for await (const chunk of req) {
+    length += chunk.length
+    if (length > limit) fail(413, '数据过长')
+    chunks.push(chunk)
+  }
+  const bytes = Buffer.concat(chunks)
+  try {
+    const body = JSON.parse(bytes)
+    if (body && typeof body === 'object' && !Array.isArray(body)) return body
+  } catch {}
+  fail(400, '请求数据格式有误')
+}
+
+function openStore(dir) {
+  mkdirSync(dir, { recursive: true })
+  const db = new DatabaseSync(join(dir, 'cmcomp.sqlite'))
+  db.exec(`
+    PRAGMA busy_timeout=5000;
+    PRAGMA journal_mode=WAL;
+    PRAGMA foreign_keys=ON;
+    CREATE TABLE IF NOT EXISTS teams(
+      id TEXT PRIMARY KEY, name TEXT, event TEXT, code TEXT UNIQUE);
+    CREATE TABLE IF NOT EXISTS members(
+      id TEXT PRIMARY KEY, teamId TEXT REFERENCES teams ON DELETE CASCADE, name TEXT, token TEXT UNIQUE);
+    CREATE INDEX IF NOT EXISTS members_team ON members(teamId);
+    CREATE TABLE IF NOT EXISTS booths(
+      id TEXT PRIMARY KEY, teamId TEXT REFERENCES teams ON DELETE CASCADE,
+      name TEXT, day INTEGER, hall TEXT, space TEXT, x REAL, y REAL, note TEXT,
+      circleUrl TEXT, socialUrl TEXT, marked INTEGER, menuUrl TEXT, imageUrl TEXT,
+      progress TEXT NOT NULL DEFAULT 'pending', progressNote TEXT NOT NULL DEFAULT '',
+      progressBy TEXT NOT NULL DEFAULT '', progressAt TEXT NOT NULL DEFAULT '');
+    CREATE INDEX IF NOT EXISTS booths_team ON booths(teamId);
+    CREATE TABLE IF NOT EXISTS items(
+      id TEXT PRIMARY KEY, boothId TEXT REFERENCES booths ON DELETE CASCADE,
+      name TEXT, price INTEGER, quantity INTEGER, requesterId TEXT REFERENCES members);
+    CREATE INDEX IF NOT EXISTS items_booth ON items(boothId);
+  `)
+  // Upgrade the old item-based schema in one transaction. An interrupted
+  // migration leaves both the old columns and their values intact for retry.
+  transact(db, true, () => {
+    if (db.prepare("SELECT 1 FROM pragma_table_info('booths') WHERE name='progress'").get()) return
+    db.exec(`
+      ALTER TABLE booths ADD COLUMN progress TEXT NOT NULL DEFAULT 'pending';
+      ALTER TABLE booths ADD COLUMN progressNote TEXT NOT NULL DEFAULT '';
+      ALTER TABLE booths ADD COLUMN progressBy TEXT NOT NULL DEFAULT '';
+      ALTER TABLE booths ADD COLUMN progressAt TEXT NOT NULL DEFAULT '';
+      UPDATE booths SET progress=summary.progress, progressNote=summary.note
+      FROM (
+        SELECT boothId, CASE
+          WHEN count(*) FILTER (WHERE status='soldout') > 0 THEN 'other'
+          WHEN count(*) FILTER (WHERE status='claimed') > 0 THEN 'queued'
+          WHEN count(*) FILTER (WHERE status='bought') = count(*) THEN 'bought'
+          ELSE 'pending'
+        END AS progress,
+        coalesce('完售：' || group_concat(name, '、' ORDER BY rowid)
+          FILTER (WHERE status='soldout'), '') AS note
+        FROM items GROUP BY boothId
+      ) AS summary WHERE booths.id=summary.boothId;
+      ALTER TABLE items DROP COLUMN status;
+      ALTER TABLE items DROP COLUMN buyerId;
+    `)
+  })
+  // Additive changes also apply after an interrupted upgrade from the item schema.
+  transact(db, true, () => {
+    for (const [table, fields] of Object.entries({
+      booths: {
+        managed: 'INTEGER DEFAULT 0',
+        socialUrls: "TEXT DEFAULT '[]'",
+        thumbnailUrl: "TEXT DEFAULT ''",
+        secondThumbnailUrl: "TEXT DEFAULT ''",
+      },
+      items: {
+        purchaseLimit: 'INTEGER',
+        bundle: 'TEXT',
+        purchased: 'INTEGER',
+        source: 'TEXT',
+        sourceItem: 'TEXT',
+      },
+    })) {
+      const columns = new Set(
+        db
+          .prepare('PRAGMA table_info(' + table + ')')
+          .all()
+          .map((r) => r.name),
+      )
+      for (const [key, type] of Object.entries(fields)) {
+        if (!columns.has(key)) db.exec('ALTER TABLE ' + table + ' ADD COLUMN ' + key + ' ' + type)
+      }
+    }
+    db.exec(`
+      CREATE TABLE IF NOT EXISTS shares(
+        memberId TEXT REFERENCES members ON DELETE CASCADE,
+        boothId TEXT REFERENCES booths ON DELETE CASCADE,
+        source TEXT NOT NULL, PRIMARY KEY(memberId,source));
+      CREATE INDEX IF NOT EXISTS shares_booth ON shares(boothId);
+      CREATE TABLE IF NOT EXISTS receipts(
+        memberId TEXT REFERENCES members ON DELETE CASCADE,
+        operationId TEXT, response TEXT, created INTEGER DEFAULT (unixepoch()),
+        PRIMARY KEY(memberId, operationId));
+      CREATE INDEX IF NOT EXISTS receipt_cleanup ON receipts(created);
+    `)
+  })
+  return db
+}
+
+// Parse requests before opening a transaction. Read and update team state
+// under the same short SQLite lock.
+function transact(db, write, work) {
+  db.exec(write ? 'BEGIN IMMEDIATE' : 'BEGIN')
+  try {
+    const result = work()
+    db.exec('COMMIT')
+    return result
+  } catch (error) {
+    db.exec('ROLLBACK')
+    throw error
+  }
+}
+
+function publicBooth({ teamId, managed, marked, imageUrl, socialUrls, ...booth }) {
+  return {
+    ...booth,
+    marked: Boolean(marked),
+    imageUrl: /^https?:\/\//i.test(imageUrl) ? imageUrl : '',
+    socialUrls: JSON.parse(socialUrls || '[]'),
+  }
+}
+
+// No image bodies or local-only paths can enter a shared roster.
+function publicItem({ purchaseLimit, source, sourceItem, bundle, purchased, ...item }) {
+  if (purchaseLimit != null) item.limit = purchaseLimit
+  if (bundle) item.bundle = bundle
+  if (purchased != null) item.purchased = purchased
+  if (source) Object.assign(item, { source, sourceItem })
+  return item
+}
+
+function locationKey({ day = 1, hall = '', space = '', name }) {
+  const clean = (s) =>
+    String(s)
+      .normalize('NFKC')
+      .replace(/東/g, '东')
+      .replace(/[\s「」『』‐ー–—−·・-]/gu, '')
+  return JSON.stringify([Number(day), clean(hall), clean(space) || clean(name)])
+}
+
+const insertItem = `INSERT INTO items(id,boothId,name,price,quantity,purchaseLimit,bundle,purchased,requesterId,source,sourceItem)
+  VALUES (?,?,?,?,?,?,?,?,?,?,?) RETURNING *`
+
+function itemFields(item) {
+  const quantity = number(item?.quantity, 1, 9999)
+  return [
+    text(item?.name, true),
+    number(item.price, 0, 1e9),
+    quantity,
+    item.limit == null || item.limit === '' || item.limit === 0
+      ? null
+      : number(item.limit, 1, 9999),
+    text(item.bundle ?? ''),
+    item.purchased == null ? null : number(item.purchased, 0, quantity),
+  ]
+}
+
+function api(db, method, path, token, data) {
+  const query = (sql) => db.prepare(sql)
+  if (method === 'POST' && (path === '/api/teams' || path === '/api/join')) {
+    let teamId
+    if (path === '/api/teams') {
+      teamId = randomUUID()
+      const code = randomBytes(5).toString('hex').toUpperCase()
+      query('INSERT INTO teams VALUES (?,?,?,?)').run(
+        teamId,
+        text(data.name, true),
+        text(data.event ?? 'C109'),
+        code,
+      )
+    } else {
+      teamId = query('SELECT id FROM teams WHERE code=?').get(
+        text(data.code, true).toUpperCase(),
+      )?.id
+      if (!teamId) fail(404, '邀请码无效，请向队友确认')
+    }
+    const newToken = randomBytes(32).toString('base64url')
+    query('INSERT INTO members VALUES (?,?,?,?)').run(
+      randomUUID(),
+      teamId,
+      text(data.nickname, true),
+      newToken,
+    )
+    return { token: newToken }
+  }
+
+  const member = query('SELECT id,name,teamId FROM members WHERE token=?').get(token)
+  if (!member) fail(401, '请先创建或加入队伍')
+  const { teamId, ...me } = member
+
+  if (method === 'GET' && path === '/api/team') {
+    const team = query('SELECT * FROM teams WHERE id=?').get(teamId)
+    const members = query('SELECT id,name FROM members WHERE teamId=?').all(teamId)
+    const booths = query('SELECT * FROM booths WHERE teamId=?').all(teamId).map(publicBooth)
+    const items = query(
+      'SELECT i.* FROM items i JOIN booths b ON b.id=i.boothId WHERE b.teamId=? ORDER BY i.rowid',
+    )
+      .all(teamId)
+      .map(publicItem)
+    const shares = query(`SELECT s.* FROM shares s JOIN booths b ON s.boothId=b.id
+      WHERE b.teamId=?`).all(teamId)
+    return { ...team, me, members, booths, items, shares, maps: {} }
+  }
+
+  const getBooth = (id) =>
+    query('SELECT * FROM booths WHERE teamId=? AND id=?').get(teamId, text(id, true)) ??
+    fail(404, '摊位不存在')
+
+  const event = query('SELECT event FROM teams WHERE id=?').get(teamId).event
+  const existingSpace = (b) =>
+    b.space &&
+    query('SELECT * FROM booths WHERE teamId=?')
+      .all(teamId)
+      .find((row) => locationKey(row) === locationKey(b))
+
+  // Each source is one member's local booth ID. Full snapshots replace only its
+  // linked items. Independent orders created on the shared board survive.
+  if (method === 'POST' && path === '/api/share') {
+    const source = text(data.source, true)
+    if (event && data.event !== event) fail(409, '队伍活动已更改，请重新选择')
+    const previous = query('SELECT * FROM shares WHERE memberId=? AND source=?').get(me.id, source)
+    function withdraw() {
+      if (!previous) return
+      const id = previous.boothId
+      query('DELETE FROM items WHERE source=? AND requesterId=? AND boothId=?').run(
+        source,
+        me.id,
+        id,
+      )
+      query('DELETE FROM shares WHERE memberId=? AND source=?').run(me.id, source)
+      query(`DELETE FROM booths WHERE id=? AND managed=1
+        AND NOT EXISTS(SELECT 1 FROM shares WHERE boothId=?)
+        AND NOT EXISTS(SELECT 1 FROM items WHERE boothId=?)`).run(id, id, id)
+    }
+    if (data.remove) {
+      withdraw()
+      return { ok: true }
+    }
+    const { booth, items } = data
+    if (!booth || !Array.isArray(items)) fail(400, '缺少摊位或购买需求')
+    const old = previous && getBooth(previous.boothId)
+    let target = old && locationKey(old) === locationKey(booth) ? old : existingSpace(booth)
+    if (previous && target?.id !== old.id) withdraw()
+    if (!target) {
+      target = api(db, 'POST', '/api/booths', token, booth)
+      query('UPDATE booths SET managed=1 WHERE id=?').run(target.id)
+    } else {
+      const patch = {}
+      for (const prop of [
+        'circleUrl',
+        'socialUrl',
+        'menuUrl',
+        'imageUrl',
+        'thumbnailUrl',
+        'secondThumbnailUrl',
+      ]) {
+        if (!target[prop] && booth[prop]) patch[prop] = booth[prop]
+      }
+      if (booth.socialUrls?.length && !publicBooth(target).socialUrls.length)
+        patch.socialUrls = booth.socialUrls
+      if (Object.keys(patch).length) api(db, 'PATCH', '/api/booths/' + target.id, token, patch)
+    }
+    query('INSERT OR IGNORE INTO shares VALUES (?,?,?)').run(me.id, target.id, source)
+    const mine = query('SELECT * FROM items WHERE source=? AND requesterId=? AND boothId=?').all(
+      source,
+      me.id,
+      target.id,
+    )
+    const remaining = new Map(mine.map((r) => [r.sourceItem, r]))
+    const baseline = new Map((data.previous || []).map((r) => [r.id, r]))
+    const insert = query(insertItem)
+    const update = query(
+      'UPDATE items SET name=?,price=?,quantity=?,purchaseLimit=?,bundle=?,purchased=? WHERE id=?',
+    )
+    const seen = new Set()
+    for (const item of items) {
+      const key = text(item?.id, true)
+      if (seen.has(key)) fail(400, '同一物品编号重复')
+      seen.add(key)
+      if (remaining.has(key)) {
+        const current = remaining.get(key)
+        const prior = baseline.get(key)
+        const merged = publicItem(current)
+        for (const field of ['name', 'price', 'quantity', 'limit', 'bundle', 'purchased']) {
+          if (!prior || prior[field] !== item[field]) merged[field] = item[field]
+        }
+        update.run(...itemFields(merged), current.id)
+        remaining.delete(key)
+      } else if (!baseline.has(key) || target.id !== previous?.boothId) {
+        insert.get(randomUUID(), target.id, ...itemFields(item), me.id, source, key)
+      }
+    }
+    for (const { id } of remaining.values()) query('DELETE FROM items WHERE id=?').run(id)
+    const itemIds = query(
+      'SELECT sourceItem,id FROM items WHERE source=? AND requesterId=? AND boothId=?',
+    ).all(source, me.id, target.id)
+    return { id: target.id, itemIds }
+  }
+
+  if (method === 'POST' && path === '/api/items/batch') {
+    const boothId = getBooth(data.boothId).id
+    if (!Array.isArray(data.rows) || !data.rows.length) fail(400, '请至少填写一种物品')
+    const insert = query(insertItem)
+    const items = data.rows.map((row, index) => {
+      try {
+        return publicItem(
+          insert.get(
+            row?.clientId ? text(row.clientId, true) : randomUUID(),
+            boothId,
+            ...itemFields(row),
+            me.id,
+            null,
+            null,
+          ),
+        )
+      } catch (error) {
+        if (error.status === 400) fail(400, `第 ${index + 1} 行，${error.message}`)
+        throw error
+      }
+    })
+    return { items }
+  }
+
+  const route = path.match(/^\/api\/(booths|items)(?:\/([^/]+))?$/)
+  if (!route) fail(404, '接口不存在')
+  const [, kind, existingId] = route
+  if (existingId ? !['PATCH', 'DELETE'].includes(method) : method !== 'POST')
+    fail(405, '请求方法错误')
+  const id = existingId || (data.clientId ? text(data.clientId, true) : randomUUID())
+
+  if (kind === 'booths') {
+    if (!existingId) {
+      const match = existingSpace(data)
+      if (match) return publicBooth(match)
+    }
+    const current = existingId ? publicBooth(getBooth(id)) : {}
+    if (method === 'DELETE') {
+      query('DELETE FROM booths WHERE id=?').run(id)
+      return { ok: true }
+    }
+    const b = {
+      day: 1,
+      hall: '',
+      space: '',
+      x: null,
+      y: null,
+      note: '',
+      circleUrl: '',
+      socialUrl: '',
+      marked: false,
+      menuUrl: '',
+      imageUrl: '',
+      thumbnailUrl: '',
+      secondThumbnailUrl: '',
+      socialUrls: [],
+      progress: 'pending',
+      progressNote: '',
+      ...current,
+      ...data,
+    }
+    if (!['pending', 'queued', 'bought', 'other'].includes(b.progress)) fail(400, '摊位进度错误')
+    const progressNote = text(b.progressNote)
+    if (data.expectedProgressAt != null && data.expectedProgressAt !== (current.progressAt ?? '')) {
+      fail(409, '队友已修改摊位进度，已拉取最新状态，请核对后重试')
+    }
+    if (!Array.isArray(b.socialUrls)) fail(400, '社交链接应为列表')
+    const socialUrls = JSON.stringify([...new Set(b.socialUrls.map(link).filter(Boolean))])
+    const progressChanged =
+      b.progress !== (current.progress ?? 'pending') ||
+      progressNote !== (current.progressNote ?? '')
+    const unplaced = b.x == null && b.y == null
+    const values = [
+      text(b.name, true),
+      number(b.day, 1, event === 'C110' ? 2 : event === 'C109' ? 3 : 9),
+      text(b.hall),
+      text(b.space),
+      unplaced ? null : number(b.x, 0, 100, false),
+      unplaced ? null : number(b.y, 0, 100, false),
+      text(b.note),
+      link(b.circleUrl),
+      link(b.socialUrl),
+      +Boolean(b.marked),
+      link(b.menuUrl),
+      link(b.imageUrl),
+      b.progress,
+      progressNote,
+      progressChanged ? me.name : (current.progressBy ?? ''),
+      progressChanged
+        ? new Date(Math.max(Date.now(), (Date.parse(current.progressAt) || 0) + 1)).toISOString()
+        : (current.progressAt ?? ''),
+      socialUrls,
+      link(b.thumbnailUrl),
+      link(b.secondThumbnailUrl),
+    ]
+    if (existingId) {
+      query(`UPDATE booths SET name=?,day=?,hall=?,space=?,x=?,y=?,note=?,circleUrl=?,socialUrl=?,
+        marked=?,menuUrl=?,imageUrl=?,progress=?,progressNote=?,progressBy=?,progressAt=?,socialUrls=?,thumbnailUrl=?,secondThumbnailUrl=?
+        WHERE id=?`).run(...values, id)
+    } else {
+      query(`INSERT INTO booths(id,teamId,name,day,hall,space,x,y,note,circleUrl,socialUrl,marked,menuUrl,imageUrl,
+        progress,progressNote,progressBy,progressAt,socialUrls,thumbnailUrl,secondThumbnailUrl) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(
+        id,
+        teamId,
+        ...values,
+      )
+    }
+    return publicBooth(getBooth(id))
+  }
+
+  const current = existingId
+    ? (query(
+        'SELECT i.* FROM items i JOIN booths b ON i.boothId=b.id WHERE i.id=? AND b.teamId=?',
+      ).get(id, teamId) ?? fail(404, '购买项不存在'))
+    : { price: 0, quantity: 1 }
+  if (method === 'DELETE') {
+    query('DELETE FROM items WHERE id=?').run(id)
+    return { ok: true }
+  }
+  const item = { ...publicItem(current), ...data }
+  const values = [getBooth(item.boothId).id, ...itemFields(item)]
+  if (existingId) {
+    query(
+      'UPDATE items SET boothId=?,name=?,price=?,quantity=?,purchaseLimit=?,bundle=?,purchased=? WHERE id=?',
+    ).run(...values, id)
+  } else {
+    query(insertItem).get(id, ...values, me.id, null, null)
+  }
+  return publicItem(query('SELECT * FROM items WHERE id=?').get(id))
+}
+
+async function serveFile(path, res) {
+  let file = resolve(dist, '.' + decodeURIComponent(path))
+  if (file !== dist && !file.startsWith(dist + sep)) fail(404, '文件不存在')
+  if (!extname(file)) file = join(dist, 'index.html')
+  const info = await stat(file).catch(() => null)
+  if (!info?.isFile()) fail(404, '文件不存在，请确认已构建前端')
+  res.writeHead(200, {
+    'Content-Type': types[extname(file)] || 'application/octet-stream',
+    'Content-Length': info.size,
+  })
+  createReadStream(file)
+    .on('error', (error) => res.destroy(error))
+    .pipe(res)
+}
+
+const localOrigins = 'http://127.0.0.1:4317,http://localhost:4317'
+
+function cors(req, res, origins) {
+  const origin = req.headers.origin
+  res.setHeader('Vary', 'Origin')
+  if (origin && (origins.has(origin) || origins.has('*'))) {
+    res.setHeader('Access-Control-Allow-Origin', origin)
+    if (req.method === 'OPTIONS') {
+      res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PATCH, DELETE, OPTIONS')
+      res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization')
+      res.setHeader('Access-Control-Max-Age', '600')
+    }
+  }
+}
+
+export function createApp(dir = process.env.DATA_DIR || 'data', env = process.env) {
+  const mode = env.CMCOMP_MODE || 'combined'
+  if (!['team', 'web', 'combined'].includes(mode)) {
+    throw Error('CMCOMP_MODE 可选值为 team、web 或 combined')
+  }
+  const origins = new Set(
+    (env.CMCOMP_ORIGINS || localOrigins).split(',').map((s) => s.trim().replace(/\/+$/, '')),
+  )
+  const teamServer = env.TEAM_SERVER?.trim().replace(/\/+$/, '') || (mode === 'web' ? null : '')
+  const googleTemplateUrl = env.GOOGLE_TEMPLATE_URL?.trim()
+  const db = mode === 'web' ? null : openStore(dir)
+  const streams = new Map()
+  function subscribe(teamId, res) {
+    if (!streams.has(teamId)) streams.set(teamId, new Set())
+    const subscribers = streams.get(teamId)
+    subscribers.add(res)
+    res.writeHead(200, {
+      'Content-Type': 'text/event-stream',
+      'Cache-Control': 'no-store',
+      'X-Accel-Buffering': 'no',
+    })
+    res.write(': connected\n\n')
+    const timer = setInterval(() => res.write(': heartbeat\n\n'), 20000)
+    res.once('close', () => {
+      clearInterval(timer)
+      subscribers.delete(res)
+      if (!subscribers.size) streams.delete(teamId)
+    })
+  }
+  let gateway
+  const server = createServer(async (req, res) => {
+    const json = (status, body) => {
+      res.writeHead(status, {
+        'Content-Type': 'application/json; charset=utf-8',
+        'Cache-Control': 'no-store',
+      })
+      res.end(JSON.stringify(body))
+    }
+    try {
+      const { pathname: path } = new URL(req.url, 'http://localhost')
+      if (mode !== 'team' && path.startsWith('/api/agent/')) {
+        gateway ??= import('./agent/gateway.mjs').then((m) => m.createGateway())
+        return await (await gateway).handle(req, res, path, json, readBody)
+      }
+      if (path.startsWith('/api/') || path.startsWith('/media/')) {
+        cors(req, res, origins)
+        if (req.method === 'OPTIONS') {
+          res.writeHead(204)
+          return res.end()
+        }
+        if (req.method === 'GET' && path === '/api/config') {
+          return json(200, { teamServer, ...(googleTemplateUrl ? { googleTemplateUrl } : {}) })
+        }
+        if (!db) fail(404, '此站点仅提供本地客户端，请连接队伍服务器')
+        if (path.startsWith('/media/')) fail(404, '图片不存在')
+        const token = req.headers.authorization?.match(/^Bearer (.+)$/i)?.[1] || ''
+        if (path === '/api/map' || /^\/api\/booths\/[^/]+\/image$/.test(path)) {
+          fail(410, '队伍服务器不再接收图片，请使用 http 或 https 链接')
+        }
+        const member = db.prepare('SELECT teamId,id FROM members WHERE token=?')
+        if (path === '/api/stream' && req.method === 'GET') {
+          const owner = member.get(token)
+          if (!owner) fail(401, '请先创建或加入队伍')
+          return subscribe(owner.teamId, res)
+        }
+        const writing = req.method !== 'GET'
+        const data =
+          writing && (req.method !== 'DELETE' || Number(req.headers['content-length']) > 0)
+            ? await readBody(req)
+            : null
+        let updated
+        const result = transact(db, writing, () => {
+          const receiptId = data?.operationId
+          const owner = writing && member.get(token)
+          if (receiptId && owner) {
+            const prior = db
+              .prepare('SELECT response FROM receipts WHERE memberId=? AND operationId=?')
+              .get(owner.id, text(receiptId, true))
+            if (prior) return JSON.parse(prior.response)
+          }
+          const value = api(db, req.method, path, token, data)
+          if (receiptId && owner) {
+            db.prepare('DELETE FROM receipts WHERE created < unixepoch()-604800').run()
+            db.prepare('INSERT INTO receipts(memberId,operationId,response) VALUES(?,?,?)').run(
+              owner.id,
+              receiptId,
+              JSON.stringify(value),
+            )
+          }
+          if (writing) updated = value.token ? member.get(value.token)?.teamId : owner?.teamId
+          return value
+        })
+        json(200, result)
+        if (updated)
+          for (const client of streams.get(updated) || []) client.write('data: refresh\n\n')
+      } else {
+        if (mode === 'team') fail(404, '此站点仅提供队伍服务')
+        await serveFile(path, res)
+      }
+    } catch (error) {
+      if (!error.status) console.error(error)
+      json(error.status || 500, { error: error.status ? error.message : '服务器出错，请稍后重试' })
+    }
+  })
+  const close = server.close.bind(server)
+  server.close = (callback) => {
+    gateway?.then((g) => g.close())
+    for (const subscribers of streams.values()) for (const res of subscribers) res.end()
+    return close(callback)
+  }
+  server.on('close', () => db?.close())
+  return server
+}
+
+if (process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url) {
+  const host = process.env.HOST || '127.0.0.1'
+  const app = createApp()
+  app.listen(Number(process.env.PORT || 4317), host, () => {
+    console.log(`CMComp http://${host}:${app.address().port}`)
+  })
+  for (const signal of ['SIGINT', 'SIGTERM']) process.once(signal, () => app.close())
+}

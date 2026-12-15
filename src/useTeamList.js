@@ -1,0 +1,324 @@
+import { useEffect, useMemo, useRef, useState } from "react";
+import { api as request, teamRoot, local } from "./client.js";
+import { personalApi } from "./personal.js";
+import { sheetQueue } from "./sheetQueue.js";
+import { refreshed } from "./gitSync.js";
+import { shareAction, writeCloud, cloudEdit } from "./teamCloud.js";
+import {
+  storage,
+  createServerBoard,
+  enqueue,
+  newAction,
+  offlineError,
+  watchTeam,
+} from "./teamBoard.js";
+
+// Keep the local library mounted while the team roster follows SSE or table pulls.
+// Only members explicitly opting a booth into sharing create a follow record.
+export function useTeamList({
+  token,
+  serverToken,
+  isLocal,
+  team,
+  git,
+  setGit,
+  viewGit,
+  load,
+  busy,
+  event,
+}) {
+  const [server, update] = useState(null),
+    [status, report] = useState("");
+  const root = teamRoot();
+  const auth = isLocal || viewGit ? serverToken : token;
+  const cloud = !!(git && (isLocal || viewGit));
+  const active = useRef();
+  const connection = useRef(git);
+  connection.current = git;
+  const serial = useRef(Promise.resolve());
+  const later = (task) => {
+    const result = serial.current.then(task);
+    serial.current = result.catch(() => {});
+    return result;
+  };
+  const store = useMemo(() => {
+    if (cloud) {
+      const client = git.client;
+      if (!client.offline)
+        return storage([client.teamId, client.login, event], client);
+    } else if (auth && auth !== local)
+      return storage([root, auth.slice(-16), event]);
+  }, [cloud, git?.client, auth, event, root]);
+  const board = useMemo(
+    () =>
+      store && !cloud
+        ? createServerBoard({
+            store,
+            request: (path, method, data) =>
+              request(path, method, data, auth, root),
+            report: (value) => {
+              if (active.current?.store === store) report(value);
+            },
+            update: (value) => {
+              if (active.current?.store === store) update({ store, value });
+            },
+          })
+        : null,
+    [store, cloud, auth, root],
+  );
+  const current = cloud
+    ? git.team
+    : isLocal
+      ? server && server.store === store
+        ? server.value
+        : null
+      : team;
+  const target =
+    current?.event === event || (!current?.event && current?.id)
+      ? current
+      : null;
+  function shared(b) {
+    return !!target?.shares?.some(
+      (s) => s.memberId === target.me.id && s.source === b.id,
+    );
+  }
+  function received(next) {
+    if (connection.current?.client !== next.client) return;
+    connection.current = next;
+    setGit((old) => (old?.client === next.client ? next : old));
+  }
+  const [sheetWorking, setSheetWorking] = useState(null);
+  const sheets = useMemo(() => {
+    if (!cloud || git?.kind !== "sheets" || !store) return null;
+    return sheetQueue({
+      initial: git,
+      store,
+      active: () => active.current?.store === store,
+      receive: received,
+      report,
+      pending: (value) => setSheetWorking(value ? store : null),
+    });
+  }, [store, cloud]);
+  async function syncCloud(action) {
+    const git = connection.current;
+    if (!git || git.client.offline || store !== active.current.store) return;
+    if (git.syncing) throw Error("正在同步队伍表格，请稍后重试");
+    const pending = action && (await enqueue(store, action));
+    const queue = await store.list();
+    let result;
+    for (const entry of queue) {
+      if (store !== active.current.store) return;
+      try {
+        const { updated, result: value } = await writeCloud(
+          connection.current,
+          entry,
+        );
+        await store.remove("op:" + entry.id);
+        received(updated);
+        if (pending?.id === entry.id) result = value;
+      } catch (error) {
+        if (offlineError(error)) {
+          report("离线 · 共享表格更改待同步");
+          if (!action) return;
+          const current = connection.current;
+          const { result, table } = cloudEdit(
+            current,
+            action.path,
+            action.method,
+            action.data,
+            action.id,
+          );
+          const projected = current.records.filter(
+            (r) => r.login !== current.client.login,
+          );
+          projected.push({
+            login: current.client.login,
+            sha:
+              current.records.find((r) => r.login === current.client.login)
+                ?.sha || null,
+            table,
+          });
+          received(refreshed(current, projected));
+          return { ...result, queued: true };
+        }
+        if (error.status !== 401) await store.remove("op:" + entry.id);
+        if (error.status === 409)
+          received(refreshed(connection.current, git.client.rows()));
+        report(error.message);
+        throw error;
+      }
+    }
+    if (!action && !queue.length)
+      received(refreshed(git, await git.client.read()));
+    report("");
+    return result;
+  }
+  const send = (action) =>
+    sheets
+      ? sheets.send(action)
+      : cloud
+        ? later(() => syncCloud(action))
+        : board.send(action);
+  async function api(path, method = "GET", data) {
+    if (isLocal) {
+      const result = await request(path, method, data, token);
+      if (
+        store &&
+        target &&
+        method !== "GET" &&
+        /^(items|booths)(\/|$)/.test(path)
+      ) {
+        try {
+          const latest = await personalApi("team", "GET", undefined, event);
+          await syncSelections(latest);
+        } catch (error) {
+          report("个人版已保存，队伍同步提示：" + error.message);
+        }
+      }
+      return result;
+    }
+    if (method === "GET" && path === "team")
+      return cloud ? connection.current.team : board.get();
+    const action = newAction(path, method, data);
+    if (data?.progress && path.startsWith("booths/")) {
+      const b = current.booths.find((b) => b.id === path.slice(7));
+      action.data.expectedProgressAt = b?.progressAt || "";
+    }
+    return send(action);
+  }
+  async function toggle(b) {
+    if (!target || !store) throw Error("请先连接队伍");
+    const personal = await personalApi("team", "GET", undefined, event);
+    const remove = shared(b);
+    const payload = shareAction(b, personal, remove);
+    const result = await send(newAction("share", "POST", payload));
+    if (remove) await store.remove("follow:" + b.id);
+    else await store.put("follow:" + b.id, JSON.stringify(payload));
+    if (board) await board.get();
+    return result?.queued
+      ? "离线 · 更改待同步"
+      : remove
+        ? "已移出队伍列表"
+        : "已加入队伍列表";
+  }
+  async function refresh() {
+    if (busy || !store) return;
+    try {
+      if (cloud) {
+        if (connection.current.syncing || connection.current.personal) return;
+        if (sheets) await sheets.refresh();
+        else await later(() => syncCloud());
+      } else if (isLocal) await board.get();
+      else await load();
+    } catch (e) {
+      if (active.current?.store === store) {
+        if (e.status === 401) update(null);
+        report(e.message);
+      }
+    }
+  }
+  active.current = { store, refresh, busy };
+  useEffect(() => {
+    report("");
+    if (!store) return;
+    const run = () => {
+      if (!document.hidden && active.current?.store === store)
+        active.current.refresh();
+    };
+    const stop = board ? watchTeam(root, auth, run) : null;
+    if (isLocal && board)
+      board.get().catch((e) => {
+        if (active.current?.store === store && e.status === 401) update(null);
+      });
+    if (sheets) sheets.resume();
+    else if (cloud)
+      store
+        .list()
+        .then((rows) => {
+          if (rows.length) run();
+        })
+        .catch((e) => report(e.message));
+    const timer =
+      cloud || isLocal ? setInterval(run, cloud ? 60000 : 45000) : null;
+    window.addEventListener("online", run);
+    document.addEventListener("visibilitychange", run);
+    return () => {
+      stop?.();
+      clearInterval(timer);
+      window.removeEventListener("online", run);
+      document.removeEventListener("visibilitychange", run);
+    };
+  }, [store, board, isLocal]);
+  async function syncSelections(personal, cancelled = () => false) {
+    let changed = false;
+    const byId = new Map(personal.booths.map((b) => [b.id, b]));
+    // Sheets follow records are local JSON. Fetch all of them in a single
+    // read transaction instead of waiting once per booth on every local change.
+    const follows = sheets ? await store.follows() : null;
+    const products = new Map();
+    for (const item of personal.items) {
+      if (!products.has(item.boothId)) products.set(item.boothId, []);
+      products.get(item.boothId).push(item);
+    }
+    for (const row of target.shares || []) {
+      if (row.memberId !== target.me.id) continue;
+      const saved = follows
+        ? follows.get(row.source)
+        : await store.read("follow:" + row.source);
+      if (!saved) continue;
+      if (cancelled() || active.current.store !== store) return;
+      const b = byId.get(row.source);
+      const prior = JSON.parse(saved);
+      // A virtual company has no private record until the first edit.
+      if (!b && prior.booth.id.startsWith("corp-") && !prior.items.length)
+        continue;
+      const payload = shareAction(
+        b || prior.booth,
+        { ...personal, items: products.get(row.source) || [] },
+        !b,
+      );
+      const signature = JSON.stringify(payload);
+      if (signature === saved) continue;
+      await send(
+        newAction("share", "POST", { ...payload, previous: prior.items }),
+      );
+      if (!b) await store.remove("follow:" + row.source);
+      else await store.put("follow:" + row.source, signature);
+      changed = true;
+    }
+    if (changed && board) await board.get();
+  }
+  useEffect(() => {
+    if (
+      !isLocal ||
+      !store ||
+      busy ||
+      !team?.personal ||
+      !target ||
+      git?.syncing
+    )
+      return;
+    let cancelled = false;
+    const timer = setTimeout(
+      () =>
+        syncSelections(team, () => cancelled).catch((error) => {
+          if (!cancelled) report(error.message);
+        }),
+      500,
+    );
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }, [isLocal, store, team, target, busy, git?.syncing]);
+  return {
+    api,
+    target,
+    shared,
+    toggle,
+    status,
+    sheets,
+    sheetWorking: !!store && sheetWorking === store,
+    canProgress: !viewGit || !git?.client.offline,
+  };
+}
