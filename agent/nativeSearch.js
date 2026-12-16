@@ -2,6 +2,7 @@
 // preferences, or Circle credentials are forwarded to the search tool.
 async function post(url, headers, body, signal) {
   const response = await fetch(url, {
+    redirect: "error",
     method: "POST",
     headers: { "Content-Type": "application/json", ...headers },
     body: JSON.stringify(body),
@@ -44,6 +45,7 @@ function claudeResults({ content }) {
   if (!searched && !sources.size) throw Error("Claude Web Search unavailable");
   // Cited snippets have priority over title-only search hits.
   return [...sources.values()]
+    .filter(({ url }) => /^https?:$/.test(URL.parse(url)?.protocol))
     .sort((a, b) => Number(!!b.snippet) - Number(!!a.snippet))
     .slice(0, 6);
 }
@@ -77,7 +79,7 @@ function googleOutput({ status, steps }) {
       } of part.annotations ?? []) {
         if (
           type !== "url_citation" ||
-          !url ||
+          !/^https?:$/.test(URL.parse(url)?.protocol) ||
           !Number.isInteger(start_index) ||
           !Number.isInteger(end_index) ||
           start_index < 0 ||

@@ -155,6 +155,7 @@ export async function complete(
         : 60000,
   );
   const response = await fetch(url, {
+    redirect: "error",
     signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
     method: "POST",
     headers: {
@@ -162,7 +163,7 @@ export async function complete(
       ...(url.hostname === "api.anthropic.com"
         ? { "anthropic-dangerous-direct-browser-access": "true" }
         : {}),
-      ...(key ? { Authorization: "Bearer " + key } : {}),
+      ...(key?.trim() ? { Authorization: "Bearer " + key.trim() } : {}),
     },
     body: JSON.stringify({
       model,

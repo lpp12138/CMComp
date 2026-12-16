@@ -12,7 +12,7 @@ export function expansionPolicy({ base, model = "", expandEffort = "auto" }) {
   if (!origin || expandEffort === "default") return defaults;
   const off = expandEffort !== "low";
   const grok = model.match(/(?:^|\/)grok-4\.([3567])(?:-latest)?$/i);
-  if (grok) {
+  if (grok && ["https://api.x.ai", "https://openrouter.ai"].includes(origin)) {
     const effort = off && grok[1] === "3" ? "none" : "low";
     return {
       label: effort === "none" ? "关闭思考" : "低强度",

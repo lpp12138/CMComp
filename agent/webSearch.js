@@ -92,6 +92,7 @@ async function directSearch(provider, { base, model, key, query }, signal) {
     ],
   }[provider];
   const response = await fetch(new URL(base).origin + path, {
+    redirect: "error",
     method: "POST",
     headers: {
       "Content-Type": "application/json",
@@ -136,6 +137,7 @@ export async function searchWeb(config, signal) {
   for (const hit of hits) {
     if (!hit || (hit.url && seen.has(hit.url))) continue;
     const { title, url, snippet, summary, content, chunks } = hit;
+    if (url && !/^https?:$/.test(URL.parse(url)?.protocol)) continue;
     if (url) seen.add(url);
     results.push({
       title,

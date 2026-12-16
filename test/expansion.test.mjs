@@ -93,12 +93,7 @@ test("expansion policy is isolated from normal chat and model defaults", async (
     ["api.x.ai", "grok-4.7-latest", "default", {}],
     ["api.x.ai", "grok-4.3", "auto", { reasoning_effort: "none" }],
     ["api.x.ai", "grok-4.3", undefined, {}],
-    [
-      "relay.example",
-      "x-ai/grok-4.7-latest",
-      "low",
-      { reasoning_effort: "low" },
-    ],
+    ["relay.example", "x-ai/grok-4.7-latest", "low", {}],
     [
       "openrouter.ai",
       "x-ai/grok-4.7",

@@ -1,5 +1,5 @@
 // Only the final answer and a single set of matching cards reach the dialog.
-function visibleText(content) {
+export function visibleText(content) {
   if (typeof content !== "string") return "";
   return content
     .replace(
@@ -84,7 +84,7 @@ function endorsed(text, row, declined, mentioned, index) {
   const context = [heading?.endsWith(":") ? heading : "", left, right]
     .join(" ")
     .replace(
-      /(?:新刊|再版|发售|發售|頒布)未(?:核[实實]|确[认認]|確認)|\bno new (?:book|release)s?\b/gu,
+      /(?:品书|品書|新刊|再版|发售|發售|頒布)未(?:核[实實]|确[认認]|確認)|\bno menu posted\b|\bno new (?:book|release)s?\b/gu,
       " ",
     );
   if (

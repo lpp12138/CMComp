@@ -107,7 +107,8 @@ export async function verifyPosts(posts, signal, readPost) {
 // A normal web provider may cite X or another public announcement. Do
 // not treat a search excerpt as an authenticated post or a verified image.
 export async function findMenuSources(input, signal, readPost) {
-  const { event, circle, handles = [] } = input;
+  const { event, circle } = input;
+  const handles = (input.handles ?? []).map(normalizeHandle);
   const target = circle || handles.map((h) => "@" + h).join(" OR ");
   const query = [
     event,
@@ -158,7 +159,13 @@ export async function findMenuSources(input, signal, readPost) {
     : posts.filter((p) => handles.includes(p.handle));
 }
 
+function normalizeHandle(handle) {
+  return handle.trim().replace(/^@/, "").toLowerCase();
+}
+
 export async function menuSearch(input, signal, readPost) {
+  if (input.handles)
+    input = { ...input, handles: input.handles.map(normalizeHandle) };
   // Refresh already linked posts without repeating a paid discovery call.
   if (Array.isArray(input.links)) {
     const leads = input.links.slice(0, 5).flatMap((link) => {
@@ -188,10 +195,16 @@ export async function menuSearch(input, signal, readPost) {
 export function assessXBatch(booths, event, posts) {
   const results = booths.map(({ id, handle }) => ({
     id,
-    candidates: posts.filter((p) => p.handle === handle),
+    candidates: posts.filter((p) => p.handle === normalizeHandle(handle)),
   }));
   const rows = assessMenus(
-    { booths: booths.map((b) => ({ ...b, socialUrl: b.handle })), event },
+    {
+      booths: booths.map((b) => ({
+        ...b,
+        socialUrl: normalizeHandle(b.handle),
+      })),
+      event,
+    },
     results,
     (h) => ["x", h],
   );

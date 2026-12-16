@@ -64,6 +64,7 @@ export async function responsesSearch(
   const grok = provider === "xai";
   const url = endpoint(base);
   const response = await fetch(url, {
+    redirect: "error",
     method: "POST",
     headers: {
       "Content-Type": "application/json",

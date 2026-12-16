@@ -44,7 +44,7 @@ function menuLeads(data, handles, resolveIds) {
   const posts = new Map();
   for (const line of lines) {
     for (const link of line.match(/https?:\/\/[^\s)\]>]+/gi) || []) {
-      const ref = statusLink(link);
+      const ref = statusLink(link.replace(/[。、.,"”]+$/u, ""));
       if (
         !ref ||
         ref.handle === "i" ||
@@ -101,7 +101,7 @@ export async function searchXMenus(
   const names = [
     ...new Set(
       handles
-        .map((h) => h.trim().toLowerCase())
+        .map((h) => h.trim().replace(/^@/, "").toLowerCase())
         .filter((h) => /^[a-z0-9_]{1,15}$/.test(h) && h !== "i"),
     ),
   ];

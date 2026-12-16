@@ -1,5 +1,5 @@
 const editions =
-  /(?<![a-z0-9])(?:cm?|comic\s*market|コミ(?:ケ|ックマーケット))\s*(\d{2,3})(?!\d)/gi;
+  /(?<![a-z0-9東东西南])(?:cm?|comic\s*market|コミ(?:ケ|ックマーケット))\s*(\d{2,3})(?![\dab])/gi;
 const officialImage = { x: "pbs.twimg.com", bsky: "cdn.bsky.app" };
 
 function assess(post, edition, site, shared) {

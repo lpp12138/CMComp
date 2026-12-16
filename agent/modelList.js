@@ -57,6 +57,7 @@ export async function listModels({ base, key }, signal) {
     try {
       request.throwIfAborted();
       response = await fetch(new URL(url), {
+        redirect: "error",
         method: "GET",
         headers,
         signal: request,

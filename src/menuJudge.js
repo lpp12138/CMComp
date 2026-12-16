@@ -1,3 +1,5 @@
+import { visibleText } from "./chatResults.js";
+
 const pending = "AI 未完成核对，请手动确认";
 const rejected = "AI 未确认是本届品书";
 
@@ -35,11 +37,15 @@ export async function judgeMenus(
   const candidates = batch.map(({ post, booth }, i) => ({
     index: i + 1,
     name: excerpt(booth.name, 100),
+    day: booth.day,
+    hall: booth.hall && excerpt(booth.hall, 32),
+    author: booth.author && excerpt(booth.author, 100),
     space: excerpt(booth.space, 40),
     date: excerpt(post.date, 32),
     text: excerpt(post.text, 450),
   }));
   let accepted;
+  const ambiguous = new Set();
   if (batch.length) {
     const { base, model, key } = options;
     try {
@@ -61,27 +67,33 @@ export async function judgeMenus(
         signal,
       );
       signal?.throwIfAborted();
-      const text = (response.text ?? response.message?.content)
-        .replace(/<think>[\s\S]*?<\/think>/gi, "")
-        .trim()
-        .replace(/^\x60{3}(?:json)?\s*|\s*\x60{3}$/gi, "");
+      const text = visibleText(
+        response.text ?? response.message?.content,
+      ).replace(/^\x60{3}(?:json)?\s*|\s*\x60{3}$/gi, "");
       const ids = JSON.parse(text);
       if (
         Array.isArray(ids) &&
         ids.every((n) => Number.isInteger(n) && n >= 1 && n <= batch.length)
       ) {
-        const selected = ids.map((n) => batch[n - 1]);
-        if (new Set(selected.map((e) => e.booth.id)).size === selected.length)
-          accepted = new Set(selected);
+        const selected = new Map();
+        for (const n of ids) {
+          const entry = batch[n - 1];
+          if (selected.has(entry.booth.id)) ambiguous.add(entry.booth.id);
+          selected.set(entry.booth.id, entry);
+        }
+        accepted = new Set(selected.values());
       }
     } catch {
       signal?.throwIfAborted();
     }
   }
   for (const entry of entries) {
-    if (accepted?.has(entry)) continue;
+    if (!entry.post.confident && entry.post.reason) continue;
+    const judged =
+      accepted && batch.includes(entry) && !ambiguous.has(entry.booth.id);
+    if (judged && accepted.has(entry)) continue;
     entry.post.confident = false;
-    entry.post.reason = accepted && batch.includes(entry) ? rejected : pending;
+    entry.post.reason = judged ? rejected : pending;
   }
   return result;
 }

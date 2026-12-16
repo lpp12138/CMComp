@@ -66,7 +66,10 @@ test("failed or invalid approvals require manual review without losing candidate
     for (const row of result) {
       const p = row.candidates[0];
       assert.equal(p.confident, false);
-      assert.equal(p.reason, "AI 未完成核对，请手动确认");
+      assert.equal(
+        p.reason,
+        row.id === "other" ? "review" : "AI 未完成核对，请手动确认",
+      );
       assert.equal(p.menuUrl, post.menuUrl);
     }
   }
@@ -102,5 +105,21 @@ test("one bounded batch, empty input and abort propagation", async () => {
       return { text: "[1]" };
     }, ctrl.signal),
     { name: "AbortError" },
+  );
+});
+
+test("conflicting selections only downgrade their own booth", async () => {
+  const input = [
+    { ...rows[0], candidates: [post, post] },
+    { ...rows[1], candidates: [post] },
+  ];
+  const result = await run(
+    async () => ({ text: "analysis</thinking>[1,2,3]" }),
+    undefined,
+    input,
+  );
+  assert.deepEqual(
+    result.flatMap((r) => r.candidates.map((c) => c.confident)),
+    [false, false, true],
   );
 });
