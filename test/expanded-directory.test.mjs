@@ -272,6 +272,9 @@ test("one directory filters loaded rows, clears conditions and previews local ma
     await chips.filter({ hasText: "Day 2" }).click();
     await chips.filter({ hasText: "draft" }).waitFor();
     await page.locator(".dir-summary button").click();
+    // Clear removes the chips and exposes all cached rows immediately. Wait
+    // for the remote reset and workspace reload before typing the next draft.
+    await page.locator(".wc-inline button.primary:enabled").waitFor();
     await summary.filter({ hasText: /3\s*\/\s*3/ }).waitFor();
     await page.locator(".dir-chips").waitFor({ state: "detached" });
     assert.deepEqual(calls, ["next", ["draft", 0], ["", 0]]);

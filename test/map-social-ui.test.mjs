@@ -85,7 +85,12 @@ test("C109 desk links stay with the selected circle and open in map details", as
   );
   await page.reload();
   const search = async (code) => {
-    await page.locator(".cv-find input").fill(code);
+    // Focus opens search history and can rerender the controlled input.
+    // Activate it separately so the new query survives the fullscreen change.
+    const input = page.locator(".cv-find input");
+    await input.tap();
+    await input.fill(code);
+    assert.equal(await input.inputValue(), code);
     await page.locator(".cv-find button").tap();
   };
   const links = async (parent, side) => {
