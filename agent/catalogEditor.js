@@ -45,7 +45,8 @@ export async function editor({ id, patch }) {
     }
     throw Error("官网未响应，请核对收藏状态");
   };
-  const card = () => visible('[data-webcatalog-wcid="' + id + '"]');
+  const card = () =>
+    visible('[data-webcatalog-wcid="' + CSS.escape(String(id)) + '"]');
   const panel = () => visible(".menu-favorite-card-root");
   const open = async () => {
     if (!panel())
@@ -63,8 +64,8 @@ export async function editor({ id, patch }) {
     if (color >= 1 && color <= 18) return color;
     throw Error("未识别官网收藏状态，请确认已登录");
   };
+  if (panel()) return { error: "请先关闭官网收藏面板" };
   try {
-    if (panel()) throw Error("请先关闭官网收藏面板");
     let p = await open();
     const previous = current();
     const note = previous
@@ -81,6 +82,12 @@ export async function editor({ id, patch }) {
       : patch.marked === false
         ? 0
         : Number(patch.color ?? (previous || 1));
+    if (
+      !inspect &&
+      patch.marked !== false &&
+      (!Number.isInteger(color) || color < 1 || color > 18)
+    )
+      throw Error("请选择 1 至 18 的收藏色");
     const circleNote = inspect
       ? note
       : color
@@ -114,5 +121,8 @@ export async function editor({ id, patch }) {
     return { value, changed: true };
   } catch (error) {
     return { error: error.message };
+  } finally {
+    const remaining = panel();
+    if (remaining) button(remaining, /^閉じる$/)?.click();
   }
 }

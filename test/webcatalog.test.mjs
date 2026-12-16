@@ -35,7 +35,7 @@ test("WebCatalog card parser keeps case and double spaces, excludes PR cards", (
   );
 });
 
-function fixture(status = 200, file) {
+function fixture(status = 200, file, retryAfter = "120") {
   const visits = [],
     focused = [];
   let url = "about:blank",
@@ -47,7 +47,7 @@ function fixture(status = 200, file) {
       url = href;
       return {
         status: () => status,
-        headers: () => ({ "retry-after": "120" }),
+        headers: () => ({ "retry-after": retryAfter }),
         ok: () => status === 200,
       };
     },
@@ -482,4 +482,18 @@ test("profile reader matches only the current official placement and skips PR li
       (await read({ action: "mapCuts", ...target, ...override })).status,
       "empty",
     );
+});
+
+test("a 429 with no Retry-After cools down across requests and expires", async () => {
+  const { run, visits, advance } = fixture(429, undefined, null);
+  await assert.rejects(run({ action: "open" }), /限流/);
+  const search = { action: "search", query: "new" };
+  await assert.rejects(run(search), /60 秒/);
+  assert.equal(visits.length, 1);
+  advance(60001);
+  await assert.rejects(run(search), /限流/);
+  assert.equal(visits.length, 2);
+  assert.deepEqual(mapRequest({ day: 1, block: "", spaces: ["A01A"] }).spaces, [
+    "A01",
+  ]);
 });

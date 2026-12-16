@@ -72,7 +72,10 @@ async function findCard(page, target, viewport) {
 async function lookup(context, target, signal, work) {
   signal?.throwIfAborted();
   const page = await context.newPage();
+  const cancel = () => page.close().catch(() => {});
+  signal?.addEventListener("abort", cancel, { once: true });
   try {
+    signal?.throwIfAborted();
     const url = new URL("/circle/list", origin);
     url.searchParams.set("keyword", target.name);
     url.searchParams.set("day", String(target.day));
@@ -94,8 +97,12 @@ async function lookup(context, target, signal, work) {
     const result = await findCard(page, target, false);
     if (!result) throw Error("未在官网确认目标社团，请确认登录状态及摊位信息");
     return await work(result);
+  } catch (error) {
+    signal?.throwIfAborted();
+    throw error;
   } finally {
-    await page.close().catch(() => {});
+    signal?.removeEventListener("abort", cancel);
+    await cancel();
   }
 }
 
@@ -188,7 +195,7 @@ async function operate(target, patch, signal) {
     }
     return { value: expected, changed: true };
   } finally {
-    await closeMenu(panel);
+    await closeMenu(panel).catch(() => {});
   }
 }
 

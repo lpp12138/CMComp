@@ -49,7 +49,8 @@ export function createExtension() {
             data.feed
               .filter(
                 (p) =>
-                  p.menuUrl?.startsWith(prefix) &&
+                  typeof p?.menuUrl === "string" &&
+                  p.menuUrl.startsWith(prefix) &&
                   typeof p.text === "string" &&
                   Array.isArray(p.images),
               )
@@ -60,7 +61,11 @@ export function createExtension() {
       return {};
     }
     if (data.action !== "poll") throw Error("未知扩展请求");
+    signal.throwIfAborted();
     seen = Date.now();
+    // The extension polls serially, after posting its result. A new poll
+    // while a read is outstanding means the previous delivery was lost.
+    if (job?.sent) job.sent = false;
     waiting?.resolve({});
     const next = (waiting = Promise.withResolvers());
     const timer = setTimeout(() => next.resolve({}), 15000);

@@ -32,7 +32,7 @@ function screen(target) {
     Array.from(document.querySelectorAll(selector)).some(visible);
   const notices = [
     ...document.querySelectorAll(
-      '[role="alert"],[role="dialog"],[data-testid="emptyState"],[data-testid="error-detail"],[data-testid="primaryColumn"] h2,main [dir="auto"]',
+      '[role="alert"],[role="dialog"],[data-testid="emptyState"],[data-testid="error-detail"],[data-testid="primaryColumn"] h2,[data-testid="primaryColumn"] [dir="auto"]',
     ),
   ]
     .filter(

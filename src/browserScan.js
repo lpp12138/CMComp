@@ -78,6 +78,7 @@ async function bluesky(handle, signal) {
     ]),
   });
   if (!response.ok) {
+    if (response.status !== 429) throw Error("HTTP " + response.status);
     const after = response.headers.get("retry-after");
     const retryAt = Number.isFinite(Number(after))
       ? Date.now() + Number(after) * 1000

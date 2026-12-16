@@ -24,10 +24,11 @@ async function request(body, signal) {
   if (!response) throw Error("未连接浏览器扩展");
   return response;
 }
-export async function probeExtension() {
+export async function probeExtension(signal) {
   try {
-    return !!(await request({ action: "status" })).enabled;
+    return !!(await request({ action: "status" }, signal)).enabled;
   } catch {
+    signal?.throwIfAborted();
     return false;
   }
 }
@@ -40,7 +41,7 @@ export async function browserRequest(route, body, signal) {
       return { status: "updateExtension" };
     return request({ action: "catalog", input: body }, signal);
   }
-  const enabled = await probeExtension();
+  const enabled = await probeExtension(signal);
   if (route === "x") {
     if (enabled) window.dispatchEvent(new Event("cmcomp-extension"));
     return { connected: enabled, stage: enabled ? "extension" : "offline" };

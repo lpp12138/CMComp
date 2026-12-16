@@ -115,7 +115,10 @@ export function createXReader(start, read, interval = 800) {
     return state(login);
   }
   async function show(retry = false) {
-    if (retry) await release();
+    if (retry) {
+      ready = false;
+      await release();
+    }
     if (!login) {
       await release();
       const ctx = await browser(false);
@@ -133,20 +136,26 @@ export function createXReader(start, read, interval = 800) {
           });
       }, interval);
       timer.unref();
-      await login.goto("https://x.com/i/flow/login", {
-        waitUntil: "domcontentloaded",
-        timeout: 20000,
-      });
+      await login
+        .goto("https://x.com/i/flow/login", {
+          waitUntil: "domcontentloaded",
+          timeout: 20000,
+        })
+        .catch(async (error) => {
+          await release();
+          throw error;
+        });
     }
     await login?.bringToFront().catch(() => {});
     return check();
   }
   function openX(action) {
     return exclusive(async () => {
+      if (action === "retry") return show(true);
       const status = await check();
       if (status.connected || !["open", "retry"].includes(action))
         return status;
-      return show(action === "retry");
+      return show();
     });
   }
 
@@ -229,7 +238,7 @@ export function createXReader(start, read, interval = 800) {
         throw Object.assign(Error("X 限流"), { code: "blocked", until });
       if (err.code === "x-login") {
         ready = false;
-        await show();
+        await show().catch(() => {});
       }
       throw err;
     } finally {

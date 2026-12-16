@@ -23,9 +23,9 @@ export function mapRequest({
   for (const space of spaces) {
     const match = String(space)
       .normalize("NFKC")
-      .match(/^([ァ-ヺぁ-ゖA-Za-z])(\d{1,2})(?:ab|a|b)?$/u);
+      .match(/^([ァ-ヺぁ-ゖA-Za-z])(\d{1,2})(?:ab|a|b)?$/iu);
     if (!match) continue;
-    block ??= match[1];
+    block ||= match[1];
     if (tiles) tileSpaces.add(match[1] + match[2].padStart(2, "0"));
     if (match[1] === block) desks.add(block + match[2].padStart(2, "0"));
   }
@@ -409,11 +409,9 @@ export function readCards({
         for (const a of card.querySelectorAll("a[href]")) {
           const target = URL.parse(a.href);
           if (!target || !/^(https?:)$/.test(target.protocol)) continue;
-          const label = [
-            a.innerText,
-            a.title,
-            a.getAttribute?.("aria-label"),
-          ].join(" ");
+          const label = [a.innerText, a.title, a.getAttribute?.("aria-label")]
+            .join(" ")
+            .trim();
           if (/お品書き|おしながき|品書|menu$/i.test(label)) {
             info.menuUrl = target.href;
             const img = URL.parse(a.querySelector?.("img")?.src);
@@ -487,6 +485,7 @@ export function readCards({
 // This is evaluated in an isolated, temporary WebCatalog tab. Pick only
 // controls actually shown by the site, leaving the user's list untouched.
 export async function catalogPanel({
+  event: expectedEvent = "C109",
   action,
   day,
   block,
@@ -540,7 +539,7 @@ export async function catalogPanel({
     )
       .normalize("NFKC")
       .match(/(?:コミックマーケット|\bC)\s*(1\d{2})\b/i);
-    return event && event[1] !== "109";
+    return event && event[1] !== String(expectedEvent).replace(/^C/i, "");
   }
   if (action === "mapCuts") {
     if (profileId) {
@@ -993,8 +992,10 @@ export function createWebCatalog(
         : Date.parse(value);
       if (Number.isFinite(until)) next = Math.max(next, until);
     }
+    if (!(next > now())) next = now() + 60000;
   }
   function checkLimit() {
+    if (limited && next && next <= now()) limited = false;
     if (next > now())
       throw Error(
         "Circle.ms 已限流，请在 " +
@@ -1143,7 +1144,6 @@ export function createWebCatalog(
           const savedProfile = await stat(profile).catch(() => null);
           if (!savedProfile?.isDirectory()) return login;
         } else if (!context && !file) return idle;
-        if (input.force || (next && next <= now())) limited = false;
         checkLimit();
       } else if (action !== "watch") await takeMap();
       const manual = action === "open" || (action === "read" && !context);
@@ -1154,7 +1154,6 @@ export function createWebCatalog(
       await getBrowser(!manual);
       signal?.throwIfAborted();
       if (action === "mapCuts" || action === "refreshFavorites") {
-        limited = false;
         checkLimit();
         const map = !!target;
         const signedOut = () => {
@@ -1197,7 +1196,10 @@ export function createWebCatalog(
             }
             const result = await source.evaluate(mapTiles, target);
             signal?.throwIfAborted();
-            if (result?.status === "limited") limited = true;
+            if (result?.status === "limited") {
+              limited = true;
+              if (!(next > now())) next = now() + 60000;
+            }
             checkLimit();
             if (result?.rows.length) {
               keep = true;
@@ -1252,6 +1254,7 @@ export function createWebCatalog(
             });
           const result = await work.evaluate(catalogPanel, {
             action,
+            event: input.event,
             ...target,
           });
           if (result.status === "login" || !official(work)) return signedOut();
@@ -1307,7 +1310,6 @@ export function createWebCatalog(
         }
       }
       if (action === "favorite") {
-        limited = false;
         checkLimit();
         const { editFavorite } = await import("./favorite.mjs");
         const result = await editFavorite(context, input, signal).catch(
@@ -1344,7 +1346,6 @@ export function createWebCatalog(
         : current;
       if (action === "resume" && failed.has(page)) page = null;
       if (action !== "watch" && action !== "read" && action !== "open") {
-        limited = false;
         checkLimit();
       }
       if (!page && !search)
@@ -1361,7 +1362,6 @@ export function createWebCatalog(
           current ||
           (await context.newPage());
         signal?.throwIfAborted();
-        limited = false;
         const response = await page
           .goto(url.href, { waitUntil: "domcontentloaded", timeout: 25000 })
           .catch(() => {
