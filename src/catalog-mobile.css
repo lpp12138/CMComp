@@ -15,11 +15,11 @@
 .gallery .reader-switch {
   margin-left: auto;
 }
-:is(:lang(en), :lang(ja)).filterbar {
+:is(:lang(en), :lang(ja), :lang(ko)).filterbar {
   display: grid;
   grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr);
 }
-:is(:lang(en), :lang(ja)).filterbar button {
+:is(:lang(en), :lang(ja), :lang(ko)).filterbar button {
   white-space: normal;
 }
 @media (max-width: 620px) {

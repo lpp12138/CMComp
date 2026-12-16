@@ -8,6 +8,8 @@ test("system language and explicit language select separate locales", () => {
     "zh-HK": "zh-TW",
     "zh-Hant-TW": "zh-TW",
     "ja-JP": "ja",
+    "ko-KR": "ko",
+    ko: "ko",
     "en-GB": "en",
     "zh-CN": "zh-CN",
   })) {
@@ -38,10 +40,16 @@ test("only display labels are translated, not values, user content or state test
     "已购买",
     "其他",
   ]) {
-    assert.equal(messages[k]?.length, 3, k);
+    assert.equal(messages[k]?.length, 4, k);
     assert.ok(
       messages[k].every((v) => v.trim()),
       k,
     );
+  }
+});
+
+test("every UI message includes a nonempty Korean translation", () => {
+  for (const [key, translations] of Object.entries(messages)) {
+    assert.ok(translations[3]?.trim(), key);
   }
 });

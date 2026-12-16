@@ -11,6 +11,7 @@ import "./cataloggrid.css";
 function locationLabel(b, placement) {
   const p = activeEvent() === "C109" ? locate(b) : null;
   if (p?.corporate) return tr("企业") + " · " + p.hall + " " + p.code;
+  if (language === "ko") return [b.day + "일차", b.hall, b.space].join(" ");
   if (!p || language === "en")
     return [
       language === "en" ? "Day " + b.day : b.day + "日目",

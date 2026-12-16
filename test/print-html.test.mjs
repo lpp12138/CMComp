@@ -57,6 +57,17 @@ test("HTML export embeds only printable fields, preserving CJK data as text", as
   assert.doesNotMatch(html, /excluded|<b>test/);
 });
 
+test("Korean offline maps localize controls and retain booth names", async () => {
+  const file = await printHtml(pages, {
+    event: "C109",
+    day: 1,
+    language: "ko",
+  });
+  const html = await file.text();
+  assert.match(html, /부스 또는 상품 검색/);
+  assert.match(html, /ケ54a/);
+});
+
 test("built viewer opens from file offline, with pan, zoom, booth lookup and page switching", async (t) => {
   const { chromium } = await import("playwright-core").catch(() => ({}));
   if (!chromium || !existsSync(chromium.executablePath()))

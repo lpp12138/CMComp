@@ -9,6 +9,12 @@ export const labelsByLanguage = {
     bought: "購入済み",
     other: "その他",
   },
+  ko: {
+    pending: "미구매",
+    queued: "대기 중",
+    bought: "구매 완료",
+    other: "기타",
+  },
   en: {
     pending: "Pending",
     queued: "In line",
@@ -70,6 +76,10 @@ const translatedHeaders = {
     "日程|ホール|スペース番号|サークル / 企業|品名|単価 ¥|数量|購入状況|メンバー ID|お品書きの投稿|お品書き画像|SNS|公式サイト|メモ|スペース ID|商品 ID|出典 ID|進捗メモ|進捗更新日時|購入制限|セット内容|購入済み数量|その他の SNS|カット|2 枠目のカット|進捗更新者",
     "合計数量|合計 ¥|購入状況|メンバー × 数量|進捗メモ（シート所有者）",
   ],
+  ko: [
+    "참가일|전시관|부스 번호|서클 / 기업|상품명|단가 ¥|수량|부스 상태|팀원 ID|메뉴판 원문|메뉴판 이미지|SNS 프로필|공식 사이트|메모|부스 ID|상품 ID|출처 ID|진행 메모|상태 변경 시각|구매 제한|세트 구성|구매 수량|기타 SNS 링크|부스 썸네일|두 번째 부스 썸네일|상태 변경자",
+    "총수량|합계 ¥|부스 상태|팀원 × 수량|진행 메모(시트 소유자)",
+  ],
   en: [
     "Day|Hall|Booth|Circle / company|Item|Unit price ¥|Quantity|Booth status|Member ID|Menu post|Menu image|Social profile|Website|Notes|Booth ID|Item ID|Source ID|Status note|Status updated|Limit|Bundle|Purchased quantity|Other profiles|Booth thumbnail|Second thumbnail|Status updated by",
     "Total quantity|Total ¥|Booth status|Member × quantity|Status note (tab owner)",
@@ -87,7 +97,7 @@ export function sheetHeaders(lang) {
 }
 
 export function headerLanguage(day) {
-  return { 天数: "zh", 天數: "tw", 日程: "ja", Day: "en" }[day];
+  return { 天数: "zh", 天數: "tw", 日程: "ja", 참가일: "ko", Day: "en" }[day];
 }
 
 const tagKey = (event) => (event === "C109" ? "cmcomp" : "cmcomp:" + event);
@@ -149,6 +159,7 @@ export function summaryFormula(members, separator = ",", language = "zh") {
     zh: ["未购买", "在排", "已购买", "其他", "完售："],
     tw: ["未購買", "在排", "已購買", "其他", "完售："],
     ja: ["未購入", "並び中", "購入済み", "その他", "完売："],
+    ko: ["미구매", "대기 중", "구매 완료", "기타", "품절: "],
     en: ["Pending", "In line", "Purchased", "Other", "Sold out: "],
   };
   const [pending, queued, bought, other, sold] = labels[language] || labels.zh;

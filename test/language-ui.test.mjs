@@ -92,6 +92,8 @@ test("settings switch language live, preserve draft, persist choice and return t
   await checkLanguagePosition();
   await choose("简体中文");
   await verify("zh-CN", "摊位地图");
+  await choose("한국어");
+  await verify("ko", "부스 지도");
   await choose("日本語");
   await verify("ja", "マップ");
   assert.ok(

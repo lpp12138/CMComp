@@ -21,7 +21,7 @@ test("mobile map sheets, floor and zoom controls remain reachable across languag
   const browser = await chromium.launch();
   t.after(() => browser.close());
   const origin = server.resolvedUrls.local[0];
-  for (const locale of ["zh-CN", "zh-TW", "ja", "en"]) {
+  for (const locale of ["zh-CN", "zh-TW", "ja", "en", "ko"]) {
     const page = await browser.newPage({
       locale,
       viewport: { width: 320, height: 640 },

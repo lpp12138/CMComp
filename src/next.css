@@ -295,19 +295,19 @@ nav .more-pages {
     padding-inline: 2px;
   }
 }
-:root:is([lang="en"], [lang="ja"]) .bar {
+:root:is([lang="en"], [lang="ja"], [lang="ko"]) .bar {
   height: auto;
   flex-wrap: wrap;
   min-height: 72px;
   padding-block: 8px;
 }
-:root:is([lang="en"], [lang="ja"]) nav {
+:root:is([lang="en"], [lang="ja"], [lang="ko"]) nav {
   gap: 6px;
 }
-:root:is([lang="en"], [lang="ja"]) main .actions button {
+:root:is([lang="en"], [lang="ja"], [lang="ko"]) main .actions button {
   white-space: normal;
 }
-:root:is([lang="en"], [lang="ja"]) .progress-options button {
+:root:is([lang="en"], [lang="ja"], [lang="ko"]) .progress-options button {
   white-space: normal;
   overflow-wrap: anywhere;
 }

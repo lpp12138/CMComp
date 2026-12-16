@@ -210,7 +210,7 @@ function setup() {
         prompt(title, message, buttons) {
           assert.equal(state.held, false);
           assert.equal(buttons, "OK_CANCEL");
-          assert.match(message, /管理部署|昵称|デプロイ|Manage deployments/);
+          assert.match(message, /管理部署|昵称|デプロイ|배포 관리|Manage deployments/);
           state.prompts++;
           const answer = state.answers.shift();
           return {
@@ -468,6 +468,7 @@ test("menus follow each editor but shared headers retain the captain's language"
   for (const [locale, label, day, actor, total] of [
     ["zh_CN", "初始化并查看连接信息", "天数", "进度修改人", "合计数量"],
     ["zh-Hant", "初始化並查看連線資訊", "天數", "進度修改人", "總數量"],
+    ["ko_KR", "초기 설정 및 연결 정보 보기", "참가일", "상태 변경자", "총수량"],
     ["ja_JP", "初期設定と接続情報", "日程", "進捗更新者", "合計数量"],
     [
       "en",
@@ -513,6 +514,7 @@ test("localized dropdowns and summary follow headers while API revisions stay ca
   for (const [locale, language, labels] of [
     ["zh_CN", "zh", ["未购买", "在排", "已购买", "其他"]],
     ["zh_TW", "tw", ["未購買", "在排", "已購買", "其他"]],
+    ["ko-KR", "ko", ["미구매", "대기 중", "구매 완료", "기타"]],
     ["ja", "ja", ["未購入", "並び中", "購入済み", "その他"]],
     ["en_US", "en", ["Pending", "In line", "Purchased", "Other"]],
   ]) {
