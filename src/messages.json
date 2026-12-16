@@ -1,4 +1,12 @@
 {
+  "获取模型列表": ["Fetch models","モデル一覧を取得","取得模型清單"],
+  "正在获取模型…": ["Fetching models…","モデルを取得中…","正在取得模型…"],
+  "无法获取列表，请检查接口和密钥，或手动填写模型 ID。": ["Could not load models. Check the endpoint and key or enter a model ID manually.","一覧を取得できません。接続先とキーを確認するか、モデル ID を直接入力してください。","無法取得清單，請檢查介面和金鑰，或手動填寫模型 ID。"],
+  "筛选模型": ["Filter models","モデルを絞り込む","篩選模型"],
+  "选择模型": ["Select a model","モデルを選択","選擇模型"],
+  "联网搜索协议": ["Web search protocol","ウェブ検索の方式","網路搜尋協定"],
+  "按接口自动识别": ["Detect from endpoint","接続先から自動判定","依介面自動辨識"],
+  "搜索可用性和费用取决于平台及套餐。": ["Search availability and pricing depend on your provider and plan.","検索の可否と料金はサービスとプランによります。","搜尋可用性和費用取決於平台及方案。"],
   "同步失败": ["Sync failed","同期に失敗しました","同步失敗"],
   "Circle 收藏已保存在本机，连接后同步": ["Circle favorites saved locally. Sync will resume when connected.","Circle のお気に入りは端末に保存済みです。接続後に同期します。","Circle 收藏已儲存在本機，連線後同步"],
   "先保存在本机，后台同步到 Circle.ms。采购备注保持不变。": ["Saved locally and synced to Circle.ms in the background. Shopping notes are unchanged.","端末に保存し、バックグラウンドで Circle.ms に同期します。購入メモは変更しません。","先儲存在本機，背景同步至 Circle.ms。採購備註保持不變。"],

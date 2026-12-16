@@ -1,3 +1,4 @@
+import { GoogleResult } from "./GoogleResult.jsx";
 import { ChatLauncher } from "./ChatLauncher.jsx";
 import { tr } from "./i18n";
 import React, { useEffect, useRef, useState } from "react";
@@ -340,6 +341,7 @@ export function AgentChat({
         signal: controller.signal,
         getContext: () => latest.current,
         approve,
+        onGrounding: (grounding) => append({ role: "grounding", grounding }),
         onSearchFailure: () => setSearchFailed(true),
         complete: (body, signal) => chatCompletion(options, body, signal),
         report: (line) => {
@@ -460,7 +462,9 @@ export function AgentChat({
             </div>
           )}
           {lines.map((line, i) =>
-            line.role === "step" ? (
+            line.role === "grounding" ? (
+              <GoogleResult key={i} grounding={line.grounding} />
+            ) : line.role === "step" ? (
               <div
                 key={i}
                 className={"ac-result" + (line.failed ? " ac-fail" : "")}

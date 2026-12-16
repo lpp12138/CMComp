@@ -16,7 +16,7 @@ In **Menus**, pick a booth and add an item you want. Open the assistant and tap 
 
 ## Ask a question in your own words
 
-1. Tap **Go to model settings** or open **Settings → Model interface**. Enter **API address**, **Model name** and **API Key** using your provider's instructions. Use the provider's model ID for the name. Leave the key blank for local services that don't require one.
+1. Tap **Go to model settings** or open **Settings → Model interface**. Enter your API address and key. Tap **Fetch models**, filter by name or ID and select a model. If the provider has no list, enter the model ID manually. Leave the key blank for local services that require no authentication.
 2. Tap **Test model connection**. Once connected with a short reply, tap **Save and open Menu Assistant**.
 3. Try “Summarize my shopping list and budget by circle.” Compare the figures against your new item. The connection test checks basic chat only. Querying your list also requires a Chat Completions compatible endpoint with tool calling.
 4. On a computer, press Enter to send or Shift + Enter for a new line. Tap the square **Stop generation** to interrupt a reply. The assistant uses the language of your question and preserves original circle names and booth numbers.
@@ -27,7 +27,9 @@ In **Menus**, pick a booth and add an item you want. Open the assistant and tap 
 | Look at my favorites and recommend 3 new circles | Star several circles you like. Optionally allow access to their cuts as described below. |
 | Read the first starred menu and list items and prices | Pick a circle with a menu image and a model that accepts pictures. Review the preview, then tap **Send this image**. A post URL alone isn't enough. |
 
-When supported, the assistant searches the public web first for recommendations and checks matches against local or official records. Only matched circles get cards. If you see **Web search unavailable on this endpoint**, ask it to “search my local list only” or use the connected official catalog. Some providers charge extra for search.
+When supported, the assistant searches the public web first for recommendations and checks matches against the official catalog for the selected event. Only matched circles get cards. If you see **Web search unavailable on this endpoint**, ask it to “search my local list only” or use the connected official catalog. Some providers charge extra for search.
+
+If your relay supports Responses search, choose OpenAI or Grok under **Web search protocol**. Google results appear separately. The assistant checks the catalog independently.
 
 ## What can the model see?
 

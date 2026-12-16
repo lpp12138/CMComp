@@ -477,3 +477,15 @@ button.ac-launch {
 :root[data-theme="dark"] .ac-evidence[data-status="conflict"] span {
   color: #ffabba;
 }
+.ac-google {
+  min-width: 0;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+  line-height: 1.6;
+}
+.ac-google > div:first-of-type {
+  white-space: pre-wrap;
+}
+.ac-google > div:last-child {
+  overflow-x: auto;
+}

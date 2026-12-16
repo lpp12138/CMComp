@@ -349,3 +349,39 @@ test("a disconnected agent cannot shadow Circle favorites with a local star", as
   );
   assert.deepEqual((await api("team")).booths[0], b);
 });
+
+test("desktop subscription list and Grok searches stay on the configured relay", async (t) => {
+  const paths = [];
+  const relay = createServer((req, res) => {
+    paths.push(req.url);
+    assert.equal(req.headers.authorization, "Bearer fixture");
+    res.setHeader("content-type", "application/json");
+    res.end(
+      JSON.stringify(
+        req.method === "GET"
+          ? { data: [{ id: "vendor/grok" }] }
+          : { output: [{ type: "web_search_call", status: "completed" }] },
+      ),
+    );
+  });
+  const model = await listen(t, relay);
+  await gateway(t, { model });
+  const { agentRequest } = await import("../src/agent.js");
+  const config = { base: model + "/team/v1", key: "fixture" };
+  const { models } = await agentRequest("models", config);
+  assert.equal(models[0].id, "vendor/grok");
+  const result = await dispatchTool(
+    "web_search",
+    { query: "C109" },
+    {
+      modelSettings: () => ({
+        ...config,
+        model: models[0].id,
+        searchMode: "xai",
+      }),
+    },
+    new AbortController().signal,
+  );
+  assert.deepEqual(result.results, []);
+  assert.deepEqual(paths, ["/team/v1/models", "/team/v1/responses"]);
+});

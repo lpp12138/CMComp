@@ -1,3 +1,4 @@
+import { listModels } from "../agent/modelList.js";
 import { searchWeb, supportsWebSearch } from "../agent/webSearch.js";
 import { missingCompanies } from "./companies.js";
 import { socialLinks } from "./social.js";
@@ -37,6 +38,7 @@ export async function agentRequest(route, body, signal) {
     const { runCatalog } = await import("virtual:native-session");
     return runCatalog(body, signal);
   }
+  if (route === "models" && !modelProxy) return listModels(body, signal);
   if (route === "websearch" && !modelProxy) return searchWeb(body, signal);
   if (route === "chat" && !modelProxy) return complete(body, signal);
   if (
@@ -213,10 +215,14 @@ export async function dispatchTool(name, args = {}, ctx, signal) {
     throw Error("当前 MCP 连接只读，请在本地设置开启写入");
   signal?.throwIfAborted();
   if (name === "web_search") {
-    const { base, key } = ctx.modelSettings?.() ?? {};
-    if (!supportsWebSearch({ base, key }))
+    const { base, key, model, searchMode } = ctx.modelSettings?.() ?? {};
+    if (!supportsWebSearch({ base, key, model, searchMode }))
       throw Error("当前接口未启用联网搜索");
-    return agentRequest("websearch", { base, key, query: args.query }, signal);
+    return agentRequest(
+      "websearch",
+      { base, key, model, searchMode, query: args.query },
+      signal,
+    );
   }
   if (name === "web_catalog") {
     if (!isLocal) throw Error("请在个人版使用网页目录");

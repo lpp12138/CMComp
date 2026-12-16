@@ -1119,3 +1119,33 @@ test("fresh Circle card and cross-check ignore older same-ID creator data", asyn
   assert.equal(cards.matches[0].directory.space, "ム39b");
   assert.equal(cards.matches[0].evidence.status, "unmatched");
 });
+
+test("Google search display is separate from follow-up model requests", async (t) => {
+  const grounding = {
+    text: "private-grounding",
+    renderedContent: "<div>google suggestions</div>",
+    annotations: [],
+  };
+  t.mock.method(globalThis, "fetch", async () =>
+    Response.json({ results: [], grounding }),
+  );
+  const ctx = workspace({
+    capabilities: { webSearch: true },
+    modelSettings: () => ({
+      base: "https://generativelanguage.googleapis.com/v1beta/openai",
+      model: "gemini",
+      key: "fixture",
+    }),
+  });
+  let shown;
+  const { requests } = await action(
+    ctx,
+    [call("web_search", { query: "花" })],
+    { onGrounding: (g) => (shown = g) },
+  );
+  assert.deepEqual(shown, grounding);
+  assert.doesNotMatch(
+    JSON.stringify(requests),
+    /private-grounding|google suggestions/,
+  );
+});

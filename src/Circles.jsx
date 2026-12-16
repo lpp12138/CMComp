@@ -1,4 +1,4 @@
-import { supportsWebSearch } from "../agent/webSearch.js";
+import { ModelPicker } from "./ModelPicker.jsx";
 import { tr } from "./i18n.js";
 import { activeEvent, eventKey, dayNumbers } from "./events.js";
 import { OfflinePack } from "./OfflinePack.jsx";
@@ -503,7 +503,9 @@ export function LocalSettings({
               <input
                 value={value.base || ""}
                 placeholder="https://api.openai.com/v1 或本机接口"
-                onChange={(e) => set({ base: e.target.value.trim() })}
+                onChange={(e) =>
+                  set({ base: e.target.value.trim(), searchMode: "auto" })
+                }
               />
             </label>
             <label>
@@ -520,17 +522,7 @@ export function LocalSettings({
               placeholder="本机免密服务可留空"
               set={(key) => set({ key: key.trim() })}
             />
-            {value.base && value.model && (
-              <small role="status">
-                {!supportsWebSearch(value)
-                  ? tr(
-                      "当前接口未启用联网搜索，仍可查询已连接的目录和本地清单。",
-                    )
-                  : new URL(value.base).hostname === "api.deepseek.com"
-                    ? tr("已启用 DeepSeek 搜索，成功返回结果时单独计费。")
-                    : "Ollama Web Search"}
-              </small>
-            )}
+            <ModelPicker value={value} set={set} />
             {check("remember", "在这台设备记住模型密钥")}
             <small>
               默认仅本次窗口使用。勾选后以明文保存在此客户端本地存储，个人备份不含密钥。

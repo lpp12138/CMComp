@@ -171,7 +171,29 @@ test("empty chat searches Circle by day, then saves and revokes automatic starre
   });
   assert.equal(await permission.isChecked(), false);
   await page.getByLabel("接口地址", { exact: true }).fill(base + "/v1");
-  await page.getByLabel("模型名称", { exact: true }).fill("fixture");
+  await page.route("**/api/agent/models", (route) => {
+    assert.deepEqual(route.request().postDataJSON(), { base: base + "/v1" });
+    return route.fulfill({
+      json: {
+        models: [
+          { id: "fixture", name: "Qwen Test" },
+          { id: "second", name: "GLM Test" },
+        ],
+      },
+    });
+  });
+  await button("获取模型列表").click();
+  await page.getByLabel("筛选模型").fill("qWen");
+  const picker = page.getByLabel("选择模型");
+  assert.equal(await picker.locator("option").count(), 2);
+  await picker.selectOption("fixture");
+  assert.equal(
+    await page.getByLabel("模型名称", { exact: true }).inputValue(),
+    "fixture",
+  );
+  await page.getByPlaceholder("本机免密服务可留空").fill("changed");
+  await picker.waitFor({ state: "detached" });
+  await page.getByPlaceholder("本机免密服务可留空").fill("");
   await button("保存并打开品书助手").click();
   await page.getByText("当前接口未启用联网搜索", { exact: true }).waitFor();
   await button("在 Circle 搜索第二天的蔚蓝档案社团").click();

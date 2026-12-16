@@ -181,6 +181,7 @@ export async function runAgentTurn({
   complete,
   approve,
   report = () => {},
+  onGrounding = () => {},
   onSearchFailure = () => {},
   signal,
   analyzeStars = false,
@@ -209,6 +210,7 @@ export async function runAgentTurn({
   const webQueries = new Set(),
     webLeads = [];
   let webFailed = false,
+    googleDisplayed = false,
     retryLookup = false;
   let remainingCalls = 6,
     catalogCalls = 0;
@@ -466,7 +468,8 @@ export async function runAgentTurn({
       if (retryLookup && name !== "web_catalog") return false;
       if (discovery() && ["search_circles", "recommend_circles"].includes(name))
         return false;
-      if (name === "web_search") return !webFailed && webQueries.size < 2;
+      if (name === "web_search")
+        return !webFailed && !googleDisplayed && webQueries.size < 2;
       if (name === "web_catalog") return catalogCalls < 2;
       return true;
     });
@@ -659,7 +662,15 @@ export async function runAgentTurn({
               signal,
             );
           }
-          if (name === "web_search" && webQueries.size === 1) {
+          if (name === "web_search" && result.grounding) {
+            current();
+            onGrounding(result.grounding);
+            googleDisplayed = true;
+            result = {
+              message:
+                "Google 搜索结果已单独展示给用户。请根据原问题独立查询当届官网目录，不要声称已经交叉核实。",
+            };
+          } else if (name === "web_search" && webQueries.size === 1) {
             result = {
               ...result,
               nextStep:
