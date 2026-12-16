@@ -7,7 +7,7 @@ import { extensionOrigin } from "../agent/x-extension.mjs";
 import { browserRequest, probeExtension } from "../src/browserTools.js";
 
 test("static site extension uses a tab grant and dispatches catalog calls without a relay", async (t) => {
-  let clicked, message, removed;
+  let clicked, message, removed, updated;
   const sessions = {};
   const sender = {
     tab: { id: 17 },
@@ -16,7 +16,13 @@ test("static site extension uses a tab grant and dispatches catalog calls withou
   };
   const chrome = {
     tabs: {
+      onUpdated: {
+        addListener(fn) {
+          updated = fn;
+        },
+      },
       async get(id) {
+        if (id === 17) return { id, url: sender.url };
         return { id, url: "https://webcatalog.circle.ms/circle/list" };
       },
       async remove(id) {
@@ -35,6 +41,7 @@ test("static site extension uses a tab grant and dispatches catalog calls withou
         },
       },
       async setBadgeText() {},
+      async setTitle() {},
     },
     runtime: {
       getManifest: () =>
@@ -95,6 +102,7 @@ test("static site extension uses a tab grant and dispatches catalog calls withou
     id: 76,
     url: "https://webcatalog.circle.ms/circle/list",
   };
+  await updated(17, { url: "https://other.example/" });
   await removed(17);
   assert.equal(sessions.mapReader, undefined);
   assert.equal(await probeExtension(), false);

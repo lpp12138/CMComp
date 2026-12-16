@@ -92,7 +92,7 @@ function staticSite(value) {
     url?.protocol === "http:" &&
     ["127.0.0.1", "localhost"].includes(url.hostname) &&
     ((url.port === "4317" && url.pathname === "/") ||
-      (url.port === "4173" && url.pathname.startsWith("/CMComp/")))
+      url.pathname.startsWith("/CMComp/"))
   );
 }
 const activeKey = (id) => "pages:" + id;
@@ -147,7 +147,19 @@ async function setEnabled(id, origin, enabled) {
 
 // Installed windows have no extension toolbar. Keep approval in the extension
 // and scope it to the requesting tab, just like clicking the toolbar icon.
-async function askToConnect(sender, language) {
+const approvals = new Map();
+function askToConnect(sender, language) {
+  const id = sender.tab.id;
+  if (!approvals.has(id)) {
+    approvals.set(
+      id,
+      requestApproval(sender, language).finally(() => approvals.delete(id)),
+    );
+  }
+  return approvals.get(id);
+}
+
+async function requestApproval(sender, language) {
   const origin = new URL(sender.url).origin;
   const params = new URLSearchParams({ origin, language });
   const popup = await chrome.windows.create({
