@@ -129,6 +129,17 @@ function BoothCards({ matches, index, onDetails, onMap, menu, batch = 3 }) {
                 </span>
                 <strong>{b.name}</strong>
                 {hint && <small>{hint}</small>}
+                {b.favoritePending && (
+                  <small role="status">
+                    {tr(
+                      b.syncing
+                        ? "正在同步"
+                        : b.syncError
+                          ? "同步失败"
+                          : "待同步",
+                    )}
+                  </small>
+                )}
                 {(b.marked || b.menuUrl || b.imageUrl) && (
                   <span className="ac-badges">
                     {b.marked && (

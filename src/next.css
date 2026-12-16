@@ -664,3 +664,17 @@ nav .more-pages {
     font-size: max(16px, calc(var(--type-scale, 1) * var(--size, 14px)));
   }
 }
+.favorite-status {
+  display: flex;
+  gap: 6px 12px;
+  align-items: center;
+  flex-wrap: wrap;
+  font-size: 13px;
+  color: var(--blue);
+  padding: 4px 0 8px;
+  overflow-wrap: anywhere;
+}
+.favorite-status button {
+  min-height: 32px;
+  padding: 4px 12px;
+}

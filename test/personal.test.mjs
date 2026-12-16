@@ -342,6 +342,10 @@ test("web color import and confirmed edits preserve separate purchasing notes", 
   assert.equal(fresh.color, 18);
   assert.equal(fresh.circleDirty, false);
   row.favoriteColor = 18;
+  row.circleNote = "旧备注";
+  await refresh();
+  assert.equal((await api("team")).booths[0].circleNote, "官网");
+  row.circleNote = "官网";
   await refresh();
   row.favoriteColor = 0;
   await refresh();
@@ -394,4 +398,100 @@ test("progress updates cover the whole booth without overwriting ordinary notes"
       (i) => !("status" in i) && !("buyerId" in i),
     ),
   );
+});
+
+test("queued Circle edits survive imports and discard superseded acknowledgements", async () => {
+  const row = { ...sample, official: true, webId: "655" };
+  const refresh = () =>
+    api("favorites", "POST", { rows: [row], complete: true });
+  await refresh();
+  const read = async () => (await api("team")).booths[0];
+  const { id } = await read();
+  await api("booths/" + id, "PATCH", { note: "个人采购" });
+  const queue = (patch) =>
+    api("favoritePending/" + id, "PATCH", { marked: true, ...patch });
+  const confirm = (revision, patch) =>
+    api("confirmed/" + id, "PATCH", { webId: row.webId, revision, ...patch });
+  const first = (await queue({ circleNote: "a\r\nb" })).favoritePending;
+  assert.deepEqual(first.patch, { marked: true, circleNote: "a\nb" });
+  const second = (await queue({ color: 8 })).favoritePending;
+  assert.notEqual(first.revision, second.revision);
+  assert.deepEqual(second.patch, {
+    marked: true,
+    circleNote: "a\nb",
+    color: 8,
+  });
+  const latest = (await queue({ circleNote: sample.note, color: sample.color }))
+    .favoritePending;
+  assert.deepEqual(latest.patch, {
+    marked: true,
+    circleNote: sample.note,
+    color: sample.color,
+  });
+  await refresh();
+  await api("favorites", "POST", { rows: [], complete: true });
+  await api("webcatalog", "POST", {
+    rows: [
+      {
+        ...row,
+        space: "ア16ab",
+        favoriteColor: 6,
+        circleNote: "old",
+        images: [],
+      },
+    ],
+  });
+  await confirm(second.revision, second.patch);
+  await confirm(undefined, second.patch);
+  const pending = await read();
+  assert.deepEqual(pending.favoritePending, latest);
+  assert.equal(pending.circleDirty, true);
+  assert.equal(pending.marked, true);
+  assert.equal(pending.circleNote, sample.note);
+  assert.equal(pending.color, sample.color);
+  assert.equal(pending.note, "个人采购");
+  const done = await confirm(latest.revision, latest.patch);
+  assert.equal(done.favoritePending, undefined);
+  assert.equal(done.circleDirty, false);
+  assert.equal(done.circleBase, undefined);
+  await confirm(second.revision, second.patch);
+  assert.equal((await read()).color, sample.color);
+  assert.equal((await read()).note, "个人采购");
+});
+
+test("canceling and re-adding a Circle star drops earlier fields and keeps the new intent", async () => {
+  const row = {
+    day: 1,
+    space: "ア16ab",
+    name: "Flower",
+    webId: "234",
+    favoriteColor: 0,
+    images: [],
+  };
+  await api("webcatalog", "POST", { rows: [row] });
+  const read = async () => (await api("team")).booths[0];
+  const { id } = await read();
+  const queue = (patch) => api("favoritePending/" + id, "PATCH", patch);
+  const added = await queue({ marked: true, circleNote: "edit", color: 3 });
+  assert.equal(added.marked, true);
+  assert.equal(added.note, "edit");
+  const removed = await queue({ marked: false });
+  assert.deepEqual(removed.favoritePending.patch, { marked: false });
+  await api("favorites", "POST", {
+    rows: [{ ...row, sourceId: "234", official: true, color: 5, note: "old" }],
+  });
+  assert.equal((await read()).marked, false);
+  assert.equal((await read()).color, 0);
+  assert.equal((await read()).circleNote, "");
+  const again = await queue({ marked: true });
+  assert.deepEqual(again.favoritePending.patch, { marked: true });
+  await api("confirmed/" + id, "PATCH", {
+    revision: removed.favoritePending.revision,
+    webId: row.webId,
+    marked: false,
+    color: 0,
+  });
+  assert.equal((await read()).marked, true);
+  await assert.rejects(queue({ marked: true, color: 20 }));
+  assert.deepEqual((await read()).favoritePending, again.favoritePending);
 });

@@ -132,7 +132,6 @@ export default function CatalogGrid({
                     <button
                       type="button"
                       title={(b.marked ? "取消星标 " : "星标 ") + b.name}
-                      disabled={b.syncing}
                       aria-busy={!!b.syncing}
                       aria-pressed={!!b.marked}
                       onClick={() => star(b)}

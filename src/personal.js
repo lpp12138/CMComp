@@ -217,6 +217,34 @@ function updateCircle(booth, patch, importing = false) {
   else delete booth.circleBase;
 }
 
+// Keep the user's intent and the visible state in the same transaction. A
+// change back to the original value still needs to supersede a write in flight.
+function queueFavorite(b, data) {
+  requireValue(b.sourceId || b.webId, "请选择从 Circle.ms 导入的收藏");
+  const marked = data.marked ?? true;
+  const patch = { marked };
+  if (marked) {
+    const previous = b.favoritePending?.patch;
+    const color = data.color ?? previous?.color;
+    const note = data.circleNote ?? previous?.circleNote;
+    if (color != null) patch.color = Number(color);
+    if (note != null) patch.circleNote = lineBreaks(note);
+    updateCircle(b, {
+      color: patch.color ?? (b.color || 1),
+      circleNote: patch.circleNote,
+    });
+  } else {
+    if (lineBreaks(b.note) === lineBreaks(b.circleNote)) b.note = "";
+    b.color = 0;
+    b.circleNote = "";
+  }
+  b.marked = marked;
+  b.circleDirty = true;
+  b.favoritePending = { revision: createId(), patch };
+  delete b.waitForFavorite;
+  return b;
+}
+
 function favorites(state, rows, complete = false) {
   const sources = new Map();
   const positions = new Map();
@@ -250,7 +278,7 @@ function favorites(state, rows, complete = false) {
       if (!old.official && !old.catalog && !old.sourceId)
         old.personalEntry = true;
       if (old.catalog && !old.sourceId) {
-        old.marked = true;
+        if (!old.favoritePending) old.marked = true;
         delete old.catalog;
       }
       if (row.official) {
@@ -266,7 +294,7 @@ function favorites(state, rows, complete = false) {
       if (next.webId && old.circleUrl === lookupCircle(old.name))
         old.circleUrl = next.circleUrl;
       if (next.webId) old.webId = next.webId;
-      if (next.color)
+      if (next.color && !old.favoritePending)
         updateCircle(
           old,
           { circleNote: next.circleNote ?? next.note, color: next.color },
@@ -405,6 +433,7 @@ function mutate(state, path, method, data, images, deleted) {
           ...fields,
           marked: !!favoriteColor,
           catalog: true,
+          ...(data.manualCatalog ? { manualCatalog: true } : {}),
           ...(favoriteColor ? { color: favoriteColor } : {}),
         },
         true,
@@ -425,6 +454,10 @@ function mutate(state, path, method, data, images, deleted) {
         continue;
       }
       let changed = false;
+      if (data.manualCatalog && !old.manualCatalog) {
+        old.manualCatalog = true;
+        changed = true;
+      }
       if (
         favoriteColor != null &&
         !old.circleDirty &&
@@ -435,7 +468,12 @@ function mutate(state, path, method, data, images, deleted) {
         old.color = favoriteColor;
         changed = true;
       }
-      if (old.waitForFavorite && favoriteColor === (old.marked ? old.color : 0))
+      if (
+        old.waitForFavorite &&
+        favoriteColor === (old.marked ? old.color : 0) &&
+        (fields.circleNote == null ||
+          lineBreaks(fields.circleNote) === lineBreaks(old.circleNote))
+      )
         delete old.waitForFavorite;
       // A visible card may expose only a subset of the full profile.
       if (b.socialUrls?.length) {
@@ -450,6 +488,7 @@ function mutate(state, path, method, data, images, deleted) {
       }
       if (
         fields.circleNote != null &&
+        !old.waitForFavorite &&
         !old.circleDirty &&
         fields.circleNote !== old.circleNote
       ) {
@@ -492,8 +531,12 @@ function mutate(state, path, method, data, images, deleted) {
   }
   if (route === "favorites" && method === "POST")
     return favorites(state, data.rows, data.complete);
+  if (route === "favoritePending" && method === "PATCH")
+    return queueFavorite(byId(id), data);
   if (route === "confirmed" && method === "PATCH") {
     const b = byId(id);
+    if (data.revision !== b.favoritePending?.revision) return b;
+    delete b.favoritePending;
     if (!b.note || b.note === b.circleNote) b.note = data.circleNote ?? "";
     b.webId = data.webId;
     b.marked = data.marked;
@@ -507,6 +550,7 @@ function mutate(state, path, method, data, images, deleted) {
   if (route === "circle" && method === "PATCH") {
     const b = byId(id);
     requireValue(b.sourceId || b.webId, "请选择从 Circle.ms 导入的收藏");
+    if (b.favoritePending) return queueFavorite(b, data);
     updateCircle(b, data);
     return b;
   }

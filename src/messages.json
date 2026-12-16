@@ -1,4 +1,7 @@
 {
+  "同步失败": ["Sync failed","同期に失敗しました","同步失敗"],
+  "Circle 收藏已保存在本机，连接后同步": ["Circle favorites saved locally. Sync will resume when connected.","Circle のお気に入りは端末に保存済みです。接続後に同期します。","Circle 收藏已儲存在本機，連線後同步"],
+  "先保存在本机，后台同步到 Circle.ms。采购备注保持不变。": ["Saved locally and synced to Circle.ms in the background. Shopping notes are unchanged.","端末に保存し、バックグラウンドで Circle.ms に同期します。購入メモは変更しません。","先儲存在本機，背景同步至 Circle.ms。採購備註保持不變。"],
   "仅本地记录": ["Local record only","ローカル情報のみ","僅本機紀錄"],
   "日期与摊位吻合，名称不同": ["Day and booth match, names differ","日程・スペース一致、名義は異なります","日期與攤位相符，名稱不同"],
   "日期与摊位吻合": ["Day and booth match","日程・スペース一致","日期與攤位相符"],

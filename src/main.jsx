@@ -16,6 +16,7 @@ import { Totals, InlineNote, BoothOrder } from "./Shopping.jsx";
 import { orderLines, purchasedQuantity } from "./shopping.js";
 import { CircleRefresh } from "./Buyer.jsx";
 import { SocialLinks } from "./MenuReader.jsx";
+import { useFavoriteSync } from "./useFavoriteSync.js";
 import { useTeamList } from "./useTeamList.js";
 import {
   fetchBoothSocial,
@@ -97,7 +98,6 @@ import { connectBridge } from "./bridge.js";
 import {
   snapshot,
   linked,
-  syncFavorite,
   settings,
   saveSettings,
   dispatchTool,
@@ -145,7 +145,7 @@ const pages = [
 const key = eventKey("cmcomp.token");
 let gasInvite = takeGasInvite();
 const invite = new URLSearchParams(location.search).get("join");
-function CircleEdit({ b, online }) {
+function CircleEdit({ b }) {
   const [choice, pick] = useState(b.color || 1);
   return (
     <>
@@ -180,8 +180,8 @@ function CircleEdit({ b, online }) {
         />
       </label>
       <small>
-        {online
-          ? "保存后直接同步到 Circle.ms，并核对官网记录。单独填写的采购备注保持不变。取消收藏范围沿用官网设置。"
+        {linked(b)
+          ? "先保存在本机，后台同步到 Circle.ms。采购备注保持不变。"
           : "保存后为此社团添加本地星标，随时可以在列表取消。"}
       </small>
     </>
@@ -457,19 +457,25 @@ function App() {
         : base,
     [isLocal, base, cuts],
   );
-  const pendingStars = useRef(new Set());
-  const [starCount, setStarCount] = useState(0);
   const currentPersonal = useRef(null);
   currentPersonal.current = isLocal ? load : null;
+  const favorites = useFavoriteSync({
+    booths: workspace.booths,
+    event: activeEvent(),
+    enabled: canBrowse,
+    local: isLocal,
+    refresh: currentPersonal,
+  });
   const t = React.useMemo(
     () => ({
       ...workspace,
       booths: workspace.booths.map((b) => ({
         ...snapshot(b),
-        syncing: isLocal && pendingStars.current.has(b.id),
+        syncing: canBrowse && !!b.favoritePending && !favorites.errorFor(b),
+        syncError: favorites.errorFor(b),
       })),
     }),
-    [workspace, isLocal, starCount],
+    [workspace, canBrowse, favorites.errors],
   );
   const [options, configureAgent] = useState(settings);
   const [prefs, setPrefs] = useState(() => {
@@ -610,15 +616,8 @@ function App() {
     if (busy) return;
     if (isLocal) {
       select(v.id);
-      setOfficialEdit(null);
-      if (linked(v)) {
-        if (!canBrowse) return open("Circle.ms");
-        open("修改 Circle 收藏");
-        run(async () => {
-          const actual = await syncFavorite(api, v, { inspect: true });
-          setOfficialEdit({ ...v, ...actual });
-        });
-      } else open("标记本地社团");
+      setOfficialEdit(linked(v) ? v : null);
+      open(linked(v) ? "修改 Circle 收藏" : "标记本地社团");
     } else star(v);
   }
   function directoryOpen(v) {
@@ -1040,23 +1039,10 @@ function App() {
   async function star(v) {
     if (!isLocal || !linked(v))
       return mutate("booths/" + v.id, "PATCH", { marked: !v.marked }, modal);
-    if (!canBrowse) return open("Circle.ms");
-    if (pendingStars.current.has(v.id)) return;
-    pendingStars.current.add(v.id);
-    setStarCount(pendingStars.current.size);
-    fail("");
     try {
-      await syncFavorite(api, v, { marked: !v.marked });
-      await currentPersonal.current?.();
-      notify(
-        v.name +
-          (v.marked ? " · 已取消 Circle.ms 收藏" : " · 已收藏到 Circle.ms"),
-      );
-    } catch (err) {
-      fail(v.name + " · " + err.message);
-    } finally {
-      pendingStars.current.delete(v.id);
-      setStarCount(pendingStars.current.size);
+      await favorites.save(v, { marked: !v.marked });
+    } catch (error) {
+      fail(error.message);
     }
   }
   const fromList = useRef(false);
@@ -1076,6 +1062,25 @@ function App() {
       e.nativeEvent.submitter?.value === "share-order" && canShare;
     const fields = new FormData(e.currentTarget);
     const data = Object.fromEntries(fields);
+    if (modal === "修改 Circle 收藏" && officialEdit) {
+      const patch = { marked: true };
+      if (!officialEdit.marked || officialEdit.color !== +data.color)
+        patch.color = +data.color;
+      if (data.circleNote !== (officialEdit.circleNote || ""))
+        patch.circleNote = data.circleNote;
+      if (
+        !officialEdit.marked ||
+        patch.color != null ||
+        patch.circleNote != null
+      )
+        favorites
+          .save(officialEdit, patch)
+          .catch((error) => fail(error.message));
+      else if (favorites.errorFor(officialEdit))
+        favorites.retry(officialEdit.id);
+      open("");
+      return;
+    }
     run(async () => {
       if (modal === "连接 GitHub") {
         const next = await githubSession({ ...data, event: activeEvent() });
@@ -1141,19 +1146,6 @@ function App() {
           color: +data.color,
         });
         notify("已标记 " + b.name);
-        open("");
-        return;
-      }
-      if (modal === "修改 Circle 收藏") {
-        if (!canBrowse) throw Error("请连接 Circle.ms 后重试");
-        if (!officialEdit) throw Error("尚未读取官网收藏");
-        const patch = { marked: true };
-        if (!officialEdit.marked || officialEdit.color !== +data.color)
-          patch.color = +data.color;
-        if (data.circleNote !== (officialEdit.circleNote || ""))
-          patch.circleNote = data.circleNote;
-        await syncFavorite(api, officialEdit, patch);
-        notify("已同步并核对 Circle.ms 收藏");
         open("");
         return;
       }
@@ -1247,6 +1239,7 @@ function App() {
           extra = 0;
         for (let i = 0; i < rows.length; i += 250) {
           const result = await personalApi("catalog", "POST", {
+            manualCatalog: true,
             rows: rows.slice(i, i + 250),
           });
           count += result.added;
@@ -1519,6 +1512,32 @@ function App() {
         />
       )}
       <main>
+        {favorites.count > 0 && (
+          <div className="favorite-status" role="status">
+            {favorites.syncing > 0 && (
+              <span>
+                {tr("正在同步 {n} 个 Circle.ms 收藏…").replace(
+                  "{n}",
+                  favorites.syncing,
+                )}
+              </span>
+            )}
+            {!canBrowse && (
+              <span>{tr("Circle 收藏已保存在本机，连接后同步")}</span>
+            )}
+            {canBrowse && favorites.failed.length > 0 && (
+              <>
+                <span>
+                  {tr("同步失败")} · {favorites.failed[0].name} ·{" "}
+                  {tr(favorites.errorFor(favorites.failed[0]))}
+                </span>
+                <button type="button" onClick={() => favorites.retry()}>
+                  重试
+                </button>
+              </>
+            )}
+          </div>
+        )}
         {!connected && (
           <div className="offline-banner" role="status">
             {isLocal
@@ -2145,9 +2164,7 @@ function App() {
                         >
                           粘贴表格
                         </button>
-                        <Link url={wikiUrl("Getting-Started")}>
-                          新手指南
-                        </Link>
+                        <Link url={wikiUrl("Getting-Started")}>新手指南</Link>
                       </div>
                     ) : (
                       empty("没有符合条件的摊位")
@@ -2811,20 +2828,9 @@ function App() {
                 )}
               </>
             )}
-            {["标记本地社团", "修改 Circle 收藏"].includes(modal) &&
-              b &&
-              (linked(b) && !canBrowse ? (
-                <button type="button" onClick={() => open("Circle.ms")}>
-                  连接 Circle.ms
-                </button>
-              ) : linked(b) && !officialEdit ? (
-                <p>{busy ? "正在读取 Circle.ms 收藏…" : "未能读取官网收藏"}</p>
-              ) : (
-                <CircleEdit
-                  b={officialEdit || b}
-                  online={canBrowse && linked(b)}
-                />
-              ))}
+            {["标记本地社团", "修改 Circle 收藏"].includes(modal) && b && (
+              <CircleEdit b={officialEdit || b} />
+            )}
             {modal === "摊位详情" && b && (
               <>
                 <div className="detail">
@@ -2880,11 +2886,9 @@ function App() {
                     <button type="button" onClick={() => star(b)}>
                       <Star fill={b.marked ? "#ffbe3a" : "none"} />
                       {isLocal && linked(b)
-                        ? !canBrowse
-                          ? "连接 Circle.ms"
-                          : b.marked
-                            ? "取消 Circle.ms 收藏"
-                            : "收藏到 Circle.ms"
+                        ? b.marked
+                          ? "取消 Circle.ms 收藏"
+                          : "收藏到 Circle.ms"
                         : b.marked
                           ? "取消星标"
                           : b.corporate
@@ -2939,8 +2943,26 @@ function App() {
                     </span>
                     {linked(b) ? "修改 Circle 备注和颜色" : "标记颜色和备注"}{" "}
                     <Pencil size={14} />
-                    {b.circleDirty && <small>待同步</small>}
+                    {b.circleDirty && (
+                      <small>
+                        {tr(
+                          b.syncing
+                            ? "正在同步"
+                            : favorites.errorFor(b)
+                              ? "同步失败"
+                              : "待同步",
+                        )}
+                      </small>
+                    )}
                   </button>
+                )}
+                {isLocal && canBrowse && b.syncError && (
+                  <div className="favorite-status" role="status">
+                    <span>{tr(b.syncError)}</span>
+                    <button type="button" onClick={() => favorites.retry(b.id)}>
+                      重试
+                    </button>
+                  </div>
                 )}
                 {b.circleNote && b.circleNote !== b.note && (
                   <small>Circle 备注　{b.circleNote}</small>
@@ -3227,33 +3249,19 @@ function App() {
                 </span>
               </small>
             )}
-            {modal === "修改 Circle 收藏" &&
-              canBrowse &&
-              !officialEdit &&
-              !busy && (
-                <button type="button" onClick={() => favorite(b)}>
-                  重新读取官网收藏
-                </button>
-              )}
-            {form &&
-              !(
-                modal === "修改 Circle 收藏" &&
-                (!canBrowse || !officialEdit)
-              ) && (
-                <button type="submit" className="primary">
-                  {busy
-                    ? "保存中…"
-                    : modal === "修改 Circle 收藏" && canBrowse
-                      ? "保存到 Circle.ms"
-                      : modal === "添加物品"
-                        ? offerShare
-                          ? "保存到个人清单"
-                          : "全部添加到清单"
-                        : modal.includes("队伍") || modal === "连接 GitHub"
-                          ? tr(modal)
-                          : "保存"}
-                </button>
-              )}
+            {form && (
+              <button type="submit" className="primary">
+                {busy
+                  ? "保存中…"
+                  : modal === "添加物品"
+                    ? offerShare
+                      ? "保存到个人清单"
+                      : "全部添加到清单"
+                    : modal.includes("队伍") || modal === "连接 GitHub"
+                      ? tr(modal)
+                      : "保存"}
+              </button>
+            )}
             {modal === "添加摊位" && canBuy && (
               <button
                 className="continue-order"
@@ -3273,14 +3281,12 @@ function App() {
           </fieldset>
         </form>
       </dialog>
-      {(busy || starCount > 0) && !modal && (
+      {busy && !modal && (
         <div className="toast" role="status">
-          {starCount
-            ? tr("正在同步 {n} 个 Circle.ms 收藏…").replace("{n}", starCount)
-            : "正在保存…"}
+          正在保存…
         </div>
       )}
-      {notice && !starCount && !busy && (
+      {notice && !busy && (
         <div className="toast" role="status">
           <CheckCircle2 />
           {tr(notice)}

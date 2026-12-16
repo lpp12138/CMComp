@@ -332,5 +332,97 @@ test("empty chat searches Circle by day, then saves and revokes automatic starre
       .evaluate((el) => el.scrollWidth <= el.clientWidth),
     true,
   );
+  assert.ok(
+    searches
+      .filter((r) => r.action === "search")
+      .every((r) => !Object.keys(r.known || {}).length),
+  );
+  // Hold Circle's write open. The editor, dialog and the rest of the app
+  // must remain usable while the next local revision is being saved.
+  const gate = Promise.withResolvers(),
+    writes = [];
+  await page.route("**/api/agent/webcatalog", async (route) => {
+    const data = route.request().postDataJSON();
+    if (data.action !== "favorite") return route.fallback();
+    writes.push(data);
+    if (writes.length === 1) await gate.promise;
+    if (writes.length === 2)
+      return route.fulfill({
+        status: 503,
+        json: { error: "temporarily unavailable" },
+      });
+    return route.fulfill({
+      json: {
+        webId: data.webId,
+        marked: true,
+        color: data.color ?? 8,
+        circleNote: data.circleNote,
+      },
+    });
+  });
+  const edit = async () => {
+    await page.locator(".ac-open").click();
+    await page.locator("dialog .edit-circle").click();
+    return page.locator('dialog textarea[name="circleNote"]');
+  };
+  const submit = async (note, color) => {
+    await (await edit()).fill(note);
+    await button("收藏色 " + color).click();
+    await page.locator('dialog button[type="submit"].primary').click();
+  };
+  const status = page.locator(".favorite-status");
+  try {
+    await submit("first", 5);
+    await status.waitFor();
+    assert.match(await status.innerText(), /正在同步/);
+    const memo = await edit();
+    assert.equal(await memo.inputValue(), "first");
+    assert.equal(await button("收藏色 5").getAttribute("aria-pressed"), "true");
+    await memo.fill("second");
+    await button("收藏色 8").click();
+    await page.locator('dialog button[type="submit"].primary').click();
+    const latest = await edit();
+    assert.equal(await latest.inputValue(), "second");
+    await page
+      .locator('dialog[open] button[aria-label="关闭"]')
+      .first()
+      .click();
+    assert.equal(writes.length, 1);
+    assert.equal(writes[0].inspect, undefined);
+  } finally {
+    gate.resolve();
+  }
+  await status.getByText("重试").waitFor();
+  assert.equal(writes.length, 2);
+  await edit();
+  assert.equal(
+    await page.locator('dialog textarea[name="circleNote"]').inputValue(),
+    "second",
+  );
+  await page.locator('dialog[open] button[aria-label="关闭"]').first().click();
+  await page.locator(".ac-open").click();
+  await page.locator("dialog .favorite-status").getByText("重试").click();
+  await status.waitFor({ state: "hidden" });
+  assert.deepEqual(
+    writes.map((r) => [r.color, r.circleNote]),
+    [
+      [5, "first"],
+      [8, "second"],
+      [8, "second"],
+    ],
+  );
+  // Saving without a network must not require the Circle login dialog.
+  await page.context().setOffline(true);
+  await page.locator(".offline-banner").waitFor();
+  await page.locator("dialog .edit-circle").click();
+  await page.locator('dialog textarea[name="circleNote"]').fill("offline");
+  await page.locator('dialog button[type="submit"].primary').click();
+  await status.getByText(/连接后同步/).waitFor();
+  assert.equal(writes.length, 3);
+  await page.context().setOffline(false);
+  await status.waitFor({ state: "hidden" });
+  assert.equal(writes.length, 4);
+  assert.equal(writes.at(-1).circleNote, "offline");
+  assert.equal(writes.at(-1).color, undefined);
   assert.deepEqual(errors, []);
 });

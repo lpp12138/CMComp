@@ -14,5 +14,7 @@ export function inLibrary(b, hasItems = false) {
 export function listBooths({ booths, items }, isLocal) {
   if (!isLocal) return booths;
   const ordered = new Set(items.map((item) => item.boothId));
-  return booths.filter((b) => inLibrary(b, ordered.has(b.id)));
+  return booths.filter(
+    (b) => b.manualCatalog || inLibrary(b, ordered.has(b.id)),
+  );
 }
