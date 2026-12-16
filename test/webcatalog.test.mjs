@@ -6,6 +6,8 @@ import { join } from "node:path";
 import assert from "node:assert/strict";
 import {
   createWebCatalog,
+  mapRequest,
+  catalogPanel,
   parseCard,
   readCards,
 } from "../agent/webcatalog.mjs";
@@ -440,4 +442,44 @@ test("a nonpersistent session cannot open a loop of login windows", async (t) =>
     launches.map((b) => b.headless),
     [true, false, true],
   );
+});
+
+test("profile reader matches only the current official placement and skips PR links", async () => {
+  const target = mapRequest({ day: 1, spaces: ["イ29"], profileId: "456" });
+  assert.equal(target.url, "https://webcatalog.circle.ms/circle/456");
+  const base = {
+    innerText: "配置スペース\n1日目(火)東1イ29ab\n東1ホール",
+    closest: () => ({
+      querySelectorAll: () => [
+        { href: "https://twitter.com/sample", closest: () => null },
+        { href: "https://shop.example/circle", closest: () => null },
+        { href: "https://webcatalog.circle.ms/map", closest: () => null },
+        { href: "https://pixiv.net/artworks/1234", closest: () => ({}) },
+      ],
+    }),
+  };
+  const read = runInNewContext("(" + catalogPanel.toString() + ")", {
+    document: { querySelectorAll: () => [], querySelector: () => base },
+    location: new URL(target.url),
+    URL,
+  });
+  const result = await read({ action: "mapCuts", ...target });
+  assert.deepEqual(structuredClone(result.rows), [
+    {
+      webId: "456",
+      day: 1,
+      space: "イ29ab",
+      socialUrls: ["https://twitter.com/sample", "https://shop.example/circle"],
+    },
+  ]);
+  for (const override of [
+    { day: 2 },
+    { block: "I" },
+    { profileId: "789" },
+    { spaces: ["イ30"] },
+  ])
+    assert.equal(
+      (await read({ action: "mapCuts", ...target, ...override })).status,
+      "empty",
+    );
 });

@@ -904,6 +904,44 @@ function Atlas({
   const matches = halves
     ? [halves[target.side === "b" ? 1 : 0]].filter(Boolean)
     : atTarget;
+  // A tapped desk may appear before its cuts, or with thumbnails disabled.
+  // Only inspect the visible desk, never every circle inside the viewport.
+  const queued = visible.split(",").includes(target?.code);
+  const matchIds = matches.map((b) => b.webId || b.id).join(",");
+  useEffect(() => {
+    if (!onInspect || !target?.cell || target.cell.corporate || custom || panel)
+      return;
+    const ctrl = new AbortController();
+    const { signal } = ctrl;
+    async function inspectTarget() {
+      if (
+        !matches.length &&
+        !queued &&
+        !restricted &&
+        !layers.todo &&
+        onViewport
+      ) {
+        await onViewport({ day, codes: [target.code], signal });
+      }
+      for (const booth of matches) {
+        if (signal.aborted) break;
+        await onInspect(booth, signal);
+      }
+    }
+    inspectTarget().catch(() => {});
+    return () => ctrl.abort();
+  }, [
+    day,
+    target,
+    matchIds,
+    onInspect,
+    onViewport,
+    custom,
+    panel,
+    restricted,
+    layers.todo,
+    queued,
+  ]);
   function search(e) {
     e.preventDefault();
     const q = normalize(term).toLowerCase();
@@ -922,7 +960,6 @@ function Atlas({
   }
   function inspect(booth) {
     onSelect(booth.id);
-    onInspect?.(booth);
   }
   function hit(e, favorite = false) {
     const r = port.current.getBoundingClientRect();
@@ -1514,7 +1551,7 @@ function Atlas({
                     收藏色
                   </button>
                 )}
-                <SocialLinks b={b} includeMenu />
+                <SocialLinks b={b} includeMenu includeCircle />
                 {renderFieldActions?.(b)}
               </div>
             ))}

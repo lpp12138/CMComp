@@ -389,10 +389,20 @@ function mutate(state, path, method, data, images, deleted) {
       b.menuUrl = data.menuUrl;
       changed = true;
     }
-    if (data.links.length && !socialLinks(b).length) {
-      b.socialUrls = data.links;
-      b.socialUrl = data.links[0];
-      changed = true;
+    const current = socialLinks(b).map(({ href }) => href);
+    if (
+      data.links.length &&
+      JSON.stringify(current) === JSON.stringify(data.previousLinks || [])
+    ) {
+      const merged = socialLinks({
+        ...b,
+        socialUrls: [...current, ...data.links],
+      }).map(({ href }) => href);
+      if (merged.length > current.length) {
+        b.socialUrls = merged;
+        b.socialUrl ||= merged[0];
+        changed = true;
+      }
     }
     return { changed };
   }

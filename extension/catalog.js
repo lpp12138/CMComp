@@ -399,6 +399,7 @@
           });
           checkLimit();
           if (result.status === "login") return signedOut();
+          if (target?.profileId) return result;
           if (result.status === "wrongEvent") return { ...result, rows: [] };
           const { targetIds } = result;
           delete result.targetIds;

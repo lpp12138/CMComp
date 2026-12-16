@@ -871,29 +871,14 @@ function App() {
         ? todays.filter((v) => !isLocal || inLibrary(v, entries.has(v.id)))
         : todays,
   );
-  const inspection = useRef(null);
-  useEffect(() => () => inspection.current?.ctrl.abort(), [canBrowse, t.event]);
-  function inspectSocial(booth) {
-    if (
-      !canBrowse ||
-      (inspection.current?.id === booth.id &&
-        !inspection.current.ctrl.signal.aborted)
-    )
-      return;
-    inspection.current?.ctrl.abort();
-    const ctrl = new AbortController();
-    inspection.current = { id: booth.id, ctrl };
-    fetchBoothSocial({ booth, signal: ctrl.signal })
-      .then((changed) => {
-        if (changed && !ctrl.signal.aborted) currentPersonal.current?.();
-      })
-      .catch(() => {
-        // The offline detail and existing links remain available.
-      })
-      .finally(() => {
-        if (inspection.current?.ctrl === ctrl) inspection.current = null;
-      });
-  }
+  const inspectSocial = React.useCallback(async (booth, signal) => {
+    try {
+      if ((await fetchBoothSocial({ booth, signal })) && !signal.aborted)
+        await currentPersonal.current?.();
+    } catch {
+      // Keep the cached links available when the official session is offline.
+    }
+  }, []);
   function showOnMap(v) {
     tell("");
     date(v.day);
@@ -911,6 +896,12 @@ function App() {
   const b =
     t.booths.find((v) => v.id === selected) ||
     extra.find((v) => v.id === selected);
+  useEffect(() => {
+    if (!canBrowse || modal !== "摊位详情" || !b?.webId) return;
+    const ctrl = new AbortController();
+    inspectSocial(b, ctrl.signal);
+    return () => ctrl.abort();
+  }, [canBrowse, modal, b?.id, b?.webId, b?.space, b?.day, inspectSocial]);
   const groups = todays.flatMap((booth) => {
     const rows = (entries.get(booth.id) || []).filter(
       (i) => !mine || i.requesterId === t.me.id,
@@ -1990,7 +1981,7 @@ function App() {
                         }))}
                         selectedId={b?.id}
                         onSelect={active}
-                        onInspect={inspectSocial}
+                        onInspect={canBrowse && !modal ? inspectSocial : null}
                         renderFieldActions={fieldActions}
                         placing={placing}
                         onPlace={(x, y) => {
@@ -2144,10 +2135,7 @@ function App() {
                           >
                             <button
                               className="flat row"
-                              onClick={() => {
-                                active(v.id);
-                                if (page === 0) inspectSocial(v);
-                              }}
+                              onClick={() => active(v.id)}
                             >
                               <Art b={v} menu={page === 1} />
                               <div className="grow">
@@ -2996,7 +2984,7 @@ function App() {
                     </button>
                   )}
                 </div>
-                <SocialLinks b={b} includeMenu />
+                <SocialLinks b={b} includeMenu includeCircle />
                 {progressControl(b)}
                 {(!isLocal || entries.get(b.id)?.length > 1) && (
                   <BoothOrder booth={b} rows={entries.get(b.id)} />

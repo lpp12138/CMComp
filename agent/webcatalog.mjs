@@ -8,7 +8,7 @@ const limit = 60;
 
 // The WebCatalog filter takes a printed block letter (case sensitive),
 // not the localized hall label. Sort 1 orders by table; sort 2 ranks hits.
-export function mapRequest({ day, block, spaces, query, tiles }) {
+export function mapRequest({ day, block, spaces, query, tiles, profileId }) {
   if (![1, 2, 3].includes(day) || !Array.isArray(spaces)) return null;
   const desks = new Set(),
     tileSpaces = new Set();
@@ -22,6 +22,16 @@ export function mapRequest({ day, block, spaces, query, tiles }) {
     if (match[1] === block) desks.add(block + match[2].padStart(2, "0"));
   }
   if (!desks.size) return null;
+  if (profileId != null) {
+    if (!/^\d+$/.test(profileId)) return null;
+    return {
+      day,
+      block,
+      spaces: [...desks],
+      profileId: String(profileId),
+      url: "https://webcatalog.circle.ms/circle/" + profileId,
+    };
+  }
   const url = new URL("https://webcatalog.circle.ms/circle/list");
   url.searchParams.set("day", day);
   url.searchParams.set("view", "web");
@@ -467,7 +477,7 @@ export function readCards({
 
 // This is evaluated in an isolated, temporary WebCatalog tab. Pick only
 // controls actually shown by the site, leaving the user's list untouched.
-export async function catalogPanel({ action, day, block, spaces }) {
+export async function catalogPanel({ action, day, block, spaces, profileId }) {
   const wait = (ms) => new Promise((r) => setTimeout(r, ms));
   const visible = (el) =>
     !!el.getClientRects().length &&
@@ -517,6 +527,54 @@ export async function catalogPanel({ action, day, block, spaces }) {
     return event && event[1] !== "109";
   }
   if (action === "mapCuts") {
+    if (profileId) {
+      // The list can omit profiles. Let the official detail page resolve
+      // them, excluding promotional artwork, adjacent circles and footers.
+      const base = await until(
+        () => document.querySelector(".circle-base-information"),
+        8500,
+      );
+      if (signedOut()) return { status: "login" };
+      const empty = { status: "empty", rows: [] };
+      if (
+        !base ||
+        location.pathname.replace(/\/$/, "") !== "/circle/" + profileId
+      )
+        return empty;
+      const placement = base.innerText
+        .normalize("NFKC")
+        .replace(/[\s「」『』‐ー–—−-]/gu, "")
+        .match(
+          /([123])日目(?:\([日月火水木金土]\))?[東西南][1237]?(?:ホール)?([ァ-ヺぁ-ゖA-Za-z])(\d{1,2})(ab|[ab])?/u,
+        );
+      if (!placement || +placement[1] !== day || placement[2] !== block)
+        return empty;
+      const desk = block + placement[3].padStart(2, "0");
+      if (!spaces.includes(desk)) return empty;
+      const links = new Set();
+      const group = base.closest(".circle") || base;
+      for (const anchor of group.querySelectorAll("a[href]")) {
+        if (anchor.closest(".circle-announcement-image")) continue;
+        const link = URL.parse(anchor.href);
+        if (
+          link &&
+          /^https?:$/.test(link.protocol) &&
+          !/(^|\.)circle\.ms$/.test(link.hostname)
+        )
+          links.add(link.href);
+      }
+      return {
+        status: "ready",
+        rows: [
+          {
+            webId: profileId,
+            day,
+            space: desk + (placement[4] || ""),
+            socialUrls: [...links],
+          },
+        ],
+      };
+    }
     await until(() => cards().length, 8500);
     if (signedOut()) return { status: "login" };
     if (wrongEvent()) return { status: "wrongEvent" };
@@ -1178,6 +1236,11 @@ export function createWebCatalog(
             ...target,
           });
           if (result.status === "login" || !official(work)) return signedOut();
+          if (target?.profileId) {
+            checkLimit();
+            keep = result.status === "ready";
+            return result;
+          }
           if (result.status === "wrongEvent") return { ...result, rows: [] };
           if (attachment && !result.csv) {
             result.csv = await attachment;

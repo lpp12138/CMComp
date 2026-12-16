@@ -48,6 +48,7 @@ async function read(input) {
   let panel;
   if (action === "refreshFavorites" || action === "mapCuts") {
     panel = await catalogPanel({ action, ...target });
+    if (target?.profileId) return panel;
     if (!["ready", "partial"].includes(panel.status)) return panel;
   } else {
     if (

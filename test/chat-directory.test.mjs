@@ -60,6 +60,22 @@ test("empty chat searches Circle by day, then saves and revokes automatic starre
     if (!searches.length)
       await phase.filter({ hasText: "正在核对 Circle.ms…" }).waitFor();
     const body = route.request().postDataJSON();
+    // Opening a card reads its public profile independently of model searches.
+    if (body.action === "mapCuts" && body.profileId) {
+      return route.fulfill({
+        json: {
+          status: "ready",
+          rows: [
+            {
+              webId: body.profileId,
+              day: body.day,
+              space: "ア16ab",
+              socialUrls: ["https://x.com/sample_" + body.profileId],
+            },
+          ],
+        },
+      });
+    }
     searches.push(body);
     const visibleIds =
       body.query === "Samples"
@@ -230,6 +246,9 @@ test("empty chat searches Circle by day, then saves and revokes automatic starre
   assert.equal(await page.locator(".ac-card img").count(), 2);
   assert.doesNotMatch(JSON.stringify(asks), /base64/);
   await page.locator(".ac-open").click();
+  await page
+    .locator('dialog[open] a[href="https://x.com/sample_9901"]')
+    .waitFor();
   assert.equal(
     await page.locator("dialog[open] h3").first().innerText(),
     circle,

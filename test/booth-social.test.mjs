@@ -36,7 +36,7 @@ test("a tapped preview enriches just its own side and leaves private changes int
       day: 1,
       block: "ケ",
       spaces: ["ケ54"],
-      query: "Test",
+      profileId: "941",
     });
     return response.promise;
   };
@@ -69,7 +69,7 @@ test("a tapped preview enriches just its own side and leaves private changes int
   ]);
 });
 
-test("no request for a local entry, existing links or companies, and a negative result is cached", async () => {
+test("no request for a local entry or companies, and a negative result is cached", async () => {
   const booth = { ...at, id: "tapped" };
   let calls = 0;
   const request = async () => {
@@ -79,7 +79,6 @@ test("no request for a local entry, existing links or companies, and a negative 
   for (const change of [
     { corporate: true },
     { webId: null },
-    { socialUrl: profile },
     { space: "unknown" },
   ])
     assert.equal(
@@ -129,4 +128,28 @@ test("a cancelled detail read never persists stale links and can be retried", as
   assert.equal(writes, 0);
   assert.equal(await fetchBoothSocial(options), true);
   assert.equal(writes, 1);
+});
+
+test("partial profiles keep personal sites and add other official links", async () => {
+  const booth = await personalApi("booths", "POST", {
+    ...at,
+    socialUrl: "https://booth.pm/shop",
+  });
+  assert.equal(
+    await fetchBoothSocial({
+      booth,
+      request: async () => ({ status: "ready", rows: [social] }),
+    }),
+    true,
+  );
+  const saved = (await personalApi("team")).booths.find(
+    (b) => b.id === booth.id,
+  );
+  assert.equal(saved.socialUrl, booth.socialUrl);
+  assert.deepEqual(saved.socialUrls, [
+    booth.socialUrl,
+    profile,
+    "https://pixiv.net/users/99",
+  ]);
+  assert.equal(saved.menuUrl, social.menuUrl);
 });

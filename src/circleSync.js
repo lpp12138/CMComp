@@ -123,13 +123,11 @@ export async function fetchBoothSocial({
     globalThis.document?.hidden ||
     !booth?.id ||
     !booth.webId ||
-    !booth.name?.trim() ||
-    booth.corporate ||
-    socialLinks(booth).length
+    booth.corporate
   )
     return false;
   signal?.throwIfAborted();
-  const { day, webId, id, name } = booth;
+  const { day, webId, id } = booth;
   const desk = resolveSpace(booth.space, day);
   if (!desk || desk.corporate) return false;
   const key = JSON.stringify([id, webId, day, desk.code, desk.side]);
@@ -146,7 +144,7 @@ export async function fetchBoothSocial({
         day,
         block: desk.code.slice(0, -2),
         spaces: [desk.code],
-        query: name,
+        profileId: webId,
       },
       signal,
     );
@@ -176,6 +174,7 @@ export async function fetchBoothSocial({
         day,
         space: booth.space,
         links,
+        previousLinks: socialLinks(booth).map(({ href }) => href),
         menuUrl,
       },
       "C109",

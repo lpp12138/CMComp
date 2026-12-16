@@ -50,10 +50,21 @@ function Picture({ src, alt, menu = false }) {
   );
 }
 
-export function SocialLinks({ b, includeMenu = false }) {
+export function SocialLinks({ b, includeMenu = false, includeCircle = false }) {
   const links = socialLinks(b);
   if (includeMenu && /^https?:\/\//i.test(b.menuUrl) && URL.canParse(b.menuUrl))
     links.unshift({ label: tr("品书原帖"), href: b.menuUrl });
+  if (includeCircle && !b.corporate) {
+    const href = b.webId
+      ? "https://webcatalog.circle.ms/circle/" + encodeURIComponent(b.webId)
+      : b.circleUrl;
+    if (
+      /^https?:\/\//i.test(href) &&
+      URL.canParse(href) &&
+      !links.some((link) => link.href === href)
+    )
+      links.push({ label: "Circle.ms", href });
+  }
   if (!links.length) return null;
   return (
     <span className="mr-links">

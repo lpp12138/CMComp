@@ -62,6 +62,24 @@ test("C109 map fetches unstarred cuts only after zoom, supports retry and distin
     const body = route.request().postDataJSON();
     if (body.action !== "mapCuts")
       return route.fulfill({ json: { status: "idle" } });
+    if (body.profileId) {
+      const webId = body.profileId;
+      const side = webId === "1" ? "a" : "b";
+      return route.fulfill({
+        json: {
+          status: "ready",
+          rows: [
+            {
+              ...row("ケ54" + side, webId),
+              socialUrls: [
+                "https://x.com/circle_" + side,
+                "https://pixiv.net/users/" + webId,
+              ],
+            },
+          ],
+        },
+      });
+    }
     calls.push(body);
     if (calls.length === 1) return route.fulfill({ json: { status: "login" } });
     return route.fulfill({
@@ -128,6 +146,16 @@ test("C109 map fetches unstarred cuts only after zoom, supports retry and distin
     const area = tile("ケ54b").locator('[data-side="' + side + '"]');
     await clickSide(area);
     assert.match(await dialog.innerText(), new RegExp("Test ケ54" + side));
+    const id = side === "a" ? "1" : "2";
+    await dialog
+      .locator('a[href="https://x.com/circle_' + side + '"]')
+      .waitFor();
+    await dialog
+      .locator('a[href="https://pixiv.net/users/' + id + '"]')
+      .waitFor();
+    await dialog
+      .locator('a[href="https://webcatalog.circle.ms/circle/' + id + '"]')
+      .waitFor();
     await close();
   }
   for (const img of await tile("ケ55ab").locator("img").all()) {
