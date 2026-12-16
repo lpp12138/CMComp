@@ -612,6 +612,12 @@ function mutate(state, path, method, data, images, deleted) {
     } else state.maps[day] = imageId;
     return { imageId };
   }
+  if (path === "booths/batch" && method === "POST") {
+    const booths = data.rows.map((row) =>
+      mutate(state, "booths", method, row, images, deleted),
+    );
+    return { booths };
+  }
   if (route === "booths") {
     const old = id ? byId(id) : {};
     if (method === "DELETE") {

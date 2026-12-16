@@ -73,6 +73,22 @@ export function storage(scope, client) {
         : value;
       return operation("readwrite", (s) => s.put(saved, key + name));
     },
+    async forgetSnapshot() {
+      // A disconnected member can recover pending orders by signing in again.
+      // Remove the entire scope only when there is nothing left to replay.
+      return operation("readwrite", (s) => {
+        const pending = s.count(
+          IDBKeyRange.bound(key + "op:", key + "op:\uffff"),
+        );
+        pending.onsuccess = () =>
+          s.delete(
+            pending.result
+              ? key + "snapshot"
+              : IDBKeyRange.bound(key, key + "\uffff"),
+          );
+        return pending;
+      });
+    },
     remove: (name) => operation("readwrite", (s) => s.delete(key + name)),
     async list() {
       const keys = await operation("readonly", (s) =>
@@ -121,8 +137,13 @@ export function newAction(path, method, input = {}) {
   const id = uid();
   if (method === "POST" && ["items", "booths"].includes(path))
     data.clientId = id;
-  if (path === "items/batch")
+  if (path === "items/batch" || path === "booths/batch")
     data.rows = data.rows.map((row) => ({ ...row, clientId: uid() }));
+  if (
+    path === "booths/batch" &&
+    new Blob([JSON.stringify({ ...data, operationId: id })]).size > 256 * 1024
+  )
+    throw Error("数据过长");
   sequence = Math.max(Date.now(), sequence + 0.01);
   return { id, path, method, data, time: sequence };
 }
@@ -147,6 +168,11 @@ export async function enqueue(store, action) {
   return action;
 }
 function fallback({ path, data, id }) {
+  if (path === "booths/batch")
+    return {
+      booths: data.rows.map((row) => ({ ...row, id: row.clientId })),
+      queued: true,
+    };
   if (path === "items/batch")
     return {
       items: data.rows.map((i) => ({
@@ -201,7 +227,7 @@ function reduce(state, action) {
   if (!["items", "booths"].includes(kind)) return;
   if (method === "POST") {
     const row = fallback(action);
-    for (const item of path === "items/batch" ? row.items : [row]) {
+    for (const item of id === "batch" ? row[kind] : [row]) {
       if (!state[kind].some((i) => i.id === item.id))
         state[kind].push({
           ...item,
@@ -247,31 +273,45 @@ export function createServerBoard({
         if (id === current?.id) result = value;
         // An offline share uses provisional IDs. Record every dependent
         // rewrite before deleting its parent so retry after interruption is safe.
-        if (
-          method === "POST" &&
-          (path === "booths" || path === "share") &&
-          value.id
-        ) {
-          const provisional = path === "share" ? id : data.clientId;
-          const itemIds = new Map(
-            (value.itemIds || []).map((i) => [i.sourceItem, i.id]),
-          );
+        if (method === "POST") {
+          const boothIds = new Map(),
+            itemIds = new Map();
+          if (path === "share" && value.id) {
+            boothIds.set(id, value.id);
+            for (const i of value.itemIds || [])
+              itemIds.set(i.sourceItem, i.id);
+          }
+          for (const [kind, ids] of [
+            ["booths", boothIds],
+            ["items", itemIds],
+          ]) {
+            if (path === kind && value.id) ids.set(data.clientId, value.id);
+            if (path === kind + "/batch")
+              value[kind]?.forEach((row, i) =>
+                ids.set(data.rows[i].clientId, row.id),
+              );
+          }
           for (const next of queue.slice(index + 1)) {
             let changed = false;
-            if (provisional !== value.id && next.data.boothId === provisional) {
-              next.data.boothId = value.id;
+            const parent = boothIds.get(next.data.boothId);
+            if (parent && next.data.boothId !== parent) {
+              next.data.boothId = parent;
               changed = true;
             }
+            const booth =
+              next.path.startsWith("booths/") &&
+              boothIds.get(next.path.slice(7));
             if (
-              provisional !== value.id &&
-              next.path === "booths/" + provisional
+              booth &&
+              next.method !== "POST" &&
+              next.path !== "booths/" + booth
             ) {
-              next.path = "booths/" + value.id;
+              next.path = "booths/" + booth;
               changed = true;
             }
             if (next.path.startsWith("items/") && next.method !== "POST") {
               const mapped = itemIds.get(next.path.slice(6));
-              if (mapped) {
+              if (mapped && next.path !== "items/" + mapped) {
                 next.path = "items/" + mapped;
                 changed = true;
               }
@@ -320,6 +360,7 @@ export function createServerBoard({
     return result || fallback(action);
   }
   return {
+    forget: () => run(() => store.forgetSnapshot()),
     get: () => run(get),
     send: (action) => run(() => send(action)),
   };

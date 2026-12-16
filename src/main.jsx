@@ -315,7 +315,12 @@ function App() {
     dialog = useRef(null);
   useEffect(() => {
     function switched(e) {
-      if (e.key !== key && e.key !== modeKey) return;
+      if (
+        e.key !== key &&
+        e.key !== modeKey &&
+        e.key !== eventKey("cmcomp.server")
+      )
+        return;
       version.current++;
       setTeam(null);
       gitMode(false);
@@ -630,6 +635,7 @@ function App() {
       ((page === 1 && !reading) || (page === 3 && source === "local")),
     t.booths,
     load,
+    page,
   );
   const browsing = canBrowse && source === "web";
   const [typedQuery, setTypedQuery] = useState("");
@@ -716,6 +722,7 @@ function App() {
   }
   function imported(msg) {
     switchTo(local);
+    if (isLocal) void load();
     notify(msg);
   }
   useEffect(() => {
@@ -967,6 +974,7 @@ function App() {
     );
   }
   function open(m) {
+    if (modal === "连接 Google 表格" && m !== modal) gasInvite = "";
     dialogVersion.current++;
     edited.current = false;
     backdropStart.current = null;
@@ -1087,24 +1095,27 @@ function App() {
     change(0);
     open("");
   }
+  const root = teamRoot();
+  const refreshing = useRef(false);
+  refreshing.current = busy;
   useEffect(() => {
-    if (!token || busy || viewGit) return;
+    if (!token || viewGit) return;
     load();
     if (isLocal) {
       const refresh = () => {
-        if (!document.hidden) load();
+        if (!document.hidden && !refreshing.current) load();
       };
       document.addEventListener("visibilitychange", refresh);
       return () => document.removeEventListener("visibilitychange", refresh);
     }
     const timer = setInterval(() => {
-      if (!document.hidden && !busy) load();
+      if (!document.hidden && !refreshing.current) load();
     }, 8000);
     return () => clearInterval(timer);
-  }, [token, busy, viewGit]);
+  }, [token, root, viewGit]);
   useEffect(() => {
-    if (modal) dialog.current?.showModal();
-    else dialog.current?.close();
+    if (!modal) dialog.current?.close();
+    else if (!dialog.current?.open) dialog.current?.showModal();
   }, [modal]);
   async function run(action) {
     if (busy) return;
@@ -1122,6 +1133,7 @@ function App() {
     if (!team) return need("");
     run(async () => {
       await writeWorkspace(path, method, data);
+      if (!viewGit) await load();
       open(next);
     });
   }
@@ -1146,11 +1158,14 @@ function App() {
   }
   function submit(e) {
     e.preventDefault();
+    if (!form) return;
     const addAfterSave = e.nativeEvent.submitter?.value === "continue-order";
     const shareOrder =
       e.nativeEvent.submitter?.value === "share-order" && canShare;
     const fields = new FormData(e.currentTarget);
     const data = Object.fromEntries(fields);
+    if (fields.getAll("name").some((name) => !name.trim()))
+      return fail(modal.includes("物品") ? "请填写物品名" : "请填写必填信息");
     if (modal === "修改 Circle 收藏" && officialEdit) {
       const patch = { marked: true };
       if (!officialEdit.marked || officialEdit.color !== +data.color)
@@ -1162,9 +1177,10 @@ function App() {
         patch.color != null ||
         patch.circleNote != null
       )
-        favorites
-          .save(officialEdit, patch)
-          .catch((error) => fail(error.message));
+        return run(async () => {
+          await favorites.save(officialEdit, patch);
+          open("");
+        });
       else if (favorites.errorFor(officialEdit))
         favorites.retry(officialEdit.id);
       open("");
@@ -1234,6 +1250,7 @@ function App() {
           note: data.circleNote,
           color: +data.color,
         });
+        await load();
         notify("已标记 " + b.name);
         open("");
         return;
@@ -1260,6 +1277,7 @@ function App() {
           existing ? "PATCH" : "POST",
           data,
         );
+        if (!viewGit) await load();
         if (data.imageUrl) void cacheMenuImage(data.imageUrl);
         reset();
         date(data.day);
@@ -1282,6 +1300,7 @@ function App() {
             limit: +data.limit || 0,
             purchased: data.purchased === "" ? null : +data.purchased,
           });
+          if (!viewGit) await load();
           notify("已保存到购买清单");
         } else {
           const q = fields.getAll("quantity"),
@@ -1296,6 +1315,7 @@ function App() {
           const choice = extra.find((v) => v.id === data.boothId);
           if (choice && !isLocal) data.boothId = (await materialize(choice)).id;
           await api("items/batch", "POST", { boothId: data.boothId, rows });
+          if (!viewGit) await load();
           if (page === 2) clearOrdersFilter();
           if (shareOrder && b && b.id === data.boothId) {
             try {
@@ -1320,7 +1340,7 @@ function App() {
           return;
         }
       } else if (modal === "导入社团目录") {
-        const rows = parseRows(data.raw, true);
+        const rows = parseRows(data.raw, true, t.event);
         if (!rows.length) throw Error("目录里没有数据行");
         if (c109(t.event))
           for (const row of rows)
@@ -1337,20 +1357,24 @@ function App() {
         }
         setSource("local");
         criteriaChange({});
+        await load();
         notify("新增 " + count + " 个社团，补充 " + extra + " 条资料");
       } else if (modal === "批量导入") {
         const known = new Set((await api("team")).booths.map(identity));
-        let count = 0;
-        for (const row of parseRows(data.raw)) {
+        const rows = [];
+        for (const row of parseRows(data.raw, false, t.event)) {
           if (c109(t.event))
             row.hall = resolveSpace(row.space, row.day)?.hall || row.hall;
           if (known.has(identity(row))) continue;
-          await api("booths", "POST", row);
+          rows.push(row);
           known.add(identity(row));
-          count++;
+        }
+        if (rows.length) {
+          await api("booths/batch", "POST", { rows });
+          await load();
         }
         reset();
-        notify("已导入 " + count + " 个摊位，重复项已跳过");
+        notify("已导入 " + rows.length + " 个摊位，重复项已跳过");
       }
       open("");
     });
@@ -1650,6 +1674,7 @@ function App() {
                 const result = await personalApi("inherit", "POST", {
                   from: "C109",
                 });
+                await load();
                 notify("已继承 " + result.count + " 个关注");
               })
             }
@@ -2561,7 +2586,14 @@ function App() {
                 booths={[b]}
                 event={t.event}
                 scan={scan}
-                apply={(rows) => applyMenus(rows, ctx)}
+                apply={async (rows) => {
+                  lock(true);
+                  try {
+                    return await applyMenus(rows, ctx);
+                  } finally {
+                    lock(false);
+                  }
+                }}
                 onSettings={settingsPage}
                 onClose={() => open("摊位详情")}
               />
@@ -2573,7 +2605,14 @@ function App() {
                 booths={page === 3 ? circles : page === 4 ? t.booths : list}
                 event={t.event}
                 scan={scan}
-                apply={(rows) => applyMenus(rows, ctx)}
+                apply={async (rows) => {
+                  lock(true);
+                  try {
+                    return await applyMenus(rows, ctx);
+                  } finally {
+                    lock(false);
+                  }
+                }}
                 onSettings={settingsPage}
                 onClose={() => open("")}
               />
@@ -2836,7 +2875,12 @@ function App() {
                         "清除本机登录？请先保存个人恢复码。仅用邀请码重新加入会生成新身份。",
                       )
                     )
-                      logout();
+                      run(async () => {
+                        const pending = await sharingList.forgetServer?.();
+                        logout();
+                        if (pending)
+                          notify("离线 · " + pending + " 项更改待同步");
+                      });
                   }}
                 >
                   清除本机登录
@@ -3227,6 +3271,10 @@ function App() {
                         type="number"
                         min="1"
                         name="quantity"
+                        onInput={(e) => {
+                          e.currentTarget.form.elements.purchased.max =
+                            e.currentTarget.value;
+                        }}
                         value={edit?.quantity ?? 1}
                       />
                     </div>
@@ -3240,6 +3288,7 @@ function App() {
                       />
                       <Field
                         name="purchased"
+                        max={edit.quantity}
                         label="部分购入数量"
                         type="number"
                         min="0"

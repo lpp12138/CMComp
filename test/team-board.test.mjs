@@ -373,3 +373,19 @@ test(
     }
   },
 );
+
+test("logout clears the snapshot without deleting queued orders, then clears the settled scope", async () => {
+  const store = storage(["logout", "C109"]);
+  await store.put("snapshot", { booths: [] });
+  await store.put("follow:b", "baseline");
+  const action = await enqueue(
+    store,
+    newAction("booths/batch", "POST", { rows: [{ name: "A" }] }),
+  );
+  assert.equal(await store.forgetSnapshot(), 1);
+  assert.equal(await store.read("snapshot"), undefined);
+  assert.deepEqual(await store.list(), [action]);
+  await store.remove("op:" + action.id);
+  assert.equal(await store.forgetSnapshot(), 0);
+  assert.equal(await store.read("follow:b"), undefined);
+});

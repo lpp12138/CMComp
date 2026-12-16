@@ -352,6 +352,7 @@ export function useTeamList({
   }, [isLocal, store, team, target, busy, git?.syncing]);
   return {
     api,
+    forgetServer: board?.forget,
     target,
     shared,
     sharedBooths,

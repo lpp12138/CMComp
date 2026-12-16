@@ -381,7 +381,9 @@ export default function MenusScan({
       )}
       {!busy && (
         <div className="ms-actions">
-          {online && source === "name" ? null : !provider ? (
+          {online &&
+          source === "name" &&
+          !actionable.length ? null : !provider ? (
             <button className="primary" type="button" onClick={onSettings}>
               {tr("接口设置")}
             </button>

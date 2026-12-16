@@ -408,3 +408,14 @@ test('operation ids are normalized and client ids can collide across teams', asy
   assert.notEqual(other.id, created.id)
   assert.equal((await request(a, 'GET', '/%GG')).status, 400)
 })
+
+test('a bad final booth rolls back the import and retry reuses its receipt', async t => {
+  const { api, a } = await setup(t)
+  const body = { operationId: 'batch', rows: [{name:'first'}, {name:'second', day:3}] }
+  await api(a, 'POST', 'booths/batch', body, 400)
+  assert.equal((await api(a,'GET','team')).booths.length,0)
+  body.rows[1].day = 2
+  const first = await api(a,'POST','booths/batch',body)
+  assert.deepEqual(await api(a,'POST','booths/batch',body),first)
+  assert.equal((await api(a,'GET','team')).booths.length,2)
+})

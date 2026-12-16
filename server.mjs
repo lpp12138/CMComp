@@ -215,7 +215,7 @@ function itemFields(item) {
   ]
 }
 
-function api(db, method, path, token, data) {
+function api(db, method, path, token, data, batchLocations) {
   const query = (sql) => db.prepare(sql)
   if (method === 'POST' && (path === '/api/teams' || path === '/api/join')) {
     let teamId
@@ -370,6 +370,24 @@ function api(db, method, path, token, data) {
     return { id: target.id, itemIds }
   }
 
+  if (method === 'POST' && path === '/api/booths/batch') {
+    if (!Array.isArray(data.rows) || !data.rows.length) fail(400, '请至少填写一个摊位')
+    const locations = new Map(query('SELECT * FROM booths WHERE teamId=?').all(teamId)
+      .filter(b => b.space).map(b => [locationKey(b), publicBooth(b)]))
+    const booths = data.rows.map((row, index) => {
+      try {
+        if (!row?.name) fail(400, '请填写摊位名')
+        const booth = api(db, 'POST', '/api/booths', token, row, locations)
+        if (booth.space) locations.set(locationKey(booth), booth)
+        return booth
+      } catch (error) {
+        if (error.status === 400) fail(400, `第 ${index + 1} 行，${error.message}`)
+        throw error
+      }
+    })
+    return { booths }
+  }
+
   if (method === 'POST' && path === '/api/items/batch') {
     const boothId = getBooth(data.boothId).id
     if (!Array.isArray(data.rows) || !data.rows.length) fail(400, '请至少填写一种物品')
@@ -403,7 +421,9 @@ function api(db, method, path, token, data) {
 
   if (kind === 'booths') {
     if (!existingId) {
-      const match = existingSpace(data)
+      if (batchLocations && data.space && batchLocations.has(locationKey(data)))
+        return batchLocations.get(locationKey(data))
+      const match = !batchLocations && existingSpace(data)
       if (match) return publicBooth(match)
     }
     const current = existingId ? publicBooth(getBooth(id)) : {}
