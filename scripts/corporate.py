@@ -1,10 +1,12 @@
-"""Generate C109's offline company map from the official pamphlet, pages 10–13."""
+"""Generate C109's offline company map and cuts from the official pamphlet."""
 
+from io import BytesIO
 import json
 import sys
 from pathlib import Path
 
 import pymupdf
+from PIL import Image
 
 SOURCE = "https://www.comiket.co.jp/info-a/C109/C109kigyou/C109_Kigyou_Booth_Pamphlet.pdf"
 OUTPUT = Path(__file__).resolve().parents[1] / "src/corporate.json"
@@ -113,7 +115,28 @@ def group(doc, west):
     }
 
 
+def export_cuts(doc, groups):
+    """Match the number printed over each cut, independent of PDF object order."""
+    spaces = {b["space"] for g in groups for b in g["booths"]}
+    cuts = {}
+    for page in doc.pages(15, 37):
+        numbers = [(w[1], w[4]) for w in page.get_text("words") if 30 < w[0] < 40 and w[4] in spaces]
+        for image in page.get_image_info(xrefs=True):
+            _, top, right, _ = image["bbox"]
+            if 195 < right < 200:
+                space, = [s for y, s in numbers if abs(top - y) < 2]
+                cuts[space] = image["xref"]
+    if cuts.keys() != spaces:
+        raise ValueError(f"Missing company cuts: {spaces - cuts.keys()}")
+    folder = OUTPUT.parents[1] / "public/companies/C109"
+    folder.mkdir(parents=True, exist_ok=True)
+    for space, xref in cuts.items():
+        with Image.open(BytesIO(doc.extract_image(xref)["image"])) as cut:
+            cut.save(folder / f"{space}.webp", quality=90)
+
+
 if __name__ == "__main__":
     with pymupdf.open(sys.argv[1]) as doc:
         data = {"source": SOURCE, "groups": [group(doc, True), group(doc, False)]}
+        export_cuts(doc, data["groups"])
     OUTPUT.write_text(json.dumps(data, ensure_ascii=False, separators=(",", ":")) + "\n", encoding="utf-8")

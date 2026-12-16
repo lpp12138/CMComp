@@ -360,7 +360,11 @@ function BoothTile({ p, rows, layers, style, k, selected, onBroken }) {
             {photos.map((v) => (
               <Cut
                 key={v.id + ":" + v.thumbnailUrl + ":" + v.imageUrl}
-                src={v.thumbnailUrl || v.imageUrl}
+                src={
+                  corporate
+                    ? v.imageUrl || v.thumbnailUrl
+                    : v.thumbnailUrl || v.imageUrl
+                }
                 row={v}
                 missing={v.space}
                 onBroken={v.thumbnailUrl && !corporate ? onBroken : undefined}

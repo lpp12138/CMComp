@@ -1,3 +1,4 @@
+import { Art } from "./Art.jsx";
 import { SocialLinks } from "./MenuReader";
 import { tr } from "./i18n";
 import React, { useState } from "react";
@@ -57,6 +58,7 @@ export function Companies({
       <div className="company-grid">
         {matched.map((b) => (
           <article key={b.id}>
+            {(b.thumbnailUrl || b.imageUrl) && <Art b={b} standalone />}
             <button className="company-name" onClick={() => open(b.id)}>
               <small>
                 {b.hall}　<strong>{b.space}</strong>{" "}

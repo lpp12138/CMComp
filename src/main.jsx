@@ -26,6 +26,7 @@ import {
 
 import { Progress } from "./Progress.jsx";
 import { Companies } from "./Companies.jsx";
+import { withCompanyArt } from "./companyArt.js";
 import { missingCompanies } from "./companies.js";
 import { GoogleTeam, takeGasInvite } from "./GasTeam.jsx";
 import {
@@ -529,7 +530,7 @@ function App() {
     () => ({
       ...workspace,
       booths: workspace.booths.map((b) => ({
-        ...snapshot(b),
+        ...snapshot(c109(workspace.event) ? withCompanyArt(b) : b),
         syncing: canBrowse && !!b.favoritePending && !favorites.errorFor(b),
         syncError: favorites.errorFor(b),
       })),
@@ -578,7 +579,7 @@ function App() {
     );
   }
   const companies = React.useMemo(
-    () => (c109(t.event) ? missingCompanies(t.booths) : []),
+    () => (c109(t.event) ? missingCompanies(t.booths).map(withCompanyArt) : []),
     [t],
   );
   const ctx = {

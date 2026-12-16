@@ -30,6 +30,11 @@
   flex-direction: column;
   padding: 12px;
 }
+.company-grid .art {
+  width: 100%;
+  aspect-ratio: 4 / 3;
+  margin-bottom: 6px;
+}
 .company-grid .company-name {
   flex: 1;
   align-items: start;

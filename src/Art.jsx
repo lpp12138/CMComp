@@ -14,11 +14,13 @@ export function Art({ b, menu = false, standalone = false }) {
   const urls = (
     cut ? [b.thumbnailUrl, b.secondThumbnailUrl] : [b.imageUrl]
   ).filter((u) => u && !broken.has(u));
-  const label = tr(cut ? "放大社团头图" : "放大品书") + " · " + b.name;
+  const cutLabel = b.corporate ? "企业头图" : "社团头图";
+  const zoomLabel = b.corporate ? "放大企业头图" : "放大社团头图";
+  const label = tr(cut ? zoomLabel : "放大品书") + " · " + b.name;
   function open(e) {
     e.stopPropagation();
     const index = Number(e.target.dataset.side) || 0;
-    preview(b, urls, index, cut ? "社团头图" : "品书原图");
+    preview(b, urls, index, cut ? cutLabel : "品书原图");
   }
   const Tag = standalone && urls.length ? "button" : "span";
   return (

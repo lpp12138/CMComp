@@ -474,7 +474,7 @@ export const layersList = [
   ],
   [
     "企业区",
-    { companies: "企业摊", companyNames: "企业名称", companyMenus: "企业品书" },
+    { companies: "企业摊", companyNames: "企业名称", companyMenus: "企业头图与品书" },
   ],
   [
     "个人收藏",
