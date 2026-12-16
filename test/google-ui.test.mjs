@@ -181,10 +181,11 @@ test("Google 表格只使用本机 ID，忽略服务端与静态构建的旧配�
         },
       ]);
       assert.equal(await page.evaluate(() => !!window.authorizations), false);
-      assert.match(
-        await page.locator(".team-link-info").innerText(),
-        /已链接.*Demo/s,
-      );
+      // The invite button mounts before the join operation leaves its busy state.
+      await page
+        .locator(".team-link-info")
+        .filter({ hasText: /已链接.*Demo/s })
+        .waitFor();
       if (mode === "gas") {
         await button(page, "拉取全队表格").click();
         await page
