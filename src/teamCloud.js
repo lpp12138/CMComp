@@ -6,6 +6,7 @@ import {
   sharedFields,
 } from "./tables.js";
 import { myRecord, preserveSheetProgress, refreshed } from "./gitSync.js";
+import { validateTable } from "./cloudValidation.js";
 import { progressLabels } from "./progress.js";
 
 export const uid = () =>
@@ -116,6 +117,7 @@ export function cloudEdit(
   } else if (path === "booths" && method === "POST") {
     const row = ownBooth(data);
     row.note = data.note || row.note;
+    validateTable(table, connection.client.event, connection.kind === "sheets");
     return { table, result: { ...row, id: boothKey(row) } };
   } else if (path.startsWith("booths/") && method === "PATCH") {
     const b = get(path.slice(7));
@@ -174,6 +176,7 @@ export function cloudEdit(
       });
     }
   } else throw Error("共享表格不支持此操作");
+  validateTable(table, connection.client.event, connection.kind === "sheets");
   return {
     table: path === "share" ? preserveSheetProgress(connection, table) : table,
     result: { ok: true },

@@ -1,5 +1,6 @@
 import { tr } from "./i18n.js";
-import { decodeRows, encodeRows } from "./sheets.js";
+import { validateTable } from "./cloudValidation.js";
+import { memberRecord, encodeRows } from "./sheets.js";
 import { memberTitle } from "./sheetsMacro.js";
 import { boothKey, combined } from "./tables.js";
 
@@ -117,7 +118,7 @@ export async function gasSession({ url, key, id, event = "C109" }) {
         throw failure(incomplete, 502);
       const cached = prior.get(owner);
       if (cached?.sha === sha) return cached;
-      return { login: owner, sha, table: decodeRows(rows, owner, event) };
+      return memberRecord(rows, owner, sha, event, login);
     });
     if (!next.some((row) => row.login === login))
       throw failure("个人分页已移除，请重新连接", 401);
@@ -142,6 +143,7 @@ export async function gasSession({ url, key, id, event = "C109" }) {
     return promise;
   }
   async function write(table, expected, baseline = records) {
+    validateTable(table, event);
     try {
       const before = baseline.find((r) => r.login === login)?.table;
       const signature = (b) =>
@@ -193,6 +195,10 @@ export async function gasSession({ url, key, id, event = "C109" }) {
     branch,
     client,
     records,
+    warning: records
+      .map((r) => r.warning)
+      .filter(Boolean)
+      .join(" "),
     url: "https://docs.google.com/spreadsheets/d/" + sheetId + "/edit",
     team: combined(repo, login, records, client.teamId, event),
   };

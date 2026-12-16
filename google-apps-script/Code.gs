@@ -209,8 +209,23 @@ function onEdit(e) {
         actors.push([status ? row[25] : ""]);
       }
     }
-    sheet.getRange(start, 26, count, 1).setValues(actors);
-    sheet.getRange(start, 19, count, 1).setValues(times);
+    function literals(column, values) {
+      const formulas = sheet.getRange(start, column, count, 1).getFormulas();
+      let batch = [];
+      for (let i = 0; i <= count; i++) {
+        if (i < count && !formulas[i][0]) {
+          const v = values[i][0];
+          batch.push([typeof v === "string" && v ? "'" + v : v]);
+        } else if (batch.length) {
+          sheet
+            .getRange(start + i - batch.length, column, batch.length, 1)
+            .setValues(batch);
+          batch = [];
+        }
+      }
+    }
+    literals(26, actors);
+    literals(19, times);
   });
 }
 
@@ -418,14 +433,12 @@ function doPost(e) {
           ),
         );
       if (action === "write") write_(group, mine, req);
-      return group;
+      return group.members.map(({ login, sheet }) => {
+        const rows = rows_(sheet);
+        return { login, rows, sha: revision_(rows) };
+      });
     };
-    // A read never creates tabs. Each member replacement uses one setValues.
-    const group = action === "read" ? apply() : locked_(apply);
-    const members = group.members.map(({ login, sheet }) => {
-      const rows = rows_(sheet);
-      return { login, rows, sha: revision_(rows) };
-    });
+    const members = locked_(apply);
     result = { ok: true, id: props.book, title: book.getName(), members };
   } catch (error) {
     result = {
@@ -602,6 +615,10 @@ function configure_(
   language = sheetLanguage_(),
 ) {
   if (login && !group.members.some((m) => m.login === login)) {
+    if (
+      group.members.some((m) => m.login.toLowerCase() === login.toLowerCase())
+    )
+      fail_("INVALID", "成员 ID 大小写与已有分页不一致");
     const sheet = prepare_(
       book,
       group,
@@ -665,6 +682,19 @@ function revision_(rows) {
   return Utilities.base64EncodeWebSafe(hash);
 }
 
+function validItem_(row) {
+  const valid = (v, min, max = Number.MAX_SAFE_INTEGER) =>
+    v === "" ||
+    (String(v).trim() && Number.isSafeInteger(+v) && +v >= min && +v <= max);
+  if (row[4] === "") return [5, 6, 15, 19, 20, 21].every((i) => row[i] === "");
+  return (
+    String(row[4]).trim() &&
+    valid(row[5], 0) &&
+    valid(row[6], 1) &&
+    valid(row[19], 1) &&
+    valid(row[21], 0, row[6] === "" ? 1 : +row[6])
+  );
+}
 function write_(group, mine, req) {
   const { rows, event, expected } = req;
   // Accept older clients only when the missing column cannot erase attribution.
@@ -683,9 +713,8 @@ function write_(group, mine, req) {
         Number.isInteger(row[0]) &&
         row[0] >= 1 &&
         row[0] <= (event === "C109" ? 3 : 2) &&
-        row[1] &&
-        row[2] &&
-        row[3] &&
+        [1, 2, 3].every((i) => String(row[i]).trim()) &&
+        validItem_(row) &&
         row[8] === mine.login,
     )
   )
@@ -701,10 +730,12 @@ function write_(group, mine, req) {
   for (const row of rows) row[7] = statusLabel_(row[7]);
   const sheet = mine.sheet;
   const old = rows_(sheet);
+  if (sheet.getMaxColumns() < width) header_(sheet, personalHeaders);
+  const count = sheet.getLastRow() - 1;
   if (
-    old.length &&
+    count > 0 &&
     sheet
-      .getRange(2, 1, old.length, width)
+      .getRange(2, 1, count, width)
       .getFormulas()
       .some((row) => row.some(Boolean))
   )
@@ -732,8 +763,9 @@ function write_(group, mine, req) {
     for (const other of group.members) {
       if (
         other !== mine &&
-        (req.progressVersions[other.login] || revision_([])) !==
-          revision_(rows_(other.sheet))
+        (Object.prototype.hasOwnProperty.call(req.progressVersions, other.login)
+          ? req.progressVersions[other.login]
+          : revision_([])) !== revision_(rows_(other.sheet))
       )
         fail_(
           "CONFLICT",
@@ -892,8 +924,8 @@ function summaryFormula(members, separator = ",", language = "zh") {
     ))),
     editors,MAP(itemKeys,LAMBDA(booth,LET(pos,lastEdit(sameBooth(booth)),IF(pos>0,INDEX(colText(9),pos),"")))),
     cleaned,LAMBDA(pos,ARRAYFORMULA(REGEXREPLACE(INDEX(entries,0,pos)&"","^\\s+|\\s+$",""))),
-    prices,ARRAYFORMULA(IF(cleaned(6)="",0,VALUE(cleaned(6)))),
-    amounts,ARRAYFORMULA(IF(cleaned(7)="",1,VALUE(cleaned(7)))),
+    prices,ARRAYFORMULA(IF(cleaned(6)="",0,IFERROR(VALUE(cleaned(6)),0))),
+    amounts,ARRAYFORMULA(IF(cleaned(7)="",1,IFERROR(VALUE(cleaned(7)),0))),
     people,INDEX(entries,0,9),
     fields,HSTACK(cleaned(1),cleaned(2),cleaned(3),cleaned(5),prices,statuses,cleaned(13)),
     distinctRows,UNIQUE(fields),

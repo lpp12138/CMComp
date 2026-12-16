@@ -562,3 +562,36 @@ test("localized dropdowns and summary follow headers while API revisions stay ca
     assert.equal(phase.getFormula(), '="已购买"');
   }
 });
+
+test("GAS rejects malformed rows before changing a member tab, and reads respect the script lock", () => {
+  const { send, state, ctx, get } = setup();
+  ctx.CMCompSetup();
+  const expected = send().members[0].sha;
+  assert.equal(send({ login: "ALICE" }).code, "INVALID");
+  state.held = true;
+  assert.equal(send({ action: "read" }).code, "BUSY");
+  state.held = false;
+  for (const [col, value] of [
+    [4, " "],
+    [3, " "],
+    [5, -1],
+    [6, 1.5],
+    [19, 0],
+    [21, 9999],
+  ]) {
+    const rows = encodeRows(demand("book"), "alice");
+    rows[0][col] = value;
+    assert.equal(send({ action: "write", expected, rows }).code, "INVALID");
+  }
+  assert.equal(send({ action: "read" }).members[0].sha, expected);
+  const sheet = get("CM·alice");
+  sheet.getRange(2, 5).setFormula('=""');
+  assert.equal(
+    send({
+      action: "write",
+      expected,
+      rows: encodeRows(demand("book"), "alice"),
+    }).code,
+    "CONFLICT",
+  );
+});

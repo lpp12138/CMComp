@@ -46,6 +46,15 @@ export function refreshed(connection, records) {
     records,
     team: combined(repo, client.login, records, client.teamId, client.event),
   };
+  if (
+    connection.kind === "sheets" &&
+    (records.some((r) => r.warning) ||
+      connection.records.some((r) => r.warning))
+  )
+    next.warning = records
+      .map((r) => r.warning)
+      .filter(Boolean)
+      .join(" ");
   if (auto && myRecord(next)?.sha !== myRecord(connection)?.sha) {
     next.auto = null;
     next.warning =

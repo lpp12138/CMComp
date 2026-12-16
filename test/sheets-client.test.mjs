@@ -583,3 +583,13 @@ test("两人同一摊位的套装、字面括号与已购 0 件保持独立", as
   assert.equal(g.rows.get("CM·Alice")[0][21], 0);
   assert.equal(g.rows.get("CM·Alice")[1][21] ?? "", "");
 });
+
+test("a malformed peer remains in the version vector without blocking valid members", async () => {
+  const { memberRecord } = await import("../src/sheets.js");
+  const rows = [[1, "东", "A01", "Circle", "Book", 0, -1]];
+  const peer = memberRecord(rows, "bob", "v2", "C110", "alice");
+  assert.equal(peer.sha, "v2");
+  assert.match(peer.warning, /bob.*2 行/);
+  assert.deepEqual(peer.table.items, []);
+  assert.throws(() => memberRecord(rows, "bob", "v2", "C110", "bob"), /2 行/);
+});

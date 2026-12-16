@@ -1,3 +1,4 @@
+import { validateTable } from "./cloudValidation.js";
 import { language, tr } from "./i18n.js";
 import {
   memberId,
@@ -103,6 +104,20 @@ export function encodeRows(table, login, lang = "zh") {
     rows.push(row);
   }
   return rows;
+}
+// Keep invalid tabs in the revision vector but never replace a damaged personal tab.
+export function memberRecord(rows, login, sha, event, self) {
+  try {
+    return { login, sha, table: decodeRows(rows, login, event) };
+  } catch (error) {
+    if (login === self) throw error;
+    return {
+      login,
+      sha,
+      warning: error.message,
+      table: { version: 1, booths: [], items: [] },
+    };
+  }
 }
 export function decodeRows(rows, login, event = "C109") {
   const updates = [];
@@ -383,13 +398,23 @@ export async function sheetsSession({
   async function call(endpoint, body, method = body ? "POST" : "GET") {
     const res = await fetch(endpoint, {
       method,
+      signal: AbortSignal.timeout(45000),
       headers: {
         Authorization: "Bearer " + token,
         ...(body ? { "Content-Type": "application/json" } : {}),
       },
       body: body ? JSON.stringify(body) : undefined,
     });
-    const data = await res.json();
+    const data = await res.json().catch(() => {
+      throw Object.assign(Error("Google 表格读取不完整，请重试"), {
+        status: res.status,
+        retryable:
+          res.ok ||
+          res.status === 429 ||
+          res.status >= 500 ||
+          res.status === 403,
+      });
+    });
     if (!res.ok)
       throw Object.assign(
         Error(
@@ -397,7 +422,14 @@ export async function sheetsSession({
             ? "Google 授权已过期，请重新连接"
             : data.error?.message || "Google 请求失败 " + res.status,
         ),
-        { status: res.status },
+        {
+          status: res.status,
+          retryable:
+            res.status === 429 ||
+            res.status >= 500 ||
+            (res.status === 403 &&
+              /quota|rateLimit/i.test(JSON.stringify(data))),
+        },
       );
     return data;
   }
@@ -502,16 +534,13 @@ export async function sheetsSession({
     const all = await values(members);
     const next = members.map((sheet, i) => {
       const owner = memberId(sheet, event);
-      return {
-        login: owner,
-        sha: JSON.stringify(all[i]),
-        table: decodeRows(all[i], owner, event),
-      };
+      return memberRecord(all[i], owner, JSON.stringify(all[i]), event, login);
     });
     records = next;
     return records;
   }
   async function write(table, expected) {
+    validateTable(table, event);
     const current = await metadata();
     const mine = validatedSheets(current.sheets, event).members.find(
       (s) => memberId(s, event) === login,
@@ -581,7 +610,9 @@ export async function sheetsSession({
     client,
     records,
     installed,
-    warning,
+    warning: [warning, ...records.map((r) => r.warning)]
+      .filter(Boolean)
+      .join(" "),
     url: "https://docs.google.com/spreadsheets/d/" + key + "/edit",
     team: combined(repo, login, records, client.teamId, event),
   };
