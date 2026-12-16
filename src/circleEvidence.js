@@ -168,3 +168,73 @@ export function compareCircle(booth, sources, event, origin) {
   }
   return best;
 }
+
+// A web recommendation may name the author rather than the exhibiting circle.
+// Use the answer only to select a real booth. Never pass it to compareCircle
+// as independent evidence or turn a name from the web into a saved booth.
+export function recommendedBooths(answer, sources, booths, event) {
+  const items = [];
+  const seen = new Set();
+  for (const line of answer.split("\n")) {
+    const bullet = line.match(/^\s*(?:[-*•]|\d+[.)、．])\s*(.+)/u)?.[1];
+    if (
+      !bullet ||
+      /不推|不符合|排除|対象外|おすすめでき|not recommended|not a match/i.test(
+        bullet,
+      )
+    )
+      continue;
+    // A consignment may list its organizer first and its host second.
+    const host = /寄售|委[託托]|consign(?:ment|ed)|sold at/i.test(bullet)
+      ? [...bullet.matchAll(/\*\*([^*]+)\*\*/g)]
+          .slice(1)
+          .find(([, name]) => sources.some((s) => mentions(s.text, name)))?.[1]
+      : undefined;
+    const label = (
+      host ??
+      bullet.match(/^\*\*([^*]+)\*\*/)?.[1] ??
+      bullet.split(/\s+[—–-]\s+|[（(：:]/, 1)[0]
+    ).trim();
+    const key = fold(label);
+    if (!key || key.length > 80 || seen.has(key)) continue;
+    const source = sources.find((s) => mentions(s.text, label));
+    const [place] = webSources([{ title: bullet }], event);
+    if (place.editions.size && !place.editions.has(event)) continue;
+    if (place.days.size > 1 || place.seats.size > 1) continue;
+    const seat =
+      place.days.size === 1 && place.seats.size === 1
+        ? [...place.seats][0]
+        : null;
+    // A model-supplied seat alone cannot establish an alias.
+    const seatSource =
+      seat &&
+      sources.find(
+        (s) =>
+          mentions(s.text, label) &&
+          s.seats.size === 1 &&
+          s.seats.has(seat) &&
+          s.days.size === 1 &&
+          s.days.has([...place.days][0]) &&
+          s.editions.size === 1 &&
+          s.editions.has(event),
+      );
+    const exact = booths.filter((row) => {
+      if (place.days.size && !place.days.has(+row.day)) return false;
+      const named = fold(row.name) === key || fold(row.author) === key;
+      if (!seat) return named;
+      const code = (row.hall + row.space).normalize("NFKC").replace("東", "东");
+      return seat === code && (named || seatSource);
+    });
+    const row = exact.length === 1 ? exact[0] : undefined;
+    if (!row && !source) continue;
+    seen.add(key);
+    items.push({
+      name: label,
+      url: seatSource?.url ?? source?.url,
+      row,
+      seatSource,
+    });
+    if (items.length === 6) break;
+  }
+  return items;
+}

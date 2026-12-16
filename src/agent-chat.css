@@ -228,7 +228,8 @@
   margin-top: 8px;
   grid-template-columns: minmax(0, 1fr);
 }
-.ac-card {
+.ac-card,
+.ac-lead {
   display: flex;
   align-items: center;
   gap: 3px;
@@ -238,8 +239,26 @@
   overflow: hidden;
   box-shadow: 0 2px 4px #26325d06;
 }
-.ac-card:focus-within,
-.ac-card:hover {
+.ac-lead {
+  flex-wrap: wrap;
+  gap: 4px 10px;
+  padding: 7px 10px;
+  overflow-wrap: anywhere;
+}
+.ac-lead strong {
+  flex: 1 1 8em;
+  font-size: 14px;
+}
+.ac-lead button,
+.ac-lead a {
+  margin: 0;
+  font-size: 13px;
+  min-height: 36px;
+  display: inline-flex;
+  align-items: center;
+}
+:is(.ac-card, .ac-lead):focus-within,
+:is(.ac-card, .ac-lead):hover {
   border-color: #aba9f0;
 }
 .ac-card button {
@@ -407,7 +426,14 @@ button.ac-launch {
 }
 
 :root[data-theme="dark"]
-  :is(.ac-panel, .ac-assistant, .ac-card, .ac-review, .ac-line:not(.ac-user)) {
+  :is(
+    .ac-panel,
+    .ac-assistant,
+    .ac-card,
+    .ac-lead,
+    .ac-review,
+    .ac-line:not(.ac-user)
+  ) {
   background: #202536;
 }
 :root[data-theme="dark"] .ac-scroll {
@@ -439,7 +465,8 @@ button.ac-launch {
   padding: 6px 10px;
   line-height: 1.4;
 }
-.ac-evidence a {
+.ac-evidence a,
+.ac-lead a {
   color: var(--blue);
   font-weight: 600;
 }

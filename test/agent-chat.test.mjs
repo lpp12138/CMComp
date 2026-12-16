@@ -946,3 +946,71 @@ for (const mode of ["empty second", "duplicate", "failed first"]) {
     },
   );
 }
+
+test("web-only recommendations resolve the consignment host using the remaining directory lookup and keep unverified leads separate", async (t) => {
+  const calls = [],
+    reports = [];
+  t.mock.method(globalThis, "fetch", async () =>
+    Response.json({
+      results: [
+        {
+          title: "Organizer at Blue Desk!",
+          snippet: "C109",
+          url: "https://example.org/host",
+        },
+        {
+          title: "Unknown Circle",
+          snippet: "C109",
+          url: "https://example.org/unknown",
+        },
+      ],
+    }),
+  );
+  const ctx = workspace({
+    capabilities: { catalog: true, webSearch: true },
+    modelSettings: () => ({ base: "https://ollama.com/v1", key: "fixture" }),
+    searchOfficial: async (query, day) => {
+      calls.push([query, day]);
+      return {
+        results:
+          query === "Blue Desk!"
+            ? [
+                {
+                  id: "host",
+                  name: "Blue Desk!",
+                  day,
+                  hall: "东1",
+                  space: "ア01b",
+                },
+              ]
+            : [],
+      };
+    },
+  });
+  const replies = [
+    { tool_calls: [call("web_search", { query: "book" })] },
+    { tool_calls: [call("web_catalog", { query: "Organizer", day: 1 })] },
+    {
+      content:
+        "1. **Organizer**（在 **Blue Desk!** 摊位寄售）\n2. **Unknown Circle**（待核实）\n[[cards:none]]",
+    },
+  ];
+  await runAgentTurn({
+    question: "推荐社团",
+    getContext: () => ctx,
+    signal: new AbortController().signal,
+    report: (r) => reports.push(r),
+    complete: async () => replies.shift(),
+  });
+  assert.deepEqual(calls, [
+    ["Organizer", 1],
+    ["Blue Desk!", 1],
+  ]);
+  assert.deepEqual(
+    reports[0].matches.map((m) => m.id),
+    ["host"],
+  );
+  assert.deepEqual(reports[0].leads, [
+    { name: "Unknown Circle", url: "https://example.org/unknown" },
+  ]);
+});

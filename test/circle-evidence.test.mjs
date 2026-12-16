@@ -54,3 +54,46 @@ test("distinguishes creator identity, prior works, unlinked rows and missing evi
   assert.equal(check("C109 Day 2 東3ア07a").status, "unmatched");
   assert.equal(check("Snow Garden", "javascript:void(0)").url, undefined);
 });
+
+test("author aliases need independent seat evidence, including day and AB side", async () => {
+  const { recommendedBooths } = await import("../src/circleEvidence.js");
+  const booths = [
+    { id: "pair", name: "Flowers!", hall: "东3", space: "ム53ab", day: 1 },
+    { id: "single", name: "Print Club", hall: "东3", space: "ム39a", day: 1 },
+    { id: "other", name: "Other", hall: "东3", space: "ム39b", day: 1 },
+  ];
+  const match = (answer, title) =>
+    recommendedBooths(
+      answer,
+      webSources([{ title, url: "https://example.org/source" }], "C109"),
+      booths,
+      "C109",
+    );
+  assert.deepEqual(
+    match(
+      "1. **Aster**（1日目 東3ム-39a）\n2. **flowers**（1日目 東3ム53ab）",
+      "C109 Aster 1日目 東3ム39a",
+    ).map((i) => i.row?.id),
+    ["single"],
+  );
+  assert.equal(
+    match(
+      "1. **flowers**（1日目 東3ム53ab）",
+      "C109 Flowers 1日目 東3ム53ab",
+    )[0].row.id,
+    "pair",
+  );
+  for (const title of [
+    "Aster",
+    "C108 Aster 1日目 東3ム39a",
+    "C109 Aster 2日目 東3ム39a",
+    "C109 Aster 1日目 東3ム39b",
+    "Aster 東3ム39ab",
+  ]) {
+    const [lead] = match("1. **Aster**（1日目 東3ム39a）", title);
+    assert.equal(lead.row, undefined);
+    assert.equal(lead.url, "https://example.org/source");
+  }
+  assert.deepEqual(match("1. **Unknown**（1日目 東3ム39a）", "Aster"), []);
+  assert.deepEqual(match("1. **Aster** 不符合要求。", "Aster"), []);
+});

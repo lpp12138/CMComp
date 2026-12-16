@@ -74,6 +74,7 @@ function Evidence({ check }) {
   const labels = {
     local: "仅本地记录",
     space: "日期与摊位吻合",
+    location: "日期与摊位吻合，名称不同",
     identity: "创作者信息吻合",
     partial: "仅名称线索",
     past: "往届资料",
@@ -456,7 +457,7 @@ export function AgentChat({
                     <span>{line.detail}</span>
                   </div>
                 )}
-                {!!line.matches.length && (
+                {!!line.matches?.length && (
                   <BoothCards
                     batch={
                       line.explicitSelection ? line.matches.length : undefined
@@ -465,6 +466,34 @@ export function AgentChat({
                     menu={line.menu}
                     {...cards}
                   />
+                )}
+                {!!line.leads?.length && (
+                  <section className="ac-cards">
+                    <small>{tr("网页候选 · Circle.ms 尚未确认")}</small>
+                    {line.leads.map(({ name, url }) => (
+                      <article className="ac-lead" key={name}>
+                        <strong>{name}</strong>
+                        {url && (
+                          <a href={url} target="_blank" rel="noreferrer">
+                            {tr("网页来源")} ↗
+                          </a>
+                        )}
+                        {ctx.capabilities?.catalog && (
+                          <button
+                            type="button"
+                            disabled={busy}
+                            aria-label={tr("在目录核对") + " · " + name}
+                            onClick={() => {
+                              setMini(true);
+                              onCatalog(name, 0);
+                            }}
+                          >
+                            {tr("在目录核对")}
+                          </button>
+                        )}
+                      </article>
+                    ))}
+                  </section>
                 )}
                 {line.catalogQuery && ctx.capabilities?.catalog && (
                   <button

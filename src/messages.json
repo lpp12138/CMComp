@@ -1,5 +1,6 @@
 {
   "仅本地记录": ["Local record only","ローカル情報のみ","僅本機紀錄"],
+  "日期与摊位吻合，名称不同": ["Day and booth match, names differ","日程・スペース一致、名義は異なります","日期與攤位相符，名稱不同"],
   "日期与摊位吻合": ["Day and booth match","日程・スペース一致","日期與攤位相符"],
   "创作者信息吻合": ["Creator details match","作者情報が一致","創作者資訊相符"],
   "仅名称线索": ["Name match only","名前のみ一致","僅名稱相符"],
@@ -8,6 +9,8 @@
   "未匹配到网页资料": ["No matching web source","一致するウェブ情報なし","找不到相符的網頁資料"],
   "Circle 缓存": ["Cached Circle data","Circle キャッシュ","Circle 快取"],
   "网页来源": ["Web source","出典","網頁來源"],
+  "网页候选 · Circle.ms 尚未确认": ["Web leads · Not yet verified on Circle.ms","ウェブ候補 · Circle.ms 未確認","網頁候選 · Circle.ms 尚未確認"],
+  "在目录核对": ["Check catalog","カタログで確認","在目錄核對"],
   "撤销此项购买": ["Mark this item as unpurchased","この商品の購入を取り消す","撤銷此項購買"],
   "标记此项已买齐": ["Mark this item as fully purchased","この商品を購入済みにする","標記此項已買齊"],
   "已买齐": ["All items purchased","すべて購入済み","已買齊"],

@@ -1,6 +1,10 @@
 import { assistantPrompt } from "./assistantPrompt.js";
 import { parseReply, finalCards, catalogPacer } from "./chatResults.js";
-import { compareCircle, webSources } from "./circleEvidence.js";
+import {
+  compareCircle,
+  webSources,
+  recommendedBooths,
+} from "./circleEvidence.js";
 import { preferenceCuts, preferenceNames } from "./preferenceCuts.js";
 import { tr } from "./i18n.js";
 import { tripCache } from "./offline.js";
@@ -181,6 +185,7 @@ export async function runAgentTurn({
   const offered = chatTools(initial);
   const online = initial.isLocal && initial.capabilities?.catalog;
   const searches = new Map(),
+    catalogTerms = new Map(),
     groups = [],
     previous = [],
     refs = new Map(),
@@ -226,13 +231,99 @@ export async function runAgentTurn({
       content: JSON.stringify({ query: message.query, cards }),
     };
   });
-  function finish(content) {
+  async function resolveRecommendations(answer) {
+    if (!/^\s*(?:[-*•]|\d+[.)、．])/mu.test(answer)) return [];
+    const pool = new Map(
+      current()
+        .t.booths.filter(linked)
+        .map((b) => [b.id, b]),
+    );
+    for (const [id, row] of catalogRows)
+      pool.set(id, { ...pool.get(id), ...row });
+    const match = () =>
+      recommendedBooths(answer, webLeads, [...pool.values()], initial.t.event);
+    let items = match();
+    // Only follow up if the model already chose the official directory.
+    // Reuse its remaining allowance, never retry a failed or repeated query.
+    const candidate = items.find(
+      (item) =>
+        !item.row &&
+        item.url &&
+        !catalogTerms.has(item.name.normalize("NFKC").toLowerCase()),
+    );
+    if (
+      candidate &&
+      !starredOnly &&
+      catalogTerms.size &&
+      catalogCalls < 2 &&
+      remainingCalls &&
+      current().capabilities?.catalog
+    ) {
+      await paceSearch(signal);
+      const ctx = current();
+      if (ctx.capabilities?.catalog && ctx.searchOfficial) {
+        catalogCalls++;
+        remainingCalls--;
+        try {
+          const result = await ctx.searchOfficial(
+            candidate.name,
+            catalogTerms.values().next().value,
+            signal,
+          );
+          current();
+          for (const row of result.results || []) {
+            if (!row.id || !row.name) continue;
+            catalogRows.set(row.id, row);
+            pool.set(row.id, row);
+          }
+          items = match();
+        } catch {
+          // Leave the public candidate available if the final lookup failed.
+          current();
+        }
+      }
+    }
+    return items;
+  }
+  async function finish(content) {
     const { answer, selection } = parseReply(content);
     const sources =
       selection?.length || (!groups.length && !webQueries.size)
         ? [...previous, ...groups]
         : groups;
-    const cards = finalCards(sources, answer, fresh, selection, checks);
+    let cards = finalCards(sources, answer, fresh, selection, checks);
+    if (webLeads.length && answer && !cards?.explicitSelection) {
+      const items = await resolveRecommendations(answer);
+      const leads = [];
+      const matches = new Map();
+      for (const { name, url, row, seatSource } of items) {
+        if (!row) {
+          if (!starredOnly) leads.push({ name, url });
+          continue;
+        }
+        if ((fresh && row.marked) || (starredOnly && !row.marked)) continue;
+        const { crossCheck } = checkRow(row);
+        if (crossCheck.status === "conflict") {
+          if (url) leads.push({ name, url });
+          continue;
+        }
+        if (seatSource && crossCheck.status === "unmatched")
+          checks.set(row.id, {
+            ...crossCheck,
+            status: "location",
+            source: seatSource.source,
+            url,
+          });
+        matches.set(row.id, { id: row.id });
+      }
+      for (const m of cards?.matches || []) matches.set(m.id, m);
+      if (matches.size || leads.length)
+        cards = {
+          ...cards,
+          matches: [...matches.values()].slice(0, 6),
+          leads: leads.slice(0, Math.max(0, 6 - matches.size)),
+        };
+    }
     if (cards) {
       for (const match of cards.matches) {
         if (checks.has(match.id)) match.evidence = checks.get(match.id);
@@ -532,9 +623,11 @@ export async function runAgentTurn({
           if (search) {
             if (!ctx.isLocal || !current().capabilities?.catalog)
               throw Error("官网连接状态已变化，请重新确认");
+
             if (!searches.has(key))
               searches.set(key, ctx.searchOfficial(query, args.day, signal));
             result = await searches.get(key);
+            catalogTerms.set(query.normalize("NFKC").toLowerCase(), args.day);
             catalogQuery = { query, day: args.day };
             current();
           } else {

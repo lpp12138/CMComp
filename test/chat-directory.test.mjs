@@ -108,7 +108,17 @@ test("empty chat searches Circle by day, then saves and revokes automatic starre
       ],
     });
     let message;
-    if (n === 1 || n === 6) message = tool("web_catalog", { query, day: 2 });
+    if (n === 15) message = tool("web_search", { query: "Spring" });
+    else if (n === 16)
+      message = tool("web_catalog", { query: "Missing", day: 2 });
+    else if (n === 17)
+      message = {
+        role: "assistant",
+        content:
+          "候选如下\n1. **Spring Artist**（2日目 東1ア16ab）\n2. **Missing**（待核实）\n[[cards:none]]",
+      };
+    else if (n === 1 || n === 6)
+      message = tool("web_catalog", { query, day: 2 });
     else if (n === 7)
       message = {
         role: "assistant",
@@ -232,21 +242,35 @@ test("empty chat searches Circle by day, then saves and revokes automatic starre
   await page.route("**/api/agent/websearch", (route) =>
     route.fulfill({
       json: {
-        results: route.request().postDataJSON().query.startsWith("C109")
-          ? [
-              {
-                title: "Weather",
-                snippet: "Snow forecast",
-                url: "https://example.org/weather",
-              },
-            ]
-          : [
-              {
-                title: "C108 Snow Garden",
-                snippet: "Winter book",
-                url: "https://example.org/past",
-              },
-            ],
+        results:
+          route.request().postDataJSON().query === "Spring"
+            ? [
+                {
+                  title: "C109 Spring Artist",
+                  snippet: "2日目 東1ア16ab",
+                  url: "https://example.org/spring",
+                },
+                {
+                  title: "Missing",
+                  snippet: "Other",
+                  url: "https://example.org/missing",
+                },
+              ]
+            : route.request().postDataJSON().query.startsWith("C109")
+              ? [
+                  {
+                    title: "Weather",
+                    snippet: "Snow forecast",
+                    url: "https://example.org/weather",
+                  },
+                ]
+              : [
+                  {
+                    title: "C108 Snow Garden",
+                    snippet: "Winter book",
+                    url: "https://example.org/past",
+                  },
+                ],
       },
     }),
   );
@@ -283,6 +307,30 @@ test("empty chat searches Circle by day, then saves and revokes automatic starre
       .locator(".ac-open")
       .evaluateAll((els) => els.map((el) => el.getAttribute("aria-label"))),
     Array.from({ length: 5 }, (_, i) => "查看摊位详情 · Sample " + i),
+  );
+  await button("清空对话").click();
+  await page.getByLabel("向品书助手提问").fill("推荐春日主题的社团");
+  await button("发送问题").click();
+  await page.locator(".ac-lead").waitFor();
+  assert.equal(await page.locator(".ac-lead strong").innerText(), "Missing");
+  assert.equal(
+    await page.locator(".ac-lead a").getAttribute("href"),
+    "https://example.org/missing",
+  );
+  assert.equal(await page.locator(".ac-lead button").count(), 1);
+  assert.match(
+    await page.locator(".ac-evidence").innerText(),
+    /日期与摊位吻合，名称不同/,
+  );
+  assert.equal(
+    await page.locator(".ac-card .ac-open strong").innerText(),
+    circle,
+  );
+  assert.equal(
+    await page
+      .locator(".ac-lead")
+      .evaluate((el) => el.scrollWidth <= el.clientWidth),
+    true,
   );
   assert.deepEqual(errors, []);
 });
