@@ -59,7 +59,7 @@ npm start
 
 ## macOS 登录启动项
 
-macOS 也可以直接运行 `npm run install:mac` 构建客户端并注册当前用户的两个登录启动项。更新时重复同一命令。启动项依赖项目路径，移动目录后重新安装。日志在 ~/Library/Logs/CMComp.log。卸载启动项可执行以下命令。
+macOS 也可以直接运行 `npm run install:mac` 构建客户端并注册当前用户的两个登录启动项。更新时重复同一命令。启动项依赖项目路径，移动目录后重新安装。日志在 ~/Library/Logs/CMComp-web.log 和 CMComp-team.log。切换外部 TEAM_SERVER 后，安装脚本会取消同一目录注册的本地队伍服务，保留数据。卸载启动项可执行以下命令。
 
 ```sh
 for service in local.cmcomp.web local.cmcomp.team; do
