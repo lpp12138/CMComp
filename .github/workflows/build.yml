@@ -150,13 +150,10 @@ jobs:
     needs: [web, docker, native, windows]
     runs-on: ubuntu-latest
     permissions:
+      actions: read
       contents: write
     concurrency: cmcomp-publish
     steps:
-      - uses: actions/download-artifact@v8
-        with:
-          merge-multiple: true
-          path: assets
       - name: Publish the tested commit
         env:
           GH_TOKEN: ${{ github.token }}
@@ -170,5 +167,7 @@ jobs:
             echo "Already published $VERSION"
             exit 0
           fi
-          gh release create "$VERSION" assets/* --repo "$GITHUB_REPOSITORY" \
+          # gh keeps each job's files under its artifact name.
+          gh run download "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" --dir assets
+          gh release create "$VERSION" assets/*/CMComp-* --repo "$GITHUB_REPOSITORY" \
             --target "$GITHUB_SHA" --title "CMComp #$GITHUB_RUN_NUMBER" --generate-notes
