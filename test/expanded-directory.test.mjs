@@ -1,3 +1,4 @@
+import { fillSearch } from "./search-input.mjs";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { once } from "node:events";
@@ -268,7 +269,9 @@ test("one directory filters loaded rows, clears conditions and previews local ma
     await page.locator(".wc-end button").waitFor({ state: "detached" });
     assert.deepEqual(calls, ["next"]);
     await quick.locator("select").last().selectOption("0");
-    await page.locator(".wc-inline input").fill("draft");
+    await fillSearch(page.locator(".wc-inline input"), "draft", {
+      touch: true,
+    });
     await chips.filter({ hasText: "Day 2" }).click();
     await chips.filter({ hasText: "draft" }).waitFor();
     await page.locator(".dir-summary button").click();
@@ -282,7 +285,7 @@ test("one directory filters loaded rows, clears conditions and previews local ma
       await page.locator(".wc-tabs button").filter({ hasText: local }).count(),
       0,
     );
-    await page.locator(".wc-inline input").fill("Moon");
+    await fillSearch(page.locator(".wc-inline input"), "Moon", { touch: true });
     await summary.filter({ hasText: /1\s*\/\s*3/ }).waitFor();
     await fits();
     await quick.locator("button").first().click();

@@ -1,3 +1,4 @@
+import { searchMapByTouch } from "./search-input.mjs";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { existsSync } from "node:fs";
@@ -84,15 +85,7 @@ test("C109 desk links stay with the selected circle and open in map details", as
       }),
   );
   await page.reload();
-  const search = async (code) => {
-    // Focus opens search history and can rerender the controlled input.
-    // Activate it separately so the new query survives the fullscreen change.
-    const input = page.locator(".cv-find input");
-    await input.tap();
-    await input.fill(code);
-    assert.equal(await input.inputValue(), code);
-    await page.locator(".cv-find button").tap();
-  };
+  const search = (code) => searchMapByTouch(page, code);
   const links = async (parent, side) => {
     const urls = await parent
       .locator(".mr-links a")

@@ -1,3 +1,4 @@
+import { searchMapByTouch } from "./search-input.mjs";
 import assert from "node:assert/strict";
 import { existsSync } from "node:fs";
 import test from "node:test";
@@ -45,8 +46,8 @@ test("mobile map sheets, floor and zoom controls remain reachable across languag
     );
     await page.locator(".atlas-header button").tap();
     await page.locator(".cv-expand").tap();
-    await page.locator(".cv-find input").fill("ケ54");
-    await page.locator(".cv-find button").tap();
+    const find = (q) => searchMapByTouch(page, q);
+    await find("ケ54");
     await page.locator(".cv-info").waitFor();
     for (const width of [320, 720]) {
       await page.setViewportSize({ width, height: width === 320 ? 640 : 360 });
@@ -57,10 +58,6 @@ test("mobile map sheets, floor and zoom controls remain reachable across languag
           await button.tap({ trial: true });
       }
     }
-    const find = async (q) => {
-      await page.locator(".cv-find input").fill(q);
-      await page.locator(".cv-find button").tap();
-    };
     await find("水曜日 東イ29b");
     await page
       .locator('.cv-days button[aria-pressed="true"]')
