@@ -23,11 +23,19 @@
 2. **批量找图**　点「从社交媒体寻找品书」，勾选「仅星标」和「仅缺少品书」，再点「仅预览」。打开候选原帖，核对届次、摊位号和配图。
 3. **边看边记**　切到「连续浏览」，用 ← / → 换摊，按 M 标记已看。看到想买的就点「添加物品」，一次记下多款商品。下次勾选「只看未读」接着看。
 
+<p align="center">
+  <img src="docs/images/menus.png" width="520" alt="已接入模型的品书查找窗口，限定为星标且缺少品书的摊位，可先预览再补齐">
+</p>
+
 不接模型也能预览公开的 Bluesky 帖子。查 X 需要登录，静态网页版还需连接浏览器扩展。手机上同步 Circle.ms 收藏请用独立 App，iPhone 版需自行签名。[查看平台选择](docs/wiki/Getting-Started.md) · [连接账号与查找品书](docs/wiki/Catalog.md)
 
 ## 接入 AI
 
-**内置品书助手**　在「本地设置 → 模型」填写接口地址、模型 ID 和 API Key，点「测试模型连接」，再点「保存并打开品书助手」。
+**内置品书助手**　在「本地设置 → 模型」填写服务商提供的接口地址和 API Key，点「获取模型列表」选择模型，或直接填写模型 ID。点「测试模型连接」，再点「保存并打开品书助手」。图中的地址和模型 ID 仅作示例。
+
+<p align="center">
+  <img src="docs/images/model.png" width="600" alt="模型接口设置，示例地址和模型 ID 仅作演示，API Key 留空">
+</p>
 
 | 可以直接问 | 需要准备 |
 | --- | --- |
@@ -48,16 +56,16 @@
 - **到现场**　到队尾点「在排」，让队友知道谁在排队。只买到一部分就[逐项记录已购数量](docs/wiki/Shopping.md)，补齐后更新这些数字，再点「已购买」。[查看其他组队方式](docs/wiki/Team.md)
 
 <p align="center">
-  <img src="docs/wiki/images/batch.png" width="31%" alt="同一摊添加新刊和徽章">
-  <img src="docs/wiki/images/map.png" width="31%" alt="地图上查看摊位号、排队人和采购数量">
-  <img src="docs/wiki/images/checklist.png" width="34%" alt="按队员逐项核对商品和待购金额">
+  <img src="docs/wiki/images/gas-team.png" width="460" alt="组队服务入口，可创建或加入队伍，也可选择 Google 表格或 GitHub 加密表格">
 </p>
-
-*演示数据，依次为一摊多件、地图看进度、按人核对清单。地图快捷操作和逐项勾选为开发版预览。*
 
 ## 导出地图和清单
 
 打开 **「摊位地图 → 打印地图」**，把地图页和购买列表排在一起。购买表可选文字或图文，还能用文本框写上集合时间和地点。
+
+<p align="center">
+  <img src="docs/images/export.png" width="900" alt="打印地图界面，预览东 1 至 3 馆底图，右上角已选交互式 HTML 格式">
+</p>
 
 | 用途 | 选择 | 得到什么 |
 | --- | --- | --- |
