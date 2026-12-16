@@ -5,11 +5,38 @@ import { eventKey } from "./events.js";
 // No service worker is required (including in the native web views).
 const database = eventKey("cmcomp-menu-images");
 const raster = /^image\/(png|jpeg|webp|gif|avif)$/i;
-const maxBytes = 256 * 1024 * 1024;
+const policyKey = eventKey("cmcomp.menuCache");
+export const menuCacheLimits = [64, 128, 256, 512, 1024];
+export const menuCacheDays = [7, 30, 90, 180, 365];
 const flight = new Map();
 const waiting = [];
 let downloading = 0;
 let generation = new AbortController();
+
+function normalizePolicy(value) {
+  return {
+    enabled: value?.enabled !== false,
+    maxMB: menuCacheLimits.includes(value?.maxMB) ? value.maxMB : 256,
+    days: menuCacheDays.includes(value?.days) ? value.days : 180,
+  };
+}
+
+export function menuCachePolicy() {
+  try {
+    return normalizePolicy(
+      JSON.parse(globalThis.localStorage?.[policyKey] || "null"),
+    );
+  } catch {
+    return normalizePolicy();
+  }
+}
+
+export async function saveMenuCachePolicy(value) {
+  const policy = normalizePolicy({ ...menuCachePolicy(), ...value });
+  localStorage[policyKey] = JSON.stringify(policy);
+  if (!policy.enabled) await clearMenuCache();
+  else await menuCacheStats();
+}
 
 function remote(value) {
   const url = URL.parse(value);
@@ -31,8 +58,8 @@ function transaction(mode, work) {
       try {
         const tx = db.transaction(["images", "sizes"], mode);
         tx.onabort = () => reject(tx.error);
-        const request = work(tx.objectStore("images"), tx.objectStore("sizes"));
-        tx.oncomplete = () => resolve(request?.result);
+        const result = work(tx.objectStore("images"), tx.objectStore("sizes"));
+        tx.oncomplete = () => resolve(result?.());
       } catch (error) {
         reject(error);
       } finally {
@@ -44,35 +71,69 @@ function transaction(mode, work) {
 
 export async function readMenuImage(value) {
   const url = remote(value);
-  if (!url || !globalThis.indexedDB) return;
-  const blob = await transaction("readonly", (images) => images.get(url)).catch(
-    () => undefined,
-  );
-  if (raster.test(blob?.type)) return blob;
+  if (!url || !globalThis.indexedDB || !menuCachePolicy().enabled) return;
+  const signal = generation.signal;
+  const blob = await transaction("readonly", (images, sizes) => {
+    const metadata = sizes.get(url);
+    let image;
+    metadata.onsuccess = () => {
+      if (metadata.result?.at > Date.now() - menuCachePolicy().days * 86400000)
+        image = images.get(url);
+      else if (metadata.result) void menuCacheStats().catch(() => {});
+    };
+    return () => image?.result;
+  }).catch(() => undefined);
+  if (!signal.aborted && raster.test(blob?.type)) return blob;
 }
+
+// Trim from metadata only, keeping each blob and its size in one transaction.
+function trim(images, sizes) {
+  const request = sizes.getAll();
+  const kept = [];
+  request.onsuccess = () => {
+    const { enabled, maxMB, days } = menuCachePolicy();
+    const cutoff = Date.now() - days * 86400000;
+    let remaining = enabled ? maxMB * 1024 * 1024 : 0;
+    for (const item of request.result.sort((a, b) => b.at - a.at)) {
+      if (item.at > cutoff && item.bytes <= remaining) {
+        kept.push(item);
+        remaining -= item.bytes;
+      } else {
+        images.delete(item.url);
+        sizes.delete(item.url);
+      }
+    }
+  };
+  return () => kept;
+}
+
+async function entries() {
+  return globalThis.indexedDB ? transaction("readwrite", trim) : [];
+}
+
+export async function menuCacheStats() {
+  const items = await entries();
+  return {
+    count: items.length,
+    bytes: items.reduce((sum, item) => sum + item.bytes, 0),
+  };
+}
+
+// Reclaim expired entries even when no new images are downloaded.
+void menuCacheStats().catch(() => {});
 
 async function store(url, blob, signal) {
   await transaction("readwrite", (images, sizes) => {
     signal.throwIfAborted();
     images.put(blob, url);
     sizes.put({ url, bytes: blob.size, at: Date.now() });
-    // Never scan or deserialize the blobs themselves to enforce the limit.
-    const request = sizes.getAll();
-    request.onsuccess = () => {
-      let total = 0;
-      for (const item of request.result.sort((a, b) => b.at - a.at)) {
-        total += item.bytes;
-        if (total > maxBytes || item.at < Date.now() - 180 * 86400000) {
-          images.delete(item.url);
-          sizes.delete(item.url);
-        }
-      }
-    };
+    return trim(images, sizes);
   });
 }
 
 async function load(url, signal) {
   const cached = await readMenuImage(url);
+  signal.throwIfAborted();
   if (cached) return cached;
   // Keep warm reads independent of network work. A batch of newly filled
   // booths must not decode hundreds of full-resolution posters at once.
@@ -141,7 +202,8 @@ async function download(url, signal) {
 }
 
 function ensure(url) {
-  if (!url || !globalThis.indexedDB) return Promise.resolve();
+  if (!url || !globalThis.indexedDB || !menuCachePolicy().enabled)
+    return Promise.resolve();
   if (!flight.has(url)) {
     const signal = generation.signal;
     const job = load(url, signal)
@@ -159,10 +221,8 @@ export async function cacheMenuImage(value) {
 }
 
 export async function storedMenuImages() {
-  if (!globalThis.indexedDB) return [];
-  return transaction("readonly", (_, sizes) => sizes.getAllKeys()).catch(
-    () => [],
-  );
+  const items = await entries().catch(() => []);
+  return items.map((item) => item.url).sort();
 }
 export async function clearMenuCache() {
   generation.abort();
