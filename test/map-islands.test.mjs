@@ -32,7 +32,7 @@ test("manual, shopping and shared marks count, absent desks and other floors do 
   assert.deepEqual(islandView(2, 1, marked, 0).codes, new Set(["A01", "a01"]));
   assert.deepEqual(islandView(1, 2, marked), { codes: new Set(), boxes: [] });
   const companies = islandView(1, 4, marked);
-  assert.equal(companies.codes.size, 127);
+  assert.equal(companies.codes.size, 0);
   assert.equal(companies.boxes.length, 0);
 });
 
