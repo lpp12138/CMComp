@@ -258,6 +258,17 @@ for (const kind of ["github", "sheets"]) {
       }
       await write("share", "POST", shareAction(booth, personal));
       const id = c.team.booths[0].id;
+      personal.items[0].quantity = 5;
+      const previous = shareAction(booth, personal);
+      await write("share", "POST", previous);
+      await write("items/" + c.team.items[0].id, "PATCH", { purchased: 4 });
+      personal.items[0].quantity = 2;
+      await write("share", "POST", {
+        ...shareAction(booth, personal),
+        previous: previous.items,
+      });
+      assert.equal(c.team.items[0].quantity, 4);
+      assert.equal(c.team.items[0].purchased, 4);
       await write("items/batch", "POST", {
         boothId: id,
         rows: [{ name: "direct", price: 300, quantity: 2 }],

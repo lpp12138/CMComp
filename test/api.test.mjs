@@ -419,3 +419,18 @@ test('a bad final booth rolls back the import and retry reuses its receipt', asy
   assert.deepEqual(await api(a,'POST','booths/batch',body),first)
   assert.equal((await api(a,'GET','team')).booths.length,2)
 })
+
+test('reducing demand preserves purchases recorded while the requester was away', async t => {
+  const { api, a, b } = await setup(t)
+  const data = {
+    event: 'C110', source: 'source', booth: { name: 'A', space: 'A01a' },
+    items: [{ id: 'book', name: 'Book', price: 1, quantity: 5 }],
+  }
+  const { itemIds } = await api(a, 'POST', 'share', data)
+  await api(b, 'PATCH', 'items/' + itemIds[0].id, { purchased: 4 })
+  await api(a, 'POST', 'share', { ...data, previous: {} }, 400)
+  await api(a, 'POST', 'share', { ...data, previous: data.items, items: [{ ...data.items[0], quantity: 2 }] })
+  const [item] = (await api(a, 'GET', 'team')).items
+  assert.equal(item.quantity, 4)
+  assert.equal(item.purchased, 4)
+})

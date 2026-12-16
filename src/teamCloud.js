@@ -106,6 +106,15 @@ export function cloudEdit(
         ]) {
           if (prior[key] !== i[key]) merged[key] = i[key];
         }
+        // Reducing a private request cannot undo a purchase already recorded
+        // by the team while the requester was offline.
+        if (
+          prior.purchased === i.purchased &&
+          Number.isSafeInteger(merged.quantity) &&
+          merged.quantity > 0 &&
+          merged.purchased > merged.quantity
+        )
+          merged.quantity = merged.purchased;
         table.items.push(itemFields(merged));
       }
       table.items.push(
