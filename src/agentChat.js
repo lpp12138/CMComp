@@ -1,3 +1,4 @@
+import { missingCompanies } from "./companies.js";
 import { readMenuImage } from "./menuCache.js";
 import { assistantPrompt } from "./assistantPrompt.js";
 import { parseReply, finalCards, catalogPacer } from "./chatResults.js";
@@ -219,6 +220,13 @@ export async function runAgentTurn({
     retryLookup = false;
   let remainingCalls = 6,
     catalogCalls = 0;
+  let privateContext = false;
+  const localReads = [
+    "search_circles",
+    "recommend_circles",
+    "list_items",
+    starVision.name,
+  ];
   const discovery = () =>
     analyzeStars || webQueries.size > 0 || catalogCalls > 0;
   let fresh = analyzeStars,
@@ -243,7 +251,7 @@ export async function runAgentTurn({
       content: JSON.stringify({ query: message.query, cards }),
     };
   });
-  async function resolveRecommendations(answer) {
+  async function resolveRecommendations(answer, followUp) {
     if (!/^\s*(?:[-*•]|\d+[.)、．])/mu.test(answer)) return [];
     const match = () =>
       recommendedBooths(
@@ -259,10 +267,14 @@ export async function runAgentTurn({
       (item) =>
         !item.row &&
         item.url &&
-        !catalogTerms.has(item.name.normalize("NFKC").toLowerCase()),
+        ![...catalogTerms.values()].includes(
+          item.name.normalize("NFKC").toLowerCase(),
+        ),
     );
     if (
       candidate &&
+      followUp &&
+      !privateContext &&
       !starredOnly &&
       catalogTerms.size &&
       catalogCalls === catalogTerms.size &&
@@ -278,7 +290,7 @@ export async function runAgentTurn({
         try {
           const result = await ctx.searchOfficial(
             candidate.name,
-            catalogTerms.values().next().value,
+            undefined,
             signal,
           );
           current();
@@ -305,8 +317,8 @@ export async function runAgentTurn({
         ? [...previous, ...groups]
         : groups;
     let cards = finalCards(sources, answer, fresh, selection, checks);
-    if (webLeads.length && answer && !cards?.explicitSelection) {
-      const items = await resolveRecommendations(answer);
+    if (webLeads.length && answer && selection?.length !== 0) {
+      const items = await resolveRecommendations(answer, !selection?.length);
       const leads = [];
       const matches = new Map();
       for (const { name, url, row, seatSource } of items) {
@@ -314,6 +326,7 @@ export async function runAgentTurn({
           if (!starredOnly) leads.push({ name, url });
           continue;
         }
+        if (selection?.length) continue;
         if ((fresh && row.marked) || (starredOnly && !row.marked)) continue;
         const { crossCheck } = checkRow(row);
         if (crossCheck.status === "conflict") {
@@ -344,6 +357,8 @@ export async function runAgentTurn({
         if (live) {
           const { name, author, day, hall, space } = live;
           match.directory = { name, author, day, hall, space };
+          if (live.preview)
+            match.preview = "https://webcatalog.circle.ms/circle/" + live.webId;
         }
       }
       report(cards);
@@ -371,9 +386,12 @@ export async function runAgentTurn({
         analyzeStars,
       }),
     },
-    ...recent,
-    { role: "user", content: question },
   ];
+  for (const message of [...recent, { role: "user", content: question }]) {
+    const last = messages.at(-1);
+    if (last.role === message.role) last.content += "\n" + message.content;
+    else messages.push({ ...message });
+  }
   let remaining = maxImages,
     refreshed;
   function current() {
@@ -393,6 +411,7 @@ export async function runAgentTurn({
   async function readStars(args, images) {
     if (askedStars) throw Error("本轮已请求过星标社团头图");
     askedStars = true;
+    privateContext = true;
     const ctx = current();
     if (!ctx.isLocal || ctx.viewGit) throw Error("请在个人版使用网页目录");
     const names = preferenceNames(ctx.t.booths, args);
@@ -447,7 +466,7 @@ export async function runAgentTurn({
   if (analyzeStars && initial.isLocal && !initial.viewGit) {
     const images = [];
     const result = await readStars({}, images);
-    const text = question + "\n" + serialize(result);
+    const text = messages.at(-1).content + "\n" + serialize(result);
     messages.at(-1).content = images.length
       ? [{ type: "text", text }, ...images]
       : text;
@@ -473,7 +492,10 @@ export async function runAgentTurn({
     const available = offered.filter(({ function: { name } }) => {
       if (webFirst) return name === "web_search";
       if (retryLookup && name !== "web_catalog") return false;
-      if (discovery() && ["search_circles", "recommend_circles"].includes(name))
+      if (
+        (askedStars && name === starVision.name) ||
+        (discovery() && localReads.includes(name))
+      )
         return false;
       if (name === "web_search")
         return !webFailed && !googleDisplayed && webQueries.size < 2;
@@ -565,12 +587,21 @@ export async function runAgentTurn({
             "recommend_circles",
           ].includes(name) &&
           args.marked === false
-        )
+        ) {
           fresh = true;
-        if (name === "web_search" && args.marked === true) starredOnly = true;
+          starredOnly = false;
+        }
+        if (
+          !analyzeStars &&
+          ["web_search", "web_catalog"].includes(name) &&
+          args.marked === true
+        ) {
+          fresh = false;
+          starredOnly = true;
+        }
         if (
           discovery() &&
-          (["search_circles", "recommend_circles"].includes(name) ||
+          (localReads.includes(name) ||
             (name === "get_circle" && !catalogRows.has(args.id)))
         )
           throw Error(
@@ -605,10 +636,16 @@ export async function runAgentTurn({
         if (newRequest && catalogCalls >= 2)
           throw Error("官网搜索已结束，请根据已有结果直接作答。");
         if (image && !booth.imageUrl) throw Error("当前摊位未收录品书图片");
-        if (write || image) {
+        const external = privateContext && (name === "web_search" || catalog);
+        if ((write && name !== "scan_menus") || image || external) {
+          const originalLink = [booth?.webId, booth?.sourceId];
+          const originalImage = booth?.imageUrl;
           const allowed = await approve(
             {
-              title,
+              title: external
+                ? tr(name === "web_search" ? "搜索" : "读取官网目录")
+                : title,
+              external,
               args,
               imageUrl: image ? booth.imageUrl : "",
               target: boothTitle(booth) || ctx.t.name,
@@ -618,10 +655,13 @@ export async function runAgentTurn({
           );
           const latest = current();
           if (!allowed) throw Error("用户已拒绝此次操作");
+          const now = latest.t.booths.find((b) => b.id === id);
           if (
             id &&
-            latest.t.booths.find((b) => b.id === id)?.imageUrl !==
-              booth.imageUrl
+            (!now ||
+              now.imageUrl !== originalImage ||
+              now.webId !== originalLink[0] ||
+              now.sourceId !== originalLink[1])
           )
             throw Error("摊位数据已变化，请重新核对");
           if (
@@ -664,23 +704,45 @@ export async function runAgentTurn({
 
             if (!searches.has(key))
               searches.set(key, ctx.searchOfficial(query, args.day, signal));
-            result = await searches.get(key);
-            catalogTerms.set(query.normalize("NFKC").toLowerCase(), args.day);
+            try {
+              result = await searches.get(key);
+            } catch (error) {
+              searches.delete(key);
+              throw error;
+            }
+            catalogTerms.set(key, query.normalize("NFKC").toLowerCase());
             catalogQuery = { query, day: args.day };
             current();
           } else {
             if (["search_circles", "recommend_circles"].includes(name)) {
               args.limit = Math.min(10, args.limit ?? 10);
-              if (fresh) args.marked = false;
-              else if (starredOnly) args.marked = true;
             }
+            const dispatchArgs = { ...args };
+            if (catalog || name === "web_search") delete dispatchArgs.marked;
             result = await dispatchTool(
               name,
-              args,
-              { ...current(), writable: write },
+              dispatchArgs,
+              {
+                ...current(),
+                writable: write,
+                async approveMenus(batch) {
+                  const changes = batch.map((row) => ({
+                    ...row,
+                    name: ctx.t.booths.find((b) => b.id === row.id)?.name,
+                  }));
+                  const allowed = await approve(
+                    { title, args: { changes }, target: ctx.t.name },
+                    signal,
+                  );
+                  current();
+                  if (!allowed) throw Error("用户已拒绝此次操作");
+                },
+              },
               signal,
             );
           }
+          if (localReads.includes(name) || name === "get_circle")
+            privateContext = true;
           if (name === "web_search" && result.grounding) {
             current();
             onGrounding(result.grounding);
@@ -715,6 +777,21 @@ export async function runAgentTurn({
             });
             result = { ...result, results, crossChecks };
           }
+          if (catalog && !search && result.results) {
+            const team = result.saved ? await ctx.api("team") : current().t;
+            const index = new Map(
+              team.booths
+                .filter((b) => b.webId)
+                .map((b) => [String(b.webId), b]),
+            );
+            result.results = result.results.map((row) => {
+              const saved = index.get(String(row.webId));
+              if (saved) return { ...row, id: saved.id, marked: saved.marked };
+              return /^\d+$/.test(row.webId)
+                ? { ...row, id: "preview:" + row.webId, preview: true }
+                : row;
+            });
+          }
           if (name === "web_catalog" && result.results) {
             for (const row of result.results)
               if (row.id && row.name) catalogRows.set(row.id, row);
@@ -747,7 +824,15 @@ export async function runAgentTurn({
               if (team?.id === ctx.t.id)
                 refreshed = {
                   before: updated.t,
-                  after: { ...team, booths: team.booths.map(snapshot) },
+                  after: {
+                    ...team,
+                    booths: [
+                      ...team.booths,
+                      ...(updated.isLocal && team.event === "C109"
+                        ? missingCompanies(team.booths)
+                        : []),
+                    ].map(snapshot),
+                  },
                 };
             }
           }

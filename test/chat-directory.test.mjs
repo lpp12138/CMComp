@@ -141,7 +141,7 @@ test("empty chat searches Circle by day, then saves and revokes automatic starre
       message = {
         role: "assistant",
         content:
-          "候选如下\n1. **Spring Artist**（2日目 東1ア16ab）\n2. **Missing**（待核实）\n[[cards:none]]",
+          "候选如下\n1. **Spring Artist**（2日目 東1ア16ab）\n2. **Missing**（待核实）",
       };
     else if (n === 1 || n === 6)
       message = tool("web_catalog", { query, day: 2 });

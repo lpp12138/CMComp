@@ -401,10 +401,11 @@ test("name-only preference requests send no artwork or private fields, can searc
     {
       question: "What kinds of circles might I like?",
       history: [{ role: "user", content: "前の質問" }],
-      approve: () => assert.fail("No approval prompt for name-only analysis"),
+      approve: ({ external, args }) => external && args.query === "お花",
     },
   );
   assert.deepEqual(results[0].names, [booth.name]);
+  assert.equal(results[1].message, "no results");
   assert.match(requests[0].messages[0].content, /用户当前提问的语言/);
   assert.doesNotMatch(
     JSON.stringify(requests),
@@ -476,6 +477,7 @@ test("a burst of tool calls is bounded and only the final unstarred choices appe
   const answer = await runAgentTurn({
     question: "推荐 3 个新社团",
     analyzeStars: true,
+    approve: async ({ external }) => external === true,
     getContext: () => ctx,
     signal: new AbortController().signal,
     report: (row) => reports.push(row),
@@ -554,6 +556,7 @@ test("web-first recommendation waits for a matching event booth, never renders w
   const answer = await runAgentTurn({
     question: "推荐 3 个新社团",
     analyzeStars: true,
+    approve: async ({ external }) => external === true,
     getContext: () => ctx,
     signal: new AbortController().signal,
     report: (row) => reports.push(row),
@@ -854,7 +857,10 @@ test("prompt follows the actual capabilities across all preference modes", async
     });
     assert.equal(prompt.includes("web_catalog"), online);
     assert.equal(prompt.includes("web_search"), web);
-    assert.equal(prompt.includes("get_starred_preferences"), personal);
+    assert.equal(
+      prompt.includes("get_starred_preferences"),
+      personal && !analyzeStars,
+    );
     assert.equal(prompt.includes("只推荐未收藏"), analyzeStars);
     if (!online) {
       assert.match(prompt, /无法实时核对/);
@@ -978,7 +984,7 @@ test("web-only recommendations resolve the consignment host using the remaining 
                 {
                   id: "host",
                   name: "Blue Desk!",
-                  day,
+                  day: 1,
                   hall: "东1",
                   space: "ア01b",
                 },
@@ -992,7 +998,7 @@ test("web-only recommendations resolve the consignment host using the remaining 
     { tool_calls: [call("web_catalog", { query: "Organizer", day: 1 })] },
     {
       content:
-        "1. **Organizer**（在 **Blue Desk!** 摊位寄售）\n2. **Unknown Circle**（待核实）\n[[cards:none]]",
+        "1. **Organizer**（在 **Blue Desk!** 摊位寄售）\n2. **Unknown Circle**（待核实）",
     },
   ];
   await runAgentTurn({
@@ -1004,7 +1010,7 @@ test("web-only recommendations resolve the consignment host using the remaining 
   });
   assert.deepEqual(calls, [
     ["Organizer", 1],
-    ["Blue Desk!", 1],
+    ["Blue Desk!", undefined],
   ]);
   assert.deepEqual(
     reports[0].matches.map((m) => m.id),
@@ -1148,4 +1154,79 @@ test("Google search display is separate from follow-up model requests", async (t
     JSON.stringify(requests),
     /private-grounding|google suggestions/,
   );
+});
+
+test("a denied public lookup after a private read sends no request, including in the same turn", async () => {
+  const queries = [];
+  const ctx = workspace({
+    capabilities: { catalog: true },
+    searchOfficial: async (q) => queries.push(q),
+  });
+  const confirmations = [];
+  const { results, requests } = await action(
+    ctx,
+    [call("list_items", {}), call("web_catalog", { query: "items" })],
+    {
+      history: [
+        { role: "assistant", content: "hello" },
+        { role: "assistant", cards: [{ id }] },
+        { role: "user", content: "prior" },
+      ],
+      approve: async (request) => {
+        confirmations.push(request);
+        return false;
+      },
+    },
+  );
+  assert.deepEqual(
+    requests[0].messages.map((m) => m.role),
+    ["system", "assistant", "user"],
+  );
+  assert.equal(confirmations[0].args.query, "items");
+  assert.match(results[1].error, /拒绝/);
+  assert.deepEqual(queries, []);
+});
+
+test("a mark approved for an unlinked booth cannot target a newly linked favorite", async () => {
+  const ctx = workspace({ capabilities: { catalog: true } });
+  const { results } = await action(
+    ctx,
+    [call("set_mark", { id, marked: false })],
+    {
+      approve: async () => {
+        ctx.t.booths = [{ ...booth, webId: "345" }];
+        return true;
+      },
+    },
+  );
+  assert.match(results[0].error, /摊位数据已变化/);
+});
+
+test("scan approval presents the actual proposed changes before any writes", async () => {
+  const ctx = workspace({
+    capabilities: { scan: true },
+    scan: async () => [
+      {
+        id,
+        candidates: [
+          {
+            confident: true,
+            menuUrl: booth.menuUrl,
+            images: ["https://example.org/book.jpg"],
+            text: "menu",
+          },
+        ],
+      },
+    ],
+  });
+  let changes;
+  const { results } = await action(ctx, [call("scan_menus", { apply: true })], {
+    approve: async (request) => {
+      changes = request.args.changes;
+      return false;
+    },
+  });
+  assert.equal(changes[0].menuUrl, booth.menuUrl);
+  assert.equal(changes[0].imageUrl, "https://example.org/book.jpg");
+  assert.match(results[0].error, /拒绝/);
 });

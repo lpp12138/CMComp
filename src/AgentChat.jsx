@@ -49,6 +49,12 @@ const examples = [
   "按社团汇总购买清单和预算",
 ];
 function reviewText({ args }) {
+  if (args.changes)
+    return args.changes
+      .map((row) =>
+        [row.name, row.menuUrl, row.imageUrl].filter(Boolean).join("\n"),
+      )
+      .join("\n\n");
   if (args.rows)
     return args.rows
       .map(
@@ -122,11 +128,24 @@ function Evidence({ check }) {
 }
 function BoothCards({ matches, index, onDetails, onMap, menu, batch = 3 }) {
   const [limit, expand] = useState(batch);
-  const rows = matches.filter((m) => index.has(m.id));
+  const rows = matches.filter((m) => m.preview || index.has(m.id));
   if (!rows.length) return null;
   return (
     <section className="ac-cards">
-      {rows.slice(0, limit).map(({ id, reasons, evidence, directory }) => {
+      {rows.slice(0, limit).map((row) => {
+        const { id, reasons, evidence, directory, preview } = row;
+        if (preview)
+          return (
+            <article className="ac-lead" key={id}>
+              <strong>{directory.name}</strong>
+              <span>
+                D{directory.day} · {directory.space}
+              </span>
+              <a href={preview} target="_blank" rel="noreferrer">
+                Circle.ms ↗
+              </a>
+            </article>
+          );
         const b = directory
           ? { ...index.get(id), ...directory }
           : index.get(id);
@@ -599,7 +618,11 @@ export function AgentChat({
                 onClick={() => review.answer(true)}
               >
                 <Check />
-                {review.imageUrl ? "发送这张图片" : "确认修改"}
+                {review.imageUrl
+                  ? "发送这张图片"
+                  : review.external
+                    ? "搜索"
+                    : "确认修改"}
               </button>
             </div>
           </div>
