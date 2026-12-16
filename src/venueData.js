@@ -466,6 +466,7 @@ export const layersList = [
     "摊位",
     {
       numbers: "摊位号",
+      markedNumbers: "仅标记显示摊位号",
       names: "社团名称",
       thumbnails: "摊位缩略图",
       ab: "双摊标识",

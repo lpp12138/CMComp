@@ -56,6 +56,7 @@ export function PrintPreview({
   onReset,
   disabled,
   grid: { cols, rows },
+  startPage = 1,
 }) {
   const surface = useRef(null),
     canvas = useRef(null),
@@ -270,7 +271,7 @@ export function PrintPreview({
           >
             {Array.from({ length: rows * cols }, (_, i) => (
               <div key={i}>
-                <span>{i + 1}</span>
+                <span>{i + startPage}</span>
               </div>
             ))}
           </div>

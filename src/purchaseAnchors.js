@@ -1,3 +1,4 @@
+import { isPrintMark } from "./printMarks.js";
 import { deskSlots } from "./deskSlots.js";
 // Keep separate a/b shopping lists even though they share a desk code.
 export function purchaseAnchors({
@@ -8,6 +9,7 @@ export function purchaseAnchors({
   layers,
   rows,
   paper,
+  interactive = false,
 }) {
   const byId = new Map();
   for (const row of rows) {
@@ -19,17 +21,35 @@ export function purchaseAnchors({
   const anchors = [];
   function add(b, x, y, w = 0, h = 0) {
     const items = byId.get(b.id);
-    if (!items) return;
+    if (interactive ? !isPrintMark(b) : !items) return;
     x = (x - camera.x) * camera.k + size.w / 2;
     y = (y - camera.y) * camera.k + size.h / 2;
     if (x < 0 || x >= size.w || y < 0 || y >= size.h) return;
+    const lines = items
+      ? Array.from(items, ([name, n]) => name + " ×" + n)
+      : [];
+    if (interactive) {
+      const name = (b.corporate ? layers.companyNames : layers.names) && b.name;
+      anchors.push({
+        x,
+        y,
+        title:
+          [layers.numbers && b.space, name].filter(Boolean).join(" · ") || "●",
+        lines: [
+          ...(layers.purchases ? lines : []),
+          layers.note && b.note,
+          layers.qty && b.quantity > 0 && "×" + b.quantity,
+        ].filter(Boolean),
+      });
+      return;
+    }
     anchors.push({
       x,
       y,
       halfW: (w * camera.k) / 2,
       halfH: (h * camera.k) / 2,
       title: b.space || b.name,
-      lines: Array.from(items, ([name, n]) => name + " ×" + n),
+      lines,
     });
   }
   if (paper) {

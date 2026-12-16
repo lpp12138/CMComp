@@ -48,9 +48,20 @@ import { SocialLinks } from "./MenuReader.jsx";
 import { Progress, progressIcons } from "./Progress.jsx";
 import { progressLabels } from "./progress.js";
 import { tr } from "./i18n.js";
+import { isPrintMark } from "./printMarks.js";
 import { paintPurchases } from "./purchaseLabels.js";
 import { purchaseAnchors } from "./purchaseAnchors.js";
-import { MapExport } from "./MapExport.jsx";
+import {
+  atlasKey,
+  initialLayers,
+  emptyRoute,
+  read,
+  world,
+  floorBounds,
+  mapBooths,
+  routePoints,
+  walkingRoute,
+} from "./mapScene.js";
 import { islandView } from "./mapIslands.js";
 import { draw } from "./draw";
 import {
@@ -58,7 +69,6 @@ import {
   desks,
   eventNodes,
   floors,
-  ground,
   hallBoxes,
   miniPlans,
   contains,
@@ -66,20 +76,10 @@ import {
   stops,
   visibleTables,
 } from "./venueData.js";
-import { itinerary } from "./venueWalk.js";
+
 import { LayerPanel, WalkPanel, pointName } from "./Overview.jsx";
 import "./venue.css";
 
-const initialLayers = { preset: "browse", layers: preset("browse") };
-const emptyRoute = {
-  start: "main",
-  end: "",
-  via: [],
-  mode: "short",
-  closed: [],
-  avoid: [],
-  barriers: [],
-};
 const icons = {
   wc: Users,
   accessible: Accessibility,
@@ -95,26 +95,6 @@ const icons = {
   aisle: MapPin,
   corridor: MoveLeft,
 };
-const world = {
-  x: ground[0],
-  y: ground[1],
-  w: ground[2],
-  h: ground[3],
-  floor: 1,
-};
-const floorBounds = {
-  1: world,
-  2: { x: 142, y: 0, w: 699, h: 510 },
-  3: { x: 710, y: 0, w: 142, h: 190 },
-  4: { x: 592, y: 0, w: 250, h: 356 },
-};
-function read(key, backup) {
-  try {
-    return JSON.parse(localStorage[key]) || backup;
-  } catch {
-    return backup;
-  }
-}
 function save(key, value) {
   try {
     localStorage[key] = JSON.stringify(value);
@@ -225,11 +205,13 @@ function SplitDesk({ p, slots, layers, style, k, selected, onBroken }) {
             .filter(Boolean)
             .join(" · ");
         const label =
-          (layers.numbers && px >= 44
-            ? px >= 86
-              ? p.code
-              : p.code.slice(-2)
-            : "") + (layers.ab ? side : "");
+          layers.markedNumbers && (!row || !isPrintMark(row))
+            ? ""
+            : (layers.numbers && px >= 44
+                ? px >= 86
+                  ? p.code
+                  : p.code.slice(-2)
+                : "") + (layers.ab ? side : "");
         return (
           <div
             className="atlas-photo atlas-slot"
@@ -376,7 +358,9 @@ function BoothTile({ p, rows, layers, style, k, selected, onBroken }) {
             ))}
           </div>
           {title && <b>{title}</b>}
-          {layers.numbers && px >= 48 && <b>{first.space || p.code}</b>}
+          {layers.numbers &&
+            (!layers.markedNumbers || rows.some(isPrintMark)) &&
+            px >= 48 && <b>{first.space || p.code}</b>}
         </div>
       )}
       {!photos.length && title && <span className="atlas-name">{title}</span>}
@@ -458,8 +442,7 @@ function Mini({ camera, rect, move }) {
 }
 function Atlas({
   purchases,
-  exportOpen,
-  closeExport,
+  printView,
   expanded,
   expand,
   event,
@@ -487,12 +470,7 @@ function Atlas({
   team,
 }) {
   const detail = c109(event),
-    key =
-      "cmcomp.atlas.v3." +
-      event +
-      "." +
-      day +
-      (team ? ".team." + (scope || "") : ".personal");
+    key = atlasKey(event, day, team, scope);
   const [options, configure] = useState(() =>
     read("cmcomp.layers.v2", initialLayers),
   );
@@ -733,65 +711,28 @@ function Atlas({
     node.addEventListener("wheel", wheel, { passive: false });
     return () => node.removeEventListener("wheel", wheel);
   }, [size, custom, ratio]);
-  const { marked, destinations, pending } = useMemo(() => {
-    const marked = new Map(),
-      destinations = [],
-      pending = [];
-    if (detail)
-      for (const b of booths) {
-        const p = boothPoint(b);
-        if (!p) continue;
-        destinations.push(p);
-        if (b.hasItems && b.progress !== "bought") pending.push(p);
-        if (layers.todo && (!b.hasItems || b.progress === "bought")) continue;
-        if (!marked.has(p.code)) marked.set(p.code, []);
-        marked.get(p.code).push(b);
-      }
-    for (const values of marked.values())
-      if (values.length > 1)
-        values.sort(
-          (a, b) =>
-            Number(locate(a)?.side === "b") - Number(locate(b)?.side === "b"),
-        );
-    return { marked, destinations, pending };
-  }, [booths, detail, layers.todo]);
-  const points = useMemo(() => {
-    const list = [
-      ...destinations,
-      ...Object.values(stops),
-      ...(detail ? eventNodes.filter((p) => p.group) : []),
-    ];
-    if (detail) {
-      for (const id of [
-        settings.start,
-        settings.end,
-        ...settings.via,
-        target?.id,
-      ]) {
-        if (!id?.startsWith("t:") || list.some((v) => v.id === id)) continue;
-        const c = resolveSpace(id.slice(2), day);
-        if (c) list.push(desks.get(c.code));
-      }
-    }
-    return list;
-  }, [destinations, settings, target, detail, day]);
+  const { marked, destinations, pending } = useMemo(
+    () => mapBooths(booths, detail, layers.todo),
+    [booths, detail, layers.todo],
+  );
+  const points = useMemo(
+    () => routePoints(destinations, settings, detail, day, target),
+    [destinations, settings, target, detail, day],
+  );
   const routeKey = JSON.stringify(
     [settings.start, settings.end, ...settings.via].map((id) => {
       const p = points.find((v) => v.id === id);
       return p ? [p.id, p.x, p.y, p.name, p.priority] : null;
     }),
   );
-  const route = useMemo(() => {
-    const find = (id) => points.find((p) => p.id === id);
-    return itinerary({
-      ...settings,
-      start: find(settings.start),
-      end: find(settings.end),
-      via: settings.via.map(find),
-      detail,
-      day,
-    });
-  }, [settings, routeKey, day]);
+  const route = useMemo(
+    () => walkingRoute(points, settings, detail, day),
+    [settings, routeKey, day, detail],
+  );
+  useLayoutEffect(() => {
+    if (ready && !placing && printView)
+      printView.current = { key, rect, floor };
+  });
   const islands = useMemo(
     () =>
       detail && !custom && options.radius != null
@@ -1459,36 +1400,6 @@ function Atlas({
         >
           {expanded ? <Shrink /> : <Expand />}
         </button>
-        {exportOpen && (
-          <MapExport
-            close={closeExport}
-            rows={purchases}
-            {...{
-              event,
-              day,
-              rect,
-              floor,
-              detail,
-              layers,
-              marked,
-              route,
-              enabled,
-              islands,
-            }}
-            bounds={custom ? customBox : floorBounds[floor]}
-            paper={
-              custom
-                ? {
-                    image: port.current?.querySelector(".cv-paper img"),
-                    booths,
-                    ratio,
-                  }
-                : null
-            }
-            blockades={settings.barriers}
-            closed={settings.closed}
-          />
-        )}
         {panel === "layers" && (
           <LayerPanel
             value={options}

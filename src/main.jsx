@@ -71,7 +71,7 @@ import {
   Layers,
   UserPlus,
   ArrowDownToLine,
-  ArrowUpFromLine,
+  Printer,
   Circle,
   CircleMinus,
   CheckCircle2,
@@ -80,6 +80,7 @@ import { personalApi } from "./personal";
 import BatchItems from "./BatchItems";
 import MenuReader from "./MenuReader";
 import Venue from "./Venue";
+import { PrintMap } from "./PrintMap.jsx";
 import { halls, locate, c109, boothMatches, resolveSpace } from "./layout";
 import {
   api as request,
@@ -146,6 +147,7 @@ const pages = [
   "本地设置",
   "企业摊",
   "队伍列表",
+  "打印地图",
 ];
 const key = eventKey("cmcomp.token");
 let gasInvite = takeGasInvite();
@@ -284,7 +286,15 @@ function App() {
       gasInvite ? "连接 Google 表格" : invite ? "加入队伍" : "",
     ),
     [page, go] = useState(
-      invite ? 0 : shortcut === "shopping" ? 2 : shortcut === "menus" ? 1 : 0,
+      invite
+        ? 0
+        : shortcut === "print"
+          ? 7
+          : shortcut === "shopping"
+            ? 2
+            : shortcut === "menus"
+              ? 1
+              : 0,
     ),
     [day, date] = useState(1),
     [selected, select] = useState(""),
@@ -298,7 +308,7 @@ function App() {
     [quick, setQuick] = useState(initialFilters?.quick || ""),
     [color, setColor] = useState(initialFilters?.color || 0),
     [receipt, setReceipt] = useState(null),
-    [exportOpen, setExportOpen] = useState(false),
+    printView = useRef(null),
     [hideList, setHideList] = useState(
       () => localStorage["cmcomp.map.hideList"] === "1",
     ),
@@ -863,7 +873,7 @@ function App() {
     [t, day],
   );
   const purchases = React.useMemo(
-    () => (page === 0 ? purchaseRows(t, day) : []),
+    () => (page === 0 || page === 7 ? purchaseRows(t, day) : []),
     [t, day, page],
   );
   const extra = React.useMemo(
@@ -891,6 +901,21 @@ function App() {
       return new Set();
     }
   }, [page, day, t.id]);
+  const enrichBooth = (v) => ({
+    ...v,
+    remaining: (entries.get(v.id) || []).reduce(
+      (n, i) => n + i.quantity - purchasedQuantity(i, v),
+      0,
+    ),
+    hasItems: entries.has(v.id),
+    quantity: (entries.get(v.id) || []).reduce((n, i) => n + i.quantity, 0),
+    team: !isLocal || sharingList.shared(v),
+    seen: seen.has(v.id),
+  });
+  const printBooths = React.useMemo(
+    () => (page === 7 ? [...todays, ...extra].map(enrichBooth) : []),
+    [page, todays, extra, entries, isLocal, sharingList.sharedBooths, seen],
+  );
   const currentHalls = [...new Set(todays.map((v) => v.hall))].sort(
     (a, b) => halls.indexOf(a) - halls.indexOf(b),
   );
@@ -1570,6 +1595,7 @@ function App() {
               [BookOpen, 1],
               [Users, 6],
               [ShoppingBag, 2],
+              [Printer, 7],
             ].map(([Icon, i]) => (
               <button
                 key={i}
@@ -1786,7 +1812,12 @@ function App() {
                 ))}
               </div>
               <div className="actions">
-                {page === 5 ? (
+                {page === 7 ? (
+                  <button onClick={() => navTo(0)}>
+                    <MapIcon />
+                    摊位地图
+                  </button>
+                ) : page === 5 ? (
                   <a
                     href="https://www.comiket.co.jp/info-a/C109/C109kigyou/"
                     target="_blank"
@@ -1815,9 +1846,9 @@ function App() {
                 ) : viewGit ? (
                   <>
                     {page === 0 && (
-                      <button onClick={() => setExportOpen(true)}>
-                        <ArrowUpFromLine />
-                        导出
+                      <button onClick={() => navTo(7)}>
+                        <Printer />
+                        打印地图
                       </button>
                     )}
                     <button className="primary" onClick={manageGit}>
@@ -1847,9 +1878,9 @@ function App() {
                         </button>
                       )}
                     {page === 0 && (
-                      <button onClick={() => setExportOpen(true)}>
-                        <ArrowUpFromLine />
-                        导出
+                      <button onClick={() => navTo(7)}>
+                        <Printer />
+                        打印地图
                       </button>
                     )}
                     {page === 3 && isLocal && (
@@ -1895,7 +1926,19 @@ function App() {
                 {tr(sharingList.status)}
               </p>
             )}
-            {page === 6 ? (
+            {page === 7 ? (
+              <PrintMap
+                key={JSON.stringify([t.event, t.id, day, isLocal])}
+                event={t.event}
+                day={day}
+                team={!isLocal}
+                scope={t.id}
+                booths={printBooths}
+                rows={purchases}
+                imageUrl={t.maps?.[day]}
+                lastView={printView.current}
+              />
+            ) : page === 6 ? (
               <TeamDirectory
                 key={t.id + ":" + day}
                 team={t}
@@ -2025,8 +2068,7 @@ function App() {
                     <div className="stage">
                       <Venue
                         purchases={purchases}
-                        exportOpen={exportOpen}
-                        closeExport={() => setExportOpen(false)}
+                        printView={printView}
                         key={t.id}
                         scope={t.id}
                         day={day}
@@ -2056,16 +2098,7 @@ function App() {
                         booths={(query
                           ? list
                           : [...list, ...filtered(extra)]
-                        ).map((v) => ({
-                          ...v,
-                          hasItems: entries.has(v.id),
-                          quantity: (entries.get(v.id) || []).reduce(
-                            (n, i) => n + i.quantity,
-                            0,
-                          ),
-                          team: !isLocal || sharingList.shared(v),
-                          seen: seen.has(v.id),
-                        }))}
+                        ).map(enrichBooth)}
                         selectedId={b?.id}
                         onSelect={active}
                         onInspect={canBrowse && !modal ? inspectSocial : null}

@@ -194,10 +194,10 @@
     max-width: 32%;
     overflow-wrap: anywhere;
   }
-  body:has(:is(.shopping, .team-list)):has(.ac-launch:not([style])) .bar nav {
+  body:has(:is(.shopping, .team-list, .print-map)):has(.ac-launch:not([style])) .bar nav {
     padding-right: calc(54px + env(safe-area-inset-right));
   }
-  body:has(:is(.shopping, .team-list)) .ac-launch:not([style]) {
+  body:has(:is(.shopping, .team-list, .print-map)) .ac-launch:not([style]) {
     right: calc(7px + env(safe-area-inset-right));
     bottom: calc(7px + env(safe-area-inset-bottom));
     width: 44px;

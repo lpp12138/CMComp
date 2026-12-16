@@ -1,0 +1,213 @@
+.print-map {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(302px, 26%);
+  gap: 16px;
+  --print-height: clamp(340px, calc(100dvh - 410px), 770px);
+  align-items: start;
+}
+.print-work,
+.print-controls {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+  padding: 16px;
+  margin: 0;
+  border-radius: 16px;
+  background: var(--panel, #fff);
+  border: 1px solid var(--line);
+}
+.print-map button,
+.print-map select {
+  font-size: 13px;
+  min-height: 34px;
+  padding: 6px 10px;
+}
+.print-work button {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+.print-work button[aria-pressed="true"] {
+  background: #eeefff;
+  color: #4642c5;
+  border-color: #c7c6ff;
+}
+.print-toolbar,
+.print-save,
+.print-sheets {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.print-toolbar strong {
+  margin-left: auto;
+  color: var(--gray);
+  font-size: 13px;
+}
+.print-sheets {
+  overflow-x: auto;
+  flex-wrap: nowrap;
+  scrollbar-width: thin;
+}
+.print-sheets button {
+  font-size: 12px;
+  min-height: 30px;
+  padding: 4px 8px;
+  flex: none;
+}
+.print-save select {
+  width: auto;
+}
+.print-save button {
+  margin-left: auto;
+  min-width: 115px;
+}
+.print-controls {
+  font-size: 14px;
+  max-height: calc(var(--print-height) + 174px);
+  overflow: auto;
+  scrollbar-width: thin;
+}
+.print-controls details summary {
+  cursor: pointer;
+  font-weight: 650;
+}
+.print-map .print-settings {
+  display: grid;
+  gap: 8px;
+}
+.print-map .print-settings label {
+  display: grid;
+  grid-template-columns: 1fr minmax(0, 1.7fr);
+  align-items: center;
+  gap: 6px;
+  font-weight: 600;
+}
+.print-map small {
+  display: block;
+  color: var(--gray);
+  font-size: 12px;
+  line-height: 1.55;
+}
+.print-controls > .print-marks {
+  border-block: 1px solid var(--line);
+  padding-block: 8px;
+}
+.print-controls details > div > small {
+  margin-top: 10px;
+}
+.print-map .print-checks {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 4px 8px;
+}
+.print-map .print-checks label {
+  display: flex;
+  align-items: center;
+  flex-direction: row;
+  gap: 6px;
+  min-height: 30px;
+  font-size: 13px;
+  line-height: 1.3;
+}
+.print-map .print-checks input {
+  margin: 0;
+  width: 16px;
+  height: 16px;
+  flex: none;
+  accent-color: var(--blue);
+}
+.print-list {
+  overflow: auto;
+  max-height: var(--print-height);
+  font-size: 13px;
+}
+.print-list table {
+  border-collapse: collapse;
+  width: 100%;
+  text-align: left;
+}
+.print-list th,
+.print-list td {
+  padding: 10px 8px;
+  border-bottom: 1px solid var(--line);
+  min-width: 60px;
+  overflow-wrap: anywhere;
+}
+.print-list td:nth-child(-n + 2) {
+  min-width: 134px;
+}
+.print-list th {
+  background: var(--panel, #f2f5fb);
+  position: sticky;
+  top: 0;
+}
+.print-list tfoot th {
+  bottom: 0;
+}
+@media (max-width: 860px) {
+  .print-map {
+    grid-template-columns: minmax(0, 1fr);
+    --print-height: clamp(240px, 34dvh, 370px);
+    gap: 10px;
+  }
+  .print-work,
+  .print-controls {
+    padding: 10px;
+    gap: 8px;
+  }
+  .print-controls {
+    max-height: clamp(310px, 44dvh, 530px);
+  }
+  .print-map .print-save button {
+    min-width: 0;
+    flex: auto;
+  }
+  .print-map .print-save select {
+    max-width: 40%;
+    padding-inline: 4px;
+  }
+  .print-map .print-toolbar button {
+    padding-inline: 6px;
+  }
+  .print-map .print-controls {
+    scroll-padding-block: 12px;
+  }
+  .print-map .print-work {
+    scroll-margin-top: 72px;
+  }
+}
+@media (max-width: 450px) {
+  main:has(.print-map) .top .actions {
+    display: none;
+  }
+  .print-map .print-save {
+    flex-wrap: nowrap;
+  }
+  .print-map .print-save button {
+    white-space: normal;
+  }
+  .print-map .print-list {
+    max-height: 38dvh;
+  }
+  .print-map .print-save select:nth-child(2) {
+    flex-shrink: 0;
+    min-width: 92px;
+  }
+  .print-map .print-save button svg {
+    display: none;
+  }
+  .print-map :is(button, select, input, summary) {
+    scroll-margin-block: 80px;
+  }
+}
+@media (min-width: 1161px) and (max-width: 1500px) {
+  .bar nav button svg {
+    display: none;
+  }
+  .bar nav {
+    gap: 5px;
+  }
+}

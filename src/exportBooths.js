@@ -1,3 +1,4 @@
+import { isPrintMark } from "./printMarks.js";
 import { deskSlots } from "./deskSlots.js";
 import { progressLabels } from "./progress.js";
 
@@ -88,11 +89,13 @@ export async function paintBooths(
           ? "ab"
           : "";
       const label =
-        (layers.numbers
-          ? width < 36 && !corporate
-            ? p.code.slice(-2)
-            : p.code
-          : "") + (layers.ab ? side : "");
+        layers.markedNumbers && !group.some(isPrintMark)
+          ? ""
+          : (layers.numbers
+              ? width < 36 && !corporate
+                ? p.code.slice(-2)
+                : p.code
+              : "") + (layers.ab ? side : "");
       const count = group.reduce((n, b) => n + (b.quantity || 0), 0);
       const flags = [
         layers.star && group.some((b) => b.marked) && "★",

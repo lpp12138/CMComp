@@ -1,3 +1,4 @@
+import { isPrintMark } from "./printMarks.js";
 import { paintGenreAreas } from "./genreAreas.js";
 import { deskSlots } from "./deskSlots.js";
 // World positions use approximate metres. Always draw to the viewport rather
@@ -408,9 +409,8 @@ export function draw(
       if (t.cell.corporate && !layers.companies) continue;
       const { x, y, w, h, cell, code } = t;
       const list = marked.get(code) || [];
-      const active = list.find(
-        (b) => !b.catalog || b.marked || b.hasItems || b.team,
-      );
+      const active = list.find(isPrintMark);
+      const numbers = layers.numbers && (!layers.markedNumbers || !!active);
       const selected = focus?.code === code;
       const tint =
         active &&
@@ -474,9 +474,12 @@ export function draw(
           c.strokeStyle = "#8795a6";
           c.lineWidth = 0.75 / k;
           c.strokeRect(sx - w / 4, y - h / 2, w / 2, h);
-          if (layers.numbers || layers.ab)
+          if (
+            (numbers || layers.ab) &&
+            (!layers.markedNumbers || (b && isPrintMark(b)))
+          )
             label(
-              (layers.numbers ? code.slice(-2) : "") + (layers.ab ? side : ""),
+              (numbers ? code.slice(-2) : "") + (layers.ab ? side : ""),
               sx,
               y,
               color ? "white" : "#273952",
@@ -491,7 +494,7 @@ export function draw(
         ? layers.companyNames && (list[0]?.name || cell.name)
         : layers.names && list[0]?.name;
       const ink = highlight ? "white" : "#273952";
-      if (layers.numbers)
+      if (numbers)
         label(
           cell.corporate ? code : String(cell.n).padStart(2, "0"),
           x,
@@ -507,7 +510,7 @@ export function draw(
             .slice(0, Math.max(3, Math.floor((w * k) / 9)))
             .join(""),
           x,
-          y + (layers.numbers ? 9 / k : 0),
+          y + (numbers ? 9 / k : 0),
           ink,
           null,
           11,

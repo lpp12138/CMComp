@@ -128,3 +128,21 @@ test("double cuts tolerate failed images, and company menus follow their own swi
     ["menu"],
   );
 });
+
+test("marked-only numbers respect separate a/b marks without hiding neighbor names", async () => {
+  const rows = [
+    { space: "A01a", name: "First", day: 1, catalog: true, marked: true },
+    { space: "A01b", name: "Second", day: 1, catalog: true },
+  ];
+  const layers = { markedNumbers: true, numbers: true, names: true, ab: true };
+  assert.deepEqual(
+    (await render(rows, layers)).text.map(([s]) => s),
+    ["A01a", "First", "Second"],
+  );
+  assert.deepEqual(
+    (await render(rows, { ...layers, markedNumbers: false })).text.map(
+      ([s]) => s,
+    ),
+    ["A01a", "First", "A01b", "Second"],
+  );
+});

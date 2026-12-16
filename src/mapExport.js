@@ -1,3 +1,4 @@
+import { isPrintMark } from "./printMarks.js";
 import { paintPurchases } from "./purchaseLabels.js";
 import { purchaseAnchors } from "./purchaseAnchors.js";
 import { draw } from "./draw.js";
@@ -26,8 +27,7 @@ function overviewMarks(c, { tables, marked, camera, size, layers }) {
   for (const p of tables) {
     if (p.cell.corporate || p.w * k >= 48) continue;
     const rows = marked.get(p.code);
-    if (!rows?.some((b) => !b.catalog || b.marked || b.hasItems || b.team))
-      continue;
+    if (!rows?.some(isPrintMark)) continue;
     const left = (p.x - x) * k + size.w / 2,
       top = (p.y - y) * k + size.h / 2;
     const r = (p.w * k) / 2 + 2;
@@ -98,7 +98,14 @@ function captions(c, { size, camera, enabled, pointName, layers, tr, paper }) {
     for (const b of paper.booths) {
       if (b.x == null || b.y == null) continue;
       tag(
-        [b.space, b.name].filter(Boolean).join(" "),
+        [
+          layers.numbers &&
+            (!layers.markedNumbers || isPrintMark(b)) &&
+            b.space,
+          layers.names && b.name,
+        ]
+          .filter(Boolean)
+          .join(" ") || "●",
         (b.x - x) * k + size.w / 2,
         (b.y / paper.ratio - y) * k + size.h / 2,
         "#5146ba",
@@ -173,10 +180,19 @@ function labelMargin(canvas, unplaced) {
     return { output: canvas, retry };
   }
   canvas.width = 0;
-  return { output, retry };
+  return {
+    output,
+    retry,
+    transform: { left, top, scaleX: w / width, scaleY: h / height },
+  };
 }
 
-export async function renderMap(options, rect, edge) {
+export async function renderMap(
+  options,
+  rect,
+  edge,
+  { preview = false, interactive = false } = {},
+) {
   const { day, floor, islands, detail, paper } = options;
   const { camera, size } = exportFrame(rect, floor, edge);
   const canvas = document.createElement("canvas");
@@ -230,18 +246,38 @@ export async function renderMap(options, rect, edge) {
   const labels = anchors.length
     ? paintPurchases(canvas, anchors, { unplaced })
     : { placed: 0, omitted: 0 };
-  let image = canvas;
+  let image = canvas,
+    transform = { left: 0, top: 0, scaleX: 1, scaleY: 1 };
   if (unplaced.length) {
-    const { output, retry } = labelMargin(canvas, unplaced);
+    const {
+      output,
+      retry,
+      transform: adjusted,
+    } = labelMargin(canvas, unplaced);
+    if (adjusted) transform = adjusted;
     image = output;
     labels.placed += retry.placed;
     labels.omitted = retry.omitted;
   }
   const { width: w, height: h } = image;
+  if (preview) return { canvas: image, w, h, missing, ...labels };
+  const marks = interactive
+    ? purchaseAnchors({
+        ...options,
+        camera,
+        size,
+        tables,
+        interactive: true,
+      }).map(({ x, y, ...rest }) => ({
+        ...rest,
+        x: (x * transform.scaleX + transform.left) / w,
+        y: (y * transform.scaleY + transform.top) / h,
+      }))
+    : undefined;
   const blob = await new Promise((resolve) =>
     image.toBlob(resolve, "image/png"),
   );
   image.width = 0;
   if (!blob) throw new Error("PNG encoding failed");
-  return { blob, missing, w, h, ...labels };
+  return { blob, marks, missing, w, h, ...labels };
 }
