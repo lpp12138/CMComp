@@ -403,6 +403,8 @@ export function useFeed(active, booths, load, options, clearFilters) {
       }
     }
   }
+  const latestRun = useRef(run);
+  latestRun.current = run;
   useEffect(() => {
     if (!active) return;
     const timer = setTimeout(() => {
@@ -411,7 +413,7 @@ export function useFeed(active, booths, load, options, clearFilters) {
       if (pending) run("search", ...pending);
       else run("resume");
     }, 100);
-    const poll = setInterval(() => run("watch"), 3500);
+    const poll = setInterval(() => latestRun.current("watch"), 3500);
     return () => {
       clearTimeout(timer);
       clearInterval(poll);

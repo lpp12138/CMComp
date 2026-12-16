@@ -1,3 +1,4 @@
+import { flushSync } from "react-dom";
 import { tr } from "./i18n.js";
 import { useMenuImage } from "./menuCache.js";
 import React, { useEffect, useRef, useState } from "react";
@@ -51,19 +52,17 @@ export function MenuZoom({
   };
   const prev = next(-1),
     after = next(1);
-  function change(value, x, y) {
+  function change(value, x, y, dx = 0, dy = 0) {
     const el = pane.current;
     const rect = el.getBoundingClientRect();
     x = x == null ? el.clientWidth / 2 : x - rect.left;
     y = y == null ? el.clientHeight / 2 : y - rect.top;
     const ratio = Math.max(1, Math.min(7, value)) / level.current;
-    const left = (el.scrollLeft + x) * ratio - x,
-      top = (el.scrollTop + y) * ratio - y;
+    const left = (el.scrollLeft + x) * ratio - x - dx,
+      top = (el.scrollTop + y) * ratio - y - dy;
     level.current *= ratio;
-    zoom(level.current);
-    requestAnimationFrame(() =>
-      el.scrollTo({ left, top, behavior: "instant" }),
-    );
+    flushSync(() => zoom(level.current));
+    el.scrollTo({ left, top, behavior: "instant" });
   }
   useEffect(() => {
     const el = dialog.current;
@@ -112,8 +111,10 @@ export function MenuZoom({
     if (distance(old) > 0)
       change(
         (level.current * distance(e)) / distance(old),
-        (e.clientX + second.clientX) / 2,
-        (e.clientY + second.clientY) / 2,
+        (old.clientX + second.clientX) / 2,
+        (old.clientY + second.clientY) / 2,
+        (e.clientX - old.clientX) / 2,
+        (e.clientY - old.clientY) / 2,
       );
   }
   return (
@@ -212,7 +213,16 @@ export function MenuZoom({
         onDoubleClick={(e) => change(scale > 1 ? 1 : 2.5, e.clientX, e.clientY)}
         onPointerDown={(e) => {
           if (e.button !== 0) return;
-          pane.current.setPointerCapture(e.pointerId);
+          const el = pane.current;
+          const box = el.getBoundingClientRect();
+          if (
+            e.clientX - box.left >= el.clientWidth ||
+            e.clientY - box.top >= el.clientHeight
+          ) {
+            tap.current = null;
+            return;
+          }
+          el.setPointerCapture(e.pointerId);
           fingers.current.set(e.pointerId, e);
         }}
         onPointerMove={drag}

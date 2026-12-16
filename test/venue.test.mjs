@@ -206,3 +206,23 @@ test("every floor uses its official geometry in the minimap and the corridors fo
       .failed,
   );
 });
+
+test("south food area and permanent restrooms remain reachable without desk data", () => {
+  const route = itinerary({
+    start: stops.sl3,
+    end: stops.foodSouth,
+    mode: "accessible",
+    detail: false,
+  });
+  assert.ok(route.metres < 80);
+  for (const end of Object.values(stops).filter((p) => p.kind === "wc"))
+    assert.ok(
+      !itinerary({ start: stops.main, end, detail: false }).failed,
+      end.id,
+    );
+  const all = visibleTables(1, { x: -1e8, y: -1e8, w: 2e8, h: 2e8 }, 1);
+  assert.equal(
+    all.length,
+    visibleTables(1, { x: 0, y: 0, w: 870, h: 560 }, 1).length,
+  );
+});

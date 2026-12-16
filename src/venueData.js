@@ -118,22 +118,33 @@ export const desks = new Map(
 // Keep panning and tapping local to the affected cartographic tiles.
 const bins = new Map(),
   tile = 16;
+const bounds = new Map();
 const bin = (f, x, y) => f * 1000000 + y * 1000 + x;
 for (const t of desks.values()) {
-  const id = bin(t.floor, Math.floor(t.x / tile), Math.floor(t.y / tile));
+  const x = Math.floor(t.x / tile),
+    y = Math.floor(t.y / tile);
+  const box = bounds.get(t.floor) || { left: x, right: x, top: y, bottom: y };
+  box.left = Math.min(box.left, x);
+  box.right = Math.max(box.right, x);
+  box.top = Math.min(box.top, y);
+  box.bottom = Math.max(box.bottom, y);
+  bounds.set(t.floor, box);
+  const id = bin(t.floor, x, y);
   if (!bins.has(id)) bins.set(id, []);
   bins.get(id).push(t);
 }
 export function visibleTables(floor, rect, day) {
   const output = [];
+  const box = bounds.get(floor);
+  if (!box) return output;
   for (
-    let x = Math.floor((rect.x - 16) / tile);
-    x <= Math.ceil((rect.x + rect.w + 16) / tile);
+    let x = Math.max(box.left, Math.floor((rect.x - 16) / tile));
+    x <= Math.min(box.right, Math.ceil((rect.x + rect.w + 16) / tile));
     x++
   )
     for (
-      let y = Math.floor((rect.y - 16) / tile);
-      y <= Math.ceil((rect.y + rect.h + 16) / tile);
+      let y = Math.max(box.top, Math.floor((rect.y - 16) / tile));
+      y <= Math.min(box.bottom, Math.ceil((rect.y + rect.h + 16) / tile));
       y++
     ) {
       const list = bins.get(bin(floor, x, y));
@@ -394,7 +405,7 @@ path("aisle", "s1", "southEsc1", "sl1");
 path("aisle", "s2", "su1");
 path("aisle", "s3", "southEsc4", "sl4");
 path("aisle", "s4", "su4", "toiletSouth4");
-path("aisle", "foodSouth", "southEsc3");
+path("aisle", "foodSouth", "southEsc3", "sl3");
 path("aisle", "southEsc2", "southHall", "sl2");
 for (const id of ["sl", "su"])
   path("lift", id + "1", id + "2", id + "3", id + "4");

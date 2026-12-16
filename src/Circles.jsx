@@ -102,7 +102,7 @@ function Directory({
     };
     show(saved?.count || 40);
     const frame = requestAnimationFrame(() => {
-      if (saved) window.scrollTo({ top: y, behavior: "instant" });
+      window.scrollTo({ top: y, behavior: "instant" });
       window.addEventListener("scroll", scroll, { passive: true });
     });
     return () => {

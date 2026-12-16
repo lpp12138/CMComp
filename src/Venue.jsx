@@ -842,6 +842,18 @@ function Atlas({
         : "",
     [tables, k, hallFilter, layers.thumbnails, custom, connecting, onViewport],
   );
+  const membership =
+    team || restricted || layers.todo
+      ? visible
+          .split(",")
+          .map((code) =>
+            marked
+              .get(code)
+              ?.map((b) => b.id)
+              .join("|"),
+          )
+          .join(",")
+      : "";
   useEffect(() => {
     if (!visible) {
       queue.update([]);
@@ -873,7 +885,7 @@ function Atlas({
     );
     return () => clearTimeout(timer);
     // Saving a batch changes marked. It must not restart an in-flight read.
-  }, [visible, queue, retry]);
+  }, [visible, queue, retry, membership, team, restricted, layers.todo]);
   // Inspect the actual displayed size, including old IndexedDB cuts saved
   // before we tracked previews. Zoom can change without changing desk IDs.
   useEffect(() => {
@@ -1124,7 +1136,7 @@ function Atlas({
     ps.set(e.pointerId, e);
     const b = gesture(ps, r);
     move((old) => {
-      const v = old || view,
+      const v = (custom && old?.floor !== 0 ? view : old) || view,
         updated = a.d ? zoom(v, b.d / a.d, a.x, a.y) : v;
       return {
         ...updated,
@@ -1259,7 +1271,9 @@ function Atlas({
                 onLoad={({ currentTarget: img }) => {
                   const ratio = img.naturalWidth / img.naturalHeight;
                   setRatio(ratio);
-                  move(fit({ ...customBox, h: 100 / ratio }, size));
+                  if (size.w && size.h)
+                    move(fit({ ...customBox, h: 100 / ratio }, size));
+                  else move(null);
                 }}
                 alt="本地底图"
                 draggable={false}

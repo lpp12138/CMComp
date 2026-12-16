@@ -97,9 +97,9 @@ export function InlineNote({ b, save }) {
     [previous, undo] = useState(null);
   async function submit(value) {
     if (saving || value == null) return;
+    fail("");
     if (value === (b.note || "")) return change(null);
     lock(true);
-    fail("");
     try {
       await save(value);
       undo(b.note || "");
@@ -135,6 +135,7 @@ export function InlineNote({ b, save }) {
             if (e.key === "Escape") {
               e.preventDefault();
               e.stopPropagation();
+              fail("");
               change(null);
             } else if (e.key === "Enter" && (e.ctrlKey || e.metaKey))
               e.currentTarget.blur();

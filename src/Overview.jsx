@@ -220,7 +220,7 @@ export function WalkPanel({
           day={detail ? day : null}
           name="途经"
           set={(p) => {
-            update({ via: [...via, p.id] });
+            update({ via: [...new Set([...via, p.id])] });
             add(false);
           }}
           options={options}

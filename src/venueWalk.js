@@ -72,7 +72,7 @@ function gridFor(group, day) {
       if (next % 2 === 0) grid[j * w + i] = 1;
     }
   }
-  for (const cell of plan.tables) {
+  for (const cell of day === null ? [] : plan.tables) {
     if (!hasTableFootprint(cell, day)) continue;
     const p = desks.get(cell.code);
     block(p, p.w + 0.19, p.h + 0.19);
@@ -259,14 +259,21 @@ function journey(
   for (const edge of links) add(edge);
   for (const p of [start, end]) {
     if (edges.has(p.id)) continue;
-    if (!detail || !p.group || transit.has(p.id)) return null;
+    // Before publication only permanent facilities are routable. Use the
+    // building outline and walls without importing another event's desks.
+    if (
+      (!detail && stops[p.id]?.kind !== "wc") ||
+      !p.group ||
+      transit.has(p.id)
+    )
+      return null;
     for (const gate of Object.values(stops)) {
       if (
         gate.kind === "gate" &&
         gate.group === p.group &&
         !blocked(gate, gate, barriers)
       )
-        add(aisle(p, gate, day, barriers));
+        add(aisle(p, gate, detail ? day : null, barriers));
     }
   }
   const cost = new Map([[start.id, 0]]),
