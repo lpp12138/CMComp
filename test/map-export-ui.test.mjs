@@ -1,3 +1,4 @@
+import { fillSearch } from "./search-input.mjs";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { existsSync } from "node:fs";
@@ -105,7 +106,7 @@ test("personal map exports the selected floor or view and remembers island detai
   await layers.click();
   assert.equal(await detail.inputValue(), "1");
   await page.getByLabel("关闭图层").click();
-  await page.locator(".cv-find input").fill("ケ54");
+  await fillSearch(page.locator(".cv-find input"), "ケ54");
   await page.locator(".cv-find button").click();
   await page.locator(".cv-info").waitFor();
 

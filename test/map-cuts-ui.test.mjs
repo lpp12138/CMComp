@@ -1,3 +1,4 @@
+import { fillSearch } from "./search-input.mjs";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { once } from "node:events";
@@ -112,7 +113,7 @@ test("C109 map fetches unstarred cuts only after zoom, supports retry and distin
   await page.reload();
   await reveal.click();
   assert.equal(await page.locator("#map-list").isVisible(), true);
-  await input.fill("ケ54");
+  await fillSearch(input, "ケ54");
   await input.press("Enter");
   await page.getByRole("button", { name: "重试", exact: true }).click();
   await page.waitForFunction(
@@ -171,7 +172,7 @@ test("C109 map fetches unstarred cuts only after zoom, supports retry and distin
   await clickSide(lone.locator('[data-side="b"]'));
   assert.match(await dialog.innerText(), /Test ケ53b/);
   await close();
-  await input.fill("ケ54b");
+  await fillSearch(input, "ケ54b");
   await input.press("Enter");
   const info = await page.locator(".cv-info").innerText();
   assert.match(info, /Test ケ54b/);
