@@ -33,7 +33,7 @@ function store(key, value) {
     memory.set(key, value);
   }
 }
-function profile(value) {
+export function profile(value) {
   const url = URL.parse(value);
   if (!url) return;
   const [, user, actor] = url.pathname.split("/");

@@ -1,3 +1,4 @@
+import { hasXSearch, scanWithGrok, previewByName } from "./menuSearch.js";
 import "./webview.js";
 import { supportsWebSearch } from "../agent/webSearch.js";
 import { Art } from "./Art.jsx";
@@ -102,6 +103,7 @@ import {
   saveSettings,
   dispatchTool,
   scanSocial,
+  agentRequest,
   applyMenus,
 } from "./agent.js";
 
@@ -501,7 +503,11 @@ function App() {
     configureAgent(next);
     notify("已保存本地设置");
   }
-  function scan(booths, signal) {
+  function scan(booths, signal, grok = hasXSearch(options)) {
+    if (grok === "name" && hasXSearch(options))
+      return previewByName(booths[0], t.event, options, signal, agentRequest);
+    if (grok && hasXSearch(options))
+      return scanWithGrok(booths, t.event, options, signal, agentRequest);
     return scanSocial(booths, t.event, signal);
   }
   const companies = React.useMemo(
@@ -2430,6 +2436,7 @@ function App() {
             )}
             {modal === "查找该社团品书" && b && (
               <MenusScan
+                grokAvailable={hasXSearch(options)}
                 booths={[b]}
                 event={t.event}
                 scan={scan}
@@ -2440,6 +2447,7 @@ function App() {
             )}
             {modal === "从社交媒体寻找品书" && (
               <MenusScan
+                grokAvailable={hasXSearch(options)}
                 booths={page === 3 ? circles : page === 4 ? t.booths : list}
                 event={t.event}
                 scan={scan}

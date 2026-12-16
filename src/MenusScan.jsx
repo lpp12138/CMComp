@@ -1,3 +1,4 @@
+import { xHandle } from "./menuSearch.js";
 import { tr } from "./i18n.js";
 import { XConnection } from "./XConnection.jsx";
 import React, { useState, useRef, useEffect } from "react";
@@ -5,6 +6,7 @@ import { ExternalLink, Sparkles, Settings2 } from "lucide-react";
 import "./scan.css";
 
 const labels = {
+  "no-x": "未找到 X 账号",
   missing: "未填社交主页",
   unsupported: "请手动查看主页",
   "x-login": "需登录 X",
@@ -71,6 +73,7 @@ function Candidate({ post, b, save, busy }) {
 }
 
 export default function MenusScan({
+  grokAvailable,
   booths,
   event,
   scan,
@@ -78,6 +81,8 @@ export default function MenusScan({
   onSettings,
   onClose,
 }) {
+  const [grok, setGrok] = useState(!!grokAvailable);
+  const [circleId, selectCircle] = useState("");
   const [missing, emptyOnly] = useState(false);
   const [marked, only] = useState(() => booths.some((b) => b.marked));
   const [rows, setRows] = useState([]);
@@ -89,6 +94,10 @@ export default function MenusScan({
   const targets = booths.filter(
     (b) => (!marked || b.marked) && (!missing || (!b.imageUrl && !b.menuUrl)),
   );
+  const accountCount = grok
+    ? new Set(targets.map(xHandle).filter(Boolean)).size
+    : 0;
+  const selected = grok && targets.find((b) => String(b.id) === circleId);
   const byId = new Map(targets.map((b) => [b.id, b]));
   const counts = {};
   for (const row of rows) counts[row.status] = (counts[row.status] || 0) + 1;
@@ -116,7 +125,11 @@ export default function MenusScan({
     say("");
     fail("");
     try {
-      const results = await scan(targets, request.signal);
+      const results = await scan(
+        selected ? [selected] : targets,
+        request.signal,
+        selected ? "name" : grok,
+      );
       request.signal.throwIfAborted();
       setRows(results);
       const batch = [];
@@ -136,7 +149,7 @@ export default function MenusScan({
         );
     } catch (err) {
       if (request.signal.aborted) say("已停止查找，可从缓存继续。");
-      else fail(err.message);
+      else fail(err.name === "TimeoutError" ? "Grok X 搜索超时" : err.message);
     } finally {
       controller.current = null;
       setPhase("");
@@ -177,26 +190,88 @@ export default function MenusScan({
           仅缺少品书
         </label>
       </div>
-      <small>
-        仅查询已填写的 Bluesky 或 X 账号，每批最多 10 个新账号，结果缓存 6
-        小时。X 从 CMComp 已登录的网页读取原帖和配图。
-      </small>
-      <p>
-        自动查找只补齐空白品书，优先核对本届原帖、品书关键词和单张配图。多图或版本不明时请手动选择。
-      </p>
+      {grokAvailable && (
+        <label className="check">
+          <input
+            type="checkbox"
+            checked={grok}
+            disabled={busy}
+            onChange={(e) => {
+              setGrok(e.target.checked);
+              setRows([]);
+              fail("");
+              say("");
+            }}
+          />
+          {tr("使用 Grok 搜索 X")}
+        </label>
+      )}
+      {grok && (
+        <label>
+          {tr("X 搜索范围")}
+          <select
+            style={{ width: "100%" }}
+            disabled={busy}
+            value={selected ? circleId : ""}
+            onChange={(e) => {
+              selectCircle(e.target.value);
+              setRows([]);
+              fail("");
+              say("");
+            }}
+          >
+            <option value="">{tr("按已知 X 账号批量查找")}</option>
+            {targets
+              .filter((b) => b.name)
+              .map((b) => (
+                <option key={b.id} value={b.id}>
+                  {b.space} · {b.name}
+                </option>
+              ))}
+          </select>
+        </label>
+      )}
+      {selected ? (
+        <small>
+          {tr("仅发送届次和所选社团名，可能产生搜索费用。请手动确认候选。")}
+        </small>
+      ) : grok ? (
+        <small>
+          {accountCount}{" "}
+          {tr(
+            "个 X 账号，每批最多 5 个。仅发送届次和公开账号，可能产生搜索费用，无需登录 X。",
+          )}
+        </small>
+      ) : (
+        <small>
+          仅查询已填写的 Bluesky 或 X 账号，每批最多 10 个新账号，结果缓存 6
+          小时。X 从 CMComp 已登录的网页读取原帖和配图。
+        </small>
+      )}
+      {!selected && (
+        <p>
+          自动查找只补齐空白品书，优先核对本届原帖、品书关键词和单张配图。多图或版本不明时请手动选择。
+        </p>
+      )}
       <div className="ms-line">
+        {!selected && (
+          <button
+            type="button"
+            className="primary"
+            disabled={
+              busy || !targets.length || (grok && !selected && !accountCount)
+            }
+            onClick={() => run(true)}
+          >
+            <Sparkles />
+            {counts.deferred ? "继续查找" : "寻找并补齐品书"}
+          </button>
+        )}
         <button
           type="button"
-          className="primary"
-          disabled={busy || !targets.length}
-          onClick={() => run(true)}
-        >
-          <Sparkles />
-          {counts.deferred ? "继续查找" : "寻找并补齐品书"}
-        </button>
-        <button
-          type="button"
-          disabled={busy || !targets.length}
+          disabled={
+            busy || !targets.length || (grok && !selected && !accountCount)
+          }
           onClick={() => run(false)}
         >
           {counts.deferred ? "预览下一批" : "仅预览"}
@@ -213,7 +288,9 @@ export default function MenusScan({
       </div>
       {phase && (
         <div role="status" className="ms-line">
-          {tr(phase)}
+          {grok && phase === "正在寻找品书…"
+            ? tr("Grok 正在搜索 X 并核对原帖…")
+            : tr(phase)}
           {phase === "正在寻找品书…" && (
             <button type="button" onClick={() => controller.current?.abort()}>
               停止
@@ -232,6 +309,9 @@ export default function MenusScan({
       )}
       {!!counts["x-login"] && (
         <XConnection disabled={busy} resume={() => run(lastMode.current)} />
+      )}
+      {!!counts["no-x"] && (
+        <p>{tr("没有 X 账号时，可在搜索范围选择社团名预览。")}</p>
       )}
       {!!counts.missing && <p>未填主页的摊位可在摊位详情补充社交链接。</p>}
       {!!counts.blocked && (

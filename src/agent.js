@@ -1,3 +1,4 @@
+import { menuSearch } from "../agent/menuSearch.js";
 import { listModels } from "../agent/modelList.js";
 import { searchWeb, supportsWebSearch } from "../agent/webSearch.js";
 import { missingCompanies } from "./companies.js";
@@ -38,6 +39,7 @@ export async function agentRequest(route, body, signal) {
     const { runCatalog } = await import("virtual:native-session");
     return runCatalog(body, signal);
   }
+  if (route === "xmenus" && !modelProxy) return menuSearch(body, signal);
   if (route === "models" && !modelProxy) return listModels(body, signal);
   if (route === "websearch" && !modelProxy) return searchWeb(body, signal);
   if (route === "chat" && !modelProxy) return complete(body, signal);

@@ -32,7 +32,7 @@ async function listen(t, server) {
 
 // Resolve browser-style /api requests against the real local gateway and
 // allow the gateway to reach only the local model stub and in-memory feed.
-async function gateway(t, { model, feed } = {}) {
+async function gateway(t, { model, feed, tweet } = {}) {
   const base = await listen(t, createApp(undefined, { CMCOMP_MODE: "web" }));
   const native = globalThis.fetch;
   t.mock.method(globalThis, "fetch", async (url, opts) => {
@@ -41,6 +41,8 @@ async function gateway(t, { model, feed } = {}) {
       return native(dest, opts);
     if (dest.origin === "https://public.api.bsky.app" && feed)
       return Response.json({ feed: feed(dest.searchParams.get("actor")) });
+    if (dest.origin === "https://cdn.syndication.twimg.com" && tweet)
+      return Response.json(tweet(dest.searchParams.get("id")));
     throw Error("Unexpected external URL: " + dest.origin);
   });
 }
@@ -384,4 +386,65 @@ test("desktop subscription list and Grok searches stay on the configured relay",
   );
   assert.deepEqual(result.results, []);
   assert.deepEqual(paths, ["/team/v1/models", "/team/v1/responses"]);
+});
+
+test("Grok X menu preview through gateway verifies original image before applying once", async (t) => {
+  const { agentRequest } = await import("../src/agent.js");
+  const { scanWithGrok } = await import("../src/menuSearch.js");
+  let searches = 0;
+  const model = await listen(
+    t,
+    createServer((req, res) => {
+      searches++;
+      assert.equal(req.url, "/v1/responses");
+      res.end(
+        JSON.stringify({
+          output: [
+            {
+              type: "message",
+              content: [
+                {
+                  type: "output_text",
+                  text: "https://x.com/artist/status/123",
+                  annotations: [
+                    { type: "url_citation", url: "https://x.com/i/status/123" },
+                  ],
+                },
+              ],
+            },
+          ],
+        }),
+      );
+    }),
+  );
+  const image = "https://pbs.twimg.com/media/fixture.jpg";
+  await gateway(t, {
+    model,
+    tweet: (id) => ({
+      id_str: id,
+      user: { screen_name: "artist" },
+      text: "C109 お品書き",
+      photos: [{ url: image }],
+    }),
+  });
+  const ctx = await workspace();
+  const id = ctx.t.booths[0].id;
+  await api("booths/" + id, "PATCH", { socialUrl: "https://x.com/artist" });
+  await ctx.load();
+  ctx.writable = true;
+  ctx.scan = (booths, signal) =>
+    scanWithGrok(
+      booths,
+      "C109",
+      { base: model + "/v1", model: "grok-4.7-latest" },
+      signal,
+      agentRequest,
+    );
+  const scan = (apply) => dispatchTool("scan_menus", { ids: [id], apply }, ctx);
+  assert.equal((await scan(false)).results[0].candidates[0].confident, true);
+  assert.equal((await api("team")).booths[0].imageUrl, "");
+  assert.equal((await scan(true)).updated, 1);
+  assert.equal((await api("team")).booths[0].imageUrl, image);
+  assert.equal((await scan(true)).updated, 0);
+  assert.equal(searches, 1);
 });

@@ -31,6 +31,8 @@ When supported, the assistant searches the public web first for recommendations 
 
 If your relay supports Responses search, choose OpenAI or Grok under **Web search protocol**. Google results appear separately. The assistant checks the catalog independently.
 
+In the menu library, open **Find menus on social media**, enable **Search X with Grok** and preview up to five public handles per batch. Extra charges may apply. For circles without an X handle, select a name under **X search scope** and review the original post before linking it. Disable Grok to use the web reader.
+
 ## What can the model see?
 
 - **Questions and query results** go to your chosen provider and may include notes and purchases. The assistant asks before sending a full menu image or changing records. Check the booth and edits before selecting **Confirm modification**. Changes to official favorites affect your real account.

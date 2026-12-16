@@ -27,6 +27,7 @@ RUN npx vite build
 FROM runtime AS web
 ENV CMCOMP_MODE=web
 COPY --from=build /app/dist ./dist
+COPY --from=build /app/node_modules/react-tweet ./node_modules/react-tweet
 COPY agent ./agent
 COPY extension ./extension
 COPY skills/cmcomp-sync/scripts/sync.mjs ./skills/cmcomp-sync/scripts/
@@ -34,6 +35,7 @@ COPY skills/cmcomp-sync/scripts/sync.mjs ./skills/cmcomp-sync/scripts/
 FROM team AS combined
 ENV CMCOMP_MODE=combined
 COPY --from=build /app/dist ./dist
+COPY --from=build /app/node_modules/react-tweet ./node_modules/react-tweet
 COPY agent ./agent
 COPY extension ./extension
 COPY skills/cmcomp-sync/scripts/sync.mjs ./skills/cmcomp-sync/scripts/
