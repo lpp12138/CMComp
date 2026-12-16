@@ -17,9 +17,9 @@ export function genreAt(day, cell, side = cell?.side) {
 }
 export function boothGenre(b) {
   return (
-    names[b.genre] ||
+    (Object.hasOwn(names, b.genre) && names[b.genre]) ||
     b.genre ||
-    names[b.rawRow?.[9]] ||
+    (Object.hasOwn(names, b.rawRow?.[9]) && names[b.rawRow?.[9]]) ||
     genreAt(b.day, locate(b))
   );
 }

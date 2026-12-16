@@ -6,6 +6,7 @@ import { events, activeEvent } from "./events.js";
 function fold(value) {
   return String(value ?? "")
     .normalize("NFKC")
+    .replaceAll("東", "东")
     .toLowerCase()
     .replace(/[ァ-ヶ]/gu, (ch) => String.fromCharCode(ch.charCodeAt(0) - 96))
     .replace(/[\s・·]+/gu, "");
@@ -97,18 +98,22 @@ function address(value) {
   };
 }
 
+function deskToken(desk, value) {
+  // A bare "B2" can refer to either a table or an item size.
+  return { desk, text: /^[a-z]\d{1,2}$/i.test(value) ? fold(value) : "" };
+}
 function queryTokens(query) {
   const input = String(query || "")
     .normalize("NFKC")
     .trim();
   const fullDesk = boothQuery(input);
-  if (fullDesk) return [{ desk: fullDesk }];
+  if (fullDesk) return [deskToken(fullDesk, input)];
   return input
     .split(/[\s,、]+/u)
     .filter(Boolean)
     .map((part) => {
       const place = boothQuery(part);
-      if (place) return { desk: place };
+      if (place) return deskToken(place, part);
       const hall = location(part);
       if (/^[东西南][1-9]?$/.test(hall)) return { hall };
       return { text: fold(part) };
@@ -226,7 +231,13 @@ export function searchCircles(
       tokens.every((part) => {
         if (part.hall) return hall.startsWith(part.hall);
         const d = part.desk;
-        if (!d) return matches(part.text);
+        if (!d)
+          return (
+            matches(part.text) ||
+            fold(b.hall).includes(part.text) ||
+            (/^\d{4}$/.test(part.text) && fold(b.space) === part.text)
+          );
+        if (part.text && matches(part.text)) return true;
         return (
           (!d.day || d.day === b.day) &&
           d.codes.includes(seat?.code) &&

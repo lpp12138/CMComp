@@ -83,7 +83,10 @@ function sameCircle(b, row) {
   const p = resolveSpace(row.space, row.day),
     old = resolveSpace(b.space, b.day);
   return (
-    p?.code === old?.code &&
+    !!p &&
+    !!old &&
+    !!b.name &&
+    p.code === old.code &&
     (!old.side || p.side === old.side) &&
     row.name?.normalize("NFKC").trim() === b.name.normalize("NFKC").trim()
   );

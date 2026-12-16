@@ -44,7 +44,9 @@ export function webSources(results, event) {
       .replaceAll("東", "东");
     const editions = new Set(
       [
-        ...text.matchAll(/(?:C|コミックマーケット|コミケ)\s*(\d{2,3})(?!\d)/gi),
+        ...text.matchAll(
+          /(?<![a-z0-9东南西])(?:cm?|comic\s*market|コミックマーケット|コミケ)\s*(\d{2,3})(?![\dab])/gi,
+        ),
       ].map((m) => "C" + m[1]),
     );
     const days = new Set(
@@ -70,7 +72,7 @@ export function webSources(results, event) {
     const seats = new Set(
       [
         ...text.matchAll(
-          /([东西南])\s*([1-8]?)\s*(?:ホール)?\s*[「『"]?([A-Za-zぁ-ゖァ-ヶ])[」』"]?\s*[-‐]?\s*(\d{1,2})([aAbB]{0,2})(?!\d)/gu,
+          /([东西南])\s*([1-8]?)\s*(?:ホール|[馆館])?\s*[「『"]?([A-Za-zぁ-ゖァ-ヶ])[」』"]?\s*[-‐]?\s*(\d{1,2})([aAbB]{0,2})(?!\d)/gu,
         ),
       ].map(
         ([, area, hall, block, n, side]) =>
@@ -101,7 +103,8 @@ export function compareCircle(booth, sources, event, origin) {
   const seat = (booth.space || "")
     .normalize("NFKC")
     .replace(/[「」\s-]/g, "")
-    .match(/^([A-Za-zぁ-ゖァ-ヶ])(\d{1,2})([ab]{0,2})$/u);
+    .match(/^([A-Za-zぁ-ゖァ-ヶ])(\d{1,2})([aAbB]{0,2})$/u);
+  if (seat) seat[3] = seat[3].toLowerCase();
   let best = { status: "unmatched", origin };
   for (const { source, text, profile, editions, days, seats, url } of sources) {
     const sameAccount = accounts.has(profile);
@@ -140,7 +143,10 @@ export function compareCircle(booth, sources, event, origin) {
         );
       sameSeat = !otherSeat && seat[3] === side;
     }
-    if (otherEvent || (!mixed && (otherDay || otherSeat))) {
+    if (
+      otherEvent ||
+      (editions.has(event) && !mixed && (otherDay || otherSeat))
+    ) {
       if (best.status !== "conflict")
         best = {
           ...match,
@@ -172,6 +178,25 @@ export function compareCircle(booth, sources, event, origin) {
 // A web recommendation may name the author rather than the exhibiting circle.
 // Use the answer only to select a real booth. Never pass it to compareCircle
 // as independent evidence or turn a name from the web into a saved booth.
+function samePlace(a, b) {
+  const split = (value) =>
+    value
+      .normalize("NFKC")
+      .replaceAll("東", "东")
+      .replace(/ホール|[馆館\s「」-]/gu, "")
+      .match(/^([东西南])(\d?)([A-Za-zぁ-ゖァ-ヶ])(\d{1,2})([abAB]*)$/u);
+  const x = split(a),
+    y = split(b);
+  return (
+    x &&
+    y &&
+    x[1] === y[1] &&
+    (!x[2] || !y[2] || x[2] === y[2]) &&
+    x[3] === y[3] &&
+    +x[4] === +y[4] &&
+    x[5].toLowerCase() === y[5].toLowerCase()
+  );
+}
 export function recommendedBooths(answer, sources, booths, event) {
   const items = [];
   const seen = new Set();
@@ -212,7 +237,7 @@ export function recommendedBooths(answer, sources, booths, event) {
         (s) =>
           mentions(s.text, label) &&
           s.seats.size === 1 &&
-          s.seats.has(seat) &&
+          samePlace([...s.seats][0], seat) &&
           s.days.size === 1 &&
           s.days.has([...place.days][0]) &&
           s.editions.size === 1 &&
@@ -223,7 +248,7 @@ export function recommendedBooths(answer, sources, booths, event) {
       const named = fold(row.name) === key || fold(row.author) === key;
       if (!seat) return named;
       const code = (row.hall + row.space).normalize("NFKC").replace("東", "东");
-      return seat === code && (named || seatSource);
+      return samePlace(seat, code) && (named || seatSource);
     });
     const row = exact.length === 1 ? exact[0] : undefined;
     if (!row && !source) continue;

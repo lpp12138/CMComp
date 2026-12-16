@@ -18,7 +18,7 @@ export const plans = { ...east, ...west };
 export const normalize = (s) =>
   String(s || "")
     .normalize("NFKC")
-    .replace("東", "东")
+    .replaceAll("東", "东")
     .replace(/[\s「」『』‐ー–—−·・-]/gu, "");
 export const c109 = (event) =>
   /^(?:C|CM|COMICMARKET|コミックマーケット)?109$/i.test(normalize(event));
@@ -140,9 +140,10 @@ export function boothMatches(b, q) {
   if (!term) return true;
   const p = resolveSpace(term, b.day);
   const hit = locate(b);
-  if (p && hit) return p.code === hit.code && matchesSide(p.side, hit.side);
+  if (p && hit && p.code === hit.code && matchesSide(p.side, hit.side))
+    return true;
   return (
-    normalize(b.hall + b.space).includes(term) ||
+    (!(p && hit) && normalize(b.hall + b.space).includes(term)) ||
     [b.name, b.note, b.circleNote, b.author].some((v) =>
       normalize(v).toLowerCase().includes(term.toLowerCase()),
     )

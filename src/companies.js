@@ -28,14 +28,19 @@ export function companyById(id) {
   const entry = directory.get(id);
   return entry && { ...entry };
 }
+function companyKey(b) {
+  const hall = String(b.hall)
+    .normalize("NFKC")
+    .replace(/[\s・·馆館]/g, "")
+    .replace(/^([西南])[34]$/, "$134");
+  return b.day + "-" + hall + "-" + b.space;
+}
 export function missingCompanies(saved, day) {
-  const existing = new Set(
-    saved.flatMap((b) => [b.id, b.day + "-" + b.hall + "-" + b.space]),
-  );
+  const existing = new Set(saved.flatMap((b) => [b.id, companyKey(b)]));
   return [...directory.values()].filter(
     (b) =>
       (!day || day === b.day) &&
       !existing.has(b.id) &&
-      !existing.has(b.day + "-" + b.hall + "-" + b.space),
+      !existing.has(companyKey(b)),
   );
 }

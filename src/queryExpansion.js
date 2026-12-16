@@ -1,6 +1,6 @@
 import { expansionTimeout } from "../agent/expansion.js";
 import { agentRequest } from "./agent.js";
-import { isTextQuery } from "./discovery.js";
+import { boothQuery, isTextQuery } from "./discovery.js";
 
 export function canExpand(options, query) {
   return !!(
@@ -46,7 +46,9 @@ export async function findWords(
       combined,
     );
     combined.throwIfAborted();
-    const answer = text.replace(/<think>[\s\S]*?<\/think>/gi, "").trim();
+    const answer = text
+      .replace(/^[\s\S]*<\/(?:think|thinking|reasoning)>/i, "")
+      .trim();
     const list = JSON.parse(
       answer.slice(answer.indexOf("["), answer.lastIndexOf("]") + 1),
     );
@@ -59,6 +61,7 @@ export async function findWords(
         typeof item !== "string" ||
         item.length > 64 ||
         /[\r\n]/.test(item) ||
+        boothQuery(item) ||
         !isTextQuery(item) ||
         seen.has(norm(item))
       )

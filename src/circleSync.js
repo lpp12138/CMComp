@@ -10,7 +10,7 @@ function spaceKey({ day, space, name }) {
   return [
     day,
     space.replace(/[ab]+$/i, ""),
-    name.normalize("NFKC").replace(/\s/g, ""),
+    (name ?? "").normalize("NFKC").replace(/\s/g, ""),
   ].join("/");
 }
 
@@ -40,7 +40,9 @@ export async function refreshCircle({
   const profiles = new Map(
     (result.profiles || []).map((p) => ["C109:" + p.updateId, p]),
   );
-  const byId = new Map(cards.filter((b) => b.webId).map((b) => [b.webId, b]));
+  const byId = new Map(
+    cards.filter((b) => b.webId).map((b) => [String(b.webId), b]),
+  );
   const imported = result.csv
     ? readFavorites(result.csv, { allowEmpty: true })
     : null;
@@ -49,7 +51,9 @@ export async function refreshCircle({
   report("正在合并收藏、颜色和备注…");
   const changed = imported?.rows.map((row) => {
     const profile = profiles.get(row.sourceId);
-    const card = profile ? byId.get(profile.webId) : byKey.get(spaceKey(row));
+    const card = profile
+      ? byId.get(String(profile.webId))
+      : byKey.get(spaceKey(row));
     const webId = profile?.webId || card?.webId;
     const urls = socialLinks({
       ...row,
