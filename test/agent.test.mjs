@@ -390,11 +390,15 @@ test("desktop subscription list and Grok searches stay on the configured relay",
 
 test("Grok X menu preview through gateway verifies original image before applying once", async (t) => {
   const { agentRequest } = await import("../src/agent.js");
-  const { scanWithGrok } = await import("../src/menuSearch.js");
+  const { scanMenusAI } = await import("../src/menuSearch.js");
   let searches = 0;
   const model = await listen(
     t,
     createServer((req, res) => {
+      if (req.url === "/v1/chat/completions")
+        return res.end(
+          JSON.stringify({ choices: [{ message: { content: "[1]" } }] }),
+        );
       searches++;
       assert.equal(req.url, "/v1/responses");
       res.end(
@@ -433,10 +437,10 @@ test("Grok X menu preview through gateway verifies original image before applyin
   await ctx.load();
   ctx.writable = true;
   ctx.scan = (booths, signal) =>
-    scanWithGrok(
+    scanMenusAI(
       booths,
       "C109",
-      { base: model + "/v1", model: "grok-4.7-latest" },
+      { base: model + "/v1", model: "grok-4.7-latest", searchMode: "xai" },
       signal,
       agentRequest,
     );

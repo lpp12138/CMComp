@@ -58,7 +58,7 @@ export function createGateway() {
           return json(200, { connected: false, open: false, stage: "offline" });
         return json(200, await openX(data.action));
       }
-      if (path === "/api/agent/xmenus")
+      if (path === "/api/agent/menus")
         return json(200, await menuSearch(data, ctrl.signal));
       if (path === "/api/agent/models")
         return json(200, await listModels(data, ctrl.signal));

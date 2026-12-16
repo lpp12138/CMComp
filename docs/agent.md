@@ -82,8 +82,8 @@ CMCOMP_BRIDGE_KEY = "替换为本机连接密钥"
 ## 查询、预览与写入
 
 - 用 `search_circles` 搜索，或用 `recommend_circles` 按偏好筛选。每次默认返回 30 条，最多 100 条。`offset` 表示跳过的结果数，第一批设为 0。获取摊位 ID 后，用 `get_circle` 查看详情，`locate_circle` 在地图定位，`list_items` 查看购买清单。
-- 配置 Grok 并启用 X 搜索后，品书库和 `scan_menus` 可直接通过 X Search 查找公开原帖。每批最多五个账号，搜索可能额外计费。仅在核对原帖作者、届次、品书关键词和单张原图后自动补齐。没有账号时，在品书库的「X 搜索范围」选择社团名预览并手动确认。
-- 取消勾选「使用 Grok 搜索 X」后，网页采集复用 CMComp 的专用浏览器。首次使用在本地设置中点「连接 X 网页」。收到 `x-login` 时重新连接后重试，`x-unavailable` 表示该账号不可用。网页采集只读，品书写入仍由工作区权限和 apply 控制。
+- 品书库和 `scan_menus` 使用本地设置中的模型。自动模式按服务商使用 X Search 或联网搜索，没有账号的摊位按社团名查找。每批最多 5 个 X 账号、2 个普通联网搜索账号或 1 个社团名。按名称找到的内容需要手动核对。搜索和 AI 核对可能分别计费。
+- 选「社交主页」可从 X 网页或 Bluesky 读取原帖，再由模型核对。仅支持对话的接口和 Gemini 默认走此流程。未配置模型时仍可手动关联。只有原帖、账号、届次、单张配图与模型判断都通过才会自动填入空白项。预览后点「补齐已核实项」无需重复请求。
 - 外部 Agent 通过 `search_circles` 的 `marked=true` 筛选星标，核对工作区和届次。用 `update_menu` 传入 id、menuUrl 和可选的 imageUrl，或仅传 id 和 socialUrl 补充社交主页。用 `get_circle` 回读确认，原有上传图片会保留。
 - `scan_menus` 默认只预览。可传入一组 `ids` 缩小范围。支持 MCP 提示词的客户端还可调用 `find_menus` 和 `filter_preferences`，两者均接受可选的 `query`。
 - 开启写入后，可用 `set_progress` 修改整摊进度（`pending` 未购买、`queued` 在排、`bought` 已购买、`other` 其他且需传 `progressNote`），用 `set_mark` 更改星标、`edit_favorite` 修改个人库内的 Circle 颜色与备注、`add_items` 一次新增多种物品、`update_menu` 更新品书，也可给 `scan_menus` 设置 `apply=true`。在本机个人版对已关联摊位调用这两个收藏工具会更改真实 Circle.ms 账号。取消收藏范围沿用官网设置，未关联摊位及队伍星标只修改当前工作区。GitHub 和 Google 表格合并地图始终只读。

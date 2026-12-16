@@ -2,81 +2,194 @@ import { socialLinks } from "./social.js";
 import { profile } from "./browserScan.js";
 import { assessXBatch } from "../agent/menuSearch.js";
 import { searchProvider, supportsWebSearch } from "../agent/webSearch.js";
+import { judgeMenus } from "./menuJudge.js";
 
-export function hasXSearch(options) {
-  return searchProvider(options) === "xai" && supportsWebSearch(options);
+export function menuProvider(options) {
+  if (!options?.model?.trim() || !URL.parse(options.base)) return null;
+  const provider = supportsWebSearch(options) && searchProvider(options);
+  // Grounded Google replies are display-only. Use independent original posts.
+  return provider && provider !== "gemini" ? provider : "reader";
 }
-export function xHandle(b) {
+function xHandle(b) {
   for (const { href } of socialLinks(b)) {
     const ref = profile(href);
     if (ref?.[0] === "x") return ref[1];
   }
 }
-
-// Cache only public leads in this client session. Reassess shared handles
-// against the current list on every preview, including cached results.
 const cache = new Map();
-export async function scanWithGrok(booths, event, options, signal, request) {
-  const { base, model, key } = options;
-  const rows = booths.map((b) => ({ id: b.id, handle: xHandle(b) }));
+const judgments = new Map();
+const prune = (map) => {
+  for (const [k, v] of map) if (v.until <= Date.now()) map.delete(k);
+};
+
+async function discover(booths, event, options, signal, request, byName) {
+  const { base, model, key, searchMode } = options;
+  const provider = menuProvider(options);
+  const rows = booths.map((b) => ({
+    id: b.id,
+    handle: byName ? undefined : xHandle(b),
+    name: b.name?.trim(),
+  }));
   const handles = [...new Set(rows.map((b) => b.handle).filter(Boolean))];
-  const token = (h) => JSON.stringify([new URL(base).origin, model, event, h]);
-  for (const [k, v] of cache) if (v.until <= Date.now()) cache.delete(k);
-  const next = handles.filter((h) => !cache.has(token(h))).slice(0, 5);
-  if (next.length) {
+  const names = [
+    ...new Set(rows.filter((r) => !r.handle && r.name).map((r) => r.name)),
+  ];
+  const token = (type, h) =>
+    JSON.stringify([new URL(base).origin, provider, model, event, type, h]);
+  prune(cache);
+  const next = handles
+    .filter((h) => !cache.has(token("x", h)))
+    .slice(0, provider === "xai" ? 5 : 2);
+  const circle = next.length
+    ? undefined
+    : names.find((name) => !cache.has(token("name", name)));
+  if (next.length || circle) {
     const posts = await request(
-      "xmenus",
-      { base, model, key, event, handles: next },
+      "menus",
+      {
+        base,
+        model,
+        key,
+        event,
+        searchMode,
+        useWeb: provider !== "xai",
+        ...(circle ? { circle } : { handles: next }),
+      },
       signal,
     );
     signal?.throwIfAborted();
-    for (const handle of next) {
-      const hits = posts.filter((p) => p.handle === handle);
-      cache.set(token(handle), {
+    for (const handle of circle ? [circle] : next) {
+      const hits = circle ? posts : posts.filter((p) => p.handle === handle);
+      cache.set(token(circle ? "name" : "x", handle), {
         posts: hits,
         until: Date.now() + (hits.length ? 360 : 15) * 60000,
       });
     }
   }
-  const ready = rows.filter((b) => b.handle && cache.has(token(b.handle)));
+  const ready = rows.filter((b) => b.handle && cache.has(token("x", b.handle)));
   const results = assessXBatch(
     ready,
     event,
-    handles.flatMap((h) => cache.get(token(h))?.posts || []),
+    handles.flatMap((h) => cache.get(token("x", h))?.posts || []),
   );
   const byId = new Map(results.map((r) => [r.id, r]));
-  return rows.map(
-    ({ id, handle }) =>
-      byId.get(id) ?? {
+  return rows.map(({ id, handle, name }) => {
+    if (byId.has(id)) return byId.get(id);
+    const entry = !handle && name && cache.get(token("name", name));
+    if (!entry)
+      return {
         id,
-        status: handle ? "deferred" : "no-x",
+        status: handle || name ? "deferred" : "missing",
         candidates: [],
-      },
-  );
-}
-
-export async function previewByName(
-  booth,
-  event,
-  { base, key, model },
-  signal,
-  request,
-) {
-  const posts = await request(
-    "xmenus",
-    { base, key, model, event, circle: booth.name },
-    signal,
-  );
-  signal.throwIfAborted();
-  return [
-    {
-      id: booth.id,
-      status: posts.length ? "ready" : "empty",
-      candidates: posts.map((post) => ({
+      };
+    return {
+      id,
+      status: entry.posts.length ? "ready" : "empty",
+      candidates: entry.posts.map((post) => ({
         ...post,
         confident: false,
         reason: "按社团名匹配，请核对账号和摊位",
       })),
-    },
-  ];
+    };
+  });
+}
+
+export async function scanMenusAI(
+  booths,
+  event,
+  options,
+  signal,
+  request,
+  read,
+  mode = "auto",
+  progress = () => {},
+) {
+  const provider = menuProvider(options);
+  if (!provider) {
+    const candidates = await read(booths, event, signal);
+    return candidates.map((row) => ({
+      ...row,
+      candidates: row.candidates.map((post) =>
+        post.confident
+          ? { ...post, confident: false, reason: "请先配置模型以自动补齐" }
+          : post,
+      ),
+    }));
+  }
+  let rows;
+  if (mode === "reader" || provider === "reader") {
+    progress("正在读取社交主页…");
+    rows = await read(booths, event, signal);
+  } else {
+    progress(
+      provider === "xai" ? "正在搜索 X 并核对原帖…" : "正在搜索公开品书…",
+    );
+    try {
+      rows = await discover(
+        booths,
+        event,
+        options,
+        signal,
+        request,
+        mode === "name",
+      );
+    } catch (err) {
+      signal?.throwIfAborted();
+      if (
+        !read ||
+        !booths.some((b) => socialLinks(b).some((l) => profile(l.href)))
+      )
+        throw err;
+      progress("联网查找失败，已改用社交主页");
+      rows = (await read(booths, event, signal)).map((row) => ({
+        ...row,
+        fallback: true,
+      }));
+    }
+  }
+  signal?.throwIfAborted();
+  if (!rows.some((r) => r.candidates.length)) return rows;
+  progress("AI 正在核对品书…");
+  prune(judgments);
+  const roster = new Map(booths.map((b) => [b.id, b]));
+  const keys = rows.map((row) => {
+    const b = roster.get(row.id);
+    return JSON.stringify([
+      new URL(options.base).origin,
+      provider,
+      options.model,
+      event,
+      b?.name,
+      b?.space,
+      row.id,
+      row.candidates.map((c) => [
+        c.menuUrl,
+        c.text,
+        c.confident,
+        c.reason,
+        c.images,
+      ]),
+    ]);
+  });
+  const cached = keys.map((k) => judgments.get(k)?.row);
+  const fresh = rows.filter((r, i) => r.candidates.length && !cached[i]);
+  const reviewed = await judgeMenus(
+    fresh,
+    booths,
+    event,
+    options,
+    signal,
+    request,
+  );
+  const index = new Map(reviewed.map((row) => [row.id, row]));
+  return rows.map((row, i) => {
+    if (!row.candidates.length) return row;
+    const result = index.get(row.id);
+    if (!result) return { ...row, candidates: cached[i].candidates };
+    if (
+      !result.candidates.some((c) => c.reason === "AI 未完成核对，请手动确认")
+    )
+      judgments.set(keys[i], { row: result, until: Date.now() + 900000 });
+    return result;
+  });
 }

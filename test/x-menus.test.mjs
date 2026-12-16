@@ -102,7 +102,7 @@ test("relay honors proxy path, abort, empty searches and HTTP errors", async (t)
 });
 
 import { verifyPosts, assessXBatch } from "../agent/menuSearch.js";
-import { scanWithGrok } from "../src/menuSearch.js";
+import { scanMenusAI } from "../src/menuSearch.js";
 test("verify media on original posts and never auto-fill from generated text or a different author", async (t) => {
   const post = {
     handle: "alice",
@@ -146,13 +146,13 @@ test("Grok batches are bounded, advance on repeated scans, and ignore private fi
   }));
   const calls = [];
   const run = () =>
-    scanWithGrok(
+    scanMenusAI(
       booths,
       "C109",
       config,
       new AbortController().signal,
       async (route, body) => {
-        assert.equal(route, "xmenus");
+        assert.equal(route, "menus");
         assert.doesNotMatch(JSON.stringify(body), /never-send/);
         calls.push(body.handles);
         return [];
@@ -168,7 +168,6 @@ test("Grok batches are bounded, advance on repeated scans, and ignore private fi
 });
 
 test("circle-name search sends no booth notes and never auto-fills an inferred account", async (t) => {
-  const { previewByName } = await import("../src/menuSearch.js");
   t.mock.method(globalThis, "fetch", async (_, init) => {
     const body = JSON.parse(init.body);
     assert.deepEqual(body.tools, [{ type: "x_search" }]);
@@ -188,12 +187,12 @@ test("circle-name search sends no booth notes and never auto-fills an inferred a
       ],
     });
   });
-  const [row] = await previewByName(
-    { id: 4, name: "例", note: "private" },
+  const [row] = await scanMenusAI(
+    [{ id: 4, name: "例", note: "private" }],
     "C109",
     config,
     new AbortController().signal,
-    (_, body) => searchXMenus(body),
+    (route, body) => (route === "chat" ? { text: "[1]" } : searchXMenus(body)),
   );
   assert.equal(row.candidates[0].handle, "creator");
   assert.equal(row.candidates[0].confident, false);

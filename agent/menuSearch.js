@@ -1,4 +1,5 @@
-import { searchXMenus } from "./xMenus.js";
+import { searchWeb } from "./webSearch.js";
+import { searchXMenus, statusLink } from "./xMenus.js";
 import { assessMenus } from "./assess.js";
 
 // A model citation can locate the post, but only the original can confirm
@@ -64,7 +65,62 @@ export async function verifyPosts(posts, signal) {
   return checked;
 }
 
+// A normal web provider may cite X or another public announcement. Do
+// not treat a search excerpt as an authenticated post or a verified image.
+export async function findMenuSources(input, signal) {
+  const { event, circle, handles = [] } = input;
+  const target = circle || handles.map((h) => "@" + h).join(" OR ");
+  const query = [
+    event,
+    target,
+    "お品書き OR おしながき OR 価格表",
+    circle ? "" : "site:x.com",
+  ]
+    .join(" ")
+    .trim();
+  const { results } = await searchWeb({ ...input, query }, signal);
+  const leads = [],
+    links = [],
+    seen = new Set();
+  for (const { url, title, snippet } of results) {
+    const source = URL.parse(url);
+    if (!/^https?:$/.test(source?.protocol)) continue;
+    const ref = statusLink(url);
+    const text = [title, snippet].filter(Boolean).join(" ").slice(0, 450);
+    if (ref) {
+      if (seen.has(ref.id)) continue;
+      seen.add(ref.id);
+      const handle = ref.handle === "i" ? undefined : ref.handle;
+      if (handle && handles.length && !handles.includes(handle)) continue;
+      leads.push({
+        handle,
+        menuUrl: "https://x.com/" + ref.handle + "/status/" + ref.id,
+        text,
+        date: "",
+        images: [],
+      });
+    } else if (
+      circle &&
+      source.pathname !== "/" &&
+      /品書|しながき|品がき|価格表|menu/i.test(text.normalize("NFKC"))
+    ) {
+      links.push({
+        menuUrl: source.href,
+        text,
+        date: "",
+        images: [],
+        verified: false,
+      });
+    }
+  }
+  const posts = await verifyPosts(leads, signal);
+  return circle
+    ? [...posts, ...links].slice(0, 6)
+    : posts.filter((p) => handles.includes(p.handle));
+}
+
 export async function menuSearch(input, signal) {
+  if (input.useWeb) return findMenuSources(input, signal);
   const posts = await searchXMenus(input, signal, true);
   const checked = await verifyPosts(posts, signal);
   return input.handles?.length
@@ -86,7 +142,7 @@ export function assessXBatch(booths, event, posts) {
     for (const post of row.candidates) {
       if (!post.verified) {
         post.confident = false;
-        post.reason = "Grok 引用，未能读取原帖，请手动核对";
+        post.reason = "未能读取原帖，请手动核对";
       }
     }
   return rows;

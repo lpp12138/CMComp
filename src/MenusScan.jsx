@@ -1,4 +1,4 @@
-import { xHandle } from "./menuSearch.js";
+import { searchNames } from "../agent/webSearch.js";
 import { tr } from "./i18n.js";
 import { XConnection } from "./XConnection.jsx";
 import React, { useState, useRef, useEffect } from "react";
@@ -6,7 +6,6 @@ import { ExternalLink, Sparkles, Settings2 } from "lucide-react";
 import "./scan.css";
 
 const labels = {
-  "no-x": "未找到 X 账号",
   missing: "未填社交主页",
   unsupported: "请手动查看主页",
   "x-login": "需登录 X",
@@ -23,6 +22,7 @@ function Candidate({ post, b, save, busy }) {
   const [image, choose] = useState(
     post.images.length === 1 ? post.images[0] : "",
   );
+  const [failed, setFailed] = useState([]);
   const keep = uploaded(b.imageUrl);
   return (
     <div className="ms-post">
@@ -33,22 +33,32 @@ function Candidate({ post, b, save, busy }) {
       <small>{tr(post.reason)}</small>
       {!keep && post.images.length > 0 && (
         <div className="ms-photos">
-          {post.images.map((src, i) => (
-            <button
-              type="button"
-              key={src}
-              title={"选择配图 " + (i + 1)}
-              aria-pressed={image === src}
-              onClick={() => choose(image === src ? "" : src)}
-            >
-              <img
-                src={src}
-                alt={"配图 " + (i + 1)}
-                loading="lazy"
-                referrerPolicy="no-referrer"
-              />
-            </button>
-          ))}
+          {post.images.map((src, i) =>
+            failed.includes(src) ? (
+              <a key={src} href={post.menuUrl} target="_blank" rel="noreferrer">
+                {tr("配图加载失败，查看原帖")} <ExternalLink size={14} />
+              </a>
+            ) : (
+              <button
+                type="button"
+                key={src}
+                title={"选择配图 " + (i + 1)}
+                aria-pressed={image === src}
+                onClick={() => choose(image === src ? "" : src)}
+              >
+                <img
+                  src={src}
+                  alt={"配图 " + (i + 1)}
+                  loading="lazy"
+                  onError={() => {
+                    setFailed((old) => [...old, src]);
+                    choose((old) => (old === src ? "" : old));
+                  }}
+                  referrerPolicy="no-referrer"
+                />
+              </button>
+            ),
+          )}
         </div>
       )}
       {keep && <small>保留上传的品书图</small>}
@@ -73,7 +83,8 @@ function Candidate({ post, b, save, busy }) {
 }
 
 export default function MenusScan({
-  grokAvailable,
+  provider,
+  model,
   booths,
   event,
   scan,
@@ -81,9 +92,16 @@ export default function MenusScan({
   onSettings,
   onClose,
 }) {
-  const [grok, setGrok] = useState(!!grokAvailable);
+  const [source, setSource] = useState("auto");
+  const canSearch = provider && provider !== "reader";
+  const online = canSearch && source !== "reader";
+  const [group, show] = useState("");
+  const [pending, stage] = useState([]);
   const [circleId, selectCircle] = useState("");
-  const [missing, emptyOnly] = useState(false);
+  const [missing, emptyOnly] = useState(
+    booths.length > 1 &&
+      booths.some((b) => !b.menuUrl && !b.imageUrl && b.marked),
+  );
   const [marked, only] = useState(() => booths.some((b) => b.marked));
   const [rows, setRows] = useState([]);
   const [phase, setPhase] = useState("");
@@ -94,14 +112,42 @@ export default function MenusScan({
   const targets = booths.filter(
     (b) => (!marked || b.marked) && (!missing || (!b.imageUrl && !b.menuUrl)),
   );
-  const accountCount = grok
-    ? new Set(targets.map(xHandle).filter(Boolean)).size
-    : 0;
-  const selected = grok && targets.find((b) => String(b.id) === circleId);
+  const selected = targets.find((b) => String(b.id) === circleId);
+  const scope = selected ? [selected] : targets;
   const byId = new Map(targets.map((b) => [b.id, b]));
   const counts = {};
   for (const row of rows) counts[row.status] = (counts[row.status] || 0) + 1;
   const busy = !!phase;
+  const actionable = pending.filter((item) => {
+    const b = byId.get(item.id);
+    return b && !b.imageUrl && !b.menuUrl;
+  });
+  const available = new Set(actionable.map((b) => b.id));
+  const groups = { fill: [], review: [], other: [] };
+  for (const row of rows) {
+    if (!byId.has(row.id)) continue;
+    groups[
+      !row.candidates.length
+        ? "other"
+        : available.has(row.id)
+          ? "fill"
+          : "review"
+    ].push(row);
+  }
+  const active = groups[group]?.length
+    ? group
+    : groups.fill.length
+      ? "fill"
+      : groups.review.length
+        ? "review"
+        : "other";
+  function reset() {
+    setRows([]);
+    stage([]);
+    show("");
+    say("");
+    fail("");
+  }
 
   async function save(batch) {
     setPhase("写入中…");
@@ -120,15 +166,14 @@ export default function MenusScan({
     lastMode.current = auto;
     const request = new AbortController();
     controller.current = request;
-    setRows([]);
+    reset();
     setPhase("正在寻找品书…");
-    say("");
-    fail("");
     try {
       const results = await scan(
-        selected ? [selected] : targets,
+        scope,
         request.signal,
-        selected ? "name" : grok,
+        online ? source : "reader",
+        setPhase,
       );
       request.signal.throwIfAborted();
       setRows(results);
@@ -140,6 +185,7 @@ export default function MenusScan({
         const post = posts[0];
         batch.push({ id, menuUrl: post.menuUrl, imageUrl: post.images[0] });
       }
+      stage(batch);
       if (auto && batch.length) await save(batch);
       else
         say(
@@ -149,7 +195,7 @@ export default function MenusScan({
         );
     } catch (err) {
       if (request.signal.aborted) say("已停止查找，可从缓存继续。");
-      else fail(err.name === "TimeoutError" ? "Grok X 搜索超时" : err.message);
+      else fail(err.name === "TimeoutError" ? "品书搜索超时" : err.message);
     } finally {
       controller.current = null;
       setPhase("");
@@ -157,9 +203,31 @@ export default function MenusScan({
   }
   return (
     <section className="ms-scan">
-      <div className="ms-line">
+      <div className="ms-model">
+        <Sparkles size={20} />
+        <div>
+          <strong>{provider ? model : tr("网页查找")}</strong>
+          <small>
+            {online
+              ? searchNames[provider] + " · " + tr("联网查找并核对原帖")
+              : provider
+                ? tr("读取社交主页，由 AI 核对原帖")
+                : tr("配置模型后可用 AI 核对品书")}
+          </small>
+        </div>
+        <button
+          type="button"
+          disabled={busy}
+          onClick={onSettings}
+          aria-label={tr("接口设置")}
+          title={tr("接口设置")}
+        >
+          <Settings2 />
+        </button>
+      </div>
+      <div className="ms-line ms-scope">
         <strong>
-          {event} · {targets.length} 个摊位
+          {event} · {scope.length} {tr("个摊位")}
         </strong>
         <label className="check">
           <input
@@ -168,9 +236,8 @@ export default function MenusScan({
             checked={marked}
             onChange={(e) => {
               only(e.target.checked);
-              setRows([]);
-              say("");
-              fail("");
+              selectCircle("");
+              reset();
             }}
           />
           仅星标
@@ -178,131 +245,147 @@ export default function MenusScan({
         <label className="check">
           <input
             type="checkbox"
-            checked={missing}
             disabled={busy}
+            checked={missing}
             onChange={(e) => {
               emptyOnly(e.target.checked);
-              setRows([]);
-              say("");
-              fail("");
+              selectCircle("");
+              reset();
             }}
           />
           仅缺少品书
         </label>
       </div>
-      {grokAvailable && (
-        <label className="check">
-          <input
-            type="checkbox"
-            checked={grok}
-            disabled={busy}
-            onChange={(e) => {
-              setGrok(e.target.checked);
-              setRows([]);
-              fail("");
-              say("");
-            }}
-          />
-          {tr("使用 Grok 搜索 X")}
-        </label>
+      {booths.length > 1 && (
+        <select
+          aria-label={tr("查找范围")}
+          disabled={busy}
+          value={selected ? circleId : ""}
+          onChange={(e) => {
+            selectCircle(e.target.value);
+            reset();
+          }}
+        >
+          <option value="">{tr("全部符合条件的摊位")}</option>
+          {targets.map((b) => (
+            <option key={b.id} value={b.id}>
+              {b.space} · {b.name}
+            </option>
+          ))}
+        </select>
       )}
-      {grok && (
-        <label>
-          {tr("X 搜索范围")}
-          <select
-            style={{ width: "100%" }}
-            disabled={busy}
-            value={selected ? circleId : ""}
-            onChange={(e) => {
-              selectCircle(e.target.value);
-              setRows([]);
-              fail("");
-              say("");
-            }}
-          >
-            <option value="">{tr("按已知 X 账号批量查找")}</option>
-            {targets
-              .filter((b) => b.name)
-              .map((b) => (
-                <option key={b.id} value={b.id}>
-                  {b.space} · {b.name}
-                </option>
-              ))}
-          </select>
-        </label>
+      {canSearch && (
+        <div className="ms-groups">
+          {Object.entries({
+            auto: "自动查找",
+            name: "按社团名",
+            reader: "社交主页",
+          }).map(([value, label]) => (
+            <button
+              type="button"
+              key={value}
+              aria-pressed={value === source}
+              disabled={busy}
+              onClick={() => {
+                setSource(value);
+                reset();
+              }}
+            >
+              {tr(label)}
+            </button>
+          ))}
+        </div>
       )}
-      {selected ? (
+      {provider && (
         <small>
-          {tr("仅发送届次和所选社团名，可能产生搜索费用。请手动确认候选。")}
-        </small>
-      ) : grok ? (
-        <small>
-          {accountCount}{" "}
           {tr(
-            "个 X 账号，每批最多 5 个。仅发送届次和公开账号，可能产生搜索费用，无需登录 X。",
+            "仅发送届次、社团名、摊位号、公开账号和候选帖摘要。搜索和核对可能计费。",
           )}
         </small>
-      ) : (
+      )}
+      {provider && (
         <small>
-          仅查询已填写的 Bluesky 或 X 账号，每批最多 10 个新账号，结果缓存 6
-          小时。X 从 CMComp 已登录的网页读取原帖和配图。
+          {tr(
+            online && source === "name"
+              ? "按社团名匹配，请核对账号和摊位"
+              : "仅自动补齐已核实的空白品书，已有内容不变。",
+          )}
         </small>
       )}
-      {!selected && (
-        <p>
-          自动查找只补齐空白品书，优先核对本届原帖、品书关键词和单张配图。多图或版本不明时请手动选择。
-        </p>
-      )}
-      <div className="ms-line">
-        {!selected && (
+      {!busy && (
+        <div className="ms-actions">
+          {online && source === "name" ? null : !provider ? (
+            <button className="primary" type="button" onClick={onSettings}>
+              {tr("接口设置")}
+            </button>
+          ) : actionable.length ? (
+            <button
+              type="button"
+              className="primary"
+              onClick={() => save(actionable)}
+            >
+              <Sparkles />
+              {tr("补齐已核实项")} · {actionable.length}
+            </button>
+          ) : (
+            <button
+              type="button"
+              className="primary"
+              disabled={!scope.length}
+              onClick={() => run(true)}
+            >
+              <Sparkles />
+              {tr(counts.deferred ? "继续查找" : "寻找并补齐品书")}
+            </button>
+          )}
           <button
             type="button"
-            className="primary"
-            disabled={
-              busy || !targets.length || (grok && !selected && !accountCount)
-            }
-            onClick={() => run(true)}
+            className={online && source === "name" ? "primary" : undefined}
+            disabled={!scope.length}
+            onClick={() => run(false)}
           >
-            <Sparkles />
-            {counts.deferred ? "继续查找" : "寻找并补齐品书"}
+            {tr(counts.deferred ? "预览下一批" : "仅预览")}
           </button>
-        )}
-        <button
-          type="button"
-          disabled={
-            busy || !targets.length || (grok && !selected && !accountCount)
-          }
-          onClick={() => run(false)}
-        >
-          {counts.deferred ? "预览下一批" : "仅预览"}
-        </button>
-        <button
-          type="button"
-          title="接口设置"
-          disabled={busy}
-          onClick={onSettings}
-        >
-          <Settings2 />
-          设置
-        </button>
-      </div>
+        </div>
+      )}
       {phase && (
-        <div role="status" className="ms-line">
-          {grok && phase === "正在寻找品书…"
-            ? tr("Grok 正在搜索 X 并核对原帖…")
-            : tr(phase)}
-          {phase === "正在寻找品书…" && (
+        <div role="status" className="ms-line ms-progress">
+          <span>{tr(phase)}</span>
+          {phase !== "写入中…" && (
             <button type="button" onClick={() => controller.current?.abort()}>
               停止
             </button>
           )}
         </div>
       )}
+      {rows.some((row) => row.fallback) && (
+        <small>{tr("联网查找失败，已改用社交主页")}</small>
+      )}
       {error && <p role="alert">{tr(error)}</p>}
       {message && <p role="status">{tr(message)}</p>}
-      {rows.length > 0 && (
+      {!!rows.length && (
+        <div className="ms-groups">
+          {Object.entries({
+            fill: "可补齐",
+            review: "需核对",
+            other: "其他摊位",
+          }).map(([id, title]) => (
+            <button
+              key={id}
+              type="button"
+              aria-pressed={active === id}
+              disabled={!groups[id].length}
+              onClick={() => show(id)}
+            >
+              {tr(title)} <b>{groups[id].length}</b>
+            </button>
+          ))}
+        </div>
+      )}
+      {rows.length > 0 && active === "other" && (
         <small>
           {Object.entries(counts)
+            .filter(([k]) => k !== "ready")
             .map(([k, v]) => tr(labels[k] || k) + " " + v)
             .join(" · ")}
         </small>
@@ -310,22 +393,24 @@ export default function MenusScan({
       {!!counts["x-login"] && (
         <XConnection disabled={busy} resume={() => run(lastMode.current)} />
       )}
-      {!!counts["no-x"] && (
-        <p>{tr("没有 X 账号时，可在搜索范围选择社团名预览。")}</p>
-      )}
       {!!counts.missing && <p>未填主页的摊位可在摊位详情补充社交链接。</p>}
       {!!counts.blocked && (
         <p>平台限制或接口异常，请稍后重试。已完成的账号会使用缓存。</p>
       )}
-      {rows
-        .filter((r) => byId.has(r.id) && r.candidates.length > 0)
-        .map((r) => {
+      {active !== "other" &&
+        groups[active].map((r, i) => {
           const b = byId.get(r.id);
           return (
-            <details key={r.id}>
+            <details key={r.id} open={i === 0}>
               <summary>
                 {b.hall} {b.space} · {b.name}（{r.candidates.length}）
-                {b.menuUrl || b.imageUrl ? " 已有品书" : " 待核对"}
+                {tr(
+                  b.menuUrl || b.imageUrl
+                    ? "已有品书"
+                    : active === "fill"
+                      ? "可补齐"
+                      : "待核对",
+                )}
               </summary>
               {r.candidates.map((p) => (
                 <Candidate
@@ -339,8 +424,8 @@ export default function MenusScan({
             </details>
           );
         })}
-      {rows.some((r) => !r.candidates.length) && (
-        <details>
+      {active === "other" && groups.other.length > 0 && (
+        <details open>
           <summary>查看其他摊位状态</summary>
           {rows
             .filter((r) => byId.has(r.id) && !r.candidates.length)

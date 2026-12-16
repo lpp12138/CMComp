@@ -1,6 +1,6 @@
 import { modelBase, interactiveGrok } from "./model.js";
 
-function statusLink(value) {
+export function statusLink(value) {
   const url = URL.parse(value);
   if (
     !/^https?:$/.test(url?.protocol) ||

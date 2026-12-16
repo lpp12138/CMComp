@@ -63,3 +63,110 @@
 .ms-scan [role="status"] {
   color: var(--blue);
 }
+dialog:has(.ms-scan) {
+  width: min(540px, 95%);
+}
+.ms-scan > select {
+  width: 100%;
+  min-width: 0;
+  text-overflow: ellipsis;
+}
+.ms-scan p {
+  margin: 0;
+}
+.ms-model,
+.ms-progress {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  padding: 12px;
+  background: color-mix(in srgb, var(--blue) 7%, transparent);
+  border-radius: 12px;
+}
+.ms-model > svg {
+  color: var(--blue);
+  flex: none;
+}
+.ms-model > div {
+  min-width: 0;
+  flex: 1;
+}
+.ms-model strong,
+.ms-model small {
+  display: block;
+}
+.ms-model strong {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ms-model button {
+  padding: 9px;
+}
+.ms-actions,
+.ms-groups {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.ms-actions > button,
+.ms-groups > button {
+  flex: 1 auto;
+  white-space: normal;
+  min-height: 42px;
+}
+.ms-groups > button {
+  padding: 6px;
+  font-size: 13px;
+  gap: 5px;
+}
+.ms-groups [aria-pressed="true"] {
+  border-color: var(--blue);
+  color: var(--blue);
+}
+.ms-progress span {
+  flex: 1;
+}
+.ms-progress span::before {
+  content: "";
+  display: inline-block;
+  width: 10px;
+  height: 10px;
+  border: 2px solid currentColor;
+  border-right-color: transparent;
+  border-radius: 50%;
+  margin-inline-end: 8px;
+  animation: ms-spin 1s linear infinite;
+}
+@keyframes ms-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .ms-progress span::before {
+    animation: none;
+  }
+}
+:root[data-theme="dark"] .ms-scan small {
+  color: #b9bdd6;
+}
+.ms-model small {
+  text-wrap: balance;
+}
+.ms-photos a {
+  font-size: 13px;
+  align-items: center;
+}
+.ms-post > button {
+  white-space: normal;
+}
+@media (max-width: 440px) {
+  .ms-scope strong {
+    flex-basis: 100%;
+  }
+  .ms-scope {
+    justify-content: flex-start;
+    column-gap: 15px;
+  }
+}

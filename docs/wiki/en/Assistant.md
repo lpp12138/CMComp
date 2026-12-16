@@ -31,7 +31,7 @@ When supported, the assistant searches the public web first for recommendations 
 
 If your relay supports Responses search, choose OpenAI or Grok under **Web search protocol**. Google results appear separately. The assistant checks the catalog independently.
 
-In the menu library, open **Find menus on social media**, enable **Search X with Grok** and preview up to five public handles per batch. Extra charges may apply. For circles without an X handle, select a name under **X search scope** and review the original post before linking it. Disable Grok to use the web reader.
+Open **Find menus on social media** in the library. Check the model and choose **Auto** or **Circle name**. Preview first, then select **Apply verified matches**. Check name matches manually. Models without search can review posts from social profiles. Search and model calls may incur fees.
 
 ## What can the model see?
 
