@@ -48,6 +48,8 @@ import { SocialLinks } from "./MenuReader.jsx";
 import { Progress, progressIcons } from "./Progress.jsx";
 import { progressLabels } from "./progress.js";
 import { tr } from "./i18n.js";
+import { paintPurchases } from "./purchaseLabels.js";
+import { purchaseAnchors } from "./purchaseAnchors.js";
 import { MapExport } from "./MapExport.jsx";
 import { islandView } from "./mapIslands.js";
 import { draw } from "./draw";
@@ -455,6 +457,9 @@ function Mini({ camera, rect, move }) {
   );
 }
 function Atlas({
+  purchases,
+  exportOpen,
+  closeExport,
   expanded,
   expand,
   event,
@@ -805,7 +810,8 @@ function Atlas({
   );
   useLayoutEffect(() => {
     if (!ready || custom) return;
-    const id = requestAnimationFrame(() =>
+    let timer;
+    const id = requestAnimationFrame(() => {
       draw(canvas.current, {
         size,
         camera: view,
@@ -820,9 +826,26 @@ function Atlas({
         blockades: settings.barriers,
         closed: settings.closed,
         tr,
-      }),
-    );
-    return () => cancelAnimationFrame(id);
+      });
+      if (layers.purchases && purchases.length)
+        timer = setTimeout(() => {
+          const pixelRatio = canvas.current.width / size.w;
+          const anchors = purchaseAnchors({
+            camera: { ...view, k: view.k * pixelRatio },
+            size: { w: canvas.current.width, h: canvas.current.height },
+            tables,
+            marked,
+            layers,
+            rows: purchases,
+          });
+          if (anchors.length)
+            paintPurchases(canvas.current, anchors, { pixelRatio });
+        }, 120);
+    });
+    return () => {
+      cancelAnimationFrame(id);
+      clearTimeout(timer);
+    };
   });
   const queue = useMemo(
     () => createCutQueue((args) => onViewport({ day, ...args }), setCutState),
@@ -1436,53 +1459,43 @@ function Atlas({
         >
           {expanded ? <Shrink /> : <Expand />}
         </button>
-        {custom && !placing && (
-          <div className="atlas-menu">
-            <button
-              onClick={() => show(panel === "layers" ? "" : "layers")}
-              aria-label="导出地图"
-            >
-              <Layers size={17} />
-              <span>导出地图</span>
-            </button>
-          </div>
+        {exportOpen && (
+          <MapExport
+            close={closeExport}
+            rows={purchases}
+            {...{
+              event,
+              day,
+              rect,
+              floor,
+              detail,
+              layers,
+              marked,
+              route,
+              enabled,
+              islands,
+            }}
+            bounds={custom ? customBox : floorBounds[floor]}
+            paper={
+              custom
+                ? {
+                    image: port.current?.querySelector(".cv-paper img"),
+                    booths,
+                    ratio,
+                  }
+                : null
+            }
+            blockades={settings.barriers}
+            closed={settings.closed}
+          />
         )}
         {panel === "layers" && (
           <LayerPanel
             value={options}
-            custom={custom}
             setRadius={
               detail && floor === 1
                 ? (radius) => saveLayers({ ...options, radius })
                 : null
-            }
-            exportControl={
-              <MapExport
-                {...{
-                  event,
-                  day,
-                  rect,
-                  floor,
-                  detail,
-                  layers,
-                  marked,
-                  route,
-                  enabled,
-                  islands,
-                }}
-                bounds={custom ? customBox : floorBounds[floor]}
-                paper={
-                  custom
-                    ? {
-                        image: port.current?.querySelector(".cv-paper img"),
-                        booths,
-                        ratio,
-                      }
-                    : null
-                }
-                blockades={settings.barriers}
-                closed={settings.closed}
-              />
             }
             apply={apply}
             hideAux={() =>

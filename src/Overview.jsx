@@ -21,8 +21,6 @@ export function LayerPanel({
   close,
   hideAux,
   setRadius,
-  exportControl,
-  custom,
 }) {
   return (
     <section className="atlas-panel" aria-label="图层设置">
@@ -58,49 +56,45 @@ export function LayerPanel({
           )}
         </div>
       )}
-      {exportControl}
-      {!custom && (
-        <>
-          <div className="atlas-presets">
-            {Object.entries(presets).map(([id, [label]]) => (
-              <button
-                key={id}
-                type="button"
-                onClick={() => apply(id)}
-                aria-pressed={id === value.preset}
-              >
-                {id === value.preset && <Check size={14} />}
-                {tr(label)}
-              </button>
-            ))}
-          </div>
-          <div className="atlas-quick">
-            <button onClick={hideAux}>隐藏辅助图层</button>
-            <button onClick={reset}>
-              <RotateCcw size={14} />
-              恢复默认
-            </button>
-          </div>
-          {layersList.map(([name, options]) => (
-            <fieldset key={name}>
-              <legend>{tr(name)}</legend>
-              {Object.entries(options).map(([id, label]) => (
-                <label className="check" key={id}>
-                  <input
-                    type="checkbox"
-                    checked={!!value.layers[id]}
-                    onChange={() => toggle(id)}
-                  />
-                  {tr(label)}
-                </label>
-              ))}
-            </fieldset>
+
+      <div className="atlas-presets">
+        {Object.entries(presets).map(([id, [label]]) => (
+          <button
+            key={id}
+            type="button"
+            onClick={() => apply(id)}
+            aria-pressed={id === value.preset}
+          >
+            {id === value.preset && <Check size={14} />}
+            {tr(label)}
+          </button>
+        ))}
+      </div>
+      <div className="atlas-quick">
+        <button onClick={hideAux}>隐藏辅助图层</button>
+        <button onClick={reset}>
+          <RotateCcw size={14} />
+          恢复默认
+        </button>
+      </div>
+      {layersList.map(([name, options]) => (
+        <fieldset key={name}>
+          <legend>{tr(name)}</legend>
+          {Object.entries(options).map(([id, label]) => (
+            <label className="check" key={id}>
+              <input
+                type="checkbox"
+                checked={!!value.layers[id]}
+                onChange={() => toggle(id)}
+              />
+              {tr(label)}
+            </label>
           ))}
-          <small>
-            仅显示已确认资料。单向通行暂无已核实路段。图层显隐不改变路线。
-          </small>
-        </>
-      )}
+        </fieldset>
+      ))}
+      <small>
+        仅显示已确认资料。单向通行暂无已核实路段。图层显隐不改变路线。
+      </small>
     </section>
   );
 }

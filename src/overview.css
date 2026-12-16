@@ -221,54 +221,20 @@
   }
 }
 
-.map-density label,
-.map-export-row,
-.map-preview a {
+.map-density label {
   display: flex;
   align-items: center;
   gap: 6px;
-}
-.map-density label {
   justify-content: space-between;
   font-weight: 600;
 }
-.map-export-row {
-  flex-wrap: wrap;
-}
-.map-export-row select,
 .map-density select {
   min-width: 0;
   width: auto;
   padding: 7px 4px;
   font-size: 13px;
 }
-.map-export-row select {
-  flex: 1 1 78px;
-}
-.map-export-row button,
-.map-preview a {
-  flex: 1 0 auto;
-  background: #5146bd;
-  color: white;
-  justify-content: center;
-  border-radius: 9px;
-  padding: 8px;
-  text-decoration: none;
-}
-.map-export small,
 .map-density small {
   display: block;
   margin-top: 6px;
-}
-dialog.map-preview {
-  width: min(92vw, 960px);
-  max-height: 92dvh;
-  padding: 14px;
-}
-.map-preview img {
-  display: block;
-  width: 100%;
-  max-height: 68dvh;
-  object-fit: contain;
-  margin: 8px auto;
 }

@@ -474,7 +474,11 @@ export const layersList = [
   ],
   [
     "企业区",
-    { companies: "企业摊", companyNames: "企业名称", companyMenus: "企业头图与品书" },
+    {
+      companies: "企业摊",
+      companyNames: "企业名称",
+      companyMenus: "企业头图与品书",
+    },
   ],
   [
     "个人收藏",
@@ -487,6 +491,7 @@ export const layersList = [
       progress: "购买进度",
       editor: "修改人",
       qty: "需求数量",
+      purchases: "购买内容",
       todo: "仅看待购",
     },
   ],

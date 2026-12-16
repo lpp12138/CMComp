@@ -13,6 +13,7 @@ import { tr, syncLanguage, localDate, wikiUrl } from "./i18n.js";
 import { applyAppearance } from "./Preferences.jsx";
 import { TeamDirectory } from "./TeamDirectory.jsx";
 import { Totals, InlineNote, BoothOrder } from "./Shopping.jsx";
+import { purchaseRows } from "./purchaseExport.js";
 import { orderLines, purchasedQuantity } from "./shopping.js";
 import { CircleRefresh } from "./Buyer.jsx";
 import { SocialLinks } from "./MenuReader.jsx";
@@ -70,6 +71,7 @@ import {
   Layers,
   UserPlus,
   ArrowDownToLine,
+  ArrowUpFromLine,
   Circle,
   CircleMinus,
   CheckCircle2,
@@ -296,6 +298,7 @@ function App() {
     [quick, setQuick] = useState(initialFilters?.quick || ""),
     [color, setColor] = useState(initialFilters?.color || 0),
     [receipt, setReceipt] = useState(null),
+    [exportOpen, setExportOpen] = useState(false),
     [hideList, setHideList] = useState(
       () => localStorage["cmcomp.map.hideList"] === "1",
     ),
@@ -858,6 +861,10 @@ function App() {
   const todays = React.useMemo(
     () => t.booths.filter((b) => b.day === day),
     [t, day],
+  );
+  const purchases = React.useMemo(
+    () => (page === 0 ? purchaseRows(t, day) : []),
+    [t, day, page],
   );
   const extra = React.useMemo(
     () => companies.filter((v) => v.day === day),
@@ -1806,10 +1813,18 @@ function App() {
                     </button>
                   </>
                 ) : viewGit ? (
-                  <button className="primary" onClick={manageGit}>
-                    <RefreshCw />
-                    管理表格
-                  </button>
+                  <>
+                    {page === 0 && (
+                      <button onClick={() => setExportOpen(true)}>
+                        <ArrowUpFromLine />
+                        导出
+                      </button>
+                    )}
+                    <button className="primary" onClick={manageGit}>
+                      <RefreshCw />
+                      管理表格
+                    </button>
+                  </>
                 ) : (
                   <>
                     {isLocal &&
@@ -1831,6 +1846,12 @@ function App() {
                           导入
                         </button>
                       )}
+                    {page === 0 && (
+                      <button onClick={() => setExportOpen(true)}>
+                        <ArrowUpFromLine />
+                        导出
+                      </button>
+                    )}
                     {page === 3 && isLocal && (
                       <>
                         <button onClick={() => open("导入社团目录")}>
@@ -2003,6 +2024,9 @@ function App() {
                     )}
                     <div className="stage">
                       <Venue
+                        purchases={purchases}
+                        exportOpen={exportOpen}
+                        closeExport={() => setExportOpen(false)}
                         key={t.id}
                         scope={t.id}
                         day={day}

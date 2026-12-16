@@ -1,3 +1,5 @@
+import { paintPurchases } from "./purchaseLabels.js";
+import { purchaseAnchors } from "./purchaseAnchors.js";
 import { draw } from "./draw.js";
 import { paintBooths } from "./exportBooths.js";
 import { visibleTables } from "./venueData.js";
@@ -136,6 +138,44 @@ function captions(c, { size, camera, enabled, pointName, layers, tr, paper }) {
     );
 }
 
+// Keep the requested long edge. Only shrink the drawing if the shorter
+// edge has too little room for an additional strip of labels.
+function labelMargin(canvas, unplaced) {
+  const { width, height } = canvas;
+  const wide = width >= height;
+  const edge = Math.max(width, height);
+  const margin = Math.round(edge * 0.15);
+  const scale = Math.min(1, (edge - margin) / Math.min(width, height));
+  const w = Math.round(width * scale),
+    h = Math.round(height * scale);
+  const output = document.createElement("canvas");
+  output.width = wide ? edge : w + margin;
+  output.height = wide ? h + margin : edge;
+  const left = (output.width - w - (wide ? 0 : margin)) / 2;
+  const top = (output.height - h - (wide ? margin : 0)) / 2;
+  const c = output.getContext("2d");
+  c.fillStyle = "white";
+  c.fillRect(0, 0, output.width, output.height);
+  c.drawImage(canvas, left, top, w, h);
+  const gutter = wide
+    ? { x: 0, y: h, w: edge, h: margin }
+    : { x: w, y: 0, w: margin, h: edge };
+  const anchors = unplaced.map((a) => ({
+    ...a,
+    x: a.x * scale + left,
+    y: a.y * scale + top,
+    halfW: a.halfW * scale,
+    halfH: a.halfH * scale,
+  }));
+  const retry = paintPurchases(output, anchors, { extended: true, gutter });
+  if (!retry.placed) {
+    output.width = 0;
+    return { output: canvas, retry };
+  }
+  canvas.width = 0;
+  return { output, retry };
+}
+
 export async function renderMap(options, rect, edge) {
   const { day, floor, islands, detail, paper } = options;
   const { camera, size } = exportFrame(rect, floor, edge);
@@ -143,7 +183,8 @@ export async function renderMap(options, rect, edge) {
   canvas.width = size.w;
   canvas.height = size.h;
   const c = canvas.getContext("2d");
-  let missing = 0;
+  let missing = 0,
+    tables = [];
   if (paper) {
     await paper.image.decode();
     c.drawImage(
@@ -154,7 +195,7 @@ export async function renderMap(options, rect, edge) {
       (100 * camera.k) / paper.ratio,
     );
   } else {
-    const tables = detail
+    tables = detail
       ? visibleTables(floor, rect, day).filter(
           (t) => !islands || islands.codes.has(t.code),
         )
@@ -182,10 +223,25 @@ export async function renderMap(options, rect, edge) {
   c.globalCompositeOperation = "destination-over";
   c.fillStyle = "#f5f8fc";
   c.fillRect(0, 0, size.w, size.h);
+  const anchors = options.layers.purchases
+    ? purchaseAnchors({ ...options, camera, size, tables })
+    : [];
+  const unplaced = [];
+  const labels = anchors.length
+    ? paintPurchases(canvas, anchors, { unplaced })
+    : { placed: 0, omitted: 0 };
+  let image = canvas;
+  if (unplaced.length) {
+    const { output, retry } = labelMargin(canvas, unplaced);
+    image = output;
+    labels.placed += retry.placed;
+    labels.omitted = retry.omitted;
+  }
+  const { width: w, height: h } = image;
   const blob = await new Promise((resolve) =>
-    canvas.toBlob(resolve, "image/png"),
+    image.toBlob(resolve, "image/png"),
   );
-  canvas.width = 0;
+  image.width = 0;
   if (!blob) throw new Error("PNG encoding failed");
-  return { blob, missing, ...size };
+  return { blob, missing, w, h, ...labels };
 }
