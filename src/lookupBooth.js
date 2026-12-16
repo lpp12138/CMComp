@@ -1,0 +1,44 @@
+import { boothRows } from "./boothSearch.js";
+
+// A tile can succeed for just one half. Check the printed list once before
+// reporting that the requested side has no circle.
+export async function lookupBooth(target, request, signal) {
+  const { day, block, code, side } = target;
+  async function read(tiles) {
+    const result = await request(
+      "webcatalog",
+      {
+        action: "mapCuts",
+        day,
+        block,
+        spaces: [code],
+        lookup: true,
+        ...(tiles ? { tiles: true } : {}),
+      },
+      signal,
+    );
+    signal.throwIfAborted();
+    if (result.status === "login")
+      throw Error(result.message || "请连接 Circle.ms 后重试");
+    if (result.status === "wrongEvent")
+      throw Error("官网当前届次与个人库不一致");
+    if (result.status === "empty") return { rows: [] };
+    if (result.status !== "ready" || !Array.isArray(result.rows))
+      throw Error(result.message || "无法读取官网，请确认目录已加载");
+    return {
+      rows: boothRows(result.rows, target),
+      preview: result.rows.some((row) => row.mapPreview),
+    };
+  }
+  const { rows, preview } = await read(true);
+  if (
+    !preview ||
+    [...(side || "ab")].every((s) =>
+      rows.some((r) => r.space.endsWith("ab") || r.space.endsWith(s)),
+    )
+  )
+    return rows;
+  const merged = new Map(rows.map((row) => [row.webId, row]));
+  for (const row of (await read(false)).rows) merged.set(row.webId, row);
+  return [...merged.values()];
+}

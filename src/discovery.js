@@ -55,17 +55,39 @@ export function boothQuery(value, event = activeEvent()) {
   return { ...booth, day: valid ? index + 1 : -1, query: match[4] };
 }
 
+// A single kana block has one hiragana and one katakana spelling. Its
+// romanization is another possible printed block only if it is one letter.
+export function blockVariants(block) {
+  const reading = fold(block);
+  const index = kana.indexOf(reading);
+  const roman = index < 0 ? reading : readings[index];
+  const hira = kana[readings.indexOf(roman)];
+  const variants = [];
+  if (hira) variants.push(hira, String.fromCharCode(hira.charCodeAt(0) + 96));
+  if (/^[a-z]$/.test(roman)) variants.push(roman, roman.toUpperCase());
+  return variants;
+}
+
 function address(value) {
   const input = location(value);
-  const m = input.match(
-    /^([东西南][1-9]?)([a-z]{1,3})(\d{1,2})([aA][bB]|[aAbB])?$/u,
-  );
   const exact = desk(input);
-  if (!m) return exact && { ...exact, codes: [exact.code] };
+  // Quoted blocks are literal, including lowercase Latin on printed labels.
+  if (
+    exact &&
+    (/[「『]\s*[a-z]\s*[」』]/u.test(value) ||
+      !exact.hall ||
+      !/^[a-z]/.test(exact.code))
+  )
+    return { ...exact, codes: [exact.code] };
+  const m = input.match(
+    /^([东西南][1-9]?)?([A-Za-z]{1,3})(\d{1,2})([aA][bB]|[aAbB])?$/u,
+  );
+  if (!m) return null;
   const [, hall, letters, num, side] = m;
-  const hira = kana[readings.indexOf(letters)];
-  const blocks = letters.length === 1 ? [letters, letters.toUpperCase()] : [];
-  if (hira) blocks.unshift(hira, String.fromCharCode(hira.charCodeAt(0) + 96));
+  // A separated reading or explicit side disambiguates "ke 15b" from
+  // compact titles or abbreviations such as "KE54".
+  if (!hall && !side && !/[a-z][\s-]+[0-9]/i.test(value)) return null;
+  const blocks = blockVariants(letters);
   if (!blocks.length) return null;
   return {
     hall,

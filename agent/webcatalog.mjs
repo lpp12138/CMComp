@@ -8,7 +8,15 @@ const limit = 60;
 
 // The WebCatalog filter takes a printed block letter (case sensitive),
 // not the localized hall label. Sort 1 orders by table; sort 2 ranks hits.
-export function mapRequest({ day, block, spaces, query, tiles, profileId }) {
+export function mapRequest({
+  day,
+  block,
+  spaces,
+  query,
+  tiles,
+  profileId,
+  lookup,
+}) {
   if (![1, 2, 3].includes(day) || !Array.isArray(spaces)) return null;
   const desks = new Set(),
     tileSpaces = new Set();
@@ -49,6 +57,7 @@ export function mapRequest({ day, block, spaces, query, tiles, profileId }) {
     day,
     block,
     spaces: [...desks],
+    ...(lookup ? { lookup: true } : {}),
     ...(tiles ? { tileSpaces: [...tileSpaces] } : {}),
   };
 }
@@ -477,7 +486,14 @@ export function readCards({
 
 // This is evaluated in an isolated, temporary WebCatalog tab. Pick only
 // controls actually shown by the site, leaving the user's list untouched.
-export async function catalogPanel({ action, day, block, spaces, profileId }) {
+export async function catalogPanel({
+  action,
+  day,
+  block,
+  spaces,
+  profileId,
+  lookup,
+}) {
   const wait = (ms) => new Promise((r) => setTimeout(r, ms));
   const visible = (el) =>
     !!el.getClientRects().length &&
@@ -649,6 +665,9 @@ export async function catalogPanel({ action, day, block, spaces, profileId }) {
       const root = document.scrollingElement;
       root.scrollTop = root.scrollHeight;
       if (!(await until(() => cards().length > list.length, 3000))) break;
+    }
+    if (lookup && (!list?.length || (list.length === 100 && needMore))) {
+      return { status: "unavailable", targetIds: [] };
     }
     // Native lazy images may not load in an inactive tab. Wake only the
     // requested desks, including both halves of a double-space circle.
