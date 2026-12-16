@@ -15,6 +15,11 @@ const labels = {
     "キャンセル",
     "許可",
   ],
+  ko: [
+    "이 창에서 로그인한 Circle.ms 카탈로그를 조회하고 관심 서클을 변경하며 X 게시물을 읽도록 허용할까요? 창을 닫으면 연결이 끊어집니다.",
+    "취소",
+    "연결 허용",
+  ],
   en: [
     "Allow this app window to use your signed-in Circle.ms catalog, edit favorites and read X posts until the app window closes?",
     "Cancel",

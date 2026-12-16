@@ -2846,7 +2846,7 @@ function App() {
                   加入队伍
                 </button>
                 <small>
-                  当前服务　
+                  {tr("当前服务")}{" · "}
                   {teamRoot() ||
                     (staticBuild
                       ? "尚未配置，可直接使用下方共享表格"

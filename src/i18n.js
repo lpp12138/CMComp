@@ -4,11 +4,13 @@ export const languageNames = {
   "zh-TW": "繁體中文",
   ja: "日本語",
   en: "English",
+  ko: "한국어",
 };
 export function chooseLanguage(pref, system) {
   if (Object.hasOwn(languageNames, pref)) return pref;
   if (/^zh-(TW|HK|MO|Hant)/i.test(system)) return "zh-TW";
   if (/^ja/i.test(system)) return "ja";
+  if (/^ko(?:[-_]|$)/i.test(system)) return "ko";
   if (/^en/i.test(system)) return "en";
   return "zh-CN";
 }
@@ -18,8 +20,8 @@ export function syncLanguage() {
   const stored = globalThis.localStorage?.["cmcomp.lang"];
   const preference = Object.hasOwn(languageNames, stored) ? stored : "auto";
   language = chooseLanguage(preference, globalThis.navigator?.language);
-  locale = language === "ja" ? "ja-JP" : language === "en" ? "en-US" : language;
-  col = { "zh-TW": 2, ja: 1, en: 0 }[language];
+  locale = { ja: "ja-JP", en: "en-US", ko: "ko-KR" }[language] ?? language;
+  col = { "zh-TW": 2, ja: 1, en: 0, ko: 3 }[language];
   return { preference, language };
 }
 syncLanguage();
@@ -38,6 +40,7 @@ export function localDate(date) {
 }
 
 export function wikiUrl(page = "Home", lang = language) {
-  const suffix = { "zh-TW": "-zh-Hant", ja: "-ja", en: "-en" }[lang] ?? "";
+  const suffix =
+    { "zh-TW": "-zh-Hant", ja: "-ja", en: "-en", ko: "-en" }[lang] ?? "";
   return "https://github.com/lpp12138/CMComp/wiki/" + page + suffix;
 }

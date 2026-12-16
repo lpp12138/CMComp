@@ -455,7 +455,8 @@ export async function sheetsSession({
       : Promise.resolve();
   let doc = await metadata();
   let lang =
-    { "zh-CN": "zh", "zh-TW": "tw", en: "en", ja: "ja" }[locale] || "zh";
+    { "zh-CN": "zh", "zh-TW": "tw", en: "en", ja: "ja", ko: "ko" }[locale] ||
+    "zh";
   if (mode !== "initialize") {
     const checked = await checkFormat(doc, login, event, readRanges);
     if (checked.setup) return { setup: checked.setup };

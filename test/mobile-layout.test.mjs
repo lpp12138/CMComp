@@ -20,7 +20,7 @@ test("phone layouts keep localized controls, long links and item fields usable",
   const browser = await chromium.launch();
   t.after(() => browser.close());
   const origin = server.resolvedUrls.local[0];
-  for (const locale of ["en", "ja", "zh-CN", "zh-TW"]) {
+  for (const locale of ["en", "ja", "zh-CN", "zh-TW", "ko"]) {
     const page = await browser.newPage({
       locale,
       viewport: { width: 320, height: 680 },

@@ -5,10 +5,10 @@
     flex: 1 1 5.75em;
     min-height: 42px;
   }
-  :root:is([lang="en"], [lang="ja"]) .team-list .team-filters select {
+  :root:is([lang="en"], [lang="ja"], [lang="ko"]) .team-list .team-filters select {
     flex-basis: 8.5em;
   }
-  :root:is([lang="en"], [lang="ja"])
+  :root:is([lang="en"], [lang="ja"], [lang="ko"])
     .team-list
     .team-filters
     select:nth-of-type(2) {

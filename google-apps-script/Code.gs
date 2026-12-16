@@ -8,11 +8,12 @@ function language_() {
   const locale = (Session.getActiveUserLocale?.() || "zh").toLowerCase();
   if (/^zh[-_](tw|hk|mo|hant)/.test(locale)) return "tw";
   if (locale.startsWith("zh")) return "zh";
+  if (locale.startsWith("ko")) return "ko";
   return locale.startsWith("ja") ? "ja" : "en";
 }
 
-function text_(zh, tw, ja, en) {
-  return { zh, tw, ja, en }[language_()];
+function text_(zh, tw, ja, en, ko) {
+  return { zh, tw, ja, en, ko }[language_()];
 }
 
 function onOpen() {
@@ -24,6 +25,7 @@ function onOpen() {
         "初始化並查看連線資訊",
         "初期設定と接続情報",
         "Set up and view connection",
+        "초기 설정 및 연결 정보 보기",
       ),
       "CMCompSetup",
     )
@@ -33,6 +35,7 @@ function onOpen() {
         "更新 Web 應用程式網址",
         "ウェブアプリの URL を更新",
         "Update web app URL",
+        "웹 앱 URL 변경",
       ),
       "CMCompUpdateUrl",
     )
@@ -42,11 +45,18 @@ function onOpen() {
         "設定我的修改署名",
         "編集者名を設定",
         "Set my editor name",
+        "내 편집자 이름 설정",
       ),
       "CMCompEditor",
     )
     .addItem(
-      text_("刷新总表", "重新整理總表", "集計表を更新", "Refresh summary"),
+      text_(
+        "刷新总表",
+        "重新整理總表",
+        "集計表を更新",
+        "Refresh summary",
+        "요약 시트 새로고침",
+      ),
       "CMCompRefresh",
     )
     .addToUi();
@@ -61,20 +71,23 @@ function CMCompEditor() {
       "CMComp · 我的修改署名",
       "CMComp · 編集者名",
       "CMComp · Editor name",
+      "CMComp · 편집자 이름",
     ),
     text_(
       "填写自己的队内昵称。当前署名为 ",
       "填寫隊內暱稱。目前署名為 ",
       "チーム内の名前を入力してください。現在の名前は ",
       "Enter your team nickname. Current name is ",
+      "팀에서 사용할 닉네임을 입력하세요. 현재 이름은 ",
     ) +
       (props.getProperty("editor") ||
-        text_("自动编号", "自動編號", "自動 ID", "automatic ID")) +
+        text_("自动编号", "自動編號", "自動 ID", "automatic ID", "자동 ID")) +
       text_(
         "。留空恢复自动编号。",
         "。留空恢復自動編號。",
         " です。空欄にすると自動 ID に戻ります。",
         ". Leave blank to restore the automatic ID.",
+        "입니다. 비워 두면 자동 ID로 돌아갑니다.",
       ),
     ui.ButtonSet.OK_CANCEL,
   );
@@ -87,6 +100,7 @@ function CMCompEditor() {
         "請填寫 1–32 字的隊內暱稱，可用文字、數字、底線、點和短橫線",
         "名前は文字、数字、下線、ピリオド、ハイフンの 1～32 文字で入力してください。",
         "Use 1–32 letters, numbers, underscores, dots or hyphens for your name.",
+        "이름은 문자, 숫자, 밑줄, 마침표, 하이픈으로 1~32자까지 입력하세요.",
       ),
     );
     return;
@@ -105,8 +119,13 @@ function editor_() {
     const id = Session.getTemporaryActiveUserKey();
     if (id)
       return (
-        text_("表格用户-", "試算表使用者-", "シート利用者-", "Sheet user-") +
-        id.slice(0, 8)
+        text_(
+          "表格用户-",
+          "試算表使用者-",
+          "シート利用者-",
+          "Sheet user-",
+          "시트 사용자-",
+        ) + id.slice(0, 8)
       );
   } catch {}
   return text_(
@@ -114,6 +133,7 @@ function editor_() {
     "試算表使用者（身分不明）",
     "シート利用者（不明）",
     "Unknown sheet user",
+    "알 수 없는 시트 사용자",
   );
 }
 
@@ -122,6 +142,7 @@ const statusLabels_ = {
   zh: ["未购买", "在排", "已购买", "其他"],
   tw: ["未購買", "在排", "已購買", "其他"],
   ja: ["未購入", "並び中", "購入済み", "その他"],
+  ko: ["미구매", "대기 중", "구매 완료", "기타"],
   en: ["Pending", "In line", "Purchased", "Other"],
 };
 const statusIndexes_ = new Map();
@@ -279,12 +300,14 @@ function setupTeam_(update) {
         "CMComp · Web 應用程式網址",
         "CMComp · ウェブアプリの URL",
         "CMComp · Web app URL",
+        "CMComp · 웹 앱 URL",
       ),
       text_(
         "请从 Apps Script 的「部署 → 管理部署」复制本项目的 Web 应用网址，以 /exec 结尾。请勿粘贴脚本库网址。",
         "從 Apps Script「部署 → 管理部署」複製以 /exec 結尾的 Web 應用程式網址，請勿貼上程式庫網址。",
         "Apps Script の「デプロイ → デプロイを管理」から /exec で終わるウェブアプリの URL をコピーしてください。ライブラリの URL は使えません。",
         "In Apps Script, open Deploy → Manage deployments. Copy the web app URL ending in /exec. The library URL will not work.",
+        "Apps Script의 배포 → 배포 관리에서 /exec로 끝나는 웹 앱 URL을 복사하세요. 라이브러리 URL은 사용할 수 없습니다.",
       ),
       ui.ButtonSet.OK_CANCEL,
     );
@@ -302,6 +325,7 @@ function setupTeam_(update) {
           "未儲存。請重新開啟選單，貼上以 /exec 結尾的 Web 應用程式網址。",
           "保存されませんでした。メニューを開き直し、/exec で終わる URL を貼り付けてください。",
           "Nothing saved. Reopen the menu and paste the web app URL ending in /exec.",
+          "저장하지 않았습니다. 메뉴를 다시 열고 /exec로 끝나는 웹 앱 URL을 붙여 넣으세요.",
         ),
       );
       return;
@@ -323,6 +347,7 @@ function setupTeam_(update) {
     "將下方網址貼到 CMComp 的 Google 試算表入口。網址含有隊伍金鑰，僅限隊友使用。",
     "下のリンクを CMComp の Google スプレッドシート欄に貼り付けてください。チームキーを含むため、共有はチーム内に限ってください。",
     "Paste this link into Google Sheets in CMComp. It includes the team key. Share it only with your teammates.",
+    "이 링크를 CMComp의 Google Sheets에 붙여 넣으세요. 팀 키가 포함되어 있으니 팀원에게만 공유하세요.",
   );
   const html = HtmlService.createHtmlOutput(
     '<div style="font:15px/1.6 system-ui;color:#173654">' +
@@ -335,6 +360,7 @@ function setupTeam_(update) {
         "點選文字框即可全選",
         "クリックするとすべて選択されます",
         "Click the field to select the entire link",
+        "입력란을 클릭하면 링크 전체가 선택됩니다",
       ) +
       "</div>",
   );
@@ -345,6 +371,7 @@ function setupTeam_(update) {
       "CMComp · 隊伍連線",
       "CMComp · チーム接続",
       "CMComp · Team connection",
+      "CMComp · 팀 연결",
     ),
   );
 }
@@ -376,6 +403,7 @@ function locked_(fn) {
         "隊伍試算表正在同步，請稍後重試",
         "同期中です。しばらくしてから再試行してください。",
         "Sync in progress. Try again shortly.",
+        "동기화 중입니다. 잠시 후 다시 시도하세요.",
       ),
     );
   try {
@@ -402,6 +430,7 @@ function doPost(e) {
           "請隊長從試算表的 CMComp 選單初始化",
           "リーダーにシートの CMComp メニューで初期設定を依頼してください。",
           "Ask the team leader to run setup from the CMComp menu in the sheet.",
+          "팀장에게 시트의 CMComp 메뉴에서 초기 설정을 진행해 달라고 요청하세요.",
         ),
       );
     if (req.key !== props.key)
@@ -412,6 +441,7 @@ function doPost(e) {
           "隊伍金鑰錯誤，請確認連線網址",
           "チームキーが違います。リンクを確認してください。",
           "Incorrect team key. Check the connection link.",
+          "팀 키가 올바르지 않습니다. 연결 링크를 확인하세요.",
         ),
       );
     const { action, event } = req;
@@ -426,6 +456,7 @@ function doPost(e) {
           "請檢查操作和活動屆次",
           "操作と開催回を確認してください。",
           "Check the action and event.",
+          "요청한 작업과 행사를 확인하세요.",
         ),
       );
     const login = String(req.login || "")
@@ -439,6 +470,7 @@ function doPost(e) {
           "請填寫 1–32 字的成員 ID，可用文字、數字、底線、點和短橫線",
           "メンバー ID は文字、数字、下線、ピリオド、ハイフンの 1～32 文字で入力してください。",
           "Use 1–32 letters, numbers, underscores, dots or hyphens for your member ID.",
+          "팀원 ID는 문자, 숫자, 밑줄, 마침표, 하이픈으로 1~32자까지 입력하세요.",
         ),
       );
     const book = SpreadsheetApp.openById(props.book);
@@ -456,6 +488,7 @@ function doPost(e) {
             "分頁已移除，請重新加入隊伍",
             "シートが削除されました。再度参加してください。",
             "Tab removed. Rejoin the team.",
+            "시트가 삭제되었습니다. 팀에 다시 참여하세요.",
           ),
         );
       if (action === "write") write_(group, mine, req);
@@ -504,6 +537,7 @@ function group_(book, event) {
           "分頁標記重複，請檢查 ",
           "シート識別子が重複しています。確認してください → ",
           "Duplicate tab marker. Check ",
+          "시트 표시가 중복되었습니다. 다음 시트를 확인하세요 · ",
         ) + sheet.getName(),
       );
     const value = markers[0].getValue() || "";
@@ -516,6 +550,7 @@ function group_(book, event) {
             "總表重複或更名，請檢查 ",
             "集計表が重複または改名されました。確認してください → ",
             "Duplicate or renamed summary. Check ",
+            "요약 시트가 중복되었거나 이름이 바뀌었습니다. 확인할 시트 · ",
           ) + group.title,
         );
       group.summary = sheet;
@@ -533,6 +568,7 @@ function group_(book, event) {
             "個人分頁重複或更名，請檢查 ",
             "個人シートが重複または改名されました。確認してください → ",
             "Duplicate or renamed member tab. Check ",
+            "팀원 시트가 중복되었거나 이름이 바뀌었습니다. 확인할 시트 · ",
           ) +
             group.prefix +
             login,
@@ -558,6 +594,7 @@ function prepare_(book, group, title, marker) {
         "分頁名稱已佔用，未變更原有內容 → ",
         "同名のシートがあるため変更していません → ",
         "Tab name already used. No changes made to ",
+        "이미 사용 중인 시트 이름입니다. 변경하지 않은 시트 · ",
       ) + title,
     );
   // Reuse a blank tab left by an interruption between insertion and tagging.
@@ -584,6 +621,10 @@ const translatedHeaders = {
   ja: [
     "日程|ホール|スペース番号|サークル / 企業|品名|単価 ¥|数量|購入状況|メンバー ID|お品書きの投稿|お品書き画像|SNS|公式サイト|メモ|スペース ID|商品 ID|出典 ID|進捗メモ|進捗更新日時|購入制限|セット内容|購入済み数量|その他の SNS|カット|2 枠目のカット|進捗更新者",
     "合計数量|合計 ¥|購入状況|メンバー × 数量|進捗メモ（シート所有者）",
+  ],
+  ko: [
+    "참가일|전시관|부스 번호|서클 / 기업|상품명|단가 ¥|수량|부스 상태|팀원 ID|메뉴판 원문|메뉴판 이미지|SNS 프로필|공식 사이트|메모|부스 ID|상품 ID|출처 ID|진행 메모|상태 변경 시각|구매 제한|세트 구성|구매 수량|기타 SNS 링크|부스 썸네일|두 번째 부스 썸네일|상태 변경자",
+    "총수량|합계 ¥|부스 상태|팀원 × 수량|진행 메모(시트 소유자)",
   ],
   en: [
     "Day|Hall|Booth|Circle / company|Item|Unit price ¥|Quantity|Booth status|Member ID|Menu post|Menu image|Social profile|Website|Notes|Booth ID|Item ID|Source ID|Status note|Status updated|Limit|Bundle|Purchased quantity|Other profiles|Booth thumbnail|Second thumbnail|Status updated by",
@@ -751,6 +792,7 @@ function write_(group, mine, req) {
         "請確認天數、展館、攤位號、名稱與成員",
         "日程、ホール、スペース番号、名称、メンバーを確認してください。",
         "Check the day, hall, booth number, name and member.",
+        "참가일, 전시관, 부스 번호, 이름, 팀원을 확인하세요.",
       ),
     );
   for (const row of rows) row[7] = statusLabel_(row[7]);
@@ -772,6 +814,7 @@ function write_(group, mine, req) {
         "個人分頁含公式，請確認後重試",
         "個人シートの数式を確認して再試行してください。",
         "Check the formulas on your tab and retry.",
+        "내 시트의 수식을 확인하고 다시 시도하세요.",
       ),
     );
   if (JSON.stringify(old) === JSON.stringify(rows)) return;
@@ -783,6 +826,7 @@ function write_(group, mine, req) {
         "個人分頁已更新，請同步後確認",
         "個人シートが更新されました。同期して確認してください。",
         "Your tab has changed. Sync and review it.",
+        "내 시트가 변경되었습니다. 동기화 후 확인하세요.",
       ),
     );
   if (req.progressVersions) {
@@ -800,6 +844,7 @@ function write_(group, mine, req) {
             "隊伍資料已變更，請確認最新版本後重試",
             "チームのデータが変わりました。最新の内容を確認して再試行してください。",
             "Team data changed. Review the latest version and retry.",
+            "팀 데이터가 변경되었습니다. 최신 내용을 확인하고 다시 시도하세요.",
           ),
         );
     }
@@ -882,6 +927,7 @@ function summaryFormula(members, separator = ",", language = "zh") {
     zh: ["未购买", "在排", "已购买", "其他", "完售："],
     tw: ["未購買", "在排", "已購買", "其他", "完售："],
     ja: ["未購入", "並び中", "購入済み", "その他", "完売："],
+    ko: ["미구매", "대기 중", "구매 완료", "기타", "품절: "],
     en: ["Pending", "In line", "Purchased", "Other", "Sold out: "],
   };
   const [pending, queued, bought, other, sold] = labels[language] || labels.zh;
