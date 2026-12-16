@@ -1,3 +1,4 @@
+import { useEndScroll } from "./WebCatalog.jsx";
 import { Art } from "./Art.jsx";
 import { SocialLinks } from "./MenuReader";
 import { tr } from "./i18n";
@@ -6,6 +7,8 @@ import { MapPin, Star, ShoppingBag, Search } from "lucide-react";
 import { boothMatches, locate } from "./layout";
 import "./companies.css";
 export function Companies({
+  feed,
+  connect,
   rows,
   day,
   open,
@@ -20,47 +23,87 @@ export function Companies({
     [area, hall] = useState(""),
     [marked, only] = useState(false);
   const booths = rows.filter((b) => b.corporate || locate(b)?.corporate);
-  if (!booths.length)
-    return (
-      <p className="empty company-directory">
-        Day {day} · {tr("本日尚未添加企业摊位")}
-      </p>
-    );
+  const { status, more, message } = feed?.frame || {};
+  const login = !feed || status === "login";
+  const busy = status === "busy";
+  const end = useEndScroll(!!more, busy, () => feed.read(true), day);
+  const hasHalls = booths.some((b) => b.hall);
   const matched = booths
     .filter(
       (b) =>
-        (!area || b.hall.startsWith(area)) &&
+        (!hasHalls || !area || b.hall.startsWith(area)) &&
         (!marked || b.marked) &&
         boothMatches(b, q),
     )
     .sort((a, b) => Number(a.space) - Number(b.space));
   return (
     <section className="company-directory">
-      <div className="company-filter">
-        <label className="search">
-          <Search />
-          <input
-            aria-label="搜索企业或摊位号"
-            placeholder="企业名称或摊位号"
-            type="search"
-            value={q}
-            onChange={(e) => search(e.target.value)}
-          />
-        </label>
-        {["", "西", "南"].map((h) => (
-          <button key={h} aria-pressed={area === h} onClick={() => hall(h)}>
-            {h ? tr(h) + " 3·4" : "全部"}
+      <div className="company-session" role="status">
+        {login && connect && (
+          <button className="primary" onClick={connect}>
+            连接 Circle.ms
           </button>
-        ))}
-        <button aria-pressed={marked} onClick={() => only(!marked)}>
-          <Star size={16} />
-          星标
-        </button>
-        <small>
-          Day {day} · {matched.length}
-          {tr("个摊位")} · 10:30–{day === 3 ? "16" : "17"}:00
-        </small>
+        )}
+        {feed && !login && (
+          <button disabled={busy} onClick={() => feed.read()}>
+            {busy ? tr("正在连接 Circle.ms…") : tr("刷新")}
+          </button>
+        )}
+        {status === "login" && (
+          <span>{tr("登录 Circle.ms 后自动读取企业摊")}</span>
+        )}
+        {status === "updateExtension" && (
+          <span>{tr("请更新 CMComp 扩展至 1.3.3 或更高版本")}</span>
+        )}
+        {status === "empty" && <span>{tr("未读取到官网企业摊")}</span>}
+        {status === "error" && <span>{tr(message)}</span>}
+        {status === "limited" && (
+          <span>{tr("Circle.ms 已限流，请稍后再试")}</span>
+        )}
+        <a
+          href="https://webcatalog.circle.ms/booth/list"
+          target="_blank"
+          rel="noreferrer"
+        >
+          Circle.ms ↗
+        </a>
       </div>
+      {!booths.length &&
+        !busy &&
+        status !== "login" &&
+        status !== "updateExtension" && (
+          <p className="empty">
+            Day {day} · {tr("本日尚未添加企业摊位")}
+          </p>
+        )}
+      {!!booths.length && (
+        <div className="company-filter">
+          <label className="search">
+            <Search />
+            <input
+              aria-label="搜索企业或摊位号"
+              placeholder="企业名称或摊位号"
+              type="search"
+              value={q}
+              onChange={(e) => search(e.target.value)}
+            />
+          </label>
+          {hasHalls &&
+            ["", "西", "南"].map((h) => (
+              <button key={h} aria-pressed={area === h} onClick={() => hall(h)}>
+                {h ? tr(h) + " 3·4" : "全部"}
+              </button>
+            ))}
+          <button aria-pressed={marked} onClick={() => only(!marked)}>
+            <Star size={16} />
+            星标
+          </button>
+          <small>
+            Day {day} · {matched.length}
+            {tr("个摊位")} · 10:30–{day === 3 ? "16" : "17"}:00
+          </small>
+        </div>
+      )}
       <div className="company-grid">
         {matched.map((b) => (
           <article key={b.id}>
@@ -73,10 +116,12 @@ export function Companies({
               <span>{b.name}</span>
             </button>
             <div>
-              <button title="地图定位" onClick={() => map(b)}>
-                <MapPin size={16} />
-                定位
-              </button>
+              {locate(b) && (
+                <button title="地图定位" onClick={() => map(b)}>
+                  <MapPin size={16} />
+                  定位
+                </button>
+              )}
               {!readOnly && (
                 <button title="添加物品" onClick={() => buy(b.id)}>
                   <ShoppingBag size={16} />
@@ -92,12 +137,19 @@ export function Companies({
                 </button>
               )}
             </div>
-            <SocialLinks b={b} includeMenu />
+            <SocialLinks b={b} includeMenu includeCircle />
             {teamButton?.(b)}
           </article>
         ))}
       </div>
-      {!matched.length && <p className="empty">没有匹配的企业摊位</p>}
+      {more && (
+        <button ref={end} disabled={busy} onClick={() => feed.read(true)}>
+          {tr("加载下一屏")}
+        </button>
+      )}
+      {!!booths.length && !matched.length && (
+        <p className="empty">没有匹配的企业摊位</p>
+      )}
     </section>
   );
 }

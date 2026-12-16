@@ -28,7 +28,8 @@ import {
 import { Progress } from "./Progress.jsx";
 import { Companies } from "./Companies.jsx";
 import { withCompanyArt } from "./companyArt.js";
-import { missingCompanies } from "./companies.js";
+import { useCompanies } from "./useCompanies.js";
+import { displayCompany, sameCompany, missingCompanies } from "./companies.js";
 import { GoogleTeam, takeGasInvite } from "./GasTeam.jsx";
 import {
   desktop,
@@ -545,16 +546,26 @@ function App() {
     local: isLocal,
     refresh: currentPersonal,
   });
+  const companyFeed = useCompanies(
+    canBrowse,
+    page === 5 && modal !== "Circle.ms",
+  );
   const t = React.useMemo(
     () => ({
       ...workspace,
       booths: workspace.booths.map((b) => ({
-        ...snapshot(c109(workspace.event) ? withCompanyArt(b) : b),
+        ...snapshot(
+          c109(workspace.event)
+            ? canBrowse
+              ? displayCompany(withCompanyArt(b))
+              : withCompanyArt(b)
+            : b,
+        ),
         syncing: canBrowse && !!b.favoritePending && !favorites.errorFor(b),
         syncError: favorites.errorFor(b),
       })),
     }),
-    [workspace, canBrowse, favorites.errors],
+    [workspace, canBrowse, favorites.errors, companyFeed.frame],
   );
   const [options, configureAgent] = useState(settings);
   const [prefs, setPrefs] = useState(() => {
@@ -597,8 +608,8 @@ function App() {
     );
   }
   const companies = React.useMemo(
-    () => (c109(t.event) ? missingCompanies(t.booths).map(withCompanyArt) : []),
-    [t],
+    () => (canBrowse && c109(t.event) ? missingCompanies(t.booths) : []),
+    [t, canBrowse],
   );
   const ctx = {
     t: companies.length ? { ...t, booths: [...t.booths, ...companies] } : t,
@@ -1564,8 +1575,7 @@ function App() {
   const companyDays = new Map();
   if (modal === "添加物品" && c109(t.event) && b?.corporate) {
     for (const booth of ctx.t.booths)
-      if (booth.hall === b.hall && booth.space === b.space)
-        companyDays.set(booth.day, booth.id);
+      if (sameCompany(booth, b)) companyDays.set(booth.day, booth.id);
   }
   const offerShare =
     modal === "添加物品" && canShare && b && !sharingList.shared(b);
@@ -1867,7 +1877,6 @@ function App() {
                   <>
                     {canBuy && (
                       <button
-                        className="primary"
                         onClick={() => {
                           setPrefill({ hall: "西3·4", code: "" });
                           need("添加摊位");
@@ -1877,13 +1886,6 @@ function App() {
                         添加摊位
                       </button>
                     )}
-                    <a
-                      href="https://www.comiket.co.jp/info-a/C109/C109kigyou/"
-                      target="_blank"
-                      rel="noreferrer"
-                    >
-                      官方企业手册 ↗
-                    </a>
                   </>
                 ) : page === 6 ? (
                   <>
@@ -2043,6 +2045,8 @@ function App() {
               />
             ) : page === 5 ? (
               <Companies
+                feed={canBrowse ? companyFeed : null}
+                connect={isLocal && connected ? () => open("Circle.ms") : null}
                 readOnly={!canBuy}
                 teamButton={teamButton}
                 rows={[...todays, ...extra]}

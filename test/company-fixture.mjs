@@ -15,3 +15,6 @@ function example(group, space, x, y) {
 example(west, "1111", 500, 740);
 example(south, "111", 320, 600);
 example(south, "2243", 320, 720);
+
+import { receiveCompanies } from "../src/companies.js";
+receiveCompanies([...west.booths, ...south.booths]);

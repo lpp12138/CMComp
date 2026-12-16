@@ -1,4 +1,8 @@
 {
+  "刷新": ["Refresh","更新","重新整理","새로고침"],
+  "未读取到官网企业摊": ["No corporate booths found on Circle.ms","公式サイトの企業ブースを読み込めませんでした","未讀取到官網企業攤位","공식 사이트의 기업 부스를 읽지 못했습니다"],
+  "请更新 CMComp 扩展至 1.3.3 或更高版本": ["Update the CMComp extension to version 1.3.3 or later","CMComp 拡張機能を 1.3.3 以降に更新してください","請更新 CMComp 擴充功能至 1.3.3 或更新版本","CMComp 확장 프로그램을 1.3.3 이상으로 업데이트하세요"],
+  "登录 Circle.ms 后自动读取企业摊": ["Sign in to Circle.ms to load corporate booths automatically","Circle.ms にログインすると企業ブースを自動で読み込みます","登入 Circle.ms 後自動讀取企業攤位","Circle.ms에 로그인하면 기업 부스를 자동으로 불러옵니다"],
   "远程队伍服务器请使用 HTTPS 地址": ["Use HTTPS for remote team servers.","リモートチームサーバーには HTTPS を使用してください。","遠端隊伍伺服器請使用 HTTPS 位址","원격 팀 서버에는 HTTPS 주소를 사용하세요"],
   "更改队伍服务器": ["Change team server","チームサーバーを変更","更改隊伍伺服器","팀 서버 변경"],
   "未同步的更改已保留在本机": ["Unsynced changes were kept on this device.","未同期の変更をこの端末に保存しました。","未同步的變更已保留在本機","동기화되지 않은 변경 사항을 이 기기에 보관했습니다"],

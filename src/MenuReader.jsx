@@ -55,7 +55,7 @@ export function SocialLinks({ b, includeMenu = false, includeCircle = false }) {
   const links = socialLinks(b);
   if (includeMenu && publicLink(b.menuUrl))
     links.unshift({ label: tr("品书原帖"), href: b.menuUrl });
-  if (includeCircle && !b.corporate) {
+  if (includeCircle && (!b.corporate || b.boothId)) {
     const href = b.webId
       ? "https://webcatalog.circle.ms/circle/" + encodeURIComponent(b.webId)
       : b.circleUrl;

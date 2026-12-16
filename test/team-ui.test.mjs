@@ -109,6 +109,9 @@ test("手机邀请入队、跨成员推送、离线重连、同步个人需求�
   await click(host, "队伍列表");
   await visible(host, "第一项");
   const guest = await member(390);
+  await guest.route("**/api/agent/webcatalog", (route) =>
+    route.fulfill({ json: { status: "empty", rows: [] } }),
+  );
   const writes = [];
   app.on("request", (request) => {
     if (request.method !== "GET")
@@ -550,5 +553,54 @@ test("offline edits to a deleted booth can be reviewed and dismissed after recon
   await page.locator("details.sync-note pre").filter({ hasText: "queued" }).waitFor();
   await click(page, "删除这条本机记录");
   await message.waitFor({ state: "detached" });
+  assert.deepEqual(errors, []);
+});
+
+test("corporate tab reads the signed-in viewport, preserves personal stars and clears session images on login loss", async (t) => {
+  const context = await setup(t);
+  if (!context) return;
+  const { base, member, errors } = context;
+  const page = await member(390);
+  const requests = [];
+  let login = false;
+  await page.route("**/api/agent/webcatalog", async (route) => {
+    const body = route.request().postDataJSON();
+    if (body.action !== "companies")
+      return route.fulfill({ json: { status: "idle", rows: [] } });
+    requests.push(body.next);
+    const boothId = body.next ? "12" : "11";
+    const row = {
+      boothId,
+      space: "",
+      hall: "",
+      name: "Example " + boothId,
+      circleUrl: "https://webcatalog.circle.ms/booth/" + boothId,
+      thumbnailUrl:
+        "data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw==",
+    };
+    return route.fulfill({
+      json: login
+        ? { status: "login", rows: [] }
+        : { status: "ready", rows: [row], more: !body.next },
+    });
+  });
+  await page.goto(base);
+  await click(page.locator(".top .days"), "企业摊");
+  const grid = page.locator(".company-grid");
+  await visible(grid, "Example 11");
+  await grid.locator("img").first().waitFor();
+  assert.equal(await grid.locator('a[href$="/booth/11"]').count(), 1);
+  await page.mouse.wheel(0, 500);
+  await visible(grid, "Example 12");
+  assert.deepEqual(requests, [false, true]);
+  await click(grid, "星标 Example 11");
+  await button(grid, "取消星标 Example 11").waitFor();
+  await visible(grid, "Example 12");
+  login = true;
+  await click(page.locator(".company-session"), "刷新");
+  await visible(page, "登录 Circle.ms 后自动读取企业摊");
+  assert.equal(await grid.locator("img").count(), 0);
+  await visible(grid, "Example 11");
+  assert.equal(await grid.getByText("Example 12").count(), 0);
   assert.deepEqual(errors, []);
 });
