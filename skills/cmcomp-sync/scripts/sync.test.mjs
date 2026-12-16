@@ -46,3 +46,33 @@ test('browser mode remembers visits and cleans only skill data', (t) => {
   run('clean')
   assert.equal(run('visit', page).visit, true)
 })
+
+test('long X and Bluesky cooldowns survive cache cleanup and expire on schedule', async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'cmcomp-'))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  const previous = process.env.XDG_CACHE_HOME
+  process.env.XDG_CACHE_HOME = dir
+  let scan
+  try {
+    scan = (await import('./sync.mjs?cooldown')).scan
+  } finally {
+    if (previous === undefined) delete process.env.XDG_CACHE_HOME
+    else process.env.XDG_CACHE_HOME = previous
+  }
+  const start = 1000000
+  let now = start
+  t.mock.method(Date, 'now', () => now)
+  const day = 86400000
+  const team = { booths: ['https://x.com/user', 'https://bsky.app/profile/a.test']
+    .map((socialUrl, id) => ({ id, marked: true, socialUrl })) }
+  const readX = t.mock.fn(async () => {
+    throw Object.assign(Error('limited'), { until: now + day })
+  })
+  const fetch = t.mock.method(globalThis, 'fetch', async () =>
+    new Response('', { status: 429, headers: { 'retry-after': '86400' } }))
+  for (const elapsed of [0, 1, day - 20000, day + 1]) {
+    now = start + elapsed
+    await scan(team, { readX })
+    for (const fn of [readX, fetch]) assert.equal(fn.mock.callCount(), elapsed > day ? 2 : 1)
+  }
+})
