@@ -1,3 +1,4 @@
+import { readMenuImage } from "./menuCache.js";
 import { assistantPrompt } from "./assistantPrompt.js";
 import { parseReply, finalCards, catalogPacer } from "./chatResults.js";
 import {
@@ -118,11 +119,14 @@ export function chatTools({
 const maxImages = 6 * 1024 * 1024;
 export async function asImage(url, remaining, signal) {
   if (!remaining) throw Error("本轮图片已达上限，请分次识别");
-  const cached = /^(blob|data):/.test(url)
-    ? null
-    : await tripCache()
-        .then((cache) => cache.match(url, { ignoreVary: true }))
-        .catch(() => null);
+  const menuBlob = await readMenuImage(url);
+  const cached = menuBlob
+    ? new Response(menuBlob)
+    : /^(blob|data):/.test(url)
+      ? null
+      : await tripCache()
+          .then((cache) => cache.match(url, { ignoreVary: true }))
+          .catch(() => null);
   signal.throwIfAborted();
   const response = cached?.ok
     ? cached

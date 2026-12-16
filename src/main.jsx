@@ -1,3 +1,4 @@
+import { cacheMenuImage, useMenuImage } from "./menuCache.js";
 import { menuProvider, scanMenusAI } from "./menuSearch.js";
 import "./webview.js";
 import { supportsWebSearch } from "../agent/webSearch.js";
@@ -207,6 +208,33 @@ function Link({ url, children }) {
     )
   );
 }
+function MenuPoster({ url }) {
+  const src = useMenuImage(url);
+  return (
+    <>
+      <a href={src} target="_blank" rel="noreferrer">
+        <img
+          className="poster"
+          src={src}
+          alt="打开品书原图"
+          referrerPolicy="no-referrer"
+        />
+      </a>
+      {/^https?:/.test(url) && (
+        <small>
+          {tr(
+            !src
+              ? "正在缓存品书…"
+              : src.startsWith("blob:")
+                ? "品书已缓存到本机"
+                : "未缓存，使用在线图片",
+          )}
+        </small>
+      )}
+    </>
+  );
+}
+
 function App() {
   const [{ preference, language }, updateLanguage] = useState(syncLanguage);
   useEffect(() => {
@@ -942,6 +970,27 @@ function App() {
     select(id);
     open("摊位详情");
   }
+  const menuSearchField = useRef(null);
+  useEffect(() => {
+    if (page !== 1 || modal) return;
+    function focusSearch(e) {
+      if (
+        e.key !== "/" ||
+        e.defaultPrevented ||
+        e.isComposing ||
+        e.ctrlKey ||
+        e.metaKey ||
+        e.altKey ||
+        e.target.closest?.("input, textarea, select, [contenteditable], dialog")
+      )
+        return;
+      e.preventDefault();
+      menuSearchField.current?.focus();
+      menuSearchField.current?.select();
+    }
+    window.addEventListener("keydown", focusSearch);
+    return () => window.removeEventListener("keydown", focusSearch);
+  }, [page, modal]);
   // Save library filters independently of map controls. Restore before the
   // reader mounts so it can locate its previous scroll anchor.
   const libraryKey = (n) => eventKey("cmcomp.menus.filters." + n);
@@ -1182,6 +1231,7 @@ function App() {
           existing ? "PATCH" : "POST",
           data,
         );
+        if (data.imageUrl) void cacheMenuImage(data.imageUrl);
         reset();
         date(data.day);
         select(result.id);
@@ -1930,6 +1980,18 @@ function App() {
                       <Search />
                       <input
                         type="search"
+                        ref={menuSearchField}
+                        aria-keyshortcuts={page === 1 ? "/" : undefined}
+                        onKeyDown={(e) => {
+                          if (
+                            page === 1 &&
+                            e.key === "Enter" &&
+                            !e.nativeEvent.isComposing &&
+                            query.trim() &&
+                            list.length === 1
+                          )
+                            active(list[0].id);
+                        }}
                         placeholder="搜索社团、摊位号"
                         value={query}
                         onChange={(e) => search(e.target.value)}
@@ -2798,7 +2860,9 @@ function App() {
                     label="品书原帖链接"
                     value={editing?.menuUrl}
                   />
-                  {!isLocal && (
+                  {(!isLocal ||
+                    !editing?.imageUrl ||
+                    /^https?:/.test(editing.imageUrl)) && (
                     <Field
                       name="imageUrl"
                       type="url"
@@ -2998,16 +3062,7 @@ function App() {
                     </button>
                   )}
                 </div>
-                {b.imageUrl && (
-                  <a href={b.imageUrl} target="_blank" rel="noreferrer">
-                    <img
-                      className="poster"
-                      src={b.imageUrl}
-                      alt="打开品书原图"
-                      referrerPolicy="no-referrer"
-                    />
-                  </a>
-                )}
+                {b.imageUrl && <MenuPoster url={b.imageUrl} />}
                 <div className="links">
                   {isLocal && (
                     <button type="button" onClick={() => need("上传品书")}>

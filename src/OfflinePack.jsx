@@ -1,3 +1,4 @@
+import { clearMenuCache, storedMenuImages } from "./menuCache.js";
 import { tr } from "./i18n";
 import React, { useState, useEffect, useRef, useMemo } from "react";
 import { CloudDownload, Download, Trash2 } from "lucide-react";
@@ -10,6 +11,15 @@ import {
   packIndex,
 } from "./offline.js";
 
+async function availableImages() {
+  const [images, menus] = await Promise.all([
+    tripCache()
+      .then(storedImages)
+      .catch(() => new Set()),
+    storedMenuImages(),
+  ]);
+  return new Set([...images, ...menus]);
+}
 export function OfflinePack({ t }) {
   const [stars, onlyStars] = useState(() => t.booths.some((b) => b.marked));
   const [running, setRunning] = useState(false);
@@ -28,8 +38,7 @@ export function OfflinePack({ t }) {
   useEffect(() => {
     let ignore = false;
     function refresh() {
-      tripCache()
-        .then(storedImages)
+      availableImages()
         .then((items) => {
           if (!ignore) setSaved(items);
         })
@@ -53,6 +62,13 @@ export function OfflinePack({ t }) {
     say("");
     report(null);
     try {
+      if (clear) {
+        await clearMenuCache();
+        if (!ready) {
+          say("已清除下载的图片。个人库和上传的图片仍保留。");
+          return;
+        }
+      }
       const cache = await tripCache();
       const index = await packIndex();
       if (clear) {
@@ -97,8 +113,7 @@ export function OfflinePack({ t }) {
       );
       controller.abort();
     } finally {
-      await tripCache()
-        .then(storedImages)
+      await availableImages()
         .then(setSaved)
         .catch(() => setSaved(null));
       active.current = null;

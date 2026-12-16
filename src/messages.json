@@ -1,4 +1,12 @@
 {
+  "高置信度品书自动保存到本机，保留已有图片。": ["High-confidence menus are saved locally. Existing images are kept.","確度の高いお品書きを端末に保存します。既存の画像は保持されます。","高信心品書自動儲存到本機，保留已有圖片。"],
+  "已关联": ["Linked","連携済み","已關聯"],
+  "未发生更改": ["No changes","変更なし","未發生變更"],
+  "正在缓存品书…": ["Caching menu…","お品書きを保存中…","正在快取品書…"],
+  "品书已缓存到本机": ["Menu available offline","端末に保存済み","品書已快取到本機"],
+  "未缓存，使用在线图片": ["Not cached. Showing online image.","未保存のためオンラインで表示","未快取，使用線上圖片"],
+  "已关联原帖，暂未取得配图": ["Post linked. Image unavailable for now.","投稿を連携しました。画像は未取得です。","已關聯原帖，暫未取得配圖"],
+  "届次、账号、社团和摊位一致": ["Event, account, circle and booth match","開催回・アカウント・サークル・スペースが一致","屆次、帳號、社團和攤位一致"],
   "自动查找": ["Auto","自動検索","自動查找"],
   "按社团名": ["Circle name","サークル名","按社團名"],
   "配图加载失败，查看原帖": ["Image unavailable. Open post","画像が読み込めません。元の投稿を開く","配圖載入失敗，查看原文"],

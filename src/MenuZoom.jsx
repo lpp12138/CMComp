@@ -1,3 +1,4 @@
+import { useMenuImage } from "./menuCache.js";
 import React, { useEffect, useRef, useState } from "react";
 import {
   ChevronLeft,
@@ -15,6 +16,7 @@ export function MenuZoom({ stories, index, move, close, onAdd }) {
     level = useRef(1);
   const [scale, zoom] = useState(1);
   const b = stories[index];
+  const poster = useMenuImage(b.imageUrl);
   const next = (direction) => {
     for (let i = index + direction; stories[i]; i += direction)
       if (stories[i].imageUrl) return i;
@@ -139,7 +141,7 @@ export function MenuZoom({ stories, index, move, close, onAdd }) {
         onLostPointerCapture={(e) => fingers.current.delete(e.pointerId)}
       >
         <img
-          src={b.imageUrl}
+          src={poster}
           alt={b.name}
           referrerPolicy="no-referrer"
           draggable="false"

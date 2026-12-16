@@ -1,3 +1,4 @@
+import { useMenuImage, cacheMenuImage } from "./menuCache.js";
 import { tr } from "./i18n.js";
 import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
 import {
@@ -30,12 +31,15 @@ function store(key, value) {
   }
 }
 
-function Picture({ src, alt }) {
+function Picture({ src, alt, menu = false }) {
+  const ref = useRef(null);
+  const poster = useMenuImage(menu ? src : undefined, ref);
   const [broken, fail] = useState(null);
   if (broken === src) return <span>图片无法加载</span>;
   return (
     <img
-      src={src}
+      ref={ref}
+      src={menu ? poster : src}
       alt={alt}
       loading="lazy"
       decoding="async"
@@ -116,7 +120,7 @@ function Story({
           aria-label={(b.imageUrl ? "放大品书 " : "查看摊位详情 ") + b.name}
         >
           {b.imageUrl ? (
-            <Picture src={b.imageUrl} alt={b.name + " 品书"} />
+            <Picture menu src={b.imageUrl} alt={b.name + " 品书"} />
           ) : (
             <>
               {cuts.length > 0 && (
@@ -266,6 +270,10 @@ function Reader({ booths, storageKey, ...props }) {
     if (navigator.connection?.saveData || document.hidden) return;
     const timer = setTimeout(() => {
       for (const url of new Set([src1, src2].filter(Boolean))) {
+        if (/^https?:/i.test(url)) {
+          void cacheMenuImage(url);
+          continue;
+        }
         const image = new Image();
         image.referrerPolicy = "no-referrer";
         image.decoding = "async";
