@@ -151,3 +151,87 @@ test("list sheets retain source rows across boundaries and draw independently in
   assert.equal(first.width, 1654);
   assert.equal(first.height, 2338);
 });
+
+test("picture and text tables share rows and load only the requested sheet's unique images", async (ctx) => {
+  const requested = [];
+  globalThis.Image = class {
+    naturalWidth = 50;
+    naturalHeight = 100;
+    set src(url) {
+      requested.push(url);
+      if (url === "broken") this.onerror();
+      else this.onload();
+    }
+  };
+  globalThis.document = {
+    createElement() {
+      const images = [],
+        columns = [],
+        text = [];
+      const c = {
+        measureText: (s) => ({ width: s.length * 14 }),
+        scale() {},
+        fillRect(x, y, w) {
+          if (w === 1) columns.push(x);
+        },
+        fillText(s) {
+          text.push(s);
+        },
+        drawImage(img, x, y, w, h) {
+          images.push({ x, y, w, h });
+        },
+      };
+      return { images, columns, text, getContext: () => c };
+    },
+  };
+  ctx.after(() => {
+    delete globalThis.document;
+    delete globalThis.Image;
+  });
+  const opts = {
+    event: "C109",
+    day: 1,
+    tr: (s) => s,
+    booths: [
+      {
+        id: "east",
+        thumbnailUrl: "a",
+        secondThumbnailUrl: "b",
+        imageUrl: "full",
+      },
+      { id: "west", imageUrl: "broken" },
+    ],
+  };
+  const [, example] = purchaseRows(t, 1);
+  const rows = Array.from({ length: 14 }, () => ({ ...example }));
+  rows.push(
+    { ...example, boothId: "west" },
+    { ...example, boothId: "missing" },
+  );
+  const plain = purchaseSheets(rows, opts);
+  const illustrated = purchaseSheets(rows, { ...opts, pictures: true });
+  assert.equal(plain.length, 2);
+  assert.deepEqual(
+    plain.map((p) => p.rows),
+    illustrated.map((p) => p.rows),
+  );
+  assert.equal(await plain[0].preload(), 0);
+  const table = plain[0].draw();
+  assert.equal(table.columns.length, 8);
+  assert.deepEqual(table.images, []);
+  assert.deepEqual(requested, []);
+  assert.deepEqual(
+    await Promise.all([illustrated[0].preload(), illustrated[0].preload()]),
+    [0, 0],
+  );
+  assert.deepEqual(requested, ["a", "b"]);
+  const pics = illustrated[0].draw();
+  assert.deepEqual(pics.columns, table.columns);
+  assert.equal(pics.images.length, 28);
+  assert.ok(pics.images.every(({ w, h }) => w * 2 === h));
+  assert.equal(await illustrated[1].preload(), 2);
+  assert.deepEqual(requested, ["a", "b", "broken"]);
+  const missing = illustrated[1].draw();
+  assert.equal(missing.text.filter((s) => s === "—").length, 2);
+  assert.ok(missing.text.includes("新刊"));
+});

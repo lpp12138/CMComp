@@ -66,7 +66,92 @@ const width = 827,
   height = 1169,
   margin = 36,
   line = 19;
-const widths = [157, 199, 95, 82, 80, 57, 85];
+// Reserve space in both layouts so a per-slide change never moves later rows.
+const cutWidth = 66,
+  minHeight = 70;
+const widths = [193, 174, 84, 82, 80, 57, 85];
+
+function photo(src) {
+  return new Promise((resolve) => {
+    const image = new Image();
+    image.crossOrigin = "anonymous";
+    image.referrerPolicy = "no-referrer";
+    function finish(value) {
+      clearTimeout(timer);
+      image.onload = image.onerror = null;
+      resolve(value);
+    }
+    const timer = setTimeout(() => {
+      finish(null);
+      image.removeAttribute("src");
+    }, 8000);
+    image.onload = () => finish(image);
+    image.onerror = () => finish(null);
+    image.src = src;
+  });
+}
+
+function pagePictures(entries, booths) {
+  const sources = new Map();
+  const urls = new Set();
+  for (const { row } of entries) {
+    const { boothId } = row;
+    if (sources.has(boothId)) continue;
+    const b = booths.get(boothId);
+    const primary = b?.corporate
+      ? b.imageUrl || b.thumbnailUrl
+      : b?.thumbnailUrl || b?.imageUrl;
+    const list = [primary, b?.secondThumbnailUrl].filter(Boolean);
+    sources.set(boothId, list);
+    for (const src of list) urls.add(src);
+  }
+  const loaded = new Map();
+  async function load() {
+    await Promise.all(
+      [...urls].map(async (src) => {
+        loaded.set(src, await photo(src));
+      }),
+    );
+    return [...sources.values()].filter(
+      (list) => !list.length || list.some((src) => !loaded.get(src)),
+    ).length;
+  }
+  let pending;
+  return {
+    preload() {
+      return (pending ??= load());
+    },
+    draw(c, boothId, y) {
+      const images = sources
+        .get(boothId)
+        .map((src) => loaded.get(src))
+        .filter(Boolean);
+      if (!images.length) {
+        c.fillStyle = "#8795a7";
+        c.font = "14px system-ui";
+        c.textAlign = "center";
+        c.fillText("—", margin + cutWidth / 2, y + minHeight / 2 + 5);
+        return;
+      }
+      const slot = cutWidth / images.length;
+      images.forEach((image, i) => {
+        const scale = Math.min(
+          (slot - 6) / image.naturalWidth,
+          (minHeight - 10) / image.naturalHeight,
+        );
+        const w = image.naturalWidth * scale,
+          h = image.naturalHeight * scale;
+        c.drawImage(
+          image,
+          margin + i * slot + (slot - w) / 2,
+          y + (minHeight - h) / 2,
+          w,
+          h,
+        );
+      });
+    },
+  };
+}
 
 function wrap(c, text, w) {
   const lines = [];
@@ -100,16 +185,18 @@ function paginate(c, rows, tr) {
       row.purchased + " / " + row.quantity,
       String(row.remaining),
       yen(row.subtotal),
-    ].map((text, i) => (i < 3 ? wrap(c, text, widths[i] - 12) : [text]));
+    ].map((text, i) =>
+      i < 3 ? wrap(c, text, widths[i] - 12 - (i ? 0 : cutWidth)) : [text],
+    );
     const lines = Math.max(...cells.map((a) => a.length));
     // A long bundle description can occupy more than one entire page.
     for (let start = 0; start < lines;) {
-      if (left < Math.min(lines * line + 14, room)) {
+      if (left < Math.min(Math.max(minHeight, lines * line + 14), room)) {
         pages.push([]);
         left = room;
       }
       const n = Math.min(lines - start, Math.floor((left - 14) / line));
-      const h = n * line + 14;
+      const h = Math.max(minHeight, n * line + 14);
       pages
         .at(-1)
         .push({ row, cells: cells.map((a) => a.slice(start, start + n)), h });
@@ -122,10 +209,14 @@ function paginate(c, rows, tr) {
 
 // Paginate without allocating a full bitmap per slide. Continuations retain
 // the original row reference so the editor can identify the request.
-export function purchaseSheets(rows, { event, day, tr }) {
+export function purchaseSheets(
+  rows,
+  { event, day, tr, pictures = false, booths = [] },
+) {
   if (!rows.length) return [];
   const measure = document.createElement("canvas").getContext("2d");
   const pages = paginate(measure, rows, tr);
+  const byId = pictures && new Map(booths.map((b) => [b.id, b]));
   const title = tr("购买列表");
   const total = (key) => rows.reduce((sum, row) => sum + row[key], 0);
   const summary = [
@@ -147,7 +238,9 @@ export function purchaseSheets(rows, { event, day, tr }) {
   function drawCells(c, cells, y, heading = false) {
     let x = margin;
     cells.forEach((lines, i) => {
-      const w = widths[i];
+      const inset = !heading && !i && pictures ? cutWidth : 0;
+      x += inset;
+      const w = widths[i] - inset;
       c.textAlign = i >= 3 ? "right" : "left";
       lines.forEach((s, j) => {
         c.fillStyle = !heading && i === 5 && +s > 0 ? "#143fa3" : ink;
@@ -161,56 +254,72 @@ export function purchaseSheets(rows, { event, day, tr }) {
       x += w;
     });
   }
-  return pages.map((entries, page) => ({
-    rows: entries.map(({ row }) => row),
-    draw(number = page + 1, count = pages.length) {
-      const canvas = document.createElement("canvas");
-      canvas.width = width * 2;
-      canvas.height = height * 2;
-      const c = canvas.getContext("2d");
-      c.scale(2, 2);
-      c.fillStyle = "white";
-      c.fillRect(0, 0, width, height);
-      c.fillStyle = ink;
-      c.textAlign = "left";
-      c.font = "bold 24px system-ui";
-      c.fillText(title, margin, 54, 420);
-      c.textAlign = "right";
-      c.font = "bold 16px system-ui";
-      c.fillText(event + "   /   Day " + day, width - margin, 54, 280);
-      c.textAlign = "left";
-      c.font = "14px system-ui";
-      c.fillText(summary, margin, 84, width - 2 * margin);
-      c.fillStyle = "#e8eff7";
-      c.fillRect(margin, 100, width - 2 * margin, 32);
-      drawCells(
-        c,
-        labels.map((label) => [label]),
-        100,
-        true,
-      );
-      let y = 132;
-      for (const { cells, h } of entries) {
-        drawCells(c, cells, y);
-        y += h;
-        c.fillStyle = "#b8c6d7";
+  return pages.map((entries, page) => {
+    const cuts = pictures && pagePictures(entries, byId);
+    return {
+      preload: cuts ? cuts.preload : async () => 0,
+      rows: entries.map(({ row }) => row),
+      draw(number = page + 1, count = pages.length) {
+        const canvas = document.createElement("canvas");
+        canvas.width = width * 2;
+        canvas.height = height * 2;
+        const c = canvas.getContext("2d");
+        c.scale(2, 2);
+        c.fillStyle = "white";
+        c.fillRect(0, 0, width, height);
+        c.fillStyle = ink;
+        c.textAlign = "left";
+        c.font = "bold 24px system-ui";
+        c.fillText(title, margin, 54, 420);
+        c.textAlign = "right";
+        c.font = "bold 16px system-ui";
+        c.fillText(event + "   /   Day " + day, width - margin, 54, 280);
+        c.textAlign = "left";
+        c.font = "14px system-ui";
+        c.fillText(summary, margin, 84, width - 2 * margin);
+        c.fillStyle = "#e8eff7";
+        c.fillRect(margin, 100, width - 2 * margin, 32);
+        drawCells(
+          c,
+          labels.map((label) => [label]),
+          100,
+          true,
+        );
+        let y = 132;
+        const rule = "#b8c6d7";
+        c.fillStyle = rule;
+        c.fillRect(margin, 100, width - 2 * margin, 1);
         c.fillRect(margin, y, width - 2 * margin, 1);
-      }
-      c.fillStyle = ink;
-      c.font = "12px system-ui";
-      c.textAlign = "left";
-      c.fillText("CMComp", margin, height - 28);
-      c.textAlign = "right";
-      c.fillText(number + " / " + count, width - margin, height - 28);
-      return canvas;
-    },
-  }));
+        for (const { row, cells, h } of entries) {
+          if (cuts) cuts.draw(c, row.boothId, y);
+          drawCells(c, cells, y);
+          y += h;
+          c.fillStyle = rule;
+          c.fillRect(margin, y, width - 2 * margin, 1);
+        }
+        let x = margin;
+        c.fillRect(x, 100, 1, y - 99);
+        for (const w of widths) {
+          x += w;
+          c.fillRect(x, 100, 1, y - 99);
+        }
+        c.fillStyle = ink;
+        c.font = "12px system-ui";
+        c.textAlign = "left";
+        c.fillText("CMComp", margin, height - 28);
+        c.textAlign = "right";
+        c.fillText(number + " / " + count, width - margin, height - 28);
+        return canvas;
+      },
+    };
+  });
 }
 
 // Draw one A4 page at a time at 200 dpi for the standalone list.
 export async function purchasePages(rows, options) {
   const blobs = [];
   for (const sheet of purchaseSheets(rows, options)) {
+    await sheet.preload();
     const canvas = sheet.draw();
     try {
       const blob = await new Promise((resolve) =>
