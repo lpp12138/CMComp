@@ -170,12 +170,12 @@ export function newAction(path, method, input = {}) {
 }
 // Preserve the first server revision when replacing an unsubmitted progress
 // edit. The timestamp shown in a disconnected table is only a preview.
-export async function enqueue(store, action) {
+export async function enqueue(store, action, server = false) {
   if (action.method === "PATCH" && action.data.progress) {
-    const pending = (await store.list()).find(
+    const pending = (await store.list()).findLast(
       (a) => a.method === "PATCH" && a.path === action.path && a.data.progress,
     );
-    if (pending)
+    if (pending && (!server || pending.unsent))
       action = {
         ...pending,
         data: {
@@ -184,6 +184,8 @@ export async function enqueue(store, action) {
           expectedProgressAt: pending.data.expectedProgressAt,
         },
       };
+    else if (server && globalThis.navigator?.onLine === false)
+      action = { ...action, unsent: true };
   }
   await store.put("op:" + action.id, action);
   return action;
@@ -286,11 +288,19 @@ export function createServerBoard({
   }
   async function flush(current) {
     const queue = await store.list();
+    if (globalThis.navigator?.onLine === false) {
+      report("离线 · " + queue.length + " 项更改待同步");
+      return;
+    }
     let confirmed = await store.read("confirmed");
     let result,
       warning = "";
     for (const [index, action] of queue.entries()) {
       const { id, path, method, data } = action;
+      if (action.unsent) {
+        delete action.unsent;
+        await store.put("op:" + id, action);
+      }
       try {
         const value = await request(
           path,
@@ -414,9 +424,8 @@ export function createServerBoard({
     return result;
   }
   async function send(action) {
-    // A previous request may already have committed, even after a timeout.
-    // Every new intent gets its own immutable operation ID.
-    await store.put("op:" + action.id, action);
+    // Only edits known never to have left this device may reuse an ID.
+    action = await enqueue(store, action, true);
     const result = await flush(action);
     return result || fallback(action);
   }

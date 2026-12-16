@@ -478,3 +478,61 @@ test("one booth keeps several items, bundles, members and per-item purchases sep
   await dialog.locator(".dialogtitle button").tap();
   assert.deepEqual(errors, []);
 });
+
+test("a saved remote HTTP server offers the team address editor without sending credentials", async (t) => {
+  const context = await setup(t);
+  if (!context) return;
+  const { base, member, errors } = context;
+  const page = await member(390);
+  const outgoing = [];
+  page.on("request", (req) => {
+    if (req.url().startsWith("http://team.invalid/")) outgoing.push(req.url());
+  });
+  await page.addInitScript(() => {
+    localStorage["cmcomp.mode"] = "team";
+    localStorage["cmcomp.token"] = "dummy";
+    localStorage["cmcomp.server"] = "http://team.invalid";
+  });
+  await page.goto(base);
+  await click(page, "更改队伍服务器");
+  const server = page.locator('dialog input[name="server"]');
+  await server.waitFor();
+  assert.equal(await server.inputValue(), "http://team.invalid");
+  assert.deepEqual(outgoing, []);
+  assert.deepEqual(errors, []);
+});
+
+test("offline edits to a deleted booth can be reviewed and dismissed after reconnect", async (t) => {
+  const context = await setup(t);
+  if (!context) return;
+  const { api, base, member, token, errors } = context;
+  const { id } = await api("booths", token, {
+    day: 1, hall: "东1", space: "A01", name: "Fixture",
+  });
+  await api("items", token, { name: "Book", boothId: id });
+  const page = await member(390);
+  await page.addInitScript((key) => {
+    localStorage["cmcomp.mode"] = "team";
+    localStorage["cmcomp.token"] = key;
+  }, token);
+  await page.goto(base);
+  await click(page, "队伍列表");
+  await visible(page, "Book");
+  await page.context().setOffline(true);
+  await visible(page, /离线中.*队伍/);
+  await click(page, "在排");
+  await page.locator(".p-queued[aria-pressed=true]").first().waitFor();
+  const deleted = await fetch(base + "/api/booths/" + id, {
+    method: "DELETE", headers: { Authorization: "Bearer " + token },
+  });
+  assert.equal(deleted.status, 200);
+  await page.context().setOffline(false);
+  const message = page.getByText(/未同步的更改已保留在本机/).first();
+  await message.waitFor();
+  await page.reload();
+  await message.click();
+  await page.locator("details.sync-note pre").filter({ hasText: "queued" }).waitFor();
+  await click(page, "删除这条本机记录");
+  await message.waitFor({ state: "detached" });
+  assert.deepEqual(errors, []);
+});
