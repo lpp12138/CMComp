@@ -1,3 +1,5 @@
+import { menuPatch } from "./menuDecision.js";
+import { cacheMenuImage } from "./menuCache.js";
 import { menuSearch } from "../agent/menuSearch.js";
 import { listModels } from "../agent/modelList.js";
 import { searchWeb, supportsWebSearch } from "../agent/webSearch.js";
@@ -193,6 +195,7 @@ export async function applyMenus(rows, { api, viewGit, load, t }, signal) {
         patch.imageUrl = row.imageUrl;
       if (!Object.keys(patch).length) continue;
       await api("booths/" + b.id, "PATCH", patch);
+      if (patch.imageUrl) void cacheMenuImage(patch.imageUrl);
       count++;
     }
   } finally {
@@ -312,14 +315,9 @@ export async function dispatchTool(name, args = {}, ctx, signal) {
     const batch = [];
     if (args.apply)
       for (const r of results) {
-        const b = booth(r.id),
-          posts = r.candidates.filter((p) => p.confident);
-        if (b.marked && !b.imageUrl && !b.menuUrl && posts.length === 1)
-          batch.push({
-            id: r.id,
-            menuUrl: posts[0].menuUrl,
-            imageUrl: posts[0].images[0],
-          });
+        const b = booth(r.id);
+        const patch = menuPatch(b, r.candidates);
+        if (b.marked && patch) batch.push(patch);
       }
     const updated = await applyMenus(batch, ctx, signal);
     return {

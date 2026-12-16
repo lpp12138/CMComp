@@ -70,3 +70,33 @@ export function assessMenus({ booths, event }, results, profile) {
     };
   });
 }
+
+// A bracketed booth code and the common "クｰ53ab" notation identify
+// the same desk. Keep the numeric boundary (ク5 must not match ク53).
+export function exactMenu(post, booth, event) {
+  const edition = /^C(\d{2,3})$/i.exec(event)?.[1];
+  const compact = (s) =>
+    (s || "")
+      .normalize("NFKC")
+      .toLowerCase()
+      .replace(/[\sー‐‑–−-]/gu, "");
+  const name = compact(booth.name);
+  const space = compact(booth.space).match(
+    /([a-zぁ-んァ-ヶ])0*(\d{1,3})(ab|a|b)?$/u,
+  );
+  const text = compact(post.text.replace(/https?:\/\/\S+/g, " "));
+  if (!edition || !name || !space || !text.includes(name)) return false;
+  const [, block, num, side] = space;
+  const suffix =
+    side === "a" ? "a(?:b)?" : side === "b" ? "a?b" : side || "(?:ab|a|b)?";
+  if (!new RegExp(block + "0*" + num + suffix + "(?![0-9ab])", "u").test(text))
+    return false;
+  // Check the same edition, correction and source rules as for single photos.
+  const check = assess(
+    { ...post, images: post.images.slice(0, 1) },
+    edition,
+    "x",
+    false,
+  );
+  return check.confident || check.reason === "未找到配图";
+}

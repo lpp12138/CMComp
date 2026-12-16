@@ -68,7 +68,20 @@ test("mobile AI menu search previews verified posts and fills without repeating 
     requests.push("judge");
     return r.fulfill({ json: { text: "[1]" } });
   });
-  await page.route("https://pbs.twimg.com/**", (r) => r.abort());
+  let downloads = 0;
+  await page.route("https://pbs.twimg.com/**", (r) => {
+    if (!r.request().url().includes("fixturea")) return r.abort();
+    downloads++;
+    if (downloads > 1) return r.abort();
+    return r.fulfill({
+      headers: { "access-control-allow-origin": "*" },
+      contentType: "image/png",
+      body: Buffer.from(
+        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=",
+        "base64",
+      ),
+    });
+  });
   await page.goto(base);
   await page.locator(".cv-find").waitFor();
   await page.evaluate(
@@ -124,6 +137,53 @@ test("mobile AI menu search previews verified posts and fills without repeating 
   await dialog.getByText("AI 未确认是本届品书").waitFor();
   await fill.click();
   await dialog.getByText(/已更新 1/).waitFor();
+  await dialog.getByText("品书已缓存到本机").waitFor();
+  assert.equal(
+    await dialog.getByRole("button", { name: /关联原帖/ }).count(),
+    0,
+  );
+  assert.equal(
+    await dialog.getByRole("button", { name: /需核对.*1/ }).count(),
+    1,
+  );
+  await page.reload();
+  await button("品书库").click();
+  const cached = page.locator('img[src^="blob:"][alt*="Circle a"]').first();
+  await cached.waitFor();
+  await cached.evaluate((img) => img.decode());
+  assert.equal(downloads, 1);
   assert.deepEqual(requests, ["search", "judge"]);
+  // The remaining booth now has an explicit announcement with multiple
+  // photos. A second model call or a confirmation click is unnecessary.
+  await page.route("**/api/agent/menus", (r) =>
+    r.fulfill({
+      json: [
+        {
+          handle: "circle_b",
+          menuUrl: "https://x.com/circle_b/status/121",
+          verified: true,
+          text: "C109 お品書き Circle b ケ-54ab",
+          images: [
+            "https://pbs.twimg.com/media/fixturea.jpg",
+            "https://pbs.twimg.com/media/extra.jpg",
+          ],
+        },
+      ],
+    }),
+  );
+  await button("从社交媒体寻找品书").click();
+  await button("寻找并补齐品书").click();
+  await dialog.getByText("品书已缓存到本机").waitFor();
+  await dialog.getByText(/已更新 1/).waitFor();
+  assert.equal(
+    await dialog.getByRole("button", { name: /需核对.*0/ }).count(),
+    1,
+  );
+  assert.equal(
+    await dialog.getByRole("button", { name: /关联原帖/ }).count(),
+    0,
+  );
+  assert.deepEqual(requests, ["search", "judge"]);
+  assert.equal(downloads, 1);
   assert.deepEqual(errors, []);
 });

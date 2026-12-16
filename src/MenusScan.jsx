@@ -1,3 +1,5 @@
+import { menuPatch, samePost } from "./menuDecision.js";
+import { useMenuImage } from "./menuCache.js";
 import { searchNames } from "../agent/webSearch.js";
 import { tr } from "./i18n.js";
 import { XConnection } from "./XConnection.jsx";
@@ -18,9 +20,46 @@ const labels = {
 const uploaded = (url) =>
   /^(blob:|\/media\/|https?:\/\/(?!pbs\.twimg\.com\/)[^/]+\/media\/)/.test(url);
 
+function Photo({ url, ...props }) {
+  const ref = useRef(null);
+  const src = useMenuImage(url, ref);
+  return <img ref={ref} src={src} {...props} />;
+}
+
+function Saved({ b, post }) {
+  const src = useMenuImage(b.imageUrl);
+  return (
+    <div className="ms-post">
+      <a href={post.menuUrl} target="_blank" rel="noreferrer">
+        {tr("查看原帖")} <ExternalLink size={14} />
+      </a>
+      {b.imageUrl ? (
+        <>
+          <small>
+            {tr(
+              !src
+                ? "正在缓存品书…"
+                : src.startsWith("blob:")
+                  ? "品书已缓存到本机"
+                  : "未缓存，使用在线图片",
+            )}
+          </small>
+          <img
+            style={{ maxHeight: 320, objectFit: "contain" }}
+            src={src}
+            alt={b.name}
+          />
+        </>
+      ) : (
+        <small>{tr("已关联原帖，暂未取得配图")}</small>
+      )}
+    </div>
+  );
+}
+
 function Candidate({ post, b, save, busy }) {
   const [image, choose] = useState(
-    post.images.length === 1 ? post.images[0] : "",
+    post.images.length === 1 || post.confident ? post.images[0] : "",
   );
   const [failed, setFailed] = useState([]);
   const keep = uploaded(b.imageUrl);
@@ -46,8 +85,8 @@ function Candidate({ post, b, save, busy }) {
                 aria-pressed={image === src}
                 onClick={() => choose(image === src ? "" : src)}
               >
-                <img
-                  src={src}
+                <Photo
+                  url={src}
                   alt={"配图 " + (i + 1)}
                   loading="lazy"
                   onError={() => {
@@ -99,8 +138,7 @@ export default function MenusScan({
   const [pending, stage] = useState([]);
   const [circleId, selectCircle] = useState("");
   const [missing, emptyOnly] = useState(
-    booths.length > 1 &&
-      booths.some((b) => !b.menuUrl && !b.imageUrl && b.marked),
+    booths.length > 1 && booths.some((b) => !b.imageUrl && b.marked),
   );
   const [marked, only] = useState(() => booths.some((b) => b.marked));
   const [rows, setRows] = useState([]);
@@ -110,22 +148,38 @@ export default function MenusScan({
   const controller = useRef(null);
   useEffect(() => () => controller.current?.abort(), []);
   const targets = booths.filter(
-    (b) => (!marked || b.marked) && (!missing || (!b.imageUrl && !b.menuUrl)),
+    (b) => (!marked || b.marked) && (!missing || !b.imageUrl),
   );
   const selected = targets.find((b) => String(b.id) === circleId);
-  const scope = selected ? [selected] : targets;
-  const byId = new Map(targets.map((b) => [b.id, b]));
+  const scope = circleId
+    ? targets.filter((b) => String(b.id) === circleId)
+    : targets;
+  const byId = new Map(booths.map((b) => [b.id, b]));
   const counts = {};
   for (const row of rows) counts[row.status] = (counts[row.status] || 0) + 1;
   const busy = !!phase;
   const actionable = pending.filter((item) => {
     const b = byId.get(item.id);
-    return b && !b.imageUrl && !b.menuUrl;
+    return (
+      b &&
+      !b.imageUrl &&
+      (!b.menuUrl || (item.imageUrl && samePost(b.menuUrl, item.menuUrl)))
+    );
   });
   const available = new Set(actionable.map((b) => b.id));
-  const groups = { fill: [], review: [], other: [] };
+  const groups = { fill: [], saved: [], review: [], other: [] };
   for (const row of rows) {
     if (!byId.has(row.id)) continue;
+    const b = byId.get(row.id);
+    const linked = row.candidates.find((p) => samePost(b.menuUrl, p.menuUrl));
+    if (
+      linked &&
+      !available.has(row.id) &&
+      (b.imageUrl || !linked.images.length)
+    ) {
+      groups.saved.push({ ...row, candidates: [linked] });
+      continue;
+    }
     groups[
       !row.candidates.length
         ? "other"
@@ -138,9 +192,11 @@ export default function MenusScan({
     ? group
     : groups.fill.length
       ? "fill"
-      : groups.review.length
-        ? "review"
-        : "other";
+      : groups.saved.length
+        ? "saved"
+        : groups.review.length
+          ? "review"
+          : "other";
   function reset() {
     setRows([]);
     stage([]);
@@ -154,7 +210,8 @@ export default function MenusScan({
     fail("");
     try {
       const count = await apply(batch);
-      say("已更新 " + count + " 个摊位。");
+      if (count) show("saved");
+      say(count ? "已更新 " + count + " 个摊位。" : "未发生更改");
     } catch (err) {
       fail(err.message);
     } finally {
@@ -180,10 +237,8 @@ export default function MenusScan({
       const batch = [];
       for (const { id, candidates } of results) {
         const b = byId.get(id);
-        const posts = candidates.filter((c) => c.confident);
-        if (!b || posts.length !== 1 || b.menuUrl || b.imageUrl) continue;
-        const post = posts[0];
-        batch.push({ id, menuUrl: post.menuUrl, imageUrl: post.images[0] });
+        const patch = menuPatch(b, candidates);
+        if (patch) batch.push(patch);
       }
       stage(batch);
       if (auto && batch.length) await save(batch);
@@ -260,13 +315,16 @@ export default function MenusScan({
         <select
           aria-label={tr("查找范围")}
           disabled={busy}
-          value={selected ? circleId : ""}
+          value={circleId}
           onChange={(e) => {
             selectCircle(e.target.value);
             reset();
           }}
         >
           <option value="">{tr("全部符合条件的摊位")}</option>
+          {circleId && !selected && (
+            <option value={circleId}>{tr("已关联")}</option>
+          )}
           {targets.map((b) => (
             <option key={b.id} value={b.id}>
               {b.space} · {b.name}
@@ -308,7 +366,7 @@ export default function MenusScan({
           {tr(
             online && source === "name"
               ? "按社团名匹配，请核对账号和摊位"
-              : "仅自动补齐已核实的空白品书，已有内容不变。",
+              : "高置信度品书自动保存到本机，保留已有图片。",
           )}
         </small>
       )}
@@ -367,6 +425,7 @@ export default function MenusScan({
         <div className="ms-groups">
           {Object.entries({
             fill: "可补齐",
+            ...(groups.saved.length ? { saved: "已关联" } : {}),
             review: "需核对",
             other: "其他摊位",
           }).map(([id, title]) => (
@@ -405,22 +464,28 @@ export default function MenusScan({
               <summary>
                 {b.hall} {b.space} · {b.name}（{r.candidates.length}）
                 {tr(
-                  b.menuUrl || b.imageUrl
-                    ? "已有品书"
-                    : active === "fill"
-                      ? "可补齐"
-                      : "待核对",
+                  active === "saved"
+                    ? "已关联"
+                    : b.imageUrl
+                      ? "已有品书"
+                      : active === "fill"
+                        ? "可补齐"
+                        : "待核对",
                 )}
               </summary>
-              {r.candidates.map((p) => (
-                <Candidate
-                  key={p.menuUrl}
-                  b={b}
-                  post={p}
-                  busy={busy}
-                  save={save}
-                />
-              ))}
+              {active === "saved" ? (
+                <Saved b={b} post={r.candidates[0]} />
+              ) : (
+                r.candidates.map((p) => (
+                  <Candidate
+                    key={p.menuUrl}
+                    b={b}
+                    post={p}
+                    busy={busy}
+                    save={save}
+                  />
+                ))
+              )}
             </details>
           );
         })}

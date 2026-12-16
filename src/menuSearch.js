@@ -1,3 +1,5 @@
+import { exactMenu } from "../agent/assess.js";
+import { statusLink } from "../agent/xMenus.js";
 import { socialLinks } from "./social.js";
 import { profile } from "./browserScan.js";
 import { assessXBatch } from "../agent/menuSearch.js";
@@ -25,6 +27,14 @@ const prune = (map) => {
 async function discover(booths, event, options, signal, request, byName) {
   const { base, model, key, searchMode } = options;
   const provider = menuProvider(options);
+  const linked = byName
+    ? []
+    : booths.filter(
+        (b) =>
+          !b.imageUrl &&
+          statusLink(b.menuUrl) &&
+          xHandle(b) === statusLink(b.menuUrl).handle,
+      );
   const rows = booths.map((b) => ({
     id: b.id,
     handle: byName ? undefined : xHandle(b),
@@ -37,6 +47,30 @@ async function discover(booths, event, options, signal, request, byName) {
   const token = (type, h) =>
     JSON.stringify([new URL(base).origin, provider, model, event, type, h]);
   prune(cache);
+  const refresh = linked
+    .filter((b) => !cache.has(token("x", xHandle(b))))
+    .slice(0, 5);
+  if (refresh.length) {
+    const posts = await request(
+      "menus",
+      { links: refresh.map((b) => b.menuUrl) },
+      signal,
+    );
+    signal?.throwIfAborted();
+    for (const b of refresh) {
+      const handle = xHandle(b);
+      const post = posts.find(
+        (p) =>
+          p.handle === handle &&
+          statusLink(p.menuUrl)?.id === statusLink(b.menuUrl).id,
+      );
+      if (post?.images.length)
+        cache.set(token("x", handle), {
+          posts: [post],
+          until: Date.now() + 360 * 60000,
+        });
+    }
+  }
   const next = handles
     .filter((h) => !cache.has(token("x", h)))
     .slice(0, provider === "xai" ? 5 : 2);
@@ -62,7 +96,10 @@ async function discover(booths, event, options, signal, request, byName) {
       const hits = circle ? posts : posts.filter((p) => p.handle === handle);
       cache.set(token(circle ? "name" : "x", handle), {
         posts: hits,
-        until: Date.now() + (hits.length ? 360 : 15) * 60000,
+        until:
+          Date.now() +
+          (hits.some((p) => p.images.length) ? 360 : hits.length ? 1 : 15) *
+            60000,
       });
     }
   }
@@ -152,6 +189,34 @@ export async function scanMenusAI(
   progress("AI 正在核对品书…");
   prune(judgments);
   const roster = new Map(booths.map((b) => [b.id, b]));
+  // An explicit event, menu, author, circle and desk outrank a second
+  // language-model guess. Never infer an image URL from an excerpt.
+  const handles = booths.map(xHandle);
+  const direct = new Set();
+  if (mode !== "name")
+    rows = rows.map((row) => {
+      const b = roster.get(row.id);
+      const handle = b && xHandle(b);
+      if (
+        !handle ||
+        handles.indexOf(handle) !== handles.lastIndexOf(handle) ||
+        row.candidates.length !== 1
+      )
+        return row;
+      const [post] = row.candidates;
+      if (
+        statusLink(post.menuUrl)?.handle !== handle ||
+        !exactMenu(post, b, event)
+      )
+        return row;
+      direct.add(row.id);
+      return {
+        ...row,
+        candidates: [
+          { ...post, confident: true, reason: "届次、账号、社团和摊位一致" },
+        ],
+      };
+    });
   const keys = rows.map((row) => {
     const b = roster.get(row.id);
     return JSON.stringify([
@@ -172,7 +237,9 @@ export async function scanMenusAI(
     ]);
   });
   const cached = keys.map((k) => judgments.get(k)?.row);
-  const fresh = rows.filter((r, i) => r.candidates.length && !cached[i]);
+  const fresh = rows.filter(
+    (r, i) => r.candidates.length && !direct.has(r.id) && !cached[i],
+  );
   const reviewed = await judgeMenus(
     fresh,
     booths,
@@ -183,7 +250,7 @@ export async function scanMenusAI(
   );
   const index = new Map(reviewed.map((row) => [row.id, row]));
   return rows.map((row, i) => {
-    if (!row.candidates.length) return row;
+    if (!row.candidates.length || direct.has(row.id)) return row;
     const result = index.get(row.id);
     if (!result) return { ...row, candidates: cached[i].candidates };
     if (
