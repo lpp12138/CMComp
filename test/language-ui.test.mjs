@@ -114,4 +114,54 @@ test("settings switch language live, preserve draft, persist choice and return t
     "true",
   );
   assert.ok(page.url().endsWith("?event=C110"));
+
+  await page.evaluate(async () => {
+    await caches.open("cmcomp-images-v1:/");
+    await caches.open("cmcomp-images-v1:/.C110");
+  });
+  await page.locator("#tab-cache").click();
+  const panel = page.locator("#panel-cache");
+  await panel.getByText(/另有舊版/).waitFor();
+  await panel.getByLabel("容量上限").selectOption("128");
+  await panel.getByLabel("保留期限").selectOption("30");
+  await page.locator("#tab-display").click();
+  await choose("English");
+  await page.locator("#tab-cache").click();
+  assert.equal(await panel.getByLabel("Keep for").inputValue(), "30");
+  await page.locator(".settings-title .primary").click();
+  await page.locator(".settings-dirty").waitFor({ state: "hidden" });
+  await page.reload();
+  await page.locator(".bar .agent-link").click();
+  await page.locator("#tab-cache").click();
+  assert.equal(await panel.getByLabel("Size limit").inputValue(), "128");
+  assert.equal(await panel.getByLabel("Keep for").inputValue(), "30");
+  await panel.getByText(/earlier versions/).waitFor();
+  await page.setViewportSize({ width: 320, height: 680 });
+  assert.ok(await panel.evaluate((el) => el.scrollWidth <= el.clientWidth));
+  assert.ok(
+    await page
+      .locator(".settings-tabs button")
+      .evaluateAll((tabs) =>
+        tabs.every((tab) => tab.scrollWidth <= tab.clientWidth + 1),
+      ),
+  );
+  await panel.getByRole("button", { name: "Clear image cache" }).click();
+  await panel.getByText("Image cache cleared").waitFor();
+  assert.deepEqual(await page.evaluate(() => caches.keys()), [
+    "cmcomp-images-v1:/",
+  ]);
+  await panel.getByRole("checkbox").uncheck();
+  assert.equal(await panel.getByLabel("Keep for").isDisabled(), true);
+  await page.locator(".settings-title .primary").click();
+  await page.locator(".settings-dirty").waitFor({ state: "hidden" });
+  assert.equal(
+    await page.evaluate(
+      () => JSON.parse(localStorage["cmcomp.menuCache.C110"]).enabled,
+    ),
+    false,
+  );
+  assert.equal(
+    await page.evaluate(() => localStorage["cmcomp.menuCache"]),
+    undefined,
+  );
 });

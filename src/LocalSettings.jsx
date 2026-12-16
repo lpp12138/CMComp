@@ -1,3 +1,5 @@
+import { CacheSettings } from "./CacheSettings.jsx";
+import { menuCachePolicy, saveMenuCachePolicy } from "./menuCache.js";
 import {
   expansionPolicy,
   expansionTimes,
@@ -11,6 +13,7 @@ import React, { useState, useEffect, useRef } from "react";
 import {
   ShieldCheck,
   Brain,
+  Database,
   Palette,
   Search,
   ArrowLeft,
@@ -37,6 +40,7 @@ const sections = [
   ["model", "模型", Brain],
   ["search", "搜索", Search],
   ["connections", "服务连接", Plug],
+  ["cache", "缓存", Database],
   ["display", "界面", Palette],
 ];
 
@@ -132,7 +136,23 @@ export function LocalSettings({
 }) {
   const nav = useRef(null);
   const [dirty, mark] = useState(false);
-  function store() {
+  const [cache, editCache] = useState(null);
+  const [saving, setSaving] = useState(false);
+  const [cacheError, setCacheError] = useState(false);
+  async function store() {
+    if (cache) {
+      setSaving(true);
+      try {
+        await saveMenuCachePolicy(cache);
+        editCache(null);
+        setCacheError(false);
+      } catch {
+        setCacheError(true);
+        return;
+      } finally {
+        setSaving(false);
+      }
+    }
     save(value);
     mark(false);
     say("已保存本机设置");
@@ -235,11 +255,19 @@ export function LocalSettings({
           <h1>本地设置</h1>
         </div>
         {dirty && <small className="settings-dirty">{tr("尚未保存")}</small>}
-        <button type="button" className="primary" onClick={store}>
+        <button
+          type="button"
+          className="primary"
+          disabled={saving}
+          onClick={store}
+        >
           <Check />
           保存设置
         </button>
       </div>
+      {cacheError && (
+        <p role="alert">{tr("缓存设置未能完全应用，请重新保存。")}</p>
+      )}
       <div className="settings-layout">
         <div
           role="tablist"
@@ -553,6 +581,24 @@ export function LocalSettings({
                 ))}
               </details>
             </section>
+          </div>
+          <div
+            role="tabpanel"
+            id="panel-cache"
+            aria-labelledby="tab-cache"
+            hidden={section !== "cache"}
+          >
+            {section === "cache" && (
+              <CacheSettings
+                policy={cache || menuCachePolicy()}
+                saving={saving}
+                change={(patch) => {
+                  editCache({ ...(cache || menuCachePolicy()), ...patch });
+                  mark(true);
+                  say("");
+                }}
+              />
+            )}
           </div>
           <div
             role="tabpanel"
