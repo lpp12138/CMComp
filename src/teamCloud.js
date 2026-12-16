@@ -183,6 +183,18 @@ export function cloudEdit(
   };
 }
 
+export function preserveTeamEdits(connection, action) {
+  const { auto } = connection;
+  if (!auto || !action.path.startsWith("items/") || action.method === "POST")
+    return auto;
+  const row = connection.team.items.find((i) => i.id === action.path.slice(6));
+  if (!row?.sourceItem || row.sourceItem.startsWith("team-")) return auto;
+  return {
+    ...auto,
+    overrides: [...new Set([...(auto.overrides || []), row.sourceItem])],
+  };
+}
+
 export async function writeCloud(connection, action) {
   const { client } = connection;
   if (client.offline) throw Error("已离线打开，请重新连接后再发布");
@@ -207,7 +219,7 @@ export async function writeCloud(connection, action) {
   if (auto && action.path === "share") {
     const ids = auto.ids.filter((id) => id !== action.data.source);
     updated.auto = ids.length ? { ...auto, ids } : null;
-  } else updated.auto = auto;
+  } else updated.auto = preserveTeamEdits(connection, action);
   return { updated, result };
 }
 

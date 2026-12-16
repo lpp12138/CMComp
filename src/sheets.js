@@ -404,10 +404,16 @@ export async function sheetsSession({
         ...(body ? { "Content-Type": "application/json" } : {}),
       },
       body: body ? JSON.stringify(body) : undefined,
+    }).catch((error) => {
+      throw Object.assign(Error("Google 请求失败"), {
+        cause: error,
+        retryable: true,
+      });
     });
     const data = await res.json().catch(() => {
       throw Object.assign(Error("Google 表格读取不完整，请重试"), {
         status: res.status,
+        incomplete: true,
         retryable:
           res.ok ||
           res.status === 429 ||

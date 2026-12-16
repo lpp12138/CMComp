@@ -2,12 +2,19 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { api as request, teamRoot, local } from "./client.js";
 import { personalApi } from "./personal.js";
 import { sheetQueue } from "./sheetQueue.js";
-import { refreshed } from "./gitSync.js";
-import { shareAction, writeCloud, cloudEdit } from "./teamCloud.js";
+import { refreshed, gitJob } from "./gitSync.js";
+import {
+  shareAction,
+  writeCloud,
+  cloudEdit,
+  preserveTeamEdits,
+} from "./teamCloud.js";
 import {
   storage,
   createServerBoard,
   enqueue,
+  acknowledge,
+  rejected,
   newAction,
   offlineError,
   watchTeam,
@@ -35,12 +42,11 @@ export function useTeamList({
   const active = useRef();
   const connection = useRef(git);
   connection.current = git;
-  const serial = useRef(Promise.resolve());
-  const later = (task) => {
-    const result = serial.current.then(task);
-    serial.current = result.catch(() => {});
-    return result;
-  };
+  const later = (task) =>
+    gitJob(git.client, (prior) => {
+      if (prior?.published?.client === git.client) received(prior.published);
+      return task();
+    });
   const store = useMemo(() => {
     if (cloud) {
       const client = git.client;
@@ -117,7 +123,7 @@ export function useTeamList({
           connection.current,
           entry,
         );
-        await store.remove("op:" + entry.id);
+        await acknowledge(store, entry);
         received(updated);
         if (pending?.id === entry.id) result = value;
       } catch (error) {
@@ -131,6 +137,7 @@ export function useTeamList({
             action.method,
             action.data,
             action.id,
+            action.time,
           );
           const projected = current.records.filter(
             (r) => r.login !== current.client.login,
@@ -142,18 +149,24 @@ export function useTeamList({
                 ?.sha || null,
             table,
           });
-          received(refreshed(current, projected));
+          received({
+            ...refreshed(current, projected),
+            auto: preserveTeamEdits(current, action),
+          });
           return { ...result, queued: true };
         }
-        if (error.status !== 401) await store.remove("op:" + entry.id);
+        if (rejected(error)) await store.remove("op:" + entry.id);
         if (error.status === 409)
           received(refreshed(connection.current, git.client.rows()));
         report(error.message);
         throw error;
       }
     }
-    if (!action && !queue.length)
-      received(refreshed(git, await git.client.read()));
+    if (!action && !queue.length) {
+      const rows = await git.client.read();
+      if (connection.current?.client === git.client)
+        received(refreshed(connection.current, rows));
+    }
     report("");
     return result;
   }
@@ -200,8 +213,6 @@ export function useTeamList({
     const latest = personal.booths.find((v) => v.id === b.id) || b;
     const payload = shareAction(latest, personal, remove);
     const result = await send(newAction("share", "POST", payload));
-    if (remove) await store.remove("follow:" + b.id);
-    else await store.put("follow:" + b.id, JSON.stringify(payload));
     if (board) await board.get();
     return result?.queued
       ? "离线 · 更改待同步"
@@ -228,6 +239,8 @@ export function useTeamList({
   active.current = { store, refresh, busy };
   useEffect(() => {
     report("");
+  }, [store]);
+  useEffect(() => {
     if (!store) return;
     const run = () => {
       if (!document.hidden && active.current?.store === store)
@@ -257,7 +270,25 @@ export function useTeamList({
       document.removeEventListener("visibilitychange", run);
     };
   }, [store, board, isLocal]);
-  async function syncSelections(personal, cancelled = () => false) {
+  const selections = useRef(Promise.resolve());
+  function syncSelections(personal, cancelled = () => false) {
+    const result = selections.current.then(() =>
+      syncSelected(personal, cancelled),
+    );
+    selections.current = result.catch(() => {});
+    return result;
+  }
+  async function syncSelected(personal, cancelled) {
+    const pending = new Map();
+    for (const { path, data } of await store.list()) {
+      if (path !== "share") continue;
+      const { previous, ...payload } = data;
+      pending.set(
+        payload.source,
+        payload.remove ? null : JSON.stringify(payload),
+      );
+    }
+
     let changed = false;
     const byId = new Map(personal.booths.map((b) => [b.id, b]));
     // Sheets follow records are local JSON. Fetch all of them in a single
@@ -270,9 +301,11 @@ export function useTeamList({
     }
     for (const row of target.shares || []) {
       if (row.memberId !== target.me.id) continue;
-      const saved = follows
-        ? follows.get(row.source)
-        : await store.read("follow:" + row.source);
+      const saved = pending.has(row.source)
+        ? pending.get(row.source)
+        : follows
+          ? follows.get(row.source)
+          : await store.read("follow:" + row.source);
       if (!saved) continue;
       if (cancelled() || active.current.store !== store) return;
       const b = byId.get(row.source);
@@ -290,8 +323,6 @@ export function useTeamList({
       await send(
         newAction("share", "POST", { ...payload, previous: prior.items }),
       );
-      if (!b) await store.remove("follow:" + row.source);
-      else await store.put("follow:" + row.source, signature);
       changed = true;
     }
     if (changed && board) await board.get();

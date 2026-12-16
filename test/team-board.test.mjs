@@ -303,3 +303,73 @@ for (const kind of ["github", "sheets"]) {
     },
   );
 }
+
+test("HTML gateway failures and credentials retain operations until acknowledged", async (t) => {
+  const { api, parseRows } = await import("../src/client.js");
+  assert.throws(() => parseRows("a,3,h,s", false, "C110"));
+  assert.equal(parseRows("a, 2 ,h,s", false, "C110")[0].day, 2);
+  let status = 502;
+  t.mock.method(
+    globalThis,
+    "fetch",
+    async () =>
+      new Response(status ? "<html>" : "{}", { status: status || 200 }),
+  );
+  const store = storage(["team-board-replay"]);
+  const board = createServerBoard({
+    store,
+    request: (path, method, data) => api(path, method, data, "token", ""),
+  });
+  const action = newAction("share", "POST", {
+    source: "b",
+    booth: { id: "b" },
+    items: [],
+  });
+  assert.equal((await board.send(action)).queued, true);
+  for (status of [401, 403, 429, 502]) {
+    await assert.rejects(api("team", "GET", undefined, "token", ""), {
+      status,
+    });
+    await board.get().catch(() => {});
+    assert.equal((await store.list()).length, 1);
+    assert.equal(await store.read("follow:b"), undefined);
+  }
+  status = 0;
+  await board.get();
+  assert.equal((await store.list()).length, 0);
+  assert.deepEqual(JSON.parse(await store.read("follow:b")), action.data);
+});
+
+test("a bad encrypted operation is preserved without blocking later operations", async (t) => {
+  t.mock.method(console, "warn", () => {});
+  const store = storage(["outbox"], {
+    decryptQueue: (value) => {
+      if (value === "bad") throw Error("old key");
+      return value;
+    },
+  });
+  await store.put("op:bad", "bad");
+  await store.put("op:good", { id: "good", time: 1 });
+  assert.deepEqual(await store.list(), [{ id: "good", time: 1 }]);
+  assert.equal(await storage(["outbox"]).read("op:bad"), "bad");
+});
+
+test(
+  "team stream recognizes CRLF frames with event and id fields",
+  { timeout: 2000 },
+  async (t) => {
+    const { watchTeam } = await import("../src/teamBoard.js");
+    t.mock.method(
+      globalThis,
+      "fetch",
+      async () => new Response("id: 4\r\nevent: update\r\ndata: ok\r\n\r\n"),
+    );
+    const { promise, resolve } = Promise.withResolvers();
+    const stop = watchTeam("", "token", resolve);
+    try {
+      await promise;
+    } finally {
+      stop();
+    }
+  },
+);

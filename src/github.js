@@ -176,22 +176,31 @@ export async function connectGithub({
       });
     }
     if (optional && res.status === 404) return null;
-    if (res.status === 401) throw Error("GitHub 令牌无效或已过期");
-    if (
-      res.status === 429 ||
-      (res.status === 403 && res.headers.get("x-ratelimit-remaining") === "0")
-    )
-      throw Error("GitHub 请求已限流，请稍后再试");
+    const limited =
+      res.status === 403 &&
+      (res.headers?.get("x-ratelimit-remaining") === "0" ||
+        res.headers?.get("retry-after") ||
+        /rate limit/i.test(await res.text().catch(() => "")));
+    const failure = (message) =>
+      Object.assign(Error(message), {
+        status: res.status,
+        retryable: Boolean(limited) || res.status === 429 || res.status >= 500,
+      });
+    if (res.status === 401) throw failure("GitHub 令牌无效或已过期");
+    if (res.status === 429 || (res.status === 403 && limited))
+      throw failure("GitHub 请求已限流，请稍后再试");
     if (res.status === 403)
-      throw Error("GitHub 拒绝访问，请确认仓库 Contents 读写权限及分支规则");
+      throw failure("GitHub 拒绝访问，请确认仓库 Contents 读写权限及分支规则");
     if (res.status === 404)
-      throw Error("找不到 GitHub 仓库或文件，请检查仓库名称与访问权限");
-    if (res.status === 409 && method === "GET") throw Error(emptyRepo);
+      throw failure("找不到 GitHub 仓库或文件，请检查仓库名称与访问权限");
+    if (res.status === 409 && method === "GET") throw failure(emptyRepo);
     if (res.status === 409 || res.status === 422)
       throw Object.assign(Error(conflict), { status: res.status });
-    if (!res.ok) throw Error("GitHub 请求失败（" + res.status + "）");
+    if (!res.ok) throw failure("GitHub 请求失败（" + res.status + "）");
     return res.json().catch(() => {
-      throw Error("GitHub 响应不完整，请重新拉取");
+      throw Object.assign(failure("GitHub 响应不完整，请重新拉取"), {
+        retryable: true,
+      });
     });
   }
   async function defaultBranch() {
@@ -286,7 +295,7 @@ export async function connectGithub({
       const content = await cipher.seal(path, table);
       let head = await ref(branch);
       if (!head) {
-        if (sha) throw Error(conflict);
+        if (sha) throw Object.assign(Error(conflict), { status: 409 });
         const base = await ref(primary);
         if (!base) throw Error(emptyRepo);
         try {
@@ -303,7 +312,8 @@ export async function connectGithub({
       }
       const rows = await snapshot(head);
       const mine = rows.find((row) => row.login === login);
-      if ((mine?.sha ?? null) !== sha) throw Error(conflict);
+      if ((mine?.sha ?? null) !== sha)
+        throw Object.assign(Error(conflict), { status: 409 });
       const result = await request(root + "/contents/" + path, "PUT", {
         branch,
         content,

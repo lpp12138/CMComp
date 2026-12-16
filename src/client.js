@@ -1,4 +1,4 @@
-import { eventKey } from "./events.js";
+import { eventKey, activeEvent, dayNumbers } from "./events.js";
 import { pages } from "./runtime.js";
 import Papa from "papaparse";
 import { personalApi } from "./personal.js";
@@ -56,6 +56,7 @@ export async function api(
 ) {
   if (token === local) return personalApi(path, method, data);
   const res = await fetch(root + "/api/" + path, {
+    signal: AbortSignal.timeout(45000),
     method,
     headers: {
       ...(token ? { Authorization: "Bearer " + token } : {}),
@@ -63,19 +64,27 @@ export async function api(
     },
     body: JSON.stringify(data),
   }).catch(() => {
-    throw Error("无法连接队伍服务器，请检查网址和网络");
+    throw Object.assign(Error("无法连接队伍服务器，请检查网址和网络"), {
+      retryable: true,
+    });
   });
   const value = await res.json().catch(() => {
-    throw Error("该网址没有可用的队伍服务");
+    throw Object.assign(Error("该网址没有可用的队伍服务"), {
+      status: res.status,
+      retryable: res.ok || res.status === 429 || res.status >= 500,
+      incomplete: true,
+    });
   });
   if (!res.ok)
-    throw Object.assign(new Error(value.error || "操作失败"), {
+    throw Object.assign(new Error(value?.error || "操作失败"), {
       status: res.status,
+      retryable: res.status === 429 || res.status >= 500,
     });
   return value;
 }
 export const yen = (n) => "¥" + n.toLocaleString("ja-JP");
-export function parseRows(text, catalog = false) {
+export function parseRows(text, catalog = false, event = activeEvent()) {
+  const days = dayNumbers(event).map(String);
   const { data, errors } = Papa.parse(text.trim(), {
     skipEmptyLines: "greedy",
     delimitersToGuess: [",", "\t"],
@@ -105,7 +114,7 @@ export function parseRows(text, catalog = false) {
     ) => {
       if (
         !name?.trim() ||
-        !["1", "2", "3"].includes(day) ||
+        !days.includes(day?.trim()) ||
         !hall?.trim() ||
         !space?.trim()
       )

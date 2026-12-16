@@ -192,7 +192,12 @@ export function GitPublish({ connection, run, done }) {
         disabled={!mine && !selected.size}
         type="button"
         onClick={() =>
-          run(async () => {
+          run(async (latest = connection) => {
+            const mine = latest.records.find((r) => r.login === client.login);
+            const table = preserveSheetProgress(
+              latest,
+              makeTable(personal, selected, mine?.table, notes),
+            );
             if (
               !confirm(
                 "将替换 @" +
@@ -211,7 +216,7 @@ export function GitPublish({ connection, run, done }) {
             const next = client.rows();
             done(
               {
-                ...connection,
+                ...latest,
                 personal: null,
                 auto,
                 warning: "",
@@ -303,7 +308,8 @@ export function GitManage({
       )}
       {records.map((r) => (
         <div key={r.login}>
-          @{r.login}　{tr("{booths} 个摊位 · {items} 项物品")
+          @{r.login}　
+          {tr("{booths} 个摊位 · {items} 项物品")
             .replace("{booths}", r.table.booths.length)
             .replace("{items}", r.table.items.length)}
         </div>
@@ -315,9 +321,9 @@ export function GitManage({
             disabled={connection.syncing}
             className="primary"
             onClick={() =>
-              run(async () =>
+              run(async (latest = connection) =>
                 publish({
-                  ...connection,
+                  ...latest,
                   personal: await personalApi(
                     "team",
                     "GET",
@@ -335,10 +341,10 @@ export function GitManage({
             type="button"
             disabled={connection.syncing}
             onClick={() =>
-              run(async () => {
+              run(async (latest = connection) => {
                 const rows = await client.read();
                 done(
-                  refreshed(connection, rows),
+                  refreshed(latest, rows),
                   tr("已拉取 {n} 份表格").replace("{n}", rows.length),
                 );
               })

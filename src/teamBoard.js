@@ -10,8 +10,21 @@ function openDB() {
       const request = indexedDB.open("cmcomp-team-board", 1);
       request.onupgradeneeded = () =>
         request.result.createObjectStore("entries");
-      request.onsuccess = () => resolve(request.result);
+      request.onsuccess = () => {
+        const db = request.result;
+        db.onclose = () => {
+          database = undefined;
+        };
+        db.onversionchange = () => {
+          db.close();
+          database = undefined;
+        };
+        resolve(db);
+      };
       request.onerror = () => reject(request.error);
+    }).catch((error) => {
+      database = undefined;
+      throw error;
     });
   return database;
 }
@@ -29,7 +42,13 @@ export function storage(scope, client) {
   return {
     async read(name) {
       const saved = await operation("readonly", (s) => s.get(key + name));
-      return client?.decryptQueue && saved ? client.decryptQueue(saved) : saved;
+      if (!client?.decryptQueue || !saved) return saved;
+      try {
+        return await client.decryptQueue(saved);
+      } catch (error) {
+        console.warn("无法解密一条队伍记录，已保留原记录", error);
+        return null;
+      }
     },
     async follows() {
       const prefix = key + "follow:";
@@ -66,9 +85,28 @@ export function storage(scope, client) {
     },
   };
 }
+export function rejected(error) {
+  return (
+    !error.incomplete &&
+    !error.retryable &&
+    [400, 409, 422].includes(error.status)
+  );
+}
+// Advance the follow baseline only after the remote write is acknowledged,
+// including writes replayed after a restart.
+export async function acknowledge(store, action) {
+  if (action.path === "share") {
+    const { previous, ...payload } = action.data;
+    const key = "follow:" + payload.source;
+    if (payload.remove) await store.remove(key);
+    else await store.put(key, JSON.stringify(payload));
+  }
+  await store.remove("op:" + action.id);
+}
 export function offlineError(e) {
   return (
     e.retryable ||
+    e.name === "TimeoutError" ||
     e.status === 429 ||
     e.status >= 500 ||
     (!e.status &&
@@ -246,14 +284,14 @@ export function createServerBoard({
           report("离线 · " + queue.length + " 项更改待同步");
           return;
         }
-        if (error.status === 401) throw error;
+        if (!rejected(error)) throw error;
         await store.remove("op:" + id);
         warning = error.message;
         report(warning);
         if (current?.id === id) throw error;
         continue;
       }
-      await store.remove("op:" + id);
+      await acknowledge(store, action);
     }
     if (queue.length) report(warning);
     return result;
@@ -302,7 +340,7 @@ export function watchTeam(root, token, refresh) {
           Accept: "text/event-stream",
         },
       });
-      if (!response.ok) return;
+      if (!response.ok) throw Error("SSE " + response.status);
       const reader = response.body.getReader(),
         decoder = new TextDecoder();
       let buffer = "";
@@ -310,9 +348,9 @@ export function watchTeam(root, token, refresh) {
         const { value, done } = await reader.read();
         if (done) break;
         buffer += decoder.decode(value, { stream: true });
-        const frames = buffer.split("\n\n");
+        const frames = buffer.split(/\r?\n\r?\n/);
         buffer = frames.pop();
-        if (frames.some((line) => line.startsWith("data:"))) {
+        if (frames.some((line) => /^data:/m.test(line))) {
           clearTimeout(debounce);
           debounce = setTimeout(refresh, 100);
         }

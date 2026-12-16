@@ -124,3 +124,30 @@ test("offline merge reads encrypted snapshots without network, secret or token p
   assert.equal(cache.cachedAt, null);
   await assert.rejects(offlineGithub(noToken), /尚无/);
 });
+
+test("team-side edits and deletions survive background publication", async () => {
+  const { preserveTeamEdits } = await import("../src/teamCloud.js");
+  const prior = {
+    ...connection,
+    team: { items: [{ sourceItem: "本", id: "me:本" }] },
+  };
+  const auto = preserveTeamEdits(prior, {
+    path: "items/me:本",
+    method: "PATCH",
+  });
+  const remoteEdit = structuredClone(previous);
+  remoteEdit.items[0].quantity = 5;
+  const updated = {
+    ...connection,
+    auto,
+    records: [{ login: "me", sha: "2", table: remoteEdit }],
+  };
+  const next = changes(updated, personal) || remoteEdit;
+  assert.equal(next.items.find((i) => i.id === "本").quantity, 5);
+  remoteEdit.items.shift();
+  assert.ok(
+    !(changes(updated, personal) || remoteEdit).items.some(
+      (i) => i.id === "本",
+    ),
+  );
+});

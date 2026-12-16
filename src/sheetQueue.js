@@ -1,6 +1,6 @@
 import { cloudEdit, writeCloud } from "./teamCloud.js";
 import { refreshed } from "./gitSync.js";
-import { offlineError } from "./teamBoard.js";
+import { offlineError, acknowledge, rejected } from "./teamBoard.js";
 
 // A local commit only waits for IndexedDB. Network operations have their own
 // lane, so another edit can be saved while Google is processing the first.
@@ -70,17 +70,19 @@ export function sheetQueue({
     let issue = "";
     while (active() && edits.length) {
       const entry = edits[0];
-      let updated;
+      let updated,
+        failed = false;
       try {
         ({ updated } = await writeCloud(confirmed, entry));
       } catch (error) {
-        if (offlineError(error) || error.status === 401 || !error.status)
-          throw error;
+        if (!rejected(error)) throw error;
+        failed = true;
         issue = error.message;
         updated = refreshed(confirmed, confirmed.client.rows());
       }
       await local(async () => {
-        await store.remove("op:" + entry.id);
+        if (failed) await store.remove("op:" + entry.id);
+        else await acknowledge(store, entry);
         confirmed = updated;
         edits.shift();
         draw();
@@ -123,25 +125,26 @@ export function sheetQueue({
       return result;
     },
     async exclusive(task) {
-      if (edits?.length && !worker && !manual) await launch();
+      await local(init);
+      if (worker) await worker;
+      else if (edits.length && !manual) await launch();
       if (manual || worker || edits?.length)
         throw Error("正在同步队伍表格，请稍后重试");
       manual = true;
       try {
-        await task();
+        await task(confirmed);
       } finally {
         manual = false;
         if (edits?.length) launch();
       }
     },
     adopt(next, pulling) {
-      if (pulling && edits?.length) return;
-      confirmed = next;
-      if (edits) draw();
-      else {
-        preview = next;
-        receive(next);
-      }
+      return local(async () => {
+        await init();
+        if (pulling && edits.length) return;
+        confirmed = next;
+        draw();
+      }).catch((e) => report(e.message));
     },
   };
 }

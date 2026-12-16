@@ -81,10 +81,14 @@ export function changes(connection, personal) {
     auto.notes,
   );
   if (original.table.updates?.length) table.updates = original.table.updates;
+  // Team edits (including deletions) take precedence until the user
+  // explicitly republishes their personal selection.
+  const overrides = new Set(auto.overrides);
+  table.items = table.items.filter((i) => !overrides.has(i.id));
   for (const item of original.table.items) {
     if (
       selected.has(item.boothId) &&
-      item.id?.startsWith("team-") &&
+      (item.id?.startsWith("team-") || overrides.has(item.id)) &&
       !table.items.some((i) => i.id === item.id)
     )
       table.items.push(item);
@@ -114,4 +118,22 @@ export async function publishChanges(connection, table) {
     ),
     warning: "",
   };
+}
+
+// One network lane per live GitHub connection. A manual edit queued behind
+// auto-publish must see the new revision before React's next render.
+const jobs = new WeakMap();
+export function gitJob(client, task) {
+  const job = Promise.resolve(jobs.get(client))
+    .catch(() => {})
+    .then(task);
+  jobs.set(client, job);
+  const clear = () => {
+    if (jobs.get(client) === job) jobs.delete(client);
+  };
+  job.then(clear, clear);
+  return job;
+}
+export function gitBusy(client) {
+  return jobs.has(client);
 }

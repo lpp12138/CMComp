@@ -170,3 +170,19 @@ test("unavailable repos, oversize data and default branches cannot create commit
   await assert.rejects(a.write({}, null), /默认分支/);
   assert.ok(repo.calls.every((c) => c.method === "GET"));
 });
+
+test("GitHub transport distinguishes expired tokens, quota and incomplete responses", async (t) => {
+  let status;
+  t.mock.method(
+    globalThis,
+    "fetch",
+    async () =>
+      new Response(status === 403 ? "secondary rate limit" : "...", { status }),
+  );
+  for (status of [401, 403, 429, 502, 200]) {
+    await assert.rejects(connectGithub(config), {
+      status,
+      retryable: status !== 401,
+    });
+  }
+});

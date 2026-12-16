@@ -156,3 +156,18 @@ test(
     assert.deepEqual(await store.list(), []);
   },
 );
+
+test("manual publish drains previous-session edits and receives confirmed revision", async () => {
+  const { store, edit, q } = fixture("restore", async () => {
+    throw Object.assign(Error("quota"), { status: 403 });
+  });
+  await edit("queued");
+  await q.resume();
+  assert.equal((await store.list()).length, 1);
+  const resumed = fixture("restore", async () => {});
+  await resumed.q.exclusive((latest) => {
+    assert.equal(latest.records[0].sha, "2");
+    assert.equal(latest.team.booths[0].progress, "queued");
+  });
+  assert.deepEqual(await store.list(), []);
+});
