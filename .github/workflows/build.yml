@@ -91,10 +91,22 @@ jobs:
           distribution: temurin
           java-version: 21
       - if: matrix.platform == 'android'
+        env:
+          CMCOMP_KEYSTORE_BASE64: ${{ secrets.CMCOMP_KEYSTORE_BASE64 }}
+          CMCOMP_STORE_PASSWORD: ${{ secrets.CMCOMP_STORE_PASSWORD }}
+          CMCOMP_KEY_ALIAS: ${{ secrets.CMCOMP_KEY_ALIAS }}
+          CMCOMP_KEY_PASSWORD: ${{ secrets.CMCOMP_KEY_PASSWORD }}
         run: |
           cd android
-          ./gradlew --no-daemon :app:assembleDebug :app:assembleDebugAndroidTest
-          mv app/build/outputs/apk/debug/app-debug.apk ../CMComp-Android-preview.apk
+          if [[ -n "$CMCOMP_KEYSTORE_BASE64" ]]; then
+            export CMCOMP_KEYSTORE="$RUNNER_TEMP/cmcomp.jks"
+            printf '%s' "$CMCOMP_KEYSTORE_BASE64" | base64 --decode > "$CMCOMP_KEYSTORE"
+          else
+            echo "::warning::Temporary preview signature. Back up before reinstalling."
+            export CMCOMP_PREVIEW=1
+          fi
+          ./gradlew --no-daemon :app:assembleRelease :app:assembleDebugAndroidTest
+          mv app/build/outputs/apk/release/app-release.apk ../CMComp-Android-preview.apk
       - if: matrix.platform == 'ios'
         run: |
           xcodebuild -project ios/App/App.xcodeproj -scheme App -configuration Release \

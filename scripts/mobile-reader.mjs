@@ -14,6 +14,20 @@ import {
 
 async function read(input) {
   const { action, known, target, patch } = input;
+  if (
+    ![
+      "open",
+      "resume",
+      "watch",
+      "next",
+      "search",
+      "tiles",
+      "mapCuts",
+      "refreshFavorites",
+      "favorite",
+    ].includes(action)
+  )
+    return { status: "idle" };
   const selector = "[data-webcatalog-wcid]";
   const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
   const login = { status: "login" };
@@ -47,7 +61,7 @@ async function read(input) {
   }
   let panel;
   if (action === "refreshFavorites" || action === "mapCuts") {
-    panel = await catalogPanel({ action, ...target });
+    panel = await catalogPanel({ ...target, action });
     if (target?.profileId) return panel;
     if (!["ready", "partial"].includes(panel.status)) return panel;
   } else {
@@ -133,10 +147,10 @@ if (
   await mkdir(new URL("../output/", import.meta.url), { recursive: true });
   await writeFile(
     new URL("../output/mobile-reader.js", import.meta.url),
-    "export default { mapRequest: " +
-      mapRequest.toString() +
-      ", script:" +
-      JSON.stringify(reader.script) +
-      " };\n",
+    "export default { mapRequest: " + mapRequest.toString() + " };\n",
+  );
+  await writeFile(
+    new URL("../output/catalog-reader.js", import.meta.url),
+    reader.script + "\nreturn JSON.parse(JSON.stringify(await read(input)));",
   );
 }

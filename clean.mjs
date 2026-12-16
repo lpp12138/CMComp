@@ -5,6 +5,7 @@ for (const path of [
   "output/windows",
   "output/mobile",
   "output/mobile-reader.js",
+  "output/catalog-reader.js",
   ".cache",
   "node_modules/.vite",
   "node_modules/.vite-temp",

@@ -21,7 +21,12 @@ import com.getcapacitor.PluginMethod;
 import com.getcapacitor.annotation.CapacitorPlugin;
 import java.util.HashMap;
 import java.util.Map;
-import java.util.UUID;
+import android.webkit.RenderProcessGoneDetail;
+import android.webkit.WebMessage;
+import android.webkit.WebMessagePort;
+import java.io.IOException;
+import java.io.BufferedReader;
+import java.io.InputStreamReader;
 import org.json.JSONException;
 import org.json.JSONObject;
 
@@ -32,13 +37,35 @@ public class CircleSession extends Plugin {
     private final Handler ui = new Handler(Looper.getMainLooper());
     private final Map<String, Reader> readers = new HashMap<>();
     private boolean destroyed;
+    private String readerSource;
+
+    @Override
+    public void load() {
+        try (BufferedReader input = new BufferedReader(new InputStreamReader(
+                getContext().getAssets().open("public/catalog-reader.js"), java.nio.charset.StandardCharsets.UTF_8))) {
+            StringBuilder source = new StringBuilder();
+            for (String line; (line = input.readLine()) != null;) source.append(line).append('\n');
+            readerSource = source.toString();
+        } catch (IOException error) {
+            android.util.Log.e("CMComp", "Missing catalog reader", error);
+        }
+    }
     private SocialBrowser browser;
+
+    private boolean localPage() {
+        String url = getBridge().getWebView().getUrl();
+        if (url == null) return false;
+        Uri current = Uri.parse(url);
+        Uri local = Uri.parse(getBridge().getLocalUrl());
+        return local.getScheme().equals(current.getScheme())
+            && local.getAuthority().equals(current.getAuthority());
+    }
 
     @PluginMethod
     public void openSocial(PluginCall call) {
         ui.post(() -> {
             Uri url = Uri.parse(call.getString("url", ""));
-            if (destroyed || getActivity().isFinishing() || browser != null
+            if (destroyed || getActivity() == null || getActivity().isFinishing() || !localPage() || browser != null
                     || !SocialBrowser.isWebLink(url)) {
                 call.reject("Cannot open link");
                 return;
@@ -59,9 +86,9 @@ public class CircleSession extends Plugin {
         ui.post(() -> {
             String slot = call.getString("slot");
             String url = call.getString("url");
-            if (destroyed || (!"list".equals(slot) && !"work".equals(slot))
+            if (destroyed || getActivity() == null || getActivity().isFinishing() || !localPage() || (!"list".equals(slot) && !"work".equals(slot))
                     || (url != null && !url.startsWith(ORIGIN + "/"))
-                    || call.getString("script") == null) {
+                    || readerSource == null || call.getObject("input") == null) {
                 call.reject("无法读取官网，请确认目录已加载");
                 return;
             }
@@ -80,7 +107,7 @@ public class CircleSession extends Plugin {
 
     @Override
     protected void handleOnDestroy() {
-        getActivity().runOnUiThread(() -> {
+        ui.post(() -> {
             destroyed = true;
             if (browser != null) browser.dismiss();
             for (Reader reader : readers.values()) reader.close();
@@ -98,11 +125,14 @@ public class CircleSession extends Plugin {
         boolean loading;
         boolean evaluating;
         boolean closed;
+        WebMessagePort port;
 
         Reader(String name) {
             slot = name;
             page.getSettings().setJavaScriptEnabled(true);
             page.getSettings().setDomStorageEnabled(true);
+            page.getSettings().setAllowContentAccess(false);
+            page.getSettings().setAllowFileAccess(false);
             page.setWebViewClient(this);
             park();
         }
@@ -110,6 +140,7 @@ public class CircleSession extends Plugin {
         // Keep real bounds for getBoundingClientRect and infinite scrolling.
         void park() {
             page.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
+            if (getActivity() == null) return;
             ViewGroup root = getActivity().findViewById(android.R.id.content);
             root.addView(page, 0, new ViewGroup.LayoutParams(-1, -1));
         }
@@ -119,7 +150,7 @@ public class CircleSession extends Plugin {
         }
 
         void present() {
-            if (login != null || getActivity().isFinishing()) return;
+            if (login != null || getActivity() == null || getActivity().isFinishing()) return;
             detach();
             page.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_AUTO);
             login = new AlertDialog.Builder(getActivity())
@@ -131,6 +162,7 @@ public class CircleSession extends Plugin {
             // AlertDialog inspects native text editors before the HTML form
             // has focus. Undo its IME exclusion after show() installs the view.
             Window window = login.getWindow();
+            if (window == null) return;
             window.clearFlags(WindowManager.LayoutParams.FLAG_ALT_FOCUSABLE_IM);
             window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
             window.setLayout(-1, -1);
@@ -172,14 +204,27 @@ public class CircleSession extends Plugin {
 
         @Override
         public void onPageFinished(WebView view, String url) {
-            if (closed || !url.equals(view.getUrl())) return;
+            if (closed) return;
             loading = false;
             if (pending != null && !evaluating) evaluate();
         }
 
         @Override
         public void onReceivedError(WebView view, WebResourceRequest request, WebResourceError error) {
-            if (request.isForMainFrame()) fail(error.getDescription().toString());
+            if (request.isForMainFrame()) fail(String.valueOf(error.getDescription()));
+        }
+
+        @Override
+        public boolean onRenderProcessGone(WebView view, RenderProcessGoneDetail detail) {
+            fail("官网页面已关闭，请重新加载");
+            cancel();
+            return true;
+        }
+
+        @Override
+        public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
+            String scheme = request.getUrl().getScheme();
+            return !"https".equalsIgnoreCase(scheme) && !"http".equalsIgnoreCase(scheme);
         }
 
         @Override
@@ -195,40 +240,48 @@ public class CircleSession extends Plugin {
             }
             evaluating = true;
             PluginCall call = pending;
-            // evaluateJavascript does not await promises. Poll a per-call slot
-            // rather than exposing a Java interface to login or catalog pages.
-            String key = "window['cmcomp-" + UUID.randomUUID() + "']";
+            // Only the bundled reader runs in the catalog. Deliver arguments
+            // and the reply port together after the listener is installed.
+            String ticket = java.util.UUID.randomUUID().toString();
             String script = "(()=>{if(location.origin!=='" + ORIGIN + "')return false;"
-                + key + "=null;(async()=>{\n" + call.getString("script") + "\n})().then("
-                + "result=>" + key + "={result},e=>" + key + "={error:String(e?.message||e)});"
-                + "return true})()";
+                + "function receive(event){if(event.data!=='" + ticket + "')return;"
+                + "const [port]=event.ports;if(!port)return;removeEventListener('message',receive);"
+                + "const input=JSON.parse(" + JSONObject.quote(call.getObject("input").toString()) + ");(async()=>{\n" + readerSource + "\n})().then("
+                + "result=>port.postMessage(JSON.stringify({result})),"
+                + "e=>port.postMessage(JSON.stringify({error:String(e?.message||e)})));}"
+                + "addEventListener('message',receive);return true})()";
             page.evaluateJavascript(script, ok -> {
                 if (pending != call) return;
-                if ("true".equals(ok)) poll(call, key);
-                else fail("无法读取官网，请确认目录已加载");
-            });
-        }
-
-        void poll(PluginCall call, String key) {
-            if (pending != call) return;
-            page.evaluateJavascript("(()=>{const v=" + key + ";if(v)delete " + key + ";return v})()", raw -> {
-                if (pending != call) return;
-                if (raw == null || raw.equals("null")) {
-                    ui.postDelayed(() -> poll(call, key), 100);
+                if (!"true".equals(ok)) {
+                    fail("无法读取官网，请确认目录已加载");
                     return;
                 }
-                try {
-                    JSONObject response = new JSONObject(raw);
-                    if (response.has("error")) fail(response.getString("error"));
-                    else finish(JSObject.fromJSONObject(response.getJSONObject("result")));
-                } catch (JSONException error) {
-                    fail("无法读取官网，请确认目录已加载");
-                }
+                WebMessagePort[] channel = page.createWebMessageChannel();
+                port = channel[0];
+                port.setWebMessageCallback(new WebMessagePort.WebMessageCallback() {
+                    @Override
+                    public void onMessage(WebMessagePort sender, WebMessage message) {
+                        if (pending != call) return;
+                        try {
+                            JSONObject response = new JSONObject(message.getData());
+                            if (response.has("error")) fail(response.getString("error"));
+                            else finish(JSObject.fromJSONObject(response.getJSONObject("result")));
+                        } catch (JSONException error) {
+                            fail("无法读取官网，请确认目录已加载");
+                        }
+                    }
+                });
+                page.postWebMessage(new WebMessage(ticket,
+                    new WebMessagePort[]{channel[1]}), Uri.parse(ORIGIN));
             });
         }
 
         PluginCall take() {
             ui.removeCallbacks(timeout);
+            if (port != null) {
+                port.close();
+                port = null;
+            }
             PluginCall call = pending;
             pending = null;
             evaluating = false;
@@ -236,11 +289,13 @@ public class CircleSession extends Plugin {
         }
 
         void fail(String message) {
+            loading = false;
             if (pending != null) take().reject(message);
         }
 
         void finish(JSObject result) {
             PluginCall call = take();
+            if (call == null) return;
             String state = result.getString("status");
             if ("login".equals(state) && call.getBoolean("show", false)) present();
             if ("ready".equals(state) && login != null) {

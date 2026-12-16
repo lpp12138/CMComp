@@ -57,6 +57,7 @@ internal sealed class CatalogWindow : Form
             if (navigation != e.NavigationId) return;
             loading = false;
             if (e.HttpStatusCode == 429) Status("limited");
+            else if (e.WebErrorStatus == CoreWebView2WebErrorStatus.OperationCanceled) Status("login");
             else if (!e.IsSuccess) pending?.TrySetException(new Exception(e.WebErrorStatus.ToString()));
             else Evaluate();
         };
@@ -91,8 +92,9 @@ internal sealed class CatalogWindow : Form
                   if (location.origin !== '{{Origin}}') return false;
                   const send = result => window.chrome.webview.postMessage({id:{{id}}, result});
                   (async () => {
-                    {{request.script}}
-                  })().then(send, error => send({error:String(error.message || error)}));
+                    const input = {{JsonSerializer.Serialize(request.input)}};
+                    {{File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "wwwroot", "catalog-reader.js"))}}
+                  })().then(send, error => send({error:String(error?.message || error)}));
                   return true;
                 })()
                 """;
@@ -112,11 +114,15 @@ internal sealed class CatalogWindow : Form
         {
             if (view.CoreWebView2 == null) await Initialize().WaitAsync(timeout.Token);
             request = call;
-            if (call.url != null) view.CoreWebView2!.Navigate(call.url);
+            if (call.url != null)
+            {
+                navigation = null;
+                view.CoreWebView2!.Navigate(call.url);
+            }
             else if (loading) Status("login");
             else Evaluate();
             var result = await pending.Task.WaitAsync(timeout.Token);
-            if (IsDisposed || !result.TryGetProperty("status", out var status)) return result;
+            if (IsDisposed || result.ValueKind != JsonValueKind.Object || !result.TryGetProperty("status", out var status) || status.ValueKind != JsonValueKind.String) return result;
             if (status.GetString() == "login" && call.show && !Visible)
             {
                 Show();

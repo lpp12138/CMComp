@@ -58,13 +58,8 @@ test("Windows bundle reaches Circle via WebView2 without Chrome extensions or a 
     window.calls = [];
     window.chrome ??= {};
     const webview = (window.chrome.webview = new EventTarget());
-    webview.postMessage = ({ id, slot, script, show, url }) => {
-      window.calls.push([
-        slot,
-        show,
-        url,
-        script.includes("data-webcatalog-wcid"),
-      ]);
+    webview.postMessage = ({ id, slot, input, script, show, url }) => {
+      window.calls.push([slot, show, url, !script && !!input.action]);
       const result = {
         status: show ? (url ? "login" : "idle") : "ready",
         rows: [],

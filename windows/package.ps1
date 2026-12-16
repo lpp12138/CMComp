@@ -25,8 +25,17 @@ if (!$compiler) {
     if (!$compiler) { throw 'Inno Setup compiler not found after installation.' }
 }
 
+$downloadOptions = @{ UseBasicParsing = $true }
+if ((Get-Command Invoke-WebRequest).Parameters.ContainsKey('MaximumRetryCount')) {
+    $downloadOptions.MaximumRetryCount = 3
+}
 $bootstrap = 'https://go.microsoft.com/fwlink/p/?LinkId=2124703'
-Invoke-WebRequest -Uri $bootstrap -OutFile "$output/MicrosoftEdgeWebview2Setup.exe" -MaximumRetryCount 3
+Invoke-WebRequest -Uri $bootstrap -OutFile "$output/MicrosoftEdgeWebview2Setup.exe" @downloadOptions
+
+$signature = Get-AuthenticodeSignature "$output/MicrosoftEdgeWebview2Setup.exe"
+if ($signature.Status -ne 'Valid' -or $signature.SignerCertificate.Subject -notmatch '(^|, )O=Microsoft Corporation(,|$)') {
+    throw 'Invalid Microsoft WebView2 installer signature'
+}
 
 # Inno Setup 6 ships Japanese but distributes Chinese separately. Use the
 # translations from the 6.x source branch when not bundled locally.
@@ -37,7 +46,7 @@ foreach ($language in 'ChineseSimplified', 'ChineseTraditional') {
     if (!(Test-Path $file)) {
         $uri = "https://raw.githubusercontent.com/jrsoftware/issrc/is6/Files/Languages/Unofficial/$language.isl"
         $file = "$output/$language.isl"
-        Invoke-WebRequest -Uri $uri -OutFile $file -MaximumRetryCount 3
+        Invoke-WebRequest -Uri $uri -OutFile $file @downloadOptions
     }
     $defines += "/D$language=$file"
 }

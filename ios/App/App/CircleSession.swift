@@ -21,7 +21,11 @@ final class CircleSession: CAPPlugin, CAPBridgedPlugin {
 
     @objc func openSocial(_ call: CAPPluginCall) {
         DispatchQueue.main.async {
-            guard let host = self.bridge?.viewController,
+            guard let bridge = self.bridge, let caller = bridge.webView?.url,
+                  caller.scheme == bridge.config.localURL.scheme,
+                  caller.host == bridge.config.localURL.host,
+                  caller.port == bridge.config.localURL.port,
+                  let host = bridge.viewController,
                   host.presentedViewController == nil,
                   let url = call.getString("url").flatMap(URL.init(string:)),
                   let scheme = url.scheme?.lowercased(),
@@ -42,13 +46,23 @@ final class CircleSession: CAPPlugin, CAPBridgedPlugin {
 
     @objc func run(_ call: CAPPluginCall) {
         DispatchQueue.main.async {
-            guard let host = self.bridge?.viewController,
+            guard let bridge = self.bridge, let caller = bridge.webView?.url,
+                  caller.scheme == bridge.config.localURL.scheme,
+                  caller.host == bridge.config.localURL.host,
+                  caller.port == bridge.config.localURL.port,
+                  let host = bridge.viewController,
                   let slot = call.getString("slot"), ["list", "work"].contains(slot),
-                  let script = call.getString("script") else {
+                  let input = call.getObject("input"),
+                  let path = Bundle.main.url(forResource: "catalog-reader", withExtension: "js", subdirectory: "public"),
+                  let script = try? String(contentsOf: path, encoding: .utf8) else {
                 call.reject("无法读取官网，请确认目录已加载")
                 return
             }
             let url = call.getString("url").flatMap(URL.init(string:))
+            if call.getString("url") != nil && url == nil {
+                call.reject("无法读取官网，请确认目录已加载")
+                return
+            }
             if url == nil && self.pages[slot] == nil {
                 call.resolve(["result": ["status": "idle"]])
                 return
@@ -57,7 +71,7 @@ final class CircleSession: CAPPlugin, CAPBridgedPlugin {
                 self?.pages.removeValue(forKey: slot)
             }
             self.pages[slot] = page
-            page.run(call, url: url, script: script)
+            page.run(call, url: url, script: script, input: input)
         }
     }
 }
@@ -69,6 +83,7 @@ private final class CatalogPage: NSObject, WKNavigationDelegate, WKUIDelegate {
     private var sheet: UINavigationController?
     private var pending: CAPPluginCall?
     private var body = ""
+    private var input: [String: Any] = [:]
     private var timeout: DispatchWorkItem?
     private var navigation: WKNavigation?
 
@@ -93,13 +108,14 @@ private final class CatalogPage: NSObject, WKNavigationDelegate, WKUIDelegate {
         container.insertSubview(web, belowSubview: view)
     }
 
-    func run(_ call: CAPPluginCall, url: URL?, script: String) {
+    func run(_ call: CAPPluginCall, url: URL?, script: String, input: [String: Any]) {
         guard pending == nil else {
             call.reject("正在读取网页，请稍后再试")
             return
         }
         pending = call
         body = script
+        self.input = input
         let timer = DispatchWorkItem { [weak self, weak call] in
             guard let self, let call, self.pending === call else { return }
             self.fail("官网加载超时，请在目录窗口查看")
@@ -130,7 +146,7 @@ private final class CatalogPage: NSObject, WKNavigationDelegate, WKUIDelegate {
         let guardOrigin = """
         if (location.origin !== 'https://webcatalog.circle.ms') return {status:'login'};
         """
-        web.callAsyncJavaScript(guardOrigin + "\n" + body, in: nil, in: .page) { [weak self] result in
+        web.callAsyncJavaScript(guardOrigin + "\n" + body, arguments: ["input": input], in: nil, in: .page) { [weak self] result in
             guard let self, self.pending === call else { return }
             if case let .success(value) = result, let row = value as? [String: Any] {
                 self.finish(row)
@@ -147,6 +163,7 @@ private final class CatalogPage: NSObject, WKNavigationDelegate, WKUIDelegate {
         timeout = nil
         navigation = nil
         body = ""
+        input = [:]
         defer { pending = nil }
         return pending
     }
@@ -158,7 +175,7 @@ private final class CatalogPage: NSObject, WKNavigationDelegate, WKUIDelegate {
     private func finish(_ result: [String: Any]) {
         guard let call = takeCall() else { return }
         let status = result["status"] as? String
-        if status == "login", call.getBool("show", false), sheet == nil, let host {
+        if status == "login", call.getBool("show", false), sheet == nil, let host, host.presentedViewController == nil {
             let content = UIViewController()
             content.title = "Circle.ms"
             content.navigationItem.leftBarButtonItem = UIBarButtonItem(
@@ -170,7 +187,7 @@ private final class CatalogPage: NSObject, WKNavigationDelegate, WKUIDelegate {
             modal.isModalInPresentation = true
             modal.modalPresentationStyle = .overFullScreen
             sheet = modal
-            host.present(modal, animated: true)
+            host.present(modal, animated: false)
         } else if status == "ready" {
             close()
         }
@@ -208,11 +225,15 @@ private final class CatalogPage: NSObject, WKNavigationDelegate, WKUIDelegate {
     }
 
     func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
-        if let current = self.navigation, navigation === current { fail() }
+        guard let current = self.navigation, navigation === current else { return }
+        if (error as NSError).code == NSURLErrorCancelled { finish(["status": "login"]) }
+        else { fail() }
     }
 
     func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
-        if let current = self.navigation, navigation === current { fail() }
+        guard let current = self.navigation, navigation === current else { return }
+        if (error as NSError).code == NSURLErrorCancelled { finish(["status": "login"]) }
+        else { fail() }
     }
 
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
@@ -224,7 +245,8 @@ private final class CatalogPage: NSObject, WKNavigationDelegate, WKUIDelegate {
 
     func webView(_ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration,
                  for navigationAction: WKNavigationAction, windowFeatures: WKWindowFeatures) -> WKWebView? {
-        if sheet != nil, navigationAction.targetFrame == nil {
+        if sheet != nil, navigationAction.targetFrame == nil,
+           let scheme = navigationAction.request.url?.scheme?.lowercased(), ["http", "https"].contains(scheme) {
             webView.load(navigationAction.request)
         }
         return nil

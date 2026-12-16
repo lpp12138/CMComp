@@ -42,11 +42,7 @@ export async function mobileCatalog(input, signal, plugin, reader) {
         slot,
         ...(url ? { url } : {}),
         show,
-        script:
-          reader.script +
-          "\nreturn JSON.parse(JSON.stringify(await read(" +
-          JSON.stringify(body) +
-          ")));",
+        input: body,
       });
       check();
       if (result?.error) throw Error(result.error);

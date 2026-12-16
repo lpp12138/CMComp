@@ -44,7 +44,8 @@ internal sealed class MainWindow : Form
         if (new[] { "circle.ms", "google.com", "sheets.new", "github.com" }
             .Any(domain => uri.Host == domain || uri.Host.EndsWith("." + domain, StringComparison.OrdinalIgnoreCase)))
         {
-            Process.Start(new ProcessStartInfo(uri.AbsoluteUri) { UseShellExecute = true });
+            try { Process.Start(new ProcessStartInfo(uri.AbsoluteUri) { UseShellExecute = true }); }
+            catch (System.ComponentModel.Win32Exception ex) { MessageBox.Show(this, ex.Message, "CMComp"); }
             return;
         }
         await Task.Yield();
@@ -116,11 +117,14 @@ internal sealed class MainWindow : Form
             response = JsonSerializer.Serialize(new { id, error = ex.Message });
         }
         if (!IsDisposed && client.CoreWebView2 != null)
-            client.CoreWebView2.PostWebMessageAsJson(response);
+        {
+            try { client.CoreWebView2.PostWebMessageAsJson(response); }
+            catch (Exception ex) { Debug.WriteLine(ex); }
+        }
     }
 }
 
-internal sealed record Call(string id, string slot, string? url, bool show, string script);
+internal sealed record Call(string id, string slot, string? url, bool show, JsonElement input);
 
 // Dedicated WebView2, with no CMComp host mapping or app message handler.
 internal sealed class LinkWindow : Form

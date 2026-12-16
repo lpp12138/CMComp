@@ -50,7 +50,7 @@ test("mobile bundle signs in on the device without an extension, a localhost ser
             input.slot,
             input.show,
             !!input.url,
-            input.script.includes("data-webcatalog-wcid"),
+            !input.script && !!input.input.action,
           ]);
           return {
             result: {

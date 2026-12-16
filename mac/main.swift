@@ -94,10 +94,10 @@ final class Companion: NSObject, NSApplicationDelegate, WKNavigationDelegate, WK
     }
     func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction,
                  decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
-        if action.targetFrame?.isMainFrame != false, let url = action.request.url, !Bridge.isLocal(url),
-           ["https","http"].contains(url.scheme) {
+        if action.targetFrame?.isMainFrame == true, let url = action.request.url, !Bridge.isLocal(url),
+           !(url.scheme == "blob" && action.shouldPerformDownload) {
             decisionHandler(.cancel)
-            openLink(url)
+            if action.navigationType == .linkActivated && ["https","http"].contains(url.scheme) { openLink(url) }
             return
         }
         decisionHandler(action.shouldPerformDownload ? .download : .allow)
@@ -108,7 +108,7 @@ final class Companion: NSObject, NSApplicationDelegate, WKNavigationDelegate, WK
         if url.scheme == "blob" {
             local.startDownload(using: action.request) { $0.delegate = self }
         } else if Bridge.isLocal(url) { local.load(action.request) }
-        else if ["https","http"].contains(url.scheme) { openLink(url) }
+        else if action.navigationType == .linkActivated && ["https","http"].contains(url.scheme) { openLink(url) }
         return nil
     }
     func webView(_ webView: WKWebView, navigationAction: WKNavigationAction, didBecome download: WKDownload) {

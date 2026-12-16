@@ -24,6 +24,18 @@ export default ({ mode }) => ({
   },
   plugins: [
     languagePlugin,
+    native(mode) && {
+      name: "catalog-reader",
+      generateBundle() {
+        this.emitFile({
+          type: "asset",
+          fileName: "catalog-reader.js",
+          source: readFileSync(
+            new URL("./output/catalog-reader.js", import.meta.url),
+          ),
+        });
+      },
+    },
     !native(mode) && {
       name: "omit-mobile-reader",
       resolveId(id) {

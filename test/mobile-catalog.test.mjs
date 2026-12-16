@@ -93,12 +93,20 @@ test("mobile app reads synthetic Circle pages, retains scroll and verifies favor
   const pages = {},
     calls = [];
   const plugin = {
-    async run({ slot, script, url, show }) {
+    async run({ slot, input, url, show }) {
       calls.push({ slot, show, url });
       if (!url && !pages[slot]) return { result: { status: "idle" } };
       const page = (pages[slot] ??= await context.newPage());
       if (url) await page.goto(url);
-      return { result: await page.evaluate("(async()=>{" + script + "})()") };
+      return {
+        result: await page.evaluate(
+          "(async input=>{" +
+            reader.script +
+            "\nreturn read(input)})(" +
+            JSON.stringify(input) +
+            ")",
+        ),
+      };
     },
   };
   const run = (action, fields = {}) =>
