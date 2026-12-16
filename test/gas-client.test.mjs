@@ -215,3 +215,14 @@ test("a later pull cannot silently advance the progress versions of an earlier e
   assert.equal(calls[2].payload.progressVersions.B, "v2");
   assert.equal(session.client.rows()[1].sha, "newer");
 });
+
+test("quota errors and truncated JSON are retryable without treating them as expired logins", async (t) => {
+  const replies = [
+    new Response('{"error":{"reason":"rateLimitExceeded"}}', { status: 403 }),
+    new Response('{"ok":true,"members":['),
+    { ok: false, code: "UNEXPECTED", error: "unknown" },
+  ];
+  script(t, () => replies.shift());
+  for (const status of [403, 502, 502])
+    await assert.rejects(gasSession(credentials), { status, retryable: true });
+});

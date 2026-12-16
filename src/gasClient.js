@@ -43,14 +43,26 @@ async function post(url, body) {
   if (!response.ok) {
     if (response.status === 429 || response.status >= 500)
       throw failure(unavailable, response.status);
+    if (response.status === 403) {
+      const body = await response.text().catch(() => "");
+      const limited =
+        /quota|rate.?limit/i.test(body) ||
+        !!response.headers.get("retry-after");
+      throw Object.assign(failure(limited ? unavailable : deployment, 403), {
+        retryable: limited,
+      });
+    }
     throw failure(deployment, 401);
   }
+  const text = await response.text().catch(() => {
+    throw failure(unavailable, 503);
+  });
   let result;
   try {
-    result = await response.json();
-  } catch (error) {
-    if (error instanceof SyntaxError) throw failure(deployment, 401);
-    throw failure(unavailable, 503);
+    result = JSON.parse(text);
+  } catch {
+    if (text.trimStart().startsWith("<")) throw failure(deployment, 401);
+    throw failure(incomplete, 502);
   }
   if (result?.ok === false) {
     const status =
@@ -61,7 +73,7 @@ async function post(url, body) {
         CONFLICT: 409,
         BUSY: 503,
         ERROR: 502,
-      }[result.code] || 400;
+      }[result.code] || 502;
     const message = result.error || incomplete;
     const prefix = [
       "分页标记重复，请检查",
