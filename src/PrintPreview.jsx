@@ -1,5 +1,6 @@
 import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Maximize, Minus, Plus } from "lucide-react";
+import { previewBooth } from "./deskHit.js";
 import { draw } from "./draw.js";
 import { exportFrame, renderMap } from "./mapExport.js";
 import { visibleTables } from "./venueData.js";
@@ -32,7 +33,7 @@ function draft(canvas, options, rect, edge) {
           100 * camera.k,
           (100 * camera.k) / paper.ratio,
         );
-    return;
+    return [];
   }
   const tables = detail
     ? visibleTables(floor, rect, day).filter(
@@ -47,6 +48,19 @@ function draft(canvas, options, rect, edge) {
     boxes: islands?.boxes,
     pixelRatio: 1,
   });
+  return [
+    {
+      camera,
+      size,
+      tables,
+      marked: options.marked,
+      layers: options.layers,
+      left: 0,
+      top: 0,
+      width: 1,
+      height: 1,
+    },
+  ];
 }
 
 export function PrintPreview({
@@ -57,11 +71,17 @@ export function PrintPreview({
   disabled,
   grid: { cols, rows },
   startPage = 1,
+  children,
+  onBackground,
+  onPaint,
+  onBooth,
 }) {
   const surface = useRef(null),
     canvas = useRef(null),
     pointers = useRef(new Map());
-  const current = useRef(rect);
+  const current = useRef(rect),
+    hits = useRef([]),
+    tap = useRef(null);
   const [notice, setNotice] = useState("");
   const [edge, setEdge] = useState(0);
   useLayoutEffect(() => {
@@ -90,7 +110,8 @@ export function PrintPreview({
     let stale = false;
     const target = canvas.current;
     const frame = requestAnimationFrame(() => {
-      if (!stale) draft(target, options, rect, Math.min(edge, 1250));
+      if (!stale)
+        hits.current = draft(target, options, rect, Math.min(edge, 1250));
     });
     // Repaint the base instantly while moving. Resolve images, labels and
     // per-page layout only after movement stops. No download is encoded here.
@@ -105,6 +126,7 @@ export function PrintPreview({
       const c = buffer.getContext("2d");
       const w = size.w / cols,
         h = size.h / rows;
+      const pages = [];
       let omitted = 0,
         missing = 0;
       for (let i = 0; i < cols * rows; i++) {
@@ -131,13 +153,17 @@ export function PrintPreview({
         const scale = Math.min(w / image.w, h / image.h);
         const dw = image.w * scale,
           dh = image.h * scale;
-        c.drawImage(
-          image.canvas,
-          w * x + (w - dw) / 2,
-          h * y + (h - dh) / 2,
-          dw,
-          dh,
-        );
+        const left = w * x + (w - dw) / 2,
+          top = h * y + (h - dh) / 2;
+        const { hit } = image;
+        pages.push({
+          ...hit,
+          left: (left + hit.left * scale) / size.w,
+          top: (top + hit.top * scale) / size.h,
+          width: (hit.width * scale) / size.w,
+          height: (hit.height * scale) / size.h,
+        });
+        c.drawImage(image.canvas, left, top, dw, dh);
         image.canvas.width = 0;
         omitted += image.omitted || 0;
         missing += image.missing || 0;
@@ -146,6 +172,8 @@ export function PrintPreview({
       target.width = size.w;
       target.height = size.h;
       target.getContext("2d").drawImage(buffer, 0, 0);
+      hits.current = pages;
+      onPaint?.(target);
       buffer.width = 0;
       setNotice(
         omitted
@@ -191,7 +219,7 @@ export function PrintPreview({
   useEffect(() => {
     const node = surface.current;
     function wheel(e) {
-      if (disabled) return;
+      if (disabled || e.target.closest(".print-notes")) return;
       e.preventDefault();
       const { left, top, width, height } = node.getBoundingClientRect();
       change(
@@ -206,7 +234,10 @@ export function PrintPreview({
     return () => node.removeEventListener("wheel", wheel);
   }, [disabled, onChange, options]);
   function down(e) {
-    if (disabled || e.button !== 0) return;
+    if (disabled || e.button !== 0 || e.target.closest(".print-notes")) return;
+    tap.current =
+      pointers.current.size === 0 ? { x: e.clientX, y: e.clientY } : null;
+    onBackground?.();
     e.currentTarget.focus({ preventScroll: true });
     e.currentTarget.setPointerCapture(e.pointerId);
     pointers.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
@@ -214,14 +245,46 @@ export function PrintPreview({
   function move(e) {
     const tracked = pointers.current;
     if (!tracked.has(e.pointerId)) return;
+    if (
+      tap.current &&
+      Math.hypot(e.clientX - tap.current.x, e.clientY - tap.current.y) < 5
+    )
+      return;
+    tap.current = null;
     const before = gesture(tracked, e.currentTarget);
     tracked.set(e.pointerId, { x: e.clientX, y: e.clientY });
     const after = gesture(tracked, e.currentTarget);
     change(after.span / before.span, before, after);
   }
-  const up = (e) => pointers.current.delete(e.pointerId);
+  function up(e) {
+    if (!pointers.current.delete(e.pointerId)) return;
+    const start = tap.current;
+    tap.current = null;
+    if (
+      !start ||
+      !onBooth ||
+      disabled ||
+      e.type !== "pointerup" ||
+      Math.hypot(e.clientX - start.x, e.clientY - start.y) >= 5
+    )
+      return;
+    const box = e.currentTarget.getBoundingClientRect();
+    const booth = previewBooth(
+      hits.current,
+      (e.clientX - box.left) / box.width,
+      (e.clientY - box.top) / box.height,
+    );
+    if (booth) onBooth(booth);
+  }
   function key(e) {
-    if (disabled || e.ctrlKey || e.metaKey || e.altKey) return;
+    if (
+      e.target !== e.currentTarget ||
+      disabled ||
+      e.ctrlKey ||
+      e.metaKey ||
+      e.altKey
+    )
+      return;
     const step = e.shiftKey ? 0.25 : 0.08;
     const dir = {
       ArrowUp: [0, -step],
@@ -252,6 +315,7 @@ export function PrintPreview({
         onPointerCancel={up}
         onLostPointerCapture={up}
         onDoubleClick={(e) => {
+          if (e.target.closest(".print-notes")) return;
           const box = surface.current.getBoundingClientRect();
           change(2, {
             x: (e.clientX - box.left) / box.width,
@@ -261,6 +325,7 @@ export function PrintPreview({
         onKeyDown={key}
       >
         <canvas ref={canvas} />
+        {children}
         {rows * cols > 1 && (
           <div
             className="print-cuts"

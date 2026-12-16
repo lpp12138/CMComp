@@ -6,6 +6,7 @@ import {
   boothAlternatives,
   queryForTarget,
 } from "./boothSearch.js";
+import { deskHit } from "./deskHit.js";
 import { deskSlots, sidePoint } from "./deskSlots.js";
 import { createCutQueue } from "./circleSync.js";
 import { needsCut, needsLargerCut } from "./mapCuts";
@@ -125,8 +126,6 @@ function gesture(points, rect) {
     d: Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY),
   };
 }
-const inBox = (b, x, y) =>
-  Math.abs(b.x - x) <= b.w / 2 && Math.abs(b.y - y) <= b.h / 2;
 function Cut({ src, row, missing, onBroken }) {
   const [failed, setFailed] = useState(false);
   if (!src || failed)
@@ -1063,23 +1062,18 @@ function Atlas({
       navigate({ x, y, floor, k: 14 });
       return;
     }
-    const p = tables.find(
-      (t) => (!t.cell.corporate || layers.companies) && inBox(t, x, y),
-    );
-    if (!p) {
+    const desk = deskHit(tables, marked, layers, x, y);
+    if (!desk) {
       pick(null);
       say("");
       return;
     }
-    const list = marked.get(p.code) || [];
+    const { p, slots, index, b } = desk;
     const small = Math.min(p.w, p.h) * k < 12;
     if (small && !favorite) {
       jump(p);
       return;
     }
-    const slots = !p.cell.corporate && deskSlots(list);
-    const index = x > p.x ? 1 : 0;
-    const b = slots ? slots[index] : list.length === 1 ? list[0] : null;
     const point = slots ? sidePoint(p, index ? "b" : "a") : p;
     if (b && favorite && onFavorite) onFavorite(b);
     else {

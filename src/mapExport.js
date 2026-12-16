@@ -75,7 +75,7 @@ function captions(c, { size, camera, enabled, pointName, layers, tr, paper }) {
   c.textAlign = "center";
   c.textBaseline = "middle";
   const used = [];
-  function tag(text, left, top, ink) {
+  function tag(text, left, top, ink, booth) {
     const w = c.measureText(text).width + 16;
     if (left < 0 || top < 0 || left > size.w || top > size.h) return;
     left = Math.max(w / 2, Math.min(size.w - w / 2, left));
@@ -86,7 +86,7 @@ function captions(c, { size, camera, enabled, pointName, layers, tr, paper }) {
       )
     )
       return;
-    used.push({ x: left, y: top, w });
+    used.push({ x: left, y: top, w, booth });
     c.fillStyle = ink;
     c.beginPath();
     c.roundRect(left - w / 2, top - 13, w, 26, 6);
@@ -109,9 +109,10 @@ function captions(c, { size, camera, enabled, pointName, layers, tr, paper }) {
         (b.x - x) * k + size.w / 2,
         (b.y / paper.ratio - y) * k + size.h / 2,
         "#5146ba",
+        b,
       );
     }
-    return;
+    return used;
   }
   if (layers.directions)
     tag(
@@ -235,7 +236,7 @@ export async function renderMap(
     c.restore();
     paintRoute();
   }
-  captions(c, { ...options, camera, size });
+  const tags = captions(c, { ...options, camera, size });
   c.globalCompositeOperation = "destination-over";
   c.fillStyle = "#f5f8fc";
   c.fillRect(0, 0, size.w, size.h);
@@ -260,7 +261,6 @@ export async function renderMap(
     labels.omitted = retry.omitted;
   }
   const { width: w, height: h } = image;
-  if (preview) return { canvas: image, w, h, missing, ...labels };
   const marks = interactive
     ? purchaseAnchors({
         ...options,
@@ -274,6 +274,27 @@ export async function renderMap(
         y: (y * transform.scaleY + transform.top) / h,
       }))
     : undefined;
+  if (preview)
+    return {
+      canvas: image,
+      w,
+      h,
+      marks,
+      missing,
+      ...labels,
+      hit: {
+        camera,
+        size,
+        tables,
+        tags,
+        marked: options.marked,
+        layers: options.layers,
+        left: transform.left,
+        top: transform.top,
+        width: size.w * transform.scaleX,
+        height: size.h * transform.scaleY,
+      },
+    };
   const blob = await new Promise((resolve) =>
     image.toBlob(resolve, "image/png"),
   );
