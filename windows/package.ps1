@@ -37,14 +37,14 @@ if ($signature.Status -ne 'Valid' -or $signature.SignerCertificate.Subject -notm
     throw 'Invalid Microsoft WebView2 installer signature'
 }
 
-# Inno Setup 6 ships Japanese but distributes Chinese separately. Use the
-# translations from the 6.x source branch when not bundled locally.
+# Prefer bundled languages. The official Chinese files support Inno Setup
+# 6.5+ and include the extraction and verification messages absent in is6/Unofficial.
 $compilerDir = Split-Path $compiler
 $defines = @("/DAppVersion=$Version")
 foreach ($language in 'ChineseSimplified', 'ChineseTraditional') {
     $file = Join-Path $compilerDir "Languages/$language.isl"
     if (!(Test-Path $file)) {
-        $uri = "https://raw.githubusercontent.com/jrsoftware/issrc/is6/Files/Languages/Unofficial/$language.isl"
+        $uri = "https://raw.githubusercontent.com/jrsoftware/issrc/main/Files/Languages/$language.isl"
         $file = "$output/$language.isl"
         Invoke-WebRequest -Uri $uri -OutFile $file @downloadOptions
     }

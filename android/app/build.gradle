@@ -28,17 +28,11 @@ android {
     }
     buildTypes {
         release {
-            if (System.getenv('CMCOMP_KEYSTORE')) signingConfig signingConfigs.release
-            else if (System.getenv('CMCOMP_PREVIEW') == '1') signingConfig signingConfigs.debug
+            if (System.getenv('CMCOMP_KEYSTORE')) signingConfig = signingConfigs.release
+            else if (System.getenv('CMCOMP_PREVIEW') == '1') signingConfig = signingConfigs.debug
             minifyEnabled false
             proguardFiles getDefaultProguardFile('proguard-android.txt'), 'proguard-rules.pro'
         }
-    }
-}
-
-repositories {
-    flatDir{
-        dirs '../capacitor-cordova-android-plugins/src/main/libs', 'libs'
     }
 }
 
@@ -51,7 +45,6 @@ dependencies {
     testImplementation "junit:junit:$junitVersion"
     androidTestImplementation "androidx.test.ext:junit:$androidxJunitVersion"
     androidTestImplementation "androidx.test.espresso:espresso-core:$androidxEspressoCoreVersion"
-    implementation project(':capacitor-cordova-android-plugins')
 }
 
 apply from: 'capacitor.build.gradle'

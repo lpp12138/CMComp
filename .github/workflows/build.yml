@@ -28,27 +28,10 @@ jobs:
       - run: |
           (cd output && zip -qr ../CMComp-X.zip CMComp-X)
           (cd output/pages && zip -qr ../../CMComp-pages.zip .)
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: web
           path: CMComp-*.zip
-          if-no-files-found: error
-  desktop:
-    if: github.event.deleted == false
-    runs-on: macos-latest
-    steps:
-      - uses: actions/checkout@v6
-      - run: bash mac/test.sh && bash mac/build.sh
-      - name: Build and verify drag-to-install disk image
-        run: |
-          python3 -m venv "$RUNNER_TEMP/dmg"
-          source "$RUNNER_TEMP/dmg/bin/activate"
-          python3 -m pip install dmgbuild Pillow
-          bash mac/package.sh
-      - uses: actions/upload-artifact@v4
-        with:
-          name: mac-client
-          path: output/CMComp-macOS-*.dmg
           if-no-files-found: error
   docker:
     if: github.event.deleted == false
@@ -59,12 +42,13 @@ jobs:
         run: |
           docker build --target combined -t "cmcomp:$VERSION" .
           docker save "cmcomp:$VERSION" | gzip > CMComp-linux-amd64.tar.gz
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: docker-combined
           path: CMComp-linux-amd64.tar.gz
           if-no-files-found: error
-  mobile:
+  native:
+    name: ${{ matrix.platform == 'ios' && 'iOS + macOS' || 'Android' }}
     if: github.event.deleted == false
     strategy:
       fail-fast: false
@@ -111,14 +95,31 @@ jobs:
         run: |
           xcodebuild -project ios/App/App.xcodeproj -scheme App -configuration Release \
             -destination 'generic/platform=iOS' -derivedDataPath output/ios \
-            CODE_SIGNING_ALLOWED=NO CURRENT_PROJECT_VERSION="$GITHUB_RUN_NUMBER" build
+            LM_SKIP_METADATA_EXTRACTION=YES CODE_SIGNING_ALLOWED=NO CURRENT_PROJECT_VERSION="$GITHUB_RUN_NUMBER" build
           mkdir Payload
           mv output/ios/Build/Products/Release-iphoneos/App.app Payload/
           ditto -c -k --keepParent Payload CMComp-iOS-unsigned.ipa
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: ${{ matrix.platform }}
           path: CMComp-*
+          if-no-files-found: error
+      # Share the Apple runner without mixing the IPA and DMG artifacts.
+      - name: Test and build macOS app
+        if: matrix.platform == 'ios'
+        run: bash mac/test.sh && bash mac/build.sh
+      - name: Build and verify drag-to-install disk image
+        if: matrix.platform == 'ios'
+        run: |
+          python3 -m venv "$RUNNER_TEMP/dmg"
+          source "$RUNNER_TEMP/dmg/bin/activate"
+          python3 -m pip install dmgbuild Pillow
+          bash mac/package.sh
+      - if: matrix.platform == 'ios'
+        uses: actions/upload-artifact@v7
+        with:
+          name: mac-client
+          path: output/CMComp-macOS-*.dmg
           if-no-files-found: error
   windows:
     if: github.event.deleted == false
@@ -140,19 +141,19 @@ jobs:
       - run: dotnet publish windows/CMComp.csproj -c Release -o output/win-x64 -p:Version=1.0.${{ github.run_number }}
       - run: ./windows/package.ps1 -Version 1.0.${{ github.run_number }}
       - run: ./windows/smoke.ps1
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: windows-client
           path: output/CMComp-Windows-x64-Setup.exe
           if-no-files-found: error
   publish:
-    needs: [web, desktop, docker, mobile, windows]
+    needs: [web, docker, native, windows]
     runs-on: ubuntu-latest
     permissions:
       contents: write
     concurrency: cmcomp-publish
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           merge-multiple: true
           path: assets
