@@ -138,9 +138,13 @@ function GasFields({ event, invite, run, done }) {
   const template = googleTemplateUrl();
   const saved = eventKey("cmcomp.gas", event);
   const [link, setLink] = useState(invite || sessionStorage[saved] || "");
-  const [id, rename] = useState(
-    () => localStorage[saved + "." + link.split("#")[0]] || "",
-  );
+  const [id, rename] = useState(() => {
+    try {
+      return localStorage[saved + "." + parseLink(link, event).url] || "";
+    } catch {
+      return "";
+    }
+  });
   function join(e) {
     if (!e.currentTarget.form.reportValidity()) return;
     run(async () => {
@@ -189,11 +193,7 @@ function GasFields({ event, invite, run, done }) {
       </button>
       <details className="gas-guide">
         <summary>队长首次设置</summary>
-        <a
-          href={wikiUrl("Apps-Script")}
-          target="_blank"
-          rel="noreferrer"
-        >
+        <a href={wikiUrl("Apps-Script")} target="_blank" rel="noreferrer">
           队长图文教程
           <ExternalLink size={14} aria-hidden="true" />
         </a>

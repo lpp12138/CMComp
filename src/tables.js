@@ -1,5 +1,5 @@
 import { legacyProgress, migrateProgress, progressLabels } from "./progress.js";
-import { shareFields } from "./circle.js";
+import { publicLink, shareFields } from "./circle.js";
 
 export const rowKey = (b) =>
   b.sourceId || JSON.stringify([b.name, b.day, b.hall, b.space]);
@@ -14,15 +14,12 @@ export function boothKey({ day = 1, hall = "", space = "", name }) {
   return JSON.stringify([
     Number(day),
     clean(hall),
-    clean(space) || clean(name),
+    ...(clean(space) ? [clean(space)] : ["", clean(name)]),
   ]);
 }
 
 export function sharedFields(b) {
-  const socialUrls = (b.socialUrls || []).filter((s) =>
-    /^https?:\/\//i.test(s),
-  );
-  return { ...shareFields(b), ...(socialUrls.length ? { socialUrls } : {}) };
+  return shareFields(b);
 }
 
 export function itemFields(i) {
@@ -125,6 +122,18 @@ export function combined(repo, login, records, teamId, event = "C109") {
     });
     const ids = new Map();
     for (const b of migrated.booths) {
+      for (const key of [
+        "socialUrl",
+        "menuUrl",
+        "circleUrl",
+        "imageUrl",
+        "thumbnailUrl",
+        "secondThumbnailUrl",
+      ])
+        if (b[key] && !publicLink(b[key])) delete b[key];
+      b.socialUrls = Array.isArray(b.socialUrls)
+        ? b.socialUrls.filter(publicLink)
+        : [];
       const id = boothKey(b);
       ids.set(b.id, id);
       shares.push({ memberId: owner, source: b.id, boothId: id });

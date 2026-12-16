@@ -548,7 +548,12 @@ function mutate(state, path, method, data, images, deleted) {
     const b = byId(id);
     if (data.revision !== b.favoritePending?.revision) return b;
     delete b.favoritePending;
-    if (!b.note || b.note === b.circleNote) b.note = data.circleNote ?? "";
+    if (
+      !b.note ||
+      b.note.replace(/\r\n?/g, "\n") ===
+        (b.circleNote ?? "").replace(/\r\n?/g, "\n")
+    )
+      b.note = data.circleNote ?? "";
     b.webId = data.webId;
     b.marked = data.marked;
     b.color = data.marked ? data.color : 0;
@@ -642,7 +647,9 @@ function mutate(state, path, method, data, images, deleted) {
         next.progressNote !== (old.progressNote || "")
       ) {
         next.progressBy = "我";
-        next.progressAt = new Date().toISOString();
+        next.progressAt = new Date(
+          Math.max(Date.now(), (Date.parse(old.progressAt) || 0) + 1),
+        ).toISOString();
       }
     }
     if (old.sourceId) {
@@ -708,25 +715,7 @@ function mutate(state, path, method, data, images, deleted) {
       requesterId: "self",
     };
     byId(i.boothId);
-    requireValue(i.name?.trim(), "请填写物品名");
-    requireValue(
-      Number.isInteger(i.price) &&
-        i.price >= 0 &&
-        Number.isInteger(i.quantity) &&
-        i.quantity > 0,
-      "请检查价格和数量",
-    );
-    requireValue(
-      i.limit == null || (Number.isInteger(i.limit) && i.limit >= 0),
-      "请检查限购数量",
-    );
-    requireValue(
-      i.purchased == null ||
-        (Number.isInteger(i.purchased) &&
-          i.purchased >= 0 &&
-          i.purchased <= i.quantity),
-      "已购数量应在需求数量以内",
-    );
+    validateItem(i);
     delete i.status;
     delete i.buyerId;
     if (!id) state.items.push(i);
@@ -748,12 +737,41 @@ async function backup(workspace, blobs) {
   return { format, workspace, images };
 }
 
+function validateItem(i) {
+  requireValue(i.name?.trim(), "请填写物品名");
+  requireValue(
+    Number.isInteger(i.price) &&
+      i.price >= 0 &&
+      Number.isInteger(i.quantity) &&
+      i.quantity > 0,
+    "请检查价格和数量",
+  );
+  requireValue(
+    i.limit == null || (Number.isInteger(i.limit) && i.limit >= 0),
+    "请检查限购数量",
+  );
+  requireValue(
+    i.purchased == null ||
+      (Number.isInteger(i.purchased) &&
+        i.purchased >= 0 &&
+        i.purchased <= i.quantity),
+    "已购数量应在需求数量以内",
+  );
+}
+
 function decodeBackup(data) {
   requireValue(data?.format === format, "请选择 CMComp 个人清单备份");
   const state = structuredClone(data.workspace);
   state.booths = state.booths.map((b) => validBooth(b));
+  const dates = dayNumbers(state.event || "C109");
+  const ids = new Set(state.booths.map((b) => b.id));
   requireValue(
-    state.items.every((i) => state.booths.some((b) => b.id === i.boothId)),
+    state.booths.every((b) => dates.includes(b.day)),
+    "请选择参展日期",
+  );
+  for (const i of state.items) validateItem(i);
+  requireValue(
+    state.items.every((i) => ids.has(i.boothId)),
     "备份中有缺少摊位的物品",
   );
   const blobs = new Map();
@@ -775,7 +793,12 @@ export async function personalApi(
   if (event !== "C109" && ["webcatalog", "cuts", "favorites"].includes(path))
     throw Error("本届官方目录尚未开放");
   if (path === "inherit" && method === "POST") {
-    const previous = await personalApi("team", "GET", undefined, data.from);
+    const previous = await personalApi(
+      "following",
+      "GET",
+      undefined,
+      data.from,
+    );
     data = previous.booths
       .filter((b) => b.marked && !b.corporate)
       .map(({ name, author, note, color }) => ({ name, author, note, color }));
@@ -882,6 +905,7 @@ export async function personalApi(
           };
           state.event = event;
           migrateProgress(state);
+          if (read && path === "following") return;
           if (read) {
             for (const id of mediaKeys(state)) {
               if (path !== "backup" && urls.has(id)) continue;
@@ -928,6 +952,7 @@ export async function personalApi(
     db.close();
   }
   for (const id of deleted) forget(id);
+  if (read && path === "following") return state;
   if (read)
     return path === "backup" ? backup(state, blobs) : render(state, blobs);
   if (result.imageId) return { imageUrl: objectUrl(result.imageId, data) };

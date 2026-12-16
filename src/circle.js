@@ -62,7 +62,7 @@ export function readFavorites(text, { allowEmpty = false } = {}) {
       hall: cell.hall,
       space: cell.code + side,
       note: (r[17] || "").replace(/\r\n?/g, "\n"),
-      color: +r[2],
+      color: Number.isInteger(+r[2]) && swatches[+r[2]] ? +r[2] : 0,
       marked: true,
       socialUrl: link,
       circleUrl: lookupCircle(r[10]),
@@ -86,8 +86,8 @@ export function writeFavorites(booths) {
     .filter((b) => b.marked !== false && b.rawRow?.[0] === "Circle")
     .map((b) => {
       const row = [...b.rawRow];
-      row[2] = String(b.color);
-      if (b.circleNote !== undefined)
+      row[2] = String(b.color ?? row[2] ?? 0);
+      if (b.circleNote != null)
         row[17] = b.circleNote.replace(/\r\n?|\n/g, "\r\n");
       return row;
     });
@@ -101,7 +101,8 @@ export function writeFavorites(booths) {
   );
 }
 
-const publicLink = (s) => /^https?:\/\//i.test(s) && URL.canParse(s);
+export const publicLink = (s) =>
+  typeof s === "string" && /^https?:\/\//i.test(s) && URL.canParse(s);
 
 export function shareFields({
   name,
@@ -121,10 +122,12 @@ export function shareFields({
     day,
     hall,
     space,
-    socialUrl,
-    ...(socialUrls?.length ? { socialUrls } : {}),
-    circleUrl,
-    menuUrl,
+    socialUrl: publicLink(socialUrl) ? socialUrl : "",
+    ...(Array.isArray(socialUrls) && socialUrls.length
+      ? { socialUrls: socialUrls.filter(publicLink) }
+      : {}),
+    circleUrl: publicLink(circleUrl) ? circleUrl : "",
+    menuUrl: publicLink(menuUrl) ? menuUrl : "",
     imageUrl: publicLink(imageUrl) ? imageUrl : "",
     ...(publicLink(thumbnailUrl) ? { thumbnailUrl } : {}),
     ...(publicLink(secondThumbnailUrl) ? { secondThumbnailUrl } : {}),

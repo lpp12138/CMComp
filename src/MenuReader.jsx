@@ -1,3 +1,4 @@
+import { publicLink } from "./circle.js";
 import { usePreview } from "./ImagePreview.jsx";
 import { useMenuImage, cacheMenuImage } from "./menuCache.js";
 import { tr } from "./i18n.js";
@@ -52,7 +53,7 @@ function Picture({ src, alt, menu = false }) {
 
 export function SocialLinks({ b, includeMenu = false, includeCircle = false }) {
   const links = socialLinks(b);
-  if (includeMenu && /^https?:\/\//i.test(b.menuUrl) && URL.canParse(b.menuUrl))
+  if (includeMenu && publicLink(b.menuUrl))
     links.unshift({ label: tr("品书原帖"), href: b.menuUrl });
   if (includeCircle && !b.corporate) {
     const href = b.webId
@@ -136,6 +137,7 @@ function Story({
                 b,
                 cuts,
                 Math.max(0, cuts.indexOf(e.target.getAttribute("src"))),
+                b.corporate ? "企业头图" : "社团头图",
               );
             else onOpen(b);
           }}
@@ -144,7 +146,9 @@ function Story({
               b.imageUrl
                 ? "放大品书"
                 : cuts.length
-                  ? "放大社团头图"
+                  ? b.corporate
+                    ? "放大企业头图"
+                    : "放大社团头图"
                   : "查看摊位详情",
             ) +
             " " +
@@ -175,7 +179,7 @@ function Story({
           {b.note && <p className="mr-note">{b.note}</p>}
           {b.description && <p>{b.description}</p>}
           <div className="mr-links">
-            {b.menuUrl && (
+            {publicLink(b.menuUrl) && (
               <a href={b.menuUrl} target="_blank" rel="noreferrer">
                 品书原帖
                 <ExternalLink />

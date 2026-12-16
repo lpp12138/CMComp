@@ -10,8 +10,11 @@ export function GoogleResult({
       host.current.shadowRoot || host.current.attachShadow({ mode: "open" });
     const content = DOMPurify.sanitize("<div>" + renderedContent + "</div>", {
       RETURN_DOM_FRAGMENT: true,
-      ADD_ATTR: ["target"],
     });
+    for (const link of content.querySelectorAll("a")) {
+      link.setAttribute("target", "_blank");
+      link.setAttribute("rel", "noopener noreferrer");
+    }
     root.replaceChildren(content);
   }, [renderedContent]);
   const citations = annotations

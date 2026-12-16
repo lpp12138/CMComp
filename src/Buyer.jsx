@@ -69,7 +69,9 @@ export function CircleRefresh({ event = "C109", onUpdated, onLogin }) {
       set(partial || skipped ? "partial" : "done");
       say(
         (partial ? tr("仅更新当前可见收藏") + " · " : "") +
-          tr("新增 {added} · 更新 {updated} · 社交主页 {linked} · 配图 {matched}")
+          tr(
+            "新增 {added} · 更新 {updated} · 社交主页 {linked} · 配图 {matched}",
+          )
             .replace("{added}", added)
             .replace("{updated}", updated)
             .replace("{linked}", result.linked)
@@ -454,6 +456,7 @@ export function CirclePanel({ t, run, done, initial, onSearch, extension }) {
             accept=".json"
             onChange={(e) => {
               const f = e.target.files[0];
+              e.target.value = "";
               if (f && confirm("将用备份替换本机个人数据，确定恢复？"))
                 run(async () => {
                   await personalApi(

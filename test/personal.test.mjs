@@ -495,3 +495,19 @@ test("canceling and re-adding a Circle star drops earlier fields and keeps the n
   await assert.rejects(queue({ marked: true, color: 20 }));
   assert.deepEqual((await read()).favoritePending, again.favoritePending);
 });
+
+test("invalid item or day cannot replace a working workspace, progress advances within one tick", async (t) => {
+  const b = await api("booths", "POST", sample);
+  await api("items", "POST", { boothId: b.id, name: "Book", quantity: 1 });
+  const saved = await api("backup");
+  saved.workspace.items[0].purchased = 2;
+  await assert.rejects(api("restore", "POST", saved), /已购/);
+  assert.equal((await api("team")).items.length, 1);
+  saved.workspace.event = "C110";
+  saved.workspace.items = [];
+  await assert.rejects(api("restore", "POST", saved, "C110"), /日期/);
+  t.mock.method(Date, "now", () => 1700000000000);
+  const first = await api("booths/" + b.id, "PATCH", { progress: "queued" });
+  const second = await api("booths/" + b.id, "PATCH", { progress: "bought" });
+  assert.ok(second.progressAt > first.progressAt);
+});
