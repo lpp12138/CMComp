@@ -109,14 +109,16 @@ export function storage(scope, client) {
       });
     },
     remove: (name) => operation("readwrite", (s) => s.delete(key + name)),
-    async list() {
+    async list(conflicts = false) {
       const keys = await operation("readonly", (s) =>
         s.getAllKeys(IDBKeyRange.bound(key + "op:", key + "op:\uffff")),
       );
       const rows = await Promise.all(
         keys.map((k) => this.read(k.slice(key.length))),
       );
-      return rows.filter(Boolean).sort((a, b) => a.time - b.time);
+      return rows
+        .filter((row) => row && !!row.conflict === conflicts)
+        .sort((a, b) => a.time - b.time);
     },
   };
 }
@@ -273,6 +275,7 @@ export function createServerBoard({
   request,
   update = () => {},
   report = () => {},
+  conflicts = () => {},
 }) {
   let serial = Promise.resolve(),
     snapshot;
@@ -362,6 +365,22 @@ export function createServerBoard({
           report("离线 · " + queue.length + " 项更改待同步");
           return;
         }
+        // A gateway or a wrong server can also answer 404. Only a typed
+        // resource error from the team API resolves a queued operation.
+        if (
+          error.status === 404 &&
+          ["missing_booth", "missing_item"].includes(error.reason)
+        ) {
+          if (method === "DELETE") {
+            await store.remove("op:" + id);
+            if (current?.id === id) result = { ok: true };
+            continue;
+          }
+          await store.put("op:" + id, { ...action, conflict: error.message });
+          conflicts(await store.list(true));
+          if (current?.id === id) throw error;
+          continue;
+        }
         if (!rejected(error)) throw error;
         await store.remove("op:" + id);
         warning = error.message;
@@ -376,6 +395,7 @@ export function createServerBoard({
     return result;
   }
   async function get() {
+    conflicts(await store.list(true));
     const queue = await store.list();
     if (queue.length) await flush();
     try {
@@ -401,6 +421,12 @@ export function createServerBoard({
     return result || fallback(action);
   }
   return {
+    dismiss: (id) =>
+      run(async () => {
+        const row = await store.read("op:" + id);
+        if (row?.conflict) await store.remove("op:" + id);
+        conflicts(await store.list(true));
+      }),
     forget: () => run(() => store.forgetSnapshot()),
     get: () => run(get),
     send: (action) => run(() => send(action)),

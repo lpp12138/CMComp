@@ -522,3 +522,40 @@ test('only durably acknowledged receipts expire, including single and batch inse
     prior = action.id
   }
 })
+
+test('deleted targets leave reviewable edits without blocking independent queued work', async t => {
+  const { api, a, b, connect, newAction, store } = await queuedTeam(t)
+  const booth = await api(a, 'POST', 'booths', { name: 'A' })
+  const item = await api(a, 'POST', 'items', { name: 'book', boothId: booth.id })
+  const path = 'booths/' + booth.id
+  await api(b, 'DELETE', path)
+  const edits = [
+    newAction(path, 'PATCH', { progress: 'bought' }),
+    newAction('items/' + item.id, 'PATCH', { quantity: 2 }),
+    newAction('items/batch', 'POST', { boothId: booth.id, rows: [{ name: 'B', quantity: 2, price: 10 }] }),
+  ]
+  for (const action of edits) await store.put('op:' + action.id, action)
+  const board = connect()
+  const added = await board.send(newAction('booths', 'POST', { name: 'independent' }))
+  assert.equal((await board.get()).booths[0].id, added.id)
+  assert.deepEqual(await board.send(newAction(path, 'DELETE')), { ok: true })
+  assert.deepEqual(await store.list(), [])
+  assert.equal(await board.forget(), 3)
+  assert.deepEqual((await store.list(true)).map(row => row.data), edits.map(row => row.data))
+  await connect().dismiss(edits[0].id)
+  assert.equal((await store.list(true)).length, 2)
+  assert.equal((await connect().get()).booths.length, 1)
+})
+
+test('an unrelated JSON 404 keeps the original operation queued for retry', async () => {
+  const { storage, createServerBoard, newAction } = await import('../src/teamBoard.js')
+  await import('fake-indexeddb/auto')
+  const store = storage(['gateway-404'])
+  const action = newAction('booths/test', 'DELETE')
+  const board = createServerBoard({ store, request: async () => {
+    throw Object.assign(Error('not found'), { status: 404 })
+  } })
+  await assert.rejects(board.send(action), { status: 404 })
+  assert.deepEqual(await store.list(), [action])
+  assert.deepEqual(await store.list(true), [])
+})

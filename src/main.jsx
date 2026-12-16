@@ -1942,6 +1942,22 @@ function App() {
                 {tr(sharingList.status)}
               </p>
             )}
+            {sharingList.conflicts.map(({ id, conflict, data, path }) => (
+              <details key={id} className="sync-note">
+                <summary>
+                  {tr(conflict)}{" · "}未同步的更改已保留在本机
+                </summary>
+                <pre style={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>
+                  {path + "\n" + JSON.stringify(data, null, 2)}
+                </pre>
+                <button type="button" onClick={() => run(async () => {
+                  if (confirm("已核对这项更改，删除本机记录？"))
+                    await sharingList.dismissConflict(id);
+                })}>
+                  删除这条本机记录
+                </button>
+              </details>
+            ))}
             {page === 7 ? (
               <PrintMap
                 key={JSON.stringify([t.event, t.id, isLocal])}

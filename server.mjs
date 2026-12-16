@@ -21,8 +21,8 @@ const types = {
   '.webmanifest': 'application/manifest+json',
 }
 
-function fail(status, message) {
-  throw Object.assign(new Error(message), { status })
+function fail(status, message, reason) {
+  throw Object.assign(new Error(message), { status, reason })
 }
 
 function text(value, required = false) {
@@ -275,7 +275,7 @@ function api(db, method, path, token, data, batchLocations) {
   }
   const getBooth = (id) =>
     query('SELECT * FROM booths WHERE teamId=? AND id=?').get(teamId, text(id, true)) ??
-    fail(404, '摊位不存在')
+    fail(404, '摊位不存在', 'missing_booth')
 
   const event = query('SELECT event FROM teams WHERE id=?').get(teamId).event
   const existingSpace = (b) =>
@@ -509,7 +509,7 @@ function api(db, method, path, token, data, batchLocations) {
   const current = existingId
     ? (query(
         'SELECT i.* FROM items i JOIN booths b ON i.boothId=b.id WHERE i.id=? AND b.teamId=?',
-      ).get(id, teamId) ?? fail(404, '购买项不存在'))
+      ).get(id, teamId) ?? fail(404, '购买项不存在', 'missing_item'))
     : { price: 0, quantity: 1 }
   if (method === 'DELETE') {
     query('DELETE FROM items WHERE id=?').run(id)
@@ -675,7 +675,10 @@ export function createApp(dir = process.env.DATA_DIR || 'data', env = process.en
       }
     } catch (error) {
       if (!error.status) console.error(error)
-      json(error.status || 500, { error: error.status ? error.message : '服务器出错，请稍后重试' })
+      json(error.status || 500, {
+        error: error.status ? error.message : '服务器出错，请稍后重试',
+        reason: error.status && error.reason,
+      })
     }
   })
   const close = server.close.bind(server)

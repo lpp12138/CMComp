@@ -78,6 +78,7 @@ export async function api(
   if (!res.ok)
     throw Object.assign(new Error(value?.error || "操作失败"), {
       status: res.status,
+      reason: value?.reason,
       retryable: res.status === 429 || res.status >= 500,
     });
   return value;

@@ -1,4 +1,9 @@
 {
+  "远程队伍服务器请使用 HTTPS 地址": ["Use HTTPS for remote team servers.","リモートチームサーバーには HTTPS を使用してください。","遠端隊伍伺服器請使用 HTTPS 位址"],
+  "更改队伍服务器": ["Change team server","チームサーバーを変更","更改隊伍伺服器"],
+  "未同步的更改已保留在本机": ["Unsynced changes were kept on this device.","未同期の変更をこの端末に保存しました。","未同步的變更已保留在本機"],
+  "已核对这项更改，删除本机记录？": ["Finished reviewing this change? Delete the local record?","変更を確認しましたか？端末の記録を削除しますか？","已核對這項變更，刪除本機記錄？"],
+  "删除这条本机记录": ["Delete this local record","端末のこの記録を削除","刪除這筆本機記錄"],
   "列表已缩短，请重新选择分页或删除本页。": ["The list is shorter now. Select another list page or remove this page.","リストが短くなりました。別のページを選択するか、このページを削除してください。","清單已縮短，請重新選擇分頁或刪除本頁。"],
   "页面": ["Pages","ページ","頁面"],
   "上移一页": ["Move page up","前に移動","上移一頁"],

@@ -36,6 +36,7 @@ export function useTeamList({
 }) {
   const [server, update] = useState(null),
     [status, report] = useState("");
+  const [unresolved, setUnresolved] = useState(null);
   const root = teamRoot();
   const auth = isLocal || viewGit ? serverToken : token;
   const cloud = !!(git && (isLocal || viewGit));
@@ -67,6 +68,10 @@ export function useTeamList({
             },
             update: (value) => {
               if (active.current?.store === store) update({ store, value });
+            },
+            conflicts: (rows) => {
+              if (active.current?.store === store)
+                setUnresolved(rows.length ? { store, rows } : null);
             },
           })
         : null,
@@ -355,6 +360,8 @@ export function useTeamList({
   return {
     api,
     forgetServer: board?.forget,
+    conflicts: unresolved && unresolved.store === store ? unresolved.rows : [],
+    dismissConflict: board?.dismiss,
     target,
     shared,
     sharedBooths,
