@@ -1,4 +1,9 @@
-import { legacyProgress, migrateProgress, progressLabels } from "./progress.js";
+import {
+  legacyProgress,
+  legacyPurchased,
+  migrateProgress,
+  progressLabels,
+} from "./progress.js";
 import { publicLink, shareFields } from "./circle.js";
 
 export const rowKey = (b) =>
@@ -24,6 +29,7 @@ export function sharedFields(b) {
 
 export function itemFields(i) {
   const { id, boothId, name, price, quantity } = i;
+  const purchased = legacyPurchased(i);
   return {
     id,
     boothId,
@@ -32,7 +38,7 @@ export function itemFields(i) {
     quantity,
     ...(i.limit ? { limit: i.limit } : {}),
     ...(i.bundle ? { bundle: i.bundle } : {}),
-    ...(i.purchased != null ? { purchased: i.purchased } : {}),
+    ...(purchased != null ? { purchased } : {}),
   };
 }
 

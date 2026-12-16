@@ -93,7 +93,10 @@ function openStore(dir) {
   // migration leaves both the old columns and their values intact for retry.
   transact(db, true, () => {
     if (db.prepare("SELECT 1 FROM pragma_table_info('booths') WHERE name='progress'").get()) return
+    if (!db.prepare("SELECT 1 FROM pragma_table_info('items') WHERE name='purchased'").get())
+      db.exec('ALTER TABLE items ADD COLUMN purchased INTEGER')
     db.exec(`
+      UPDATE items SET purchased=quantity WHERE status='bought' AND purchased IS NULL;
       ALTER TABLE booths ADD COLUMN progress TEXT NOT NULL DEFAULT 'pending';
       ALTER TABLE booths ADD COLUMN progressNote TEXT NOT NULL DEFAULT '';
       ALTER TABLE booths ADD COLUMN progressBy TEXT NOT NULL DEFAULT '';

@@ -14,7 +14,7 @@ import {
 } from "./sheetsMacro.js";
 import { combined } from "./tables.js";
 
-import { legacyProgress, progressLabels } from "./progress.js";
+import { legacyProgress, legacyPurchased, progressLabels } from "./progress.js";
 
 const phases = new Map(
   Object.values(labelsByLanguage).flatMap((labels) =>
@@ -75,7 +75,7 @@ export function encodeRows(table, login, lang = "zh") {
         index ? "" : b.progressAt,
         i?.limit,
         i?.bundle,
-        i?.purchased,
+        i && legacyPurchased(i),
         b.socialUrls?.filter(link).join("\n"),
         link(b.thumbnailUrl),
         link(b.secondThumbnailUrl),
@@ -246,10 +246,15 @@ export function decodeRows(rows, login, event = "C109") {
         +purchased > quantity)
     )
       problem("请检查已购数量");
+    const count = legacyPurchased({
+      status,
+      quantity,
+      purchased: purchased ? +purchased : undefined,
+    });
     items.push({
       ...(limit ? { limit: +limit } : {}),
       ...(bundle ? { bundle } : {}),
-      ...(purchased ? { purchased: +purchased } : {}),
+      ...(count != null ? { purchased: count } : {}),
       id: itemId,
       boothId: id,
       name: itemName,

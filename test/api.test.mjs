@@ -200,6 +200,8 @@ test('old item status rolls up to booth progress once, preserving contents and r
     assert.deepEqual(booth, { ...booths[i], progress, progressNote })
   }
   assert.equal(state.items.length, 9)
+  assert.deepEqual(state.items.filter(i => i.purchased).map(i => [i.id, i.purchased]),
+    [['1-1', 1], ['2-0', 1], ['2-1', 1]])
   assert.ok(
     state.items.every(
       (item) => item.requesterId === team.me.id && !('buyerId' in item) && !('status' in item),

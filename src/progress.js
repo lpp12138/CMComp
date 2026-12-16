@@ -20,12 +20,18 @@ export function legacyProgress(items) {
     progressNote: "",
   };
 }
+export function legacyPurchased(item) {
+  return (
+    item.purchased ?? (item.status === "bought" ? item.quantity : undefined)
+  );
+}
 export function migrateProgress(state) {
   const grouped = new Map();
   for (const i of state.items) {
     if ("status" in i) {
       if (!grouped.has(i.boothId)) grouped.set(i.boothId, []);
       grouped.get(i.boothId).push({ name: i.name, status: i.status });
+      if (i.status === "bought") i.purchased = legacyPurchased(i);
       delete i.status;
     }
     delete i.buyerId;
