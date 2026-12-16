@@ -726,6 +726,7 @@
   "在普通 Chrome 打开chrome://extensions，开启开发者模式，选择「加载已解压的扩展程序」，选中CMComp 发行包中的 CMComp-X 文件夹。点击扩展图标显示 ON后即可采集，再点一次断开。": ["In a regular Chrome window, open chrome://extensions and enable Developer mode. Choose “Load unpacked” and select the CMComp-X folder from the CMComp release. Click the extension icon until it shows ON to start collecting. Click again to disconnect.","Chrome の通常ウィンドウで chrome://extensions を開き、デベロッパーモードを有効にします。「パッケージ化されていない拡張機能を読み込む」で配布版の CMComp-X フォルダを選びます。拡張機能のアイコンをクリックして ON と表示されたら収集できます。もう一度クリックすると切断します。","在普通 Chrome 開啟chrome://extensions，開啟開發者模式，選擇「載入已解壓的擴充套件程式」，選中CMComp 發行包中的 CMComp-X 資料夾。點選擴充套件圖示顯示 ON後即可採集，再點一次斷開。"],
   "在本站点击扩展图标，开启 X 和 Circle.ms 网页连接。": ["Click the extension icon on this site to connect X and Circle.ms.","このサイトで拡張機能のアイコンをクリックし、X と Circle.ms のウェブ接続を有効にしてください。","在本站點選擴充套件圖示，開啟 X 和 Circle.ms 網頁連線。"],
   "在社团列表查看": ["View in circle list","サークル一覧で見る","在社團列表檢視"],
+  "在这台设备记住 MCP 连接密钥": ["Remember the MCP connection key on this device.","このデバイスで MCP 接続キーを記憶します。","在這臺裝置記住 MCP 連線金鑰"],
   "在这台设备记住模型密钥": ["Remember the model key on this device.","このデバイスでモデルキーを記憶します。","在這臺裝置記住模型金鑰"],
   "地图图层": ["Map layers","地図レイヤー","地圖圖層"],
   "地图定位": ["Map location","地図位置","地圖定位"],

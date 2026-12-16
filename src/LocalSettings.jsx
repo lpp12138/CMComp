@@ -326,7 +326,7 @@ export function LocalSettings({
                   value={value.base || ""}
                   placeholder="https://api.openai.com/v1 或本机接口"
                   onChange={(e) =>
-                    set({ base: e.target.value.trim(), searchMode: "auto" })
+                    set({ base: e.target.value.trim(), key: "", searchMode: "auto" })
                   }
                 />
               </label>
@@ -524,6 +524,7 @@ export function LocalSettings({
                     转发到此窗口当前清单。请保持窗口打开。连接密钥单独保存在本机，持有者可以读取社团、备注和购买记录。
                   </small>
                   {check("enabled", "开启本机 MCP 连接")}
+                  {check("rememberBridge", "在这台设备记住 MCP 连接密钥")}
                   {value.enabled && (
                     <>
                       {check("writable", "允许 MCP 写入当前清单")}

@@ -19,22 +19,36 @@ export const snapshot = (b) => ({
 });
 export function settings() {
   try {
-    return {
-      ...JSON.parse(localStorage["cmcomp.agent"] || "{}"),
-      ...JSON.parse(sessionStorage["cmcomp.agent"] || "{}"),
-    };
+    const saved = JSON.parse(localStorage["cmcomp.agent"] || "{}");
+    const tab = JSON.parse(sessionStorage["cmcomp.agent"] || "{}");
+    // Old session keys have no endpoint binding. Never attach them to a
+    // provider that might have been changed in another tab.
+    return { ...saved, ...tab.modelSettings, ...tab.bridgeSettings };
   } catch {
     return {};
   }
 }
 export function saveSettings(value) {
   const { key, xToken, bridgeKey, ...options } = value;
-  localStorage["cmcomp.agent"] = JSON.stringify(
-    value.remember ? { ...options, key, bridgeKey } : options,
-  );
-  sessionStorage["cmcomp.agent"] = JSON.stringify(
-    value.remember ? {} : { key, bridgeKey },
-  );
+  const tab = {};
+  if (value.remember) options.key = key;
+  else
+    tab.modelSettings = {
+      base: value.base ?? "",
+      model: value.model ?? "",
+      key: key ?? "",
+      remember: false,
+    };
+  if (value.rememberBridge) options.bridgeKey = bridgeKey;
+  else
+    tab.bridgeSettings = {
+      bridgeKey: bridgeKey ?? "",
+      enabled: !!value.enabled,
+      writable: !!value.writable,
+      rememberBridge: false,
+    };
+  localStorage["cmcomp.agent"] = JSON.stringify(options);
+  sessionStorage["cmcomp.agent"] = JSON.stringify(tab);
 }
 export async function agentRequest(route, body, signal) {
   if (mobile && route === "webcatalog") {
