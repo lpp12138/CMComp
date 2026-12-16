@@ -458,6 +458,9 @@ export function AgentChat({
                 )}
                 {!!line.matches.length && (
                   <BoothCards
+                    batch={
+                      line.explicitSelection ? line.matches.length : undefined
+                    }
                     matches={line.matches}
                     menu={line.menu}
                     {...cards}

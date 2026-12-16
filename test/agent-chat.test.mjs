@@ -1,3 +1,4 @@
+import { tr } from "../src/i18n.js";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { chatTools, runAgentTurn } from "../src/agentChat.js";
@@ -564,8 +565,8 @@ test("web-first recommendation waits for a matching event booth, never renders w
         assert.deepEqual(names, ["web_search"]);
         return { tool_calls: [call("web_search", { query: "C109 花" })] };
       }
-      assert.ok(!names.includes("web_search"));
       if (order.length === 1) {
+        assert.ok(names.includes("web_search"));
         assert.match(messages.at(-1).content, /Look for Target/);
         return { tool_calls: [call("web_catalog", { query: "Target" })] };
       }
@@ -754,7 +755,10 @@ test("card selection separates same-name tables, works on follow-ups and drops s
     ["second"],
   );
   assert.equal(await ask("お花 不符合。[[cards:none]]"), "お花 不符合。");
+  assert.equal(await ask("[[cards:none]]"), tr("没有符合条件的摊位"));
   assert.equal(reports.length, 1);
+  assert.equal(await ask("[[cards:2]]"), booth.name);
+  assert.equal(reports[1].matches[0].id, "second");
 });
 
 test("plain answers tolerate width, whitespace and case variations without showing nearby matches", async () => {
@@ -834,3 +838,111 @@ test("an empty search can pivot to past work and still check this event in three
   assert.deepEqual(queries, ["C109 winter book", "winter book"]);
   assert.equal(reports[0].matches[0].evidence.edition, "C108");
 });
+
+test("prompt follows the actual capabilities across all preference modes", async () => {
+  const { assistantPrompt } = await import("../src/assistantPrompt.js");
+  for (let mask = 0; mask < 16; mask++) {
+    const [online, web, personal, analyzeStars] = [1, 2, 4, 8].map(
+      (bit) => !!(mask & bit),
+    );
+    const prompt = assistantPrompt({
+      event: "C109",
+      online,
+      web,
+      personal,
+      analyzeStars,
+    });
+    assert.equal(prompt.includes("web_catalog"), online);
+    assert.equal(prompt.includes("web_search"), web);
+    assert.equal(prompt.includes("get_starred_preferences"), personal);
+    assert.equal(prompt.includes("只推荐未收藏"), analyzeStars);
+    if (!online) {
+      assert.match(prompt, /无法实时核对/);
+      assert.doesNotMatch(prompt, /核对当届目录/);
+    }
+    assert.match(prompt, /只要本届确定发售/);
+    assert.match(prompt, /始终给出正文/);
+    assert.ok(prompt.length < 1100);
+  }
+});
+
+for (const mode of ["empty second", "duplicate", "failed first"]) {
+  test(
+    "web lookup retains evidence and respects its budget: " + mode,
+    async (t) => {
+      const calls = [];
+      t.mock.method(globalThis, "fetch", async (_, init) => {
+        calls.push(JSON.parse(init.body).query);
+        if (mode === "failed first") throw Error("offline");
+        return Response.json({
+          results:
+            calls.length === 1
+              ? [
+                  {
+                    title: "C108 Snow Garden",
+                    url: "https://example.org/first",
+                    snippet: "Book",
+                  },
+                ]
+              : [],
+        });
+      });
+      const ctx = workspace({
+        capabilities: { catalog: true, webSearch: true },
+        modelSettings: () => ({
+          base: "https://ollama.com/v1",
+          key: "fixture",
+        }),
+        searchOfficial: async () => ({
+          results: [{ name: "Snow Garden", id: "sg" }],
+        }),
+      });
+      const reports = [];
+      let step = 0;
+      await runAgentTurn({
+        question: "推荐冬日画集",
+        getContext: () => ctx,
+        signal: new AbortController().signal,
+        report: (r) => reports.push(r),
+        complete: async ({ messages, tools }) => {
+          step++;
+          const web = (query) => call("web_search", { query });
+          if (step === 1)
+            return { tool_calls: [web("Snow Garden"), web("Parallel")] };
+          if (step === 2) {
+            assert.equal(calls.length, 1);
+            assert.equal(
+              tools.some((t) => t.function.name === "web_search"),
+              mode !== "failed first",
+            );
+            if (mode === "failed first") return { content: "无法联网" };
+            return {
+              tool_calls: [
+                web(mode === "duplicate" ? "ＳＮＯＷ   garden" : "winter"),
+              ],
+            };
+          }
+          if (step === 3) {
+            if (mode === "duplicate")
+              assert.match(messages.at(-1).content, /不同/);
+            else
+              assert.ok(!tools.some((t) => t.function.name === "web_search"));
+            return {
+              tool_calls: [call("web_catalog", { query: "Snow Garden" })],
+            };
+          }
+          return { content: "推荐 Snow Garden。[[cards:none]]" };
+        },
+      });
+      assert.deepEqual(
+        calls,
+        mode === "empty second" ? ["Snow Garden", "winter"] : ["Snow Garden"],
+      );
+      if (mode !== "failed first")
+        assert.equal(
+          reports[0].matches[0].evidence.url,
+          "https://example.org/first",
+        );
+    },
+  );
+}

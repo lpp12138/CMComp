@@ -198,9 +198,9 @@ export async function runAgentTurn({
     checks.set(row.id, check);
     return { ...row, crossCheck: check };
   }
-  let firstWebQuery = "",
-    webUsed = false,
-    webLeads = [],
+  const webQueries = new Set(),
+    webLeads = [];
+  let webFailed = false,
     retryLookup = false;
   let remainingCalls = 6,
     catalogCalls = 0;
@@ -228,19 +228,28 @@ export async function runAgentTurn({
   });
   function finish(content) {
     const { answer, selection } = parseReply(content);
-    if (!answer) throw Error("模型没有返回内容，请检查模型是否支持工具调用");
     const sources =
-      selection?.length || (!groups.length && !webUsed)
+      selection?.length || (!groups.length && !webQueries.size)
         ? [...previous, ...groups]
         : groups;
-    const cards = finalCards(sources, answer, fresh, selection);
+    const cards = finalCards(sources, answer, fresh, selection, checks);
     if (cards) {
       for (const match of cards.matches) {
         if (checks.has(match.id)) match.evidence = checks.get(match.id);
       }
       report(cards);
     }
-    return answer;
+    if (answer) return answer;
+    if (cards) {
+      const names = new Map(
+        sources.flatMap((group) =>
+          group.matches.map((row) => [row.id, row.name]),
+        ),
+      );
+      return cards.matches.map((row) => names.get(row.id)).join("、");
+    }
+    if (selection) return tr("没有符合条件的摊位");
+    throw Error("模型没有返回内容，请检查模型是否支持工具调用");
   }
   const messages = [
     {
@@ -350,10 +359,7 @@ export async function runAgentTurn({
           "查询已结束。仅根据已有结果回答原问题，信息不足直接说明。仍使用原问题的语言，不输出分析过程。",
       };
     const webFirst =
-      analyzeStars &&
-      initial.capabilities?.webSearch &&
-      !firstWebQuery &&
-      !webUsed;
+      analyzeStars && initial.capabilities?.webSearch && !webQueries.size;
     const available = offered.filter(({ function: { name } }) => {
       if (webFirst) return name === "web_search";
       if (
@@ -361,7 +367,7 @@ export async function runAgentTurn({
         !["search_circles", "web_catalog", "get_circle"].includes(name)
       )
         return false;
-      if (name === "web_search") return !webUsed;
+      if (name === "web_search") return !webFailed && webQueries.size < 2;
       if (name === "web_catalog") return catalogCalls < 2;
       return true;
     });
@@ -406,6 +412,7 @@ export async function runAgentTurn({
       tool_calls: calls,
     });
     const images = [];
+    const priorSearches = webQueries.size;
     for (const call of calls) {
       const name = call.function?.name;
       const title = tr(labels[name] || "未知工具");
@@ -425,11 +432,16 @@ export async function runAgentTurn({
         if (!valid(args, spec.parameters))
           throw Error("工具参数不正确，请核对字段和类型");
         if (name === "web_search") {
-          if (webUsed) throw Error("本轮已搜索过公开网页，请用目录核对候选。");
-          const term = args.query.normalize("NFKC").trim().toLowerCase();
-          if (term === firstWebQuery)
-            throw Error("这个关键词已查询过，请换用其他关键词。");
-          webUsed = true;
+          if (webQueries.size !== priorSearches)
+            throw Error("请先查看首批摘要，再决定是否需要换词补查。");
+          const term = args.query
+            .normalize("NFKC")
+            .trim()
+            .replace(/\s+/gu, " ")
+            .toLowerCase();
+          if (!term || webQueries.has(term))
+            throw Error("请使用不同的非空关键词。");
+          webQueries.add(term);
         }
         if (
           [
@@ -538,22 +550,22 @@ export async function runAgentTurn({
               signal,
             );
           }
-          // Allow one different search only after a successful empty response.
-          if (
-            name === "web_search" &&
-            result.results?.length === 0 &&
-            !firstWebQuery
-          ) {
-            firstWebQuery = args.query.normalize("NFKC").trim().toLowerCase();
-            webUsed = false;
+          if (name === "web_search" && webQueries.size === 1) {
             result = {
               ...result,
               nextStep:
-                "可换关键词补查一次。找不到本届刊物时，可去掉届次查以往作品与创作者，再核对当届目录。",
+                "已有相关线索请优先核对社团。仅当摘要为空或无关时，可换词补查一次，例如去掉届次查以往作品与创作者。",
             };
           }
           if (name === "web_search" && result.results?.length) {
-            webLeads = webSources(result.results, initial.t.event);
+            // Keep source numbers stable across both batches.
+            const offset = webLeads.length;
+            const results = result.results.map((hit, i) => ({
+              ...hit,
+              source: offset + i + 1,
+            }));
+            for (const lead of webSources(results, initial.t.event))
+              webLeads.push({ ...lead, source: offset + lead.source });
             // The model may issue directory and web calls in either order.
             const existing = new Map();
             for (const group of [...previous, ...groups])
@@ -562,7 +574,7 @@ export async function runAgentTurn({
               const { card, crossCheck } = checkRow(row);
               return { card, crossCheck };
             });
-            result = { ...result, crossChecks };
+            result = { ...result, results, crossChecks };
           }
           if (name === "web_catalog" && result.results)
             result = {
@@ -610,6 +622,7 @@ export async function runAgentTurn({
         )
           catalogCalls = 2;
         if (requestingWeb) {
+          webFailed = true;
           onSearchFailure();
           result = {
             error:

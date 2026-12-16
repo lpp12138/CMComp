@@ -58,23 +58,36 @@ test("empty chat searches Circle by day, then saves and revokes automatic starre
   await page.route("**/api/agent/webcatalog", (route) => {
     const body = route.request().postDataJSON();
     searches.push(body);
+    const visibleIds =
+      body.query === "Samples"
+        ? Array.from({ length: 5 }, (_, i) => String(10001 + i))
+        : ["9901"];
     return route.fulfill({
       json: {
         status: "ready",
         url:
           "https://webcatalog.circle.ms/circle/list?day=2&keyword=" +
           encodeURIComponent(query),
-        rows: [
-          {
-            webId: "9901",
-            name: circle,
-            day: 2,
-            space: "ア16ab",
-            favoriteColor: 2,
-            images: [img, img],
-          },
-        ],
-        visibleIds: ["9901"],
+        rows:
+          body.query === "Samples"
+            ? visibleIds.map((webId, i) => ({
+                webId,
+                name: "Sample " + i,
+                day: 2,
+                space: "ア1" + i + "a",
+                images: [img],
+              }))
+            : [
+                {
+                  webId: "9901",
+                  name: circle,
+                  day: 2,
+                  space: "ア16ab",
+                  favoriteColor: 2,
+                  images: [img, img],
+                },
+              ],
+        visibleIds,
         more: true,
       },
     });
@@ -96,15 +109,26 @@ test("empty chat searches Circle by day, then saves and revokes automatic starre
     });
     let message;
     if (n === 1 || n === 6) message = tool("web_catalog", { query, day: 2 });
-    else if (n === 9) message = tool("web_search", { query: "Winter book" });
-    else if (n === 10) message = tool("web_catalog", { query: circle, day: 2 });
+    else if (n === 7)
+      message = {
+        role: "assistant",
+        content: "OK7 推荐 " + circle + "。[[cards:none]]",
+      };
+    else if (n === 9)
+      message = tool("web_search", { query: "C109 Winter book" });
+    else if (n === 10) message = tool("web_search", { query: "Winter book" });
+    else if (n === 13)
+      message = tool("web_catalog", { query: "Samples", marked: false });
+    else if (n === 14)
+      message = { role: "assistant", content: "五家推荐 [[cards:1,2,3,4,5]]" };
+    else if (n === 11) message = tool("web_catalog", { query: circle, day: 2 });
     else
       message = {
         role: "assistant",
         content:
           "<think>HIDDEN</think>OK" +
           n +
-          ([2, 7].includes(n) ? " " + circle : n >= 8 ? " [[cards:1]]" : ""),
+          (n === 2 ? " " + circle : n >= 8 ? " [[cards:1]]" : ""),
       };
     return route.fulfill({ json: { message } });
   });
@@ -187,7 +211,7 @@ test("empty chat searches Circle by day, then saves and revokes automatic starre
   // card by number only and must still open the cached booth.
   await button("清空对话").click();
   await button("在 Circle 搜索第二天的蔚蓝档案社团").click();
-  await page.getByText("OK7 " + circle, { exact: true }).waitFor();
+  await page.getByText("OK7 推荐 " + circle + "。", { exact: true }).waitFor();
   await page.getByLabel("向品书助手提问").fill("刚才那家呢？");
   await button("发送问题").click();
   await page.getByText("OK8", { exact: true }).waitFor();
@@ -208,13 +232,21 @@ test("empty chat searches Circle by day, then saves and revokes automatic starre
   await page.route("**/api/agent/websearch", (route) =>
     route.fulfill({
       json: {
-        results: [
-          {
-            title: "C108 Snow Garden",
-            snippet: "Winter book",
-            url: "https://example.org/past",
-          },
-        ],
+        results: route.request().postDataJSON().query.startsWith("C109")
+          ? [
+              {
+                title: "Weather",
+                snippet: "Snow forecast",
+                url: "https://example.org/weather",
+              },
+            ]
+          : [
+              {
+                title: "C108 Snow Garden",
+                snippet: "Winter book",
+                url: "https://example.org/past",
+              },
+            ],
       },
     }),
   );
@@ -223,13 +255,17 @@ test("empty chat searches Circle by day, then saves and revokes automatic starre
   await button("发送问题").click();
   const evidence = page.locator(".ac-evidence");
   await evidence.waitFor();
+  assert.equal(
+    JSON.parse(asks[11].messages.at(-1).content).results[0].crossCheck.source,
+    2,
+  );
   assert.match(await evidence.innerText(), /往届资料 C108/);
   assert.equal(
     await evidence.locator("a").getAttribute("href"),
     "https://example.org/past",
   );
   assert.equal(
-    JSON.parse(asks[10].messages.at(-1).content).results[0].crossCheck.status,
+    JSON.parse(asks[11].messages.at(-1).content).results[0].crossCheck.status,
     "past",
   );
   assert.ok(
@@ -237,6 +273,16 @@ test("empty chat searches Circle by day, then saves and revokes automatic starre
       .locator(".ac-card")
       .last()
       .evaluate((el) => el.scrollWidth <= el.clientWidth),
+  );
+  await button("清空对话").click();
+  await page.getByLabel("向品书助手提问").fill("推荐五个没收藏的社团");
+  await button("发送问题").click();
+  await page.getByText("五家推荐", { exact: true }).waitFor();
+  assert.deepEqual(
+    await page
+      .locator(".ac-open")
+      .evaluateAll((els) => els.map((el) => el.getAttribute("aria-label"))),
+    Array.from({ length: 5 }, (_, i) => "查看摊位详情 · Sample " + i),
   );
   assert.deepEqual(errors, []);
 });

@@ -43,7 +43,7 @@ function normalize(text) {
   return text
     .normalize("NFKC")
     .toLowerCase()
-    .replace(/[\s\u200b]+/gu, " ");
+    .replace(/(?:[^\S\n]|\u200b)+/gu, " ");
 }
 
 function position(text, key) {
@@ -58,11 +58,58 @@ function position(text, key) {
   return -1;
 }
 
-export function finalCards(groups, answer, fresh, selection) {
+// A missing marker allows name matching. Override an explicit "none" only
+// for a clear endorsement in the answer, never for an incidental mention.
+function endorsed(text, row, declined, mentioned, index) {
+  // A comma-separated list of names shares the same introductory phrase.
+  let start = row.position;
+  for (let i = index - 1; i >= 0; i--) {
+    const other = mentioned[i];
+    const end = other.position + other.name.length;
+    if (end <= start && /^\s*,\s*$/.test(text.slice(end, start)))
+      start = other.position;
+  }
+  const before = text.slice(0, start);
+  const after = text.slice(row.position + row.name.length);
+  const boundary = /[。!?;,\n]|\.\s/;
+  const left = before.split(boundary).at(-1);
+  const right = after.split(boundary, 1)[0];
+  const lines = before.split("\n");
+  const bullet = /^\s*(?:[-*•]\s+|\d+[.)、]\s*)/;
+  if (bullet.test(lines.pop())) {
+    while (lines.length && bullet.test(lines.at(-1))) lines.pop();
+  }
+  const heading = lines.at(-1)?.trim();
+  // Unconfirmed releases don't invalidate a creator recommendation.
+  const context = [heading?.endsWith(":") ? heading : "", left, right]
+    .join(" ")
+    .replace(
+      /(?:新刊|再版|发售|發售|頒布)未(?:核[实實]|确[认認]|確認)|\bno new (?:book|release)s?\b/gu,
+      " ",
+    );
+  if (
+    /不(?:太|能|会|會|作[为為]|列入)?(?:推|建議|建议|符合|合适|合適)|[未没沒](?:找到|有推)|未(?:核[实實]|确[认認]|確認)|[无無]法推|排除/u.test(
+      context,
+    ) ||
+    /でき(?:ません|ない)|しません|しない|ではありません|対象外/u.test(
+      context,
+    ) ||
+    /\b(?:no|not|never|cannot|unverified|excluded)\b|n['’]t\b/u.test(context)
+  )
+    return false;
+  if (!declined) return true;
+  if (["conflict", "unmatched", "partial", "local"].includes(row.status))
+    return false;
+  return /推[荐薦]|值得[看逛]|首[选選]|おすすめ|オススメ|推奨|\b(?:recommend(?:ed|ations?)?|top picks?|suggest)\b/u.test(
+    context,
+  );
+}
+
+export function finalCards(groups, answer, fresh, selection, checks) {
   const text = normalize(answer);
   const candidates = new Map();
   for (const { matches, catalogQuery } of groups) {
-    for (const { id, name, marked, reasons, card } of matches) {
+    for (const { id, name, marked, reasons, card, crossCheck } of matches) {
       if (!name || !id || (fresh && marked)) continue;
       const old = candidates.get(id);
       const key = normalize(name).trim();
@@ -72,6 +119,7 @@ export function finalCards(groups, answer, fresh, selection) {
         reasons: reasons ?? old?.reasons,
         catalogQuery: catalogQuery ?? old?.catalogQuery,
         card,
+        status: checks?.get(id)?.status ?? crossCheck?.status ?? old?.status,
         position: position(text, key),
       });
     }
@@ -82,6 +130,8 @@ export function finalCards(groups, answer, fresh, selection) {
   // Only show names selected in the final answer, never an intermediate search page.
   const fallback = mentioned.filter(
     (row, i) =>
+      !mentioned.some((other) => other !== row && other.name === row.name) &&
+      endorsed(text, row, selection?.length === 0, mentioned, i) &&
       !mentioned
         .slice(0, i)
         .some(
@@ -97,12 +147,11 @@ export function finalCards(groups, answer, fresh, selection) {
     [...candidates.values()].map((row) => [row.card, row]),
   );
   const selected = selection?.map((n) => byCard.get(n)).filter(Boolean);
-  const rows = (
-    selected?.length || selection?.length === 0 ? selected : fallback
-  ).slice(0, fresh ? 3 : 6);
+  const rows = (selected?.length ? selected : fallback).slice(0, 6);
   if (!rows.length) return;
   const query = rows[0].catalogQuery;
   return {
+    explicitSelection: !!selected?.length,
     matches: rows.map(({ id, reasons }) => ({ id, reasons })),
     catalogQuery: rows.every(
       (row) =>
