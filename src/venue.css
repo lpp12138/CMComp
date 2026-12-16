@@ -1003,3 +1003,20 @@ button.cv-pin {
   padding: 6px 9px;
   min-height: 36px;
 }
+
+.atlas .cv-choices {
+  display: flex;
+  flex: 1 0 100%;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.atlas .cv-choices button {
+  flex: 1 0 auto;
+  min-height: 40px;
+  font-weight: 600;
+  background: color-mix(in srgb, var(--blue) 9%, transparent);
+}
+.atlas .cv-choices button[aria-pressed="true"] {
+  color: white;
+  background: var(--blue);
+}

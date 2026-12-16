@@ -1,4 +1,6 @@
 import { genreLayer, genreColor } from "./venueGenres.js";
+import { boothQuery } from "./discovery.js";
+import { boothTargets } from "./boothSearch.js";
 import { deskSlots, sidePoint } from "./deskSlots.js";
 import { createCutQueue } from "./circleSync.js";
 import { needsCut, needsLargerCut } from "./mapCuts";
@@ -458,6 +460,7 @@ function Atlas({
   onConnect,
   restricted,
   onDay,
+  pendingSearch,
   focus,
   hallFilter,
   clearHall,
@@ -610,7 +613,17 @@ function Atlas({
     }
   }, [hallFilter, ready]);
   useEffect(() => {
-    if (!ready || !focus) return;
+    if (!ready) return;
+    const pending = pendingSearch.current;
+    if (pending) {
+      pendingSearch.current = null;
+      if (pending.day === day) {
+        input(pending.term);
+        locateAddress(pending.targets);
+        return;
+      }
+    }
+    if (!focus) return;
     if (!detail) return say("本届配置图尚未公布");
     const p = boothPoint(focus);
     if (p) jump({ ...p, side: locate(focus)?.side });
@@ -942,10 +955,32 @@ function Atlas({
     layers.todo,
     queued,
   ]);
+  function locateAddress(targets, index = 0) {
+    const { code, side } = targets[index];
+    const point = sidePoint(desks.get(code), side);
+    jump({ ...point, alternatives: targets });
+  }
   function search(e) {
     e.preventDefault();
     const q = normalize(term).toLowerCase();
     if (!q) return;
+    e.currentTarget.querySelector("input").blur();
+    const address = detail && boothQuery(term, event);
+    if (address) {
+      const date = address.day || day;
+      const targets = boothTargets(address, date);
+      if (!targets.length) {
+        pick(null);
+        say("该摊位在当天的配置图上没有匹配位置");
+        return;
+      }
+      if (date !== day && onDay && !placing) {
+        pendingSearch.current = { day: date, term, targets };
+        onDay(date);
+      } else if (date === day) locateAddress(targets);
+      else say("该摊位在当天的配置图上没有匹配位置");
+      return;
+    }
     const cell = detail && resolveSpace(term, day);
     const p =
       (cell && sidePoint(desks.get(cell.code), cell.side)) ||
@@ -1528,6 +1563,25 @@ function Atlas({
             <button aria-label="关闭桌号" onClick={() => pick(null)}>
               <X />
             </button>
+            {target.alternatives?.length > 1 && (
+              <div
+                className="cv-choices"
+                role="group"
+                aria-label={tr("匹配的摊位")}
+              >
+                {target.alternatives.map(({ code, hall, side }, i) => (
+                  <button
+                    type="button"
+                    key={code}
+                    aria-pressed={target.code === code}
+                    onClick={() => locateAddress(target.alternatives, i)}
+                  >
+                    {tr(hall)} {code}
+                    {side}
+                  </button>
+                ))}
+              </div>
+            )}
             {matches.map((b) => (
               <div
                 className="cv-circle"
@@ -1580,6 +1634,8 @@ function Atlas({
   );
 }
 export default function Venue(props) {
+  // Atlas remounts per day to restore the appropriate camera and route.
+  const pendingSearch = useRef(null);
   const [expanded, expand] = useState(false);
   return (
     <Atlas
@@ -1591,6 +1647,7 @@ export default function Venue(props) {
         !!props.placing,
       ].join("-")}
       {...props}
+      pendingSearch={pendingSearch}
       expanded={expanded}
       expand={expand}
     />

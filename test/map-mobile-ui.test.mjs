@@ -57,6 +57,36 @@ test("mobile map sheets, floor and zoom controls remain reachable across languag
           await button.tap({ trial: true });
       }
     }
+    const find = async (q) => {
+      await page.locator(".cv-find input").fill(q);
+      await page.locator(".cv-find button").tap();
+    };
+    await find("水曜日 東イ29b");
+    await page
+      .locator('.cv-days button[aria-pressed="true"]')
+      .filter({ hasText: "Day 2" })
+      .waitFor();
+    await page.locator(".cv-info b").filter({ hasText: "イ29b" }).waitFor();
+    await find("火 东 i29");
+    await page
+      .locator('.cv-days button[aria-pressed="true"]')
+      .filter({ hasText: "Day 1" })
+      .waitFor();
+    const choices = page.locator(".cv-choices button");
+    await choices.first().waitFor();
+    assert.equal(await choices.count(), 2);
+    assert.match(await page.locator(".cv-info b").first().innerText(), /イ29/);
+    await choices.last().tap();
+    assert.match(await page.locator(".cv-info b").first().innerText(), /I29/);
+    assert.equal(await choices.last().getAttribute("aria-pressed"), "true");
+    assert.ok(
+      await page
+        .locator(".cv-info")
+        .evaluate((e) => e.scrollWidth <= e.clientWidth + 1),
+    );
+    await find("木東イ29");
+    await page.locator(".cv-message").first().waitFor();
+    assert.equal(await page.locator(".cv-info").count(), 0);
     await page.close();
   }
 });

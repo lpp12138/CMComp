@@ -1940,7 +1940,7 @@ function App() {
                     )}
                     <div className="stage">
                       <Venue
-                        key={t.id + ":" + day}
+                        key={t.id}
                         scope={t.id}
                         day={day}
                         onDay={(n) => {
