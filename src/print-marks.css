@@ -1,0 +1,73 @@
+.print-marks summary {
+  cursor: pointer;
+  font-weight: 600;
+  padding: 6px 0;
+}
+.print-marks summary span {
+  float: right;
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+.print-marks .pm-selection,
+.print-marks .pm-colors {
+  display: flex;
+  gap: 5px;
+  margin: 6px 0;
+  flex-wrap: wrap;
+}
+.print-marks .pm-selection select {
+  flex: 1;
+  width: auto;
+  min-width: 90px;
+}
+.print-marks button,
+.print-marks select,
+.print-marks input[type="search"] {
+  font-size: 13px;
+  padding: 6px 8px;
+  min-height: 32px;
+}
+.print-marks .pm-selection button {
+  white-space: normal;
+  flex: 0 1 auto;
+}
+.pm-colors button {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+.pm-colors i {
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  box-shadow: inset 0 0 0 1px #71809655;
+}
+.print-marks .pm-colors button[aria-pressed="true"] {
+  background: #ecebff;
+  border-color: var(--blue);
+  color: #3933b3;
+}
+.pm-individual input[type="search"] {
+  width: 100%;
+}
+.pm-scroll {
+  max-height: 220px;
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+.print-marks .pm-scroll label {
+  display: flex;
+  align-items: center;
+  flex-direction: row;
+  gap: 6px;
+  font-size: 13px;
+  min-height: 32px;
+  overflow-wrap: anywhere;
+}
+.print-marks .pm-scroll input {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  margin: 0;
+  accent-color: var(--blue);
+}
