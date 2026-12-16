@@ -1,10 +1,10 @@
 # CMComp · Comic Market 逛展助手
 
+**简体中文** · [繁體中文](README.zh-Hant.md) · [日本語](README.ja.md) · [English](README.en.md)
+
 从 X、Bluesky 找到社团的品书，让 AI 帮你读图列价，和朋友分头采购。出发前，把摊位地图和购买清单一起印出来，或带一份能搜索的交互式地图。
 
 [**打开网页版**](https://lpp12138.github.io/CMComp/)　·　[下载安装包](https://github.com/lpp12138/CMComp/releases/latest)　·　[新手图解](docs/wiki/Getting-Started.md)　·　[Wiki](https://github.com/lpp12138/CMComp/wiki)
-
-[简体中文](https://github.com/lpp12138/CMComp/wiki/Home) · [繁體中文](https://github.com/lpp12138/CMComp/wiki/Home-zh-Hant) · [日本語](https://github.com/lpp12138/CMComp/wiki/Home-ja) · [English](https://github.com/lpp12138/CMComp/wiki/Home-en)
 
 | 想做什么 | 从这里开始 |
 | --- | --- |
