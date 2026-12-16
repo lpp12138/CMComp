@@ -1,5 +1,5 @@
 const local = new Set(["127.0.0.1", "localhost", "[::1]"]);
-export function chatURL(base) {
+export function modelBase(base) {
   let url;
   try {
     url = new URL(base);
@@ -11,10 +11,35 @@ export function chatURL(base) {
     !(url.protocol === "http:" && local.has(url.hostname))
   )
     throw Error("请使用 HTTPS 或本机 HTTP 模型接口");
-  const path = url.pathname.replace(/\/+$/, "");
-  url.pathname = path.endsWith("/chat/completions")
-    ? path
-    : path + "/chat/completions";
+  let path = url.pathname
+    .replace(/\/+$/, "")
+    .replace(/\/(models|chat\/completions)$/, "");
+  if (!path && url.hostname === "generativelanguage.googleapis.com")
+    path = "/v1beta";
+  if (!path && url.hostname === "openrouter.ai") path = "/api/v1";
+  if (
+    !path &&
+    [
+      "api.anthropic.com",
+      "api.x.ai",
+      "us.api.x.ai",
+      "api.openai.com",
+      "api.moonshot.cn",
+      "api.moonshot.ai",
+    ].includes(url.hostname)
+  )
+    path = "/v1";
+  url.pathname = path + "/";
+  return url;
+}
+export function chatURL(base) {
+  const url = modelBase(base);
+  if (
+    url.hostname === "generativelanguage.googleapis.com" &&
+    /^\/v1(?:beta)?\/$/.test(url.pathname)
+  )
+    url.pathname += "openai/";
+  url.pathname += "chat/completions";
   return url;
 }
 export async function complete({ base, key, model, messages, tools }, signal) {
@@ -27,6 +52,9 @@ export async function complete({ base, key, model, messages, tools }, signal) {
     method: "POST",
     headers: {
       "Content-Type": "application/json",
+      ...(url.hostname === "api.anthropic.com"
+        ? { "anthropic-dangerous-direct-browser-access": "true" }
+        : {}),
       ...(key ? { Authorization: "Bearer " + key } : {}),
     },
     body: JSON.stringify({

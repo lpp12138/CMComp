@@ -8,6 +8,7 @@ import { createBridge } from "./bridge.mjs";
 const local = new Set(["127.0.0.1", "localhost", "[::1]"]);
 import { searchWeb } from "./webSearch.js";
 import { complete } from "./model.js";
+import { listModels } from "./modelList.js";
 export { complete, chatURL } from "./model.js";
 export function createGateway() {
   const bridge = createBridge();
@@ -56,6 +57,8 @@ export function createGateway() {
           return json(200, { connected: false, open: false, stage: "offline" });
         return json(200, await openX(data.action));
       }
+      if (path === "/api/agent/models")
+        return json(200, await listModels(data, ctrl.signal));
       if (path === "/api/agent/websearch")
         return json(200, await searchWeb(data, ctrl.signal));
       if (path === "/api/agent/webcatalog")
