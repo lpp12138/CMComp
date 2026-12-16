@@ -158,3 +158,28 @@ test("directory combines hall, genre, menu, star, color, date and query without 
   );
   assert.deepEqual(rows, before);
 });
+
+test("weekday and romanized addresses retain literal block, hall and side distinctions", () => {
+  const list = ["イ29a", "イ29b", "I29ab", "い29a", "i29a", "イ29b"].map(
+    (space, i) => ({
+      id: i + 1,
+      day: i === 5 ? 2 : 1,
+      name: "Circle",
+      space,
+      hall: ["东1", "东1", "东7", "西2", "南2", "东1"][i],
+    }),
+  );
+  const find = (q) => ids(q, {}, list).sort();
+  assert.deepEqual(find("火 东 i29"), [1, 2, 3]);
+  assert.deepEqual(find("火曜日 東１ホール「イ」２９Ｂ"), [2]);
+  assert.deepEqual(find("火耀日东i29a"), [1, 3]);
+  assert.deepEqual(find("周二 东 i29a"), [1, 3]);
+  assert.deepEqual(find("1日目(火)東1イ29a"), [1]);
+  assert.deepEqual(find("2日目(火)東1イ29a"), []);
+  assert.deepEqual(find("水曜 東イ29"), [6]);
+  assert.deepEqual(find("木 東イ29"), []);
+  assert.deepEqual(find("西 i 29"), [4]);
+  assert.deepEqual(find("南 i 29"), [5]);
+  assert.deepEqual(find("东 I29"), [3]);
+  assert.deepEqual(find("東イ29"), [1, 2, 6]);
+});

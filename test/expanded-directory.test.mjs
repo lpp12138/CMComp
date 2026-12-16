@@ -290,3 +290,80 @@ test("directory filters loaded rows without paging, clears individual conditions
     await page.close();
   }
 });
+
+test("booth queries search official placements, keep weekday and side, then return to text", async (t) => {
+  const app = await directoryApp(t);
+  if (!app) return;
+  const page = await app.browser.newPage({
+    locale: "zh-CN",
+    serviceWorkers: "block",
+    viewport: { width: 390, height: 840 },
+  });
+  page.setDefaultTimeout(7000);
+  const button = (name) =>
+    page.getByRole("button", { name, exact: true }).first();
+  const calls = [];
+  await page.route("**/api/agent/webcatalog", (route) => {
+    const { action, day, block, spaces, query } = route
+      .request()
+      .postDataJSON();
+    if (action === "mapCuts") {
+      calls.push([day, block, spaces]);
+      const rows = ["29a", "29b", "30a"].map((suffix, i) => ({
+        day,
+        space: block + suffix,
+        webId: String(1000 * day + (block === "I" ? 100 : 0) + i),
+        name: block + suffix,
+      }));
+      return route.fulfill({ json: { status: "ready", rows } });
+    }
+    return route.fulfill({
+      json: {
+        status: "ready",
+        rows: [],
+        visibleIds: [],
+        url:
+          "https://webcatalog.circle.ms/circle/list?keyword=" + (query || ""),
+        more: false,
+      },
+    });
+  });
+  await page.goto(app.base);
+  await page.locator("nav .more-pages").click();
+  await button("社团列表").click();
+  await button("官网目录").click();
+  const input = page.locator(".wc-inline input");
+  const submit = async (q) => {
+    await input.fill(q);
+    await page.locator(".wc-inline .primary").click();
+  };
+  await submit("火 东 i29");
+  const cards = page.locator(".cg-open .cg-space");
+  await cards.nth(3).waitFor();
+  assert.deepEqual(calls, [
+    [1, "イ", ["イ29"]],
+    [1, "I", ["I29"]],
+  ]);
+  assert.match(await page.locator(".days .active").innerText(), /Day 1/);
+  assert.equal(await input.inputValue(), "东 i29");
+  await submit("東イ29b");
+  await page.waitForFunction(
+    () => document.querySelectorAll(".cg-open").length === 1,
+  );
+  assert.deepEqual(await cards.allTextContents(), ["1日目 東「イ」29b"]);
+  await page.locator(".days button").filter({ hasText: "全部" }).click();
+  await cards.nth(1).waitFor();
+  assert.deepEqual(await cards.allTextContents(), [
+    "1日目 東「イ」29b",
+    "2日目 東「イ」29b",
+  ]);
+  assert.equal(calls.length, 5);
+  await submit("水曜日 東イ29a");
+  await page.waitForFunction(
+    () => document.querySelectorAll(".cg-open").length === 1,
+  );
+  assert.deepEqual(await cards.allTextContents(), ["2日目 東「イ」29a"]);
+  await submit("火星社");
+  await cards.first().waitFor({ state: "detached" });
+  assert.equal(calls.length, 6);
+});

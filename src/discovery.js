@@ -1,3 +1,5 @@
+import { events, activeEvent } from "./events.js";
+
 // Normalize kana and text for free text only. A, a, ア and あ are four
 // independent hall blocks, so location tokens have a separate parser.
 function fold(value) {
@@ -12,7 +14,7 @@ function location(value) {
   return String(value ?? "")
     .normalize("NFKC")
     .replace(/東/g, "东")
-    .replace(/ホール|馆|[\s「」『』‐ー–—−·-]/gu, "");
+    .replace(/ホール|[馆館区區]|[\s「」『』‐ー–—−·・-]/gu, "");
 }
 
 function desk(value) {
@@ -24,17 +26,65 @@ function desk(value) {
   );
 }
 
+// With a hall prefix, lowercase romanization can also denote a kana
+// block. Preserve the printed case for unqualified codes and explicit kana.
+const readings =
+  "a i u e o ka ki ku ke ko sa shi su se so ta chi tsu te to na ni nu ne no ha hi fu he ho ma mi mu me mo ya yu yo ra ri ru re ro wa wo n".split(
+    " ",
+  );
+const kana =
+  "あいうえおかきくけこさしすせそたちつてとなにぬねのはひふへほまみむめもやゆよらりるれろわをん";
+// Resolve weekday shorthand only in front of a complete booth address.
+export function boothQuery(value, event = activeEvent()) {
+  const input = String(value ?? "")
+    .normalize("NFKC")
+    .trim();
+  const match = input.match(
+    /^(?:([1-3])日目\s*)?(?:[(【]?([日月火水木金土])(?:[曜耀]日?)?[)】]?|(?:周|週|星期)([日一二三四五六]))\s*(.+)$/u,
+  );
+  if (!match) return address(input);
+  const booth = address(match[4]);
+  if (!booth) return null;
+  const weekday = match[2]
+    ? "日月火水木金土".indexOf(match[2])
+    : "日一二三四五六".indexOf(match[3]);
+  const index = events[event].dates.findIndex(
+    (date) => new Date(date).getUTCDay() === weekday,
+  );
+  const valid = index >= 0 && (!match[1] || Number(match[1]) === index + 1);
+  return { ...booth, day: valid ? index + 1 : -1, query: match[4] };
+}
+
+function address(value) {
+  const input = location(value);
+  const m = input.match(
+    /^([东西南][1-9]?)([a-z]{1,3})(\d{1,2})([aA][bB]|[aAbB])?$/u,
+  );
+  const exact = desk(input);
+  if (!m) return exact && { ...exact, codes: [exact.code] };
+  const [, hall, letters, num, side] = m;
+  const hira = kana[readings.indexOf(letters)];
+  const blocks = letters.length === 1 ? [letters, letters.toUpperCase()] : [];
+  if (hira) blocks.unshift(hira, String.fromCharCode(hira.charCodeAt(0) + 96));
+  if (!blocks.length) return null;
+  return {
+    hall,
+    codes: blocks.map((block) => block + Number(num)),
+    side: side?.toLowerCase(),
+  };
+}
+
 function queryTokens(query) {
   const input = String(query || "")
     .normalize("NFKC")
     .trim();
-  const fullDesk = desk(input);
+  const fullDesk = boothQuery(input);
   if (fullDesk) return [{ desk: fullDesk }];
   return input
     .split(/[\s,、]+/u)
     .filter(Boolean)
     .map((part) => {
-      const place = desk(part);
+      const place = boothQuery(part);
       if (place) return { desk: place };
       const hall = location(part);
       if (/^[东西南][1-9]?$/.test(hall)) return { hall };
@@ -155,7 +205,8 @@ export function searchCircles(
         const d = part.desk;
         if (!d) return matches(part.text);
         return (
-          d.code === seat?.code &&
+          (!d.day || d.day === b.day) &&
+          d.codes.includes(seat?.code) &&
           (!d.hall || hall.startsWith(d.hall)) &&
           (!d.side || !seat.side || seat.side.includes(d.side))
         );

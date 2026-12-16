@@ -3,6 +3,8 @@ import { eventKey, activeEvent, dayNumbers } from "./events.js";
 import React, { useState, useRef, useEffect } from "react";
 import { Search, ExternalLink } from "lucide-react";
 import { canExpand, findWords } from "./queryExpansion.js";
+import { boothQuery } from "./discovery.js";
+import { boothTargets, boothRows } from "./boothSearch.js";
 import { agentRequest } from "./agent.js";
 import { personalApi } from "./personal.js";
 import {
@@ -62,7 +64,7 @@ export function useFeed(active, booths, load, options) {
   const savedDay = Number(URL.parse(frame.url)?.searchParams.get("day"));
   const day = dayNumbers(event).includes(savedDay) ? savedDay : 0;
 
-  last.current = { load, active };
+  last.current = { load, active, placement: frame.placement };
   const series = useRef(null);
   const [expansionStatus, showExpansion] = useState("");
   const [aliases, setAliases] = useState([]);
@@ -123,6 +125,72 @@ export function useFeed(active, booths, load, options) {
     };
   }, [active, aliases, busy, until, frame]);
   useEffect(() => stopExpansion(), [options]);
+  // Block lookups use the independent map panel. Keep its results separate
+  // from the last keyword screen, which Circle continues to expose to watch.
+  async function lookup(targets, query, selectedDay, signal) {
+    const url = new URL("https://webcatalog.circle.ms/circle/list");
+    url.searchParams.set("keyword", query);
+    if (selectedDay) url.searchParams.set("day", selectedDay);
+    const ids = new Set();
+    const publish = (pending) =>
+      setFrame({
+        placement: true,
+        pending,
+        url: url.href,
+        ids: [...ids],
+        more: false,
+      });
+    publish(targets.length > 0);
+    setKeyword(query);
+    window.scrollTo(0, 0);
+    for (const [index, target] of targets.entries()) {
+      const { day, block, code, hall } = target;
+      say(`Day ${day} · ${tr(hall)} ${code} · ${index + 1}/${targets.length}`);
+      const request = { action: "mapCuts", day, block, spaces: [code] };
+      const result = await agentRequest(
+        "webcatalog",
+        { ...request, tiles: true },
+        signal,
+      );
+      signal.throwIfAborted();
+      if (!["ready", "empty"].includes(result.status)) {
+        say(result.message || "无法读取官网，请确认目录已加载");
+        return;
+      }
+      let rows = boothRows(result.rows || [], target);
+      if (
+        result.rows?.some((r) => r.mapPreview) &&
+        [...(target.side || "ab")].some(
+          (side) =>
+            !rows.some(
+              (row) => row.space.endsWith("ab") || row.space.endsWith(side),
+            ),
+        )
+      ) {
+        const full = await agentRequest("webcatalog", request, signal);
+        signal.throwIfAborted();
+        if (!["ready", "empty"].includes(full.status)) {
+          say(full.message || "无法读取官网，请确认目录已加载");
+          return;
+        }
+        if (full.status === "ready") {
+          const merged = new Map(rows.map((row) => [row.webId, row]));
+          for (const row of boothRows(full.rows || [], target))
+            merged.set(row.webId, row);
+          rows = [...merged.values()];
+        }
+      }
+      if (rows.length) {
+        await personalApi("webcatalog", "POST", { rows }, event);
+        signal.throwIfAborted();
+        await last.current.load();
+        signal.throwIfAborted();
+        for (const row of rows) ids.add(row.webId);
+      }
+      publish(index + 1 < targets.length);
+    }
+    say(ids.size ? "" : "没有匹配的摊位");
+  }
   async function run(
     action,
     query,
@@ -147,6 +215,7 @@ export function useFeed(active, booths, load, options) {
       return;
     }
     if (
+      (last.current.placement && ["watch", "resume"].includes(action)) ||
       (!chatSignal && !last.current.active) ||
       (action === "watch" &&
         (request.current || retry.current || document.hidden))
@@ -170,6 +239,18 @@ export function useFeed(active, booths, load, options) {
       say(action === "next" ? "正在加载下一屏…" : "正在连接 Circle.ms…");
     }
     try {
+      if (action === "search" && !chatSignal && !batch) {
+        const booth = boothQuery(query);
+        if (booth?.day > 0) {
+          selectedDay = booth.day;
+          query = booth.query;
+        }
+        const targets = boothTargets(booth, selectedDay);
+        if (targets) {
+          ctrl.placement = true;
+          return await lookup(targets, query, selectedDay, ctrl.signal);
+        }
+      }
       let result = await agentRequest(
         "webcatalog",
         {
@@ -358,13 +439,26 @@ export function useFeed(active, booths, load, options) {
     keyword,
     day,
     setKeyword(value) {
+      if (request.current?.placement) {
+        request.current.abort();
+        request.current = null;
+        working(false);
+        say("");
+      }
       stopExpansion();
       setKeyword(value);
     },
     run,
     busy,
     paging,
-    message: tr(message),
+    message: tr(
+      message ||
+        (frame.pending && !busy
+          ? "查找未完成，请重新搜索"
+          : frame.placement && !frame.ids.length && !busy
+            ? "没有匹配的摊位"
+            : ""),
+    ),
     until,
     url: frame.initialUrl || frame.url,
     more: frame.more,
@@ -481,7 +575,7 @@ export default function WebCatalog({ feed }) {
       <input
         type="search"
         aria-label="Circle.ms 网页关键词"
-        placeholder="搜索社团、作者或作品"
+        placeholder="社团、作者、作品或摊位（东 i 29）"
         value={feed.keyword}
         onChange={(e) => feed.setKeyword(e.target.value)}
       />
