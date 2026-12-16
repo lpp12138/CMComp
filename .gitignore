@@ -31,3 +31,5 @@ playwright-report/
 CMComp-personal-*.json
 WebCatalog*.csv
 CMComp-*-cuts.json
+
+/public/companies/

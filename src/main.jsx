@@ -788,6 +788,13 @@ function App() {
     }
     open("组队服务");
   }
+  const companyOrigin = useRef(0);
+  function toggleCompanies() {
+    if (page === 5) return change(companyOrigin.current);
+    companyOrigin.current = page;
+    if (page === 3) date((canBrowse ? feed.day : criteria.day) || day);
+    change(5);
+  }
   function navTo(n) {
     if (n === 6) return showTeam();
     if (!isLocal && (n === 3 || n === 1)) switchTo(local);
@@ -1362,7 +1369,7 @@ function App() {
           fromList.current = true;
           return;
         }
-        if (![1, 2, 6, 7].includes(page)) {
+        if (![1, 2, 5, 6, 7].includes(page)) {
           focusBooth(result);
           go(0);
         }
@@ -1554,6 +1561,12 @@ function App() {
       </div>
     );
   }
+  const companyDays = new Map();
+  if (modal === "添加物品" && c109(t.event) && b?.corporate) {
+    for (const booth of ctx.t.booths)
+      if (booth.hall === b.hall && booth.space === b.space)
+        companyDays.set(booth.day, booth.id);
+  }
   const offerShare =
     modal === "添加物品" && canShare && b && !sharingList.shared(b);
   const editing = modal === "编辑摊位" ? b : null;
@@ -1607,7 +1620,6 @@ function App() {
             {[
               [MapIcon, 0],
               [List, 3],
-              ...(c109(t.event) ? [[Building2, 5]] : []),
               [BookOpen, 1],
               [Users, 6],
               [ShoppingBag, 2],
@@ -1617,7 +1629,7 @@ function App() {
                 key={i}
                 className={
                   (page === i ? "current " : "") +
-                  ([3, 5].includes(i) ? "optional-tab" : "")
+                  (i === 3 ? "optional-tab" : "")
                 }
                 onClick={() => navTo(i)}
               >
@@ -1627,7 +1639,7 @@ function App() {
             ))}
             <button
               className={
-                "more-pages " + ([3, 4, 5].includes(page) ? "current" : "")
+                "more-pages " + ([3, 4].includes(page) ? "current" : "")
               }
               onClick={() => open("更多")}
             >
@@ -1796,6 +1808,7 @@ function App() {
                       page === 3 && canBrowse && (feed.busy || !!feed.until)
                     }
                     className={
+                      page !== 5 &&
                       (page === 3
                         ? canBrowse
                           ? feed.day
@@ -1805,7 +1818,12 @@ function App() {
                         : ""
                     }
                     onClick={() => {
-                      if (page === 3) {
+                      const target = page === 5 ? companyOrigin.current : page;
+                      if (page === 5) {
+                        go(target);
+                        window.scrollTo(0, 0);
+                      }
+                      if (target === 3) {
                         if (canBrowse) {
                           feed.searchDirectory(feed.keyword.trim(), n);
                           return;
@@ -1817,7 +1835,7 @@ function App() {
                       }
                       date(n);
                       reset();
-                      if (page === 1) restoreLibrary(n);
+                      if (target === 1) restoreLibrary(n);
                     }}
                   >
                     {n ? "Day " + n : "全部"}
@@ -1826,6 +1844,18 @@ function App() {
                     )}
                   </button>
                 ))}
+                {c109(t.event) && (
+                  <button
+                    className={
+                      page === 5 ? "active company-tab" : "company-tab"
+                    }
+                    aria-pressed={page === 5}
+                    onClick={toggleCompanies}
+                  >
+                    <Building2 size={16} />
+                    企业摊
+                  </button>
+                )}
               </div>
               <div className="actions">
                 {page === 7 ? (
@@ -1834,13 +1864,27 @@ function App() {
                     摊位地图
                   </button>
                 ) : page === 5 ? (
-                  <a
-                    href="https://www.comiket.co.jp/info-a/C109/C109kigyou/"
-                    target="_blank"
-                    rel="noreferrer"
-                  >
-                    官方企业手册 ↗
-                  </a>
+                  <>
+                    {canBuy && (
+                      <button
+                        className="primary"
+                        onClick={() => {
+                          setPrefill({ hall: "西3·4", code: "" });
+                          need("添加摊位");
+                        }}
+                      >
+                        <Plus />
+                        添加摊位
+                      </button>
+                    )}
+                    <a
+                      href="https://www.comiket.co.jp/info-a/C109/C109kigyou/"
+                      target="_blank"
+                      rel="noreferrer"
+                    >
+                      官方企业手册 ↗
+                    </a>
+                  </>
                 ) : page === 6 ? (
                   <>
                     {canBuy && (
@@ -2402,7 +2446,7 @@ function App() {
                           添加第一个摊位
                         </button>
                         {c109(t.event) && (
-                          <button onClick={() => change(5)}>浏览企业摊</button>
+                          <button onClick={toggleCompanies}>浏览企业摊</button>
                         )}
                         {!linkedTeam && (
                           <button onClick={() => open("组队服务")}>
@@ -2689,18 +2733,6 @@ function App() {
                   <List />
                   社团列表
                 </button>
-                {c109(t.event) && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      open("");
-                      navTo(5);
-                    }}
-                  >
-                    <Building2 />
-                    企业摊
-                  </button>
-                )}
                 <button type="button" onClick={settingsPage}>
                   <Settings />
                   本地设置
@@ -3341,37 +3373,28 @@ function App() {
                     ))}
                   </select>
                 </label>
-                {!edit &&
-                  b &&
-                  c109(t.event) &&
-                  (b.corporate || locate(b)?.corporate) && (
-                    <label>
-                      购买日期
-                      <select
-                        aria-label="购买日期"
-                        value={day}
-                        onChange={(e) => {
-                          const n = Number(e.target.value);
-                          const booth = [...t.booths, ...companies].find(
-                            (v) =>
-                              v.day === n &&
-                              v.hall === b.hall &&
-                              v.space === b.space,
-                          );
-                          if (booth) {
-                            date(n);
-                            select(booth.id);
-                          }
-                        }}
-                      >
-                        {dayNumbers(t.event).map((n) => (
+                {companyDays.size > 1 && (
+                  <label>
+                    购买日期
+                    <select
+                      aria-label="购买日期"
+                      value={day}
+                      onChange={(e) => {
+                        const n = Number(e.target.value);
+                        date(n);
+                        select(companyDays.get(n));
+                      }}
+                    >
+                      {dayNumbers(t.event)
+                        .filter((n) => companyDays.has(n))
+                        .map((n) => (
                           <option key={n} value={n}>
                             Day {n} · {localDate(events[t.event].dates[n - 1])}
                           </option>
                         ))}
-                      </select>
-                    </label>
-                  )}
+                    </select>
+                  </label>
+                )}
                 {!edit ? (
                   <BatchItems booth={b} options={options} />
                 ) : (

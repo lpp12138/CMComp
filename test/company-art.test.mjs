@@ -1,33 +1,22 @@
 import assert from "node:assert/strict";
-import { readdirSync } from "node:fs";
+import { existsSync } from "node:fs";
 import test from "node:test";
 import { missingCompanies } from "../src/companies.js";
 import { withCompanyArt } from "../src/companyArt.js";
 
-test("all three C109 days share the 127 packaged company cuts", () => {
-  const files = readdirSync(
-    new URL("../public/companies/C109/", import.meta.url),
+test("the public build has no packaged corporate directory or images", () => {
+  assert.equal(
+    existsSync(new URL("../public/companies/C109/", import.meta.url)),
+    false,
   );
-  assert.equal(files.length, 127);
-  for (const day of [1, 2, 3]) {
-    const booths = missingCompanies([], day).map(withCompanyArt);
-    assert.deepEqual(
-      booths.map((b) => b.thumbnailUrl).sort(),
-      files.map((file) => "/companies/C109/" + file).sort(),
-    );
-  }
+  assert.deepEqual(missingCompanies([]), []);
 });
 
-test("saved company desks retain their own menus and custom thumbnails", () => {
+test("saved desks retain user images without requesting packaged cuts", () => {
   const booth = { day: 2, hall: "西3", space: "１１１１", imageUrl: "menu" };
-  const shown = withCompanyArt(booth);
-  assert.equal(shown.thumbnailUrl, "/companies/C109/1111.webp");
-  assert.equal(shown.imageUrl, "menu");
-  assert.equal(booth.thumbnailUrl, undefined);
+  assert.deepEqual(withCompanyArt(booth), { ...booth, corporate: true });
   assert.equal(
     withCompanyArt({ ...booth, thumbnailUrl: "custom" }).thumbnailUrl,
     "custom",
   );
-  const circle = { ...booth, hall: "东1" };
-  assert.equal(withCompanyArt(circle), circle);
 });

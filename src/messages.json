@@ -1125,6 +1125,7 @@
   "每位成员使用自己的 GitHub 账号，表格在本机加密和解密。": ["Each member uses their own GitHub account. Sheets are encrypted and decrypted locally.","各メンバーは自分の GitHub アカウントを使います。シートは端末内で暗号化・復号します。","每位成員使用自己的 GitHub 賬號，表格在本機加密和解密。","팀원은 각자의 GitHub 계정을 사용하며 시트 암호화와 복호화는 각 기기에서 처리합니다."],
   "比例尺": ["Scale","縮尺","比例尺","축척"],
   "没有匹配位置": ["No matching locations","該当する場所がありません","沒有匹配位置","일치하는 위치 없음"],
+  "本日尚未添加企业摊位": ["No corporate booths added for this day","この日の企業ブースはまだ登録されていません","本日尚未新增企業攤位","이 날짜에 추가한 기업 부스가 없습니다"],
   "没有匹配的企业摊位": ["No matching enterprise booths","企業ブースが一致しません","沒有匹配的企業攤位","일치하는 기업 부스가 없습니다."],
   "查找未完成，请重新搜索": ["Search interrupted. Search again to finish.","検索が中断されました。もう一度検索してください。","查找未完成，請重新搜尋","검색을 완료하지 못했습니다. 다시 검색하세요."],
   "没有匹配的摊位": ["No matching booths","該当するスペースがありません","沒有匹配的攤位","일치하는 부스가 없습니다."],
