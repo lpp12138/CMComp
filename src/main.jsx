@@ -309,6 +309,7 @@ function App() {
     [color, setColor] = useState(initialFilters?.color || 0),
     [receipt, setReceipt] = useState(null),
     printView = useRef(null),
+    printDraft = useRef(null),
     [hideList, setHideList] = useState(
       () => localStorage["cmcomp.map.hideList"] === "1",
     ),
@@ -873,7 +874,7 @@ function App() {
     [t, day],
   );
   const purchases = React.useMemo(
-    () => (page === 0 || page === 7 ? purchaseRows(t, day) : []),
+    () => (page === 0 ? purchaseRows(t, day) : []),
     [t, day, page],
   );
   const extra = React.useMemo(
@@ -888,19 +889,20 @@ function App() {
     }
     return entries;
   }, [t.items]);
-  const seen = React.useMemo(() => {
+  function seenOn(date) {
     try {
       return new Set(
         JSON.parse(
           localStorage[
-            "cmcomp.reader." + t.id + ":" + day + "." + day + ".seen"
+            "cmcomp.reader." + t.id + ":" + date + "." + date + ".seen"
           ] || "[]",
         ),
       );
     } catch {
       return new Set();
     }
-  }, [page, day, t.id]);
+  }
+  const seen = React.useMemo(() => seenOn(day), [page, day, t.id]);
   const enrichBooth = (v) => ({
     ...v,
     remaining: (entries.get(v.id) || []).reduce(
@@ -912,9 +914,23 @@ function App() {
     team: !isLocal || sharingList.shared(v),
     seen: seen.has(v.id),
   });
-  const printBooths = React.useMemo(
-    () => (page === 7 ? [...todays, ...extra].map(enrichBooth) : []),
-    [page, todays, extra, entries, isLocal, sharingList.sharedBooths, seen],
+  const printDays = React.useMemo(
+    () =>
+      page !== 7
+        ? null
+        : Object.fromEntries(
+            dayNumbers(t.event).map((n) => {
+              const viewed = seenOn(n);
+              const booths = [...t.booths, ...companies]
+                .filter((v) => v.day === n)
+                .map((v) => ({ ...enrichBooth(v), seen: viewed.has(v.id) }));
+              return [
+                n,
+                { booths, rows: purchaseRows(t, n), imageUrl: t.maps?.[n] },
+              ];
+            }),
+          ),
+    [page, t, companies, entries, isLocal, sharingList.sharedBooths],
   );
   const currentHalls = [...new Set(todays.map((v) => v.hall))].sort(
     (a, b) => halls.indexOf(a) - halls.indexOf(b),
@@ -1346,7 +1362,7 @@ function App() {
           fromList.current = true;
           return;
         }
-        if (![1, 2, 6].includes(page)) {
+        if (![1, 2, 6, 7].includes(page)) {
           focusBooth(result);
           go(0);
         }
@@ -1769,7 +1785,7 @@ function App() {
                   <em>{viewGit ? backend : isLocal ? "个人版" : "队伍版"}</em>
                 </h1>
               </div>
-              <div className="days">
+              <div className="days" hidden={page === 7}>
                 {(page === 3
                   ? [0, ...dayNumbers(t.event)]
                   : dayNumbers(t.event)
@@ -1928,14 +1944,20 @@ function App() {
             )}
             {page === 7 ? (
               <PrintMap
-                key={JSON.stringify([t.event, t.id, day, isLocal])}
+                key={JSON.stringify([t.event, t.id, isLocal])}
                 event={t.event}
                 day={day}
                 team={!isLocal}
                 scope={t.id}
-                booths={printBooths}
-                rows={purchases}
-                imageUrl={t.maps?.[day]}
+                days={printDays}
+                draft={printDraft}
+                onBooth={(v) => {
+                  date(v.day);
+                  active(v.id);
+                }}
+                onViewport={viewport}
+                onConnect={() => open("Circle.ms")}
+                connecting={modal === "Circle.ms"}
                 lastView={printView.current}
               />
             ) : page === 6 ? (
@@ -3178,7 +3200,7 @@ function App() {
                 )}
                 {!viewGit ? (
                   <InlineNote
-                    key={b.id}
+                    key={"note-" + b.id}
                     b={b}
                     save={async (note) => {
                       await writeWorkspace("booths/" + b.id, "PATCH", { note });

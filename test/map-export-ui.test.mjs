@@ -35,7 +35,10 @@ test("personal map exports the selected floor or view and remembers island detai
     .getByRole("button", { name: "打印地图", exact: true });
   await launch.click();
   const studio = page.locator(".print-map");
-  const purchaseTab = studio.getByRole("button", { name: "购买列表" });
+  const purchaseTab = studio.getByRole("button", {
+    name: "购买列表",
+    exact: true,
+  });
   await purchaseTab.click();
   await studio.getByText("当天暂无购买需求").waitFor();
   assert.ok(await studio.getByText("导出", { exact: true }).isDisabled());
@@ -135,8 +138,33 @@ test("personal map exports the selected floor or view and remembers island detai
       2048,
     );
   }
+  const surface = studio.locator(".print-surface");
+  const size = await surface.boundingBox();
+  await surface.click({
+    position: { x: size.width * 0.47, y: size.height * 0.5 },
+  });
+  const sheet = page.locator("dialog.booth-sheet");
+  await sheet.getByRole("button", { name: "编辑", exact: true }).click();
+  await page.locator('dialog input[name="name"]').fill("Circle A edited");
+  await page.locator('dialog button.primary[type="submit"]').click();
+  await page.locator("dialog[open]").waitFor({ state: "hidden" });
+  await studio.getByLabel("复制页").click();
+  await studio.getByLabel("日期", { exact: true }).selectOption("2");
+  await studio.getByLabel("购买内容").uncheck();
+  await studio.locator(".print-thumb").first().click();
+  assert.equal(
+    await studio.getByLabel("日期", { exact: true }).inputValue(),
+    "1",
+  );
+  assert.ok(await studio.getByLabel("购买内容").isChecked());
+  await studio.locator(".print-thumb").last().click();
+  assert.equal(
+    await studio.getByLabel("日期", { exact: true }).inputValue(),
+    "2",
+  );
+  await studio.getByLabel("删除页").click();
   await studio.getByLabel("分页").selectOption("2x1");
-  await studio.getByRole("button", { name: "添加视图" }).click();
+  await studio.getByRole("button", { name: "添加放大页" }).click();
   await studio.getByLabel("导出范围").selectOption("e123");
   assert.equal((await PDFDocument.load(await save("pdf"))).getPageCount(), 3);
   assert.deepEqual(Object.keys(unzipSync(await save("png"))), [
@@ -152,10 +180,44 @@ test("personal map exports the selected floor or view and remembers island detai
   assert.equal(await viewer.locator("#page option").count(), 3);
   await viewer.fill("#search", "新刊");
   await viewer.locator("#results button").first().click({ timeout: 3000 });
-  assert.match(await viewer.locator("#info").innerText(), /Circle A/);
+  assert.match(await viewer.locator("#info").innerText(), /Circle A edited/);
   await viewer.close();
   await purchaseTab.click();
-  assert.match((await save("csv")).toString(), /ケ54a,Circle A,新刊セット/);
+  const csv = page.waitForEvent("download");
+  await studio.getByText("导出筛选列表 CSV").click();
+  assert.match(
+    (await readFile(await (await csv).path())).toString(),
+    /ケ54a,Circle A edited,新刊セット/,
+  );
+  await studio.getByLabel("表格样式").selectOption("image");
+  await studio.getByLabel("复制页").click();
+  await studio.getByLabel("表格样式").selectOption("text");
+  await studio.getByRole("button", { name: "空白页", exact: true }).click();
+  await studio.getByRole("button", { name: "文本框", exact: true }).click();
+  await studio.getByLabel("文字内容").fill("集合地点");
+  await studio.getByLabel("上移一页").click();
+  assert.equal((await PDFDocument.load(await save("pdf"))).getPageCount(), 6);
+  await page.evaluate(() => {
+    const observer = new MutationObserver(() => {
+      const frame = document.querySelector("iframe");
+      if (!frame) return;
+      observer.disconnect();
+      frame.contentWindow.addEventListener("beforeprint", () => {
+        window.printedPages = [...frame.contentDocument.images].map(
+          (i) => i.className,
+        );
+      });
+    });
+    observer.observe(document.body, { childList: true });
+  });
+  await studio.getByRole("button", { name: "打印", exact: true }).click();
+  await page.waitForFunction(() => window.printedPages);
+  const printed = await page.evaluate(() => window.printedPages);
+  assert.equal(printed.length, 6);
+  assert.deepEqual(printed.slice(2, 5), ["tall", "wide", "tall"]);
+  await studio.locator(".print-thumb").nth(2).click();
+  assert.equal(await studio.getByLabel("表格样式").inputValue(), "image");
+  await studio.getByLabel("导出页", { exact: true }).selectOption("one");
   assert.equal((await PDFDocument.load(await save("pdf"))).getPageCount(), 1);
   await page
     .locator(".bar nav")

@@ -1,32 +1,45 @@
-import React, { useEffect, useMemo, useRef, useState } from "react";
+import React, {
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  useReducer,
+  useCallback,
+} from "react";
 import {
   Download,
-  Plus,
   Trash2,
+  Copy,
+  Undo2,
+  Redo2,
+  Type,
+  Printer,
+  FilePlus,
   ListChecks,
   Map as MapIcon,
+  ZoomIn,
 } from "lucide-react";
 import { language, tr } from "./i18n.js";
 import { c109 } from "./layout.js";
-import { hallBoxes, stops, eventNodes, layersList } from "./venueData.js";
-import {
-  atlasKey,
-  read,
-  initialLayers,
-  emptyRoute,
-  mapBooths,
-  routePoints,
-  walkingRoute,
-  floorBounds,
-} from "./mapScene.js";
-import { islandView } from "./mapIslands.js";
+import { layersList } from "./venueData.js";
 import { pointName } from "./Overview.jsx";
-import { purchaseCsv, purchasePages } from "./purchaseExport.js";
-import { mapPdf } from "./mapPdf.js";
+import { purchaseCsv } from "./purchaseExport.js";
 import { PrintPreview } from "./PrintPreview.jsx";
 import { PrintMarks } from "./PrintMarks.jsx";
-import { filterMarks, initialFilter } from "./printMarks.js";
-import { exportPlan } from "./printPlan.js";
+import { PrintRail } from "./PrintRail.jsx";
+import { NoteControls, PrintNotes } from "./PrintNotes.jsx";
+import { createNote, paintNotes } from "./printNotes.js";
+import {
+  areasFor,
+  history,
+  newPage,
+  nextId,
+  pageSource,
+  resizePage,
+} from "./printDocument.js";
+import { exportPlan, paperCanvas, pageRects, fitPage } from "./printPlan.js";
+import { renderMap } from "./mapExport.js";
+import { usePrintCuts } from "./usePrintCuts.js";
 import "./print-map.css";
 
 function download(blob, name) {
@@ -65,54 +78,104 @@ function LayerChecks({ options, layers, setLayers }) {
     </div>
   );
 }
-function PrintList({ rows }) {
-  if (!rows.length) return <p>当天暂无购买需求</p>;
+function useSource(page, ctx) {
+  const { kind, day, filter, layers, radius, floor, edge, part, pictures } =
+    page;
+  return useMemo(
+    () => pageSource(page, ctx),
+    [ctx, kind, day, filter, layers, radius, floor, edge, part, pictures],
+  );
+}
+function LocalImage({ url, day, loaded }) {
+  useEffect(() => {
+    if (!url) return;
+    const image = new Image();
+    image.onload = () =>
+      loaded(day, {
+        url,
+        image,
+        ratio: image.naturalWidth / image.naturalHeight,
+      });
+    image.onerror = () => loaded(day, null);
+    image.src = url;
+    return () => {
+      image.onload = image.onerror = null;
+    };
+  }, [url, day, loaded]);
+  return null;
+}
+function StaticPage({ source, page, index, count, children, clear, enlarged }) {
+  const ref = useRef(null);
+  useEffect(() => {
+    let stale = false;
+    async function paint() {
+      await source.list?.preload();
+      if (stale) return;
+      const canvas = paperCanvas(page, source, index, count);
+      ref.current.replaceChildren(canvas);
+    }
+    paint();
+    return () => {
+      stale = true;
+    };
+  }, [source, page.rect, index, count]);
   return (
-    <div className="print-list">
-      <table>
-        <thead>
-          <tr>
-            {["摊位", "物品名称", "需求人", "单价", "已购", "待购", "小计"].map(
-              (v) => (
-                <th key={v}>{tr(v)}</th>
-              ),
-            )}
-          </tr>
-        </thead>
-        <tbody>
-          {rows.map((r, i) => (
-            <tr key={i}>
-              <td>
-                {r.hall} {r.space}
-                <small>{r.circle}</small>
-              </td>
-              <td>
-                {r.name}
-                <small>
-                  {r.bundle} {r.limit && tr("限购") + " " + r.limit}
-                </small>
-              </td>
-              <td>{r.requester}</td>
-              <td>¥{r.price}</td>
-              <td>
-                {r.purchased} / {r.quantity}
-              </td>
-              <td>{r.remaining}</td>
-              <td>¥{r.subtotal}</td>
-            </tr>
-          ))}
-        </tbody>
-        <tfoot>
-          <tr>
-            <th colSpan={6}>{tr("预计")}</th>
-            <th>
-              ¥{rows.reduce((n, r) => n + r.subtotal, 0).toLocaleString()}
-            </th>
-          </tr>
-        </tfoot>
-      </table>
+    <div
+      className="print-preview static-page"
+      data-enlarged={enlarged || undefined}
+    >
+      <div
+        className="print-surface"
+        onPointerDown={clear}
+        style={{ "--aspect": page.rect.w / page.rect.h }}
+      >
+        <div ref={ref} />
+        {children}
+      </div>
     </div>
   );
+}
+
+// Serialize thumbnail renders so a grid split never allocates all full-size
+// canvases at once. Superseded jobs are discarded before rendering.
+function ThumbnailJob({ page, index, count, ctx, queue, store }) {
+  useEffect(() => {
+    let stale = false;
+    const timer = setTimeout(() => {
+      queue.current = queue.current
+        .then(async () => {
+          if (stale) return;
+          const source = pageSource(page, ctx);
+          if (source.list) await source.list.preload();
+          const canvas = source.options
+            ? fitPage(
+                await renderMap(source.options, page.rect, page.edge, {
+                  preview: true,
+                }),
+                page,
+              )
+            : paperCanvas(page, source, index, count);
+          if (!stale) {
+            const small = document.createElement("canvas");
+            const scale = 300 / Math.max(canvas.width, canvas.height);
+            small.width = Math.max(1, Math.round(canvas.width * scale));
+            small.height = Math.max(1, Math.round(canvas.height * scale));
+            small
+              .getContext("2d")
+              .drawImage(canvas, 0, 0, small.width, small.height);
+            paintNotes(small, page.notes);
+            store(page.id, small);
+          }
+          canvas.width = 0;
+        })
+        .catch(console.error);
+    }, 300);
+    return () => {
+      stale = true;
+      clearTimeout(timer);
+    };
+  }, [page, ctx, index, count]);
+  return null;
 }
 
 export function PrintMap({
@@ -120,174 +183,233 @@ export function PrintMap({
   day,
   team,
   scope,
-  booths,
-  rows,
-  imageUrl,
+  days,
+  draft,
+  onBooth,
   lastView,
+  onViewport,
+  onConnect,
+  connecting,
 }) {
-  const key = atlasKey(event, day, team, scope);
-  const detail = c109(event);
-  const [saved] = useState(() => read("cmcomp.layers.v2", initialLayers));
-  const [walk] = useState(() => read(key + ".walk", emptyRoute));
-  const [layers, setLayers] = useState(() => ({
-    ...saved.layers,
-    markedNumbers: true,
-  }));
-  const [radius, setRadius] = useState(saved.radius ?? "all");
-  const [filter, setFilter] = useState(() =>
-    saved.layers.todo ? { ...initialFilter, group: "pending" } : initialFilter,
-  );
-  const [list, setList] = useState(false);
-  const [edge, setEdge] = useState(2048);
-  const [format, setFormat] = useState("pdf");
-  const [listFormat, setListFormat] = useState("pdf");
-  const [job, setJob] = useState("");
+  const key = JSON.stringify([event, scope, team]);
+  const [local, setLocal] = useState({});
   const [notice, setNotice] = useState("");
+  const [job, setJob] = useState("");
+  const [selected, selectNote] = useState(null);
+  const [enlarged, enlarge] = useState(false);
+  const [format, setFormat] = useState("pdf");
+  const [current, setCurrent] = useState(false);
+  const [thumbs, setThumbs] = useState({});
+  const queue = useRef(Promise.resolve());
   const controller = useRef(null);
-  const [local, setLocal] = useState(null);
-  const [origin] = useState(() =>
-    lastView?.key === key && (lastView.floor || imageUrl)
-      ? lastView
-      : { floor: 1, rect: floorBounds[1] },
-  );
-  const [sheets, setSheets] = useState(() => [
-    { area: "view", ...origin, base: origin.rect, grid: single },
-  ]);
-  const [active, setActive] = useState(0);
-  const sheet = sheets[active];
-  const { floor, area, rect, grid } = sheet;
-  const total = sheets.reduce((sum, s) => sum + s.grid.rows * s.grid.cols, 0);
-  useEffect(() => () => controller.current?.abort(), []);
-  useEffect(() => {
-    if (!imageUrl) return;
-    const image = new Image();
-    image.onload = () =>
-      setLocal({ image, ratio: image.naturalWidth / image.naturalHeight });
-    image.onerror = () => setNotice(tr("本地底图无法载入"));
-    image.src = imageUrl;
-    return () => {
-      image.onload = image.onerror = null;
-    };
-  }, [imageUrl]);
-  const filtered = useMemo(() => filterMarks(booths, filter), [booths, filter]);
-  const items = useMemo(() => {
-    const ids = new Set(filtered.map((b) => b.id));
-    return rows.filter((r) => ids.has(r.boothId));
-  }, [filtered, rows]);
-  const scene = useMemo(() => {
-    const { marked, destinations } = mapBooths(filtered, detail, false);
-    const points = routePoints(destinations, walk, detail, day);
-    const route = walkingRoute(points, walk, detail, day);
-    return {
-      day,
-      detail,
-      marked,
-      route,
-      blockades: walk.barriers,
-      closed: walk.closed,
-      rows: items,
-      tr,
+  const controls = useRef(null);
+  const busy = !!job;
+  const loaded = useCallback((d, value) => {
+    if (!value) setNotice(tr("本地底图无法载入"));
+    setLocal((prev) => ({ ...prev, [d]: value }));
+  }, []);
+  const ctx = useMemo(
+    () => ({
+      event,
+      team,
+      scope,
       pointName,
-    };
-  }, [filtered, items, walk, day, detail]);
-  const islands = useMemo(
-    () =>
-      detail && radius !== "all"
-        ? islandView(day, 1, scene.marked, +radius)
-        : null,
-    [detail, radius, day, scene.marked],
+      days: Object.fromEntries(
+        Object.entries(days).map(([n, data]) => [
+          n,
+          { ...data, local: local[n]?.url === data.imageUrl ? local[n] : null },
+        ]),
+      ),
+    }),
+    [event, team, scope, days, local],
   );
-  const byFloor = useMemo(
+  const views = useMemo(
     () =>
-      [0, 1, 2, 3, 4].map((f) => ({
-        ...scene,
-        layers,
-        edge,
-        floor: f,
-        islands: f === 1 ? islands : null,
-        paper: f === 0 && local ? { ...local, booths: filtered } : null,
-        enabled: [
-          ...Object.values(stops),
-          ...(detail ? eventNodes : []),
-        ].filter((p) => p.floor === f && layers[p.kind]),
-      })),
-    [scene, layers, edge, islands, local, filtered, detail],
+      Object.fromEntries(
+        Object.entries(ctx.days).map(([d, data]) => [
+          d,
+          areasFor({ event, team, scope, lastView, day: +d, ...data }),
+        ]),
+      ),
+    [ctx, lastView],
   );
-  const areas = { view: { ...origin, title: tr("当前视野") } };
-  for (const [f, box] of Object.entries(floorBounds))
-    areas["floor" + f] = {
-      floor: +f,
-      rect: box,
-      title: tr("当前整层") + " · " + f + "F",
-    };
-  if (detail)
-    for (const p of Object.values(hallBoxes))
-      areas[p.group] = {
-        floor: p.floor,
-        title: tr(p.name),
-        rect: { x: p.x - 2, y: p.y - 2, w: p.w + 4, h: p.h + 4 },
-      };
-  if (local)
-    areas.local = {
-      floor: 0,
-      title: tr("本地底图"),
-      rect: { x: 0, y: 0, w: 100, h: 100 / local.ratio },
-    };
-  function patch(diff) {
+  const [state, dispatch] = useReducer(history, null, () => ({
+    past: [],
+    future: [],
+    present:
+      draft.current?.key === key
+        ? draft.current.present
+        : { pages: [newPage(day, "map", views[day].view)], active: 0 },
+  }));
+  const { pages, active } = state.present;
+  const page = pages[active];
+  const { layers, radius, floor, rect, kind, notes } = page;
+  const map = kind === "map",
+    list = kind === "list",
+    detail = c109(event);
+  const areas = views[page.day];
+  const source = useSource(page, ctx);
+  const cuts = usePrintCuts({
+    options: source.options,
+    rect,
+    onViewport,
+    team,
+    disabled: connecting,
+  });
+  const store = useCallback(
+    (id, image) => setThumbs((old) => ({ ...old, [id]: image })),
+    [],
+  );
+  useEffect(
+    () => () => {
+      controller.current?.abort();
+    },
+    [],
+  );
+  useEffect(() => {
+    draft.current = { key, present: state.present };
+  }, [state.present]);
+  useEffect(() => {
+    selectNote(null);
+    controls.current.scrollTop = 0;
+    setThumbs((old) => Object.fromEntries(pages.map((p) => [p.id, old[p.id]])));
+  }, [page.id, pages.length]);
+  function act(type, params = {}) {
     setNotice("");
-    setSheets((prev) =>
-      prev.map((v, i) => (i === active ? { ...v, ...diff } : v)),
+    dispatch({ type, ...params });
+  }
+  function patch(diff, group) {
+    act("patch", { diff, group, time: Date.now() });
+  }
+  const setLayers = (layers) => patch({ layers }),
+    setRadius = (radius) => patch({ radius });
+  const noteProps = {
+    notes,
+    selected,
+    onSelect: selectNote,
+    onChange: (notes) => patch({ notes }, "notes"),
+    disabled: busy,
+  };
+  function addNote() {
+    const note = createNote(nextId());
+    note.y += 0.1 * (notes.length % 7);
+    patch({ notes: [...notes, note] });
+    selectNote(note.id);
+    requestAnimationFrame(() =>
+      controls.current?.querySelector("textarea")?.focus(),
     );
   }
-  function choose(area) {
-    const { rect, floor } = areas[area];
-    patch({ area, rect, base: rect, floor });
-    if (floor === 4 && !layers.companies)
-      setLayers({ ...layers, companies: true });
+  function choose(area, d = page.day) {
+    const { rect, floor } = views[d][area];
+    patch({
+      day: d,
+      area,
+      rect,
+      base: rect,
+      floor,
+      layers: floor === 4 ? { ...layers, companies: true } : layers,
+    });
   }
-  function add() {
-    setSheets([...sheets, { ...sheet, grid: single }]);
-    setActive(sheets.length);
+  function add(kind) {
+    const p = newPage(page.day, kind, areas.view);
+    p.filter = page.filter;
+    const count = kind === "list" ? pageSource(p, ctx).count : 1;
+    act("insert", {
+      pages: Array.from({ length: count || 1 }, (_, part) => ({
+        ...p,
+        id: nextId(),
+        part,
+      })),
+    });
   }
-  function remove() {
-    setSheets(sheets.filter((_, i) => i !== active));
-    setActive(Math.max(0, active - 1));
+  function duplicate(zoom) {
+    act("insert", {
+      pages: [
+        {
+          ...page,
+          id: nextId(),
+          rect: zoom
+            ? {
+                x: rect.x + rect.w / 4,
+                y: rect.y + rect.h / 4,
+                w: rect.w / 2,
+                h: rect.h / 2,
+              }
+            : rect,
+        },
+      ],
+    });
   }
-  async function save() {
+  function split(grid) {
+    const [cols, rows] = grid.split("x").map(Number);
+    act("replace", {
+      pages: pageRects({ rect, grid: { cols, rows } }).map((rect) => ({
+        ...page,
+        id: nextId(),
+        rect,
+        base: rect,
+      })),
+    });
+  }
+  function title(p) {
+    return (
+      p.name ||
+      (p.kind === "blank"
+        ? tr("空白页")
+        : "D" +
+          p.day +
+          " · " +
+          (p.kind === "map"
+            ? views[p.day][p.area]?.title
+            : tr(p.pictures ? "图文购买表" : "文字购买表") +
+              " " +
+              (p.part + 1)))
+    );
+  }
+  const chosen = current ? [page] : pages;
+  const pending = chosen.some(
+    (p) => p.kind === "map" && !p.floor && !ctx.days[p.day].local,
+  );
+  async function save(type) {
     const abort = new AbortController();
     controller.current = abort;
     setNotice("");
     setJob(tr("生成中…"));
-    const context = { event, day, tr, language };
     try {
-      let file;
-      if (list) {
-        const blob =
-          listFormat === "csv"
-            ? purchaseCsv(items, tr)
-            : await mapPdf(await purchasePages(items, context));
-        file = { blob, ext: listFormat };
-      } else {
-        const plan = sheets.map((s) => ({
-          ...s,
-          title: areas[s.area].title,
-          options: byFloor[s.floor],
-        }));
-        file = await exportPlan(
-          plan,
-          format,
-          context,
-          (i, n) => setJob(i + " / " + n),
-          abort.signal,
-        );
-      }
-      if (abort.signal.aborted) return;
-      download(
-        file.blob,
-        [event, "Day" + day, list ? "purchases" : "map"].join("-") +
-          "." +
-          file.ext,
+      const sheets = chosen.map((p) => ({
+        ...p,
+        title: title(p),
+        source: pageSource(p, ctx),
+      }));
+      const empty = sheets.findIndex(
+        (p) => p.kind === "list" && !p.source.list,
       );
+      if (empty !== -1) {
+        act("select", {
+          index: pages.findIndex((p) => p.id === sheets[empty].id),
+        });
+        setNotice(
+          sheets[empty].source.count
+            ? tr("列表已缩短，请重新选择分页或删除本页。")
+            : tr("当天暂无购买需求"),
+        );
+        return;
+      }
+      const context = {
+        event,
+        day: chosen.every((p) => p.day === page.day) ? page.day : null,
+        tr,
+        language,
+      };
+      const file = await exportPlan(
+        sheets,
+        type,
+        context,
+        (i, n) => setJob(i + " / " + n),
+        abort.signal,
+      );
+      if (abort.signal.aborted) return;
+      if (file.blob) download(file.blob, event + "-print." + file.ext);
       setNotice(
         [
           file.omitted &&
@@ -306,181 +428,399 @@ export function PrintMap({
       setJob("");
     }
   }
-  const busy = !!job;
-  const waitForPaper = sheets.some((s) => s.floor === 0) && !local;
+  const blocked = pending || (list && !source.list);
+  const connectCuts = ["login", "unavailable", "updateExtension"].includes(
+    cuts.state,
+  );
   return (
     <section className="print-map">
-      <div className="print-work">
-        <div className="print-toolbar">
-          <button
-            aria-pressed={!list}
-            disabled={busy}
-            onClick={() => setList(false)}
-          >
-            <MapIcon size={16} />
-            地图预览
+      {Object.entries(days).map(([d, data]) => (
+        <LocalImage key={d} day={d} url={data.imageUrl} loaded={loaded} />
+      ))}
+      {pages.map((p, i) => (
+        <ThumbnailJob
+          key={p.id}
+          page={p}
+          index={p.kind === "list" ? i : 0}
+          count={p.kind === "list" ? pages.length : 1}
+          ctx={ctx}
+          queue={queue}
+          store={store}
+        />
+      ))}
+      <div className="print-toolbar">
+        <fieldset disabled={busy}>
+          <button onClick={() => add("map")}>
+            <MapIcon />
+            地图页
           </button>
-          <button
-            aria-pressed={list}
-            disabled={busy}
-            onClick={() => setList(true)}
-          >
-            <ListChecks size={16} />
+          <button onClick={() => add("list")}>
+            <ListChecks />
             购买列表
           </button>
-          {!list && (
-            <strong>
-              {total} {language === "en" && total === 1 ? "page" : tr("页")}
-            </strong>
-          )}
-        </div>
-        {list ? (
-          <PrintList rows={items} />
-        ) : (
-          <>
-            <div className="print-sheets">
-              {sheets.map((s, i) => (
-                <button
-                  key={i}
-                  disabled={busy}
-                  aria-pressed={i === active}
-                  onClick={() => setActive(i)}
-                >
-                  {i + 1} · {areas[s.area]?.title}
-                </button>
-              ))}
-              <button disabled={busy} onClick={add}>
-                <Plus size={15} />
-                添加视图
-              </button>
-              {sheets.length > 1 && (
-                <button disabled={busy} aria-label="移除视图" onClick={remove}>
-                  <Trash2 size={15} />
-                </button>
-              )}
-            </div>
-            {!floor && !local ? (
-              <p>本地底图</p>
-            ) : (
-              <PrintPreview
-                options={byFloor[floor]}
-                startPage={
-                  1 +
-                  sheets
-                    .slice(0, active)
-                    .reduce((sum, s) => sum + s.grid.cols * s.grid.rows, 0)
-                }
-                rect={rect}
-                grid={grid}
-                disabled={busy}
-                onChange={(rect) => patch({ rect })}
-                onReset={() => patch({ rect: sheet.base })}
-              />
-            )}
-          </>
-        )}
+          <button onClick={() => add("blank")}>
+            <FilePlus />
+            空白页
+          </button>
+          <button onClick={addNote}>
+            <Type />
+            文本框
+          </button>
+          <button
+            title="复制页"
+            aria-label="复制页"
+            onClick={() => duplicate(false)}
+          >
+            <Copy />
+          </button>
+          <button
+            title="删除页"
+            aria-label="删除页"
+            disabled={pages.length === 1}
+            onClick={() => act("delete")}
+          >
+            <Trash2 />
+          </button>
+          <button
+            aria-label="撤销"
+            title="撤销"
+            disabled={!state.past.length}
+            onClick={() => act("undo")}
+          >
+            <Undo2 />
+          </button>
+          <button
+            aria-label="重做"
+            title="重做"
+            disabled={!state.future.length}
+            onClick={() => act("redo")}
+          >
+            <Redo2 />
+          </button>
+        </fieldset>
         <div className="print-save">
+          <select
+            aria-label="导出页"
+            disabled={busy}
+            value={current ? "one" : "all"}
+            onChange={(e) => setCurrent(e.target.value === "one")}
+          >
+            <option value="all">全部页面</option>
+            <option value="one">当前页</option>
+          </select>
           <select
             aria-label="导出格式"
             disabled={busy}
-            value={list ? listFormat : format}
-            onChange={(e) => (list ? setListFormat : setFormat)(e.target.value)}
+            value={format}
+            onChange={(e) => setFormat(e.target.value)}
           >
             <option value="pdf">PDF · A4</option>
-            {list ? (
-              <option value="csv">CSV</option>
-            ) : (
-              <>
-                <option value="png">{total === 1 ? "PNG" : "PNG · ZIP"}</option>
-                <option value="html">交互式 HTML</option>
-              </>
-            )}
+            <option value="png">
+              {chosen.length === 1 ? "PNG" : "PNG · ZIP"}
+            </option>
+            <option value="html">交互式 HTML</option>
           </select>
-          {!list && (
-            <select
-              aria-label="图片长边"
-              disabled={busy}
-              value={edge}
-              onChange={(e) => setEdge(+e.target.value)}
-            >
-              <option value="2048">2048 px</option>
-              <option value="4096">4096 px</option>
-            </select>
-          )}
           {busy ? (
             <button onClick={() => controller.current?.abort()}>
               {job} · {tr("取消")}
             </button>
           ) : (
-            <button
-              className="primary"
-              disabled={list ? !items.length : waitForPaper}
-              onClick={save}
-            >
-              <Download />
-              导出
+            <>
+              <button
+                disabled={blocked}
+                aria-label="打印"
+                title="打印"
+                onClick={() => save("print")}
+              >
+                <Printer />
+              </button>
+              <button
+                disabled={blocked}
+                className="primary"
+                onClick={() => save(format)}
+              >
+                <Download />
+                导出
+              </button>
+            </>
+          )}
+        </div>
+      </div>
+      {notice && (
+        <small className="print-status" role="status">
+          {notice}
+        </small>
+      )}
+      <PrintRail
+        pages={pages.map((p) => ({
+          ...p,
+          title: title(p),
+          thumb: thumbs[p.id],
+        }))}
+        active={active}
+        select={(index) => act("select", { index })}
+        move={(from, to) => act("move", { from, to })}
+        disabled={busy}
+      />
+      <div className="print-work">
+        <div className="print-heading">
+          <strong>
+            {active + 1} / {pages.length}
+          </strong>
+          <input
+            disabled={busy}
+            aria-label="页面名称"
+            placeholder={title(page)}
+            value={page.name}
+            onChange={(e) => patch({ name: e.target.value }, "name")}
+          />
+          {map && (
+            <button disabled={busy} onClick={() => duplicate(true)}>
+              <ZoomIn />
+              添加放大页
+            </button>
+          )}
+          {list && source.list && (
+            <button aria-pressed={enlarged} onClick={() => enlarge(!enlarged)}>
+              <ZoomIn />
+              {enlarged ? tr("适应窗口") : tr("放大")}
             </button>
           )}
         </div>
-        {notice && <small role="status">{notice}</small>}
+        {map ? (
+          !floor && !source.options.paper ? (
+            <p>本地底图</p>
+          ) : (
+            <PrintPreview
+              key={page.id}
+              options={source.options}
+              rect={rect}
+              grid={single}
+              startPage={active + 1}
+              disabled={busy}
+              onChange={(rect) => patch({ rect }, "rect")}
+              onReset={() => patch({ rect: page.base })}
+              onBooth={onBooth}
+              onBackground={() => selectNote(null)}
+            >
+              <PrintNotes {...noteProps} />
+            </PrintPreview>
+          )
+        ) : list && !source.list ? (
+          <p>
+            {source.count
+              ? tr("列表已缩短，请重新选择分页或删除本页。")
+              : tr("当天暂无购买需求")}
+          </p>
+        ) : (
+          <StaticPage
+            key={page.id}
+            enlarged={list && enlarged}
+            page={page}
+            source={source}
+            index={active}
+            count={pages.length}
+            clear={() => selectNote(null)}
+          >
+            <PrintNotes {...noteProps} />
+          </StaticPage>
+        )}
+        {map && <small>拖动或缩放地图，点击摊位编辑详情。</small>}
+        {map && cuts.state && !["idle", "done"].includes(cuts.state) && (
+          <small role="status">
+            {cuts.state === "loading" ? (
+              tr("正在加载摊位图…")
+            ) : (
+              <>
+                {tr("部分摊位暂无图片")}
+                <button
+                  disabled={busy || connecting}
+                  onClick={connectCuts ? onConnect : cuts.retry}
+                >
+                  {tr(connectCuts ? "连接 Circle.ms" : "重试")}
+                </button>
+              </>
+            )}
+          </small>
+        )}
       </div>
-      <fieldset className="print-controls" disabled={busy}>
-        {!list && (
-          <div className="print-settings">
+      <fieldset className="print-controls" ref={controls} disabled={busy}>
+        <NoteControls {...noteProps} />
+        <strong>本页设置</strong>
+        <div className="print-settings">
+          {kind !== "blank" && (
             <label>
-              导出范围
+              日期
               <select
-                aria-label="导出范围"
-                value={area}
-                onChange={(e) => choose(e.target.value)}
+                aria-label="日期"
+                value={page.day}
+                onChange={(e) =>
+                  map
+                    ? choose(
+                        views[e.target.value][page.area] ? page.area : "view",
+                        +e.target.value,
+                      )
+                    : patch({ day: +e.target.value, part: 0 })
+                }
               >
-                {Object.entries(areas).map(([id, v]) => (
-                  <option key={id} value={id}>
-                    {v.title}
+                {Object.keys(days).map((d) => (
+                  <option key={d} value={d}>
+                    Day {d}
                   </option>
                 ))}
               </select>
             </label>
-            <label>
-              分页
-              <select
-                aria-label="分页"
-                value={grid.cols + "x" + grid.rows}
-                onChange={(e) => {
-                  const [cols, rows] = e.target.value.split("x").map(Number);
-                  patch({ grid: { cols, rows } });
-                }}
-              >
-                <option value="1x1">单页</option>
-                <option value="2x1">2 × 1</option>
-                <option value="1x2">1 × 2</option>
-                <option value="2x2">2 × 2</option>
-                <option value="3x2">3 × 2</option>
-                <option value="3x3">3 × 3</option>
-              </select>
-            </label>
-            {detail && floor === 1 && (
+          )}
+          {list && (
+            <>
               <label>
-                摊位显示
+                表格样式
                 <select
-                  aria-label="摊位显示"
-                  value={radius}
-                  onChange={(e) => setRadius(e.target.value)}
+                  aria-label="表格样式"
+                  value={page.pictures ? "image" : "text"}
+                  onChange={(e) =>
+                    patch({ pictures: e.target.value === "image" })
+                  }
                 >
-                  <option value="all">全部摊位</option>
-                  <option value="0">仅标记</option>
-                  <option value="1">标记及周围 1 桌</option>
-                  <option value="2">标记及周围 2 桌</option>
+                  <option value="text">文字购买表</option>
+                  <option value="image">图文购买表</option>
                 </select>
               </label>
-            )}
-            <small>
-              拖动和缩放预览调整范围。添加视图可将多个展馆合并导出。
-            </small>
-          </div>
+              {(source.count > 1 || (source.count === 1 && !source.list)) && (
+                <label>
+                  列表分页
+                  <select
+                    aria-label="列表分页"
+                    value={source.list ? source.part : ""}
+                    onChange={(e) => patch({ part: +e.target.value })}
+                  >
+                    {!source.list && (
+                      <option value="" disabled>
+                        列表分页
+                      </option>
+                    )}
+                    {Array.from({ length: source.count }, (_, i) => (
+                      <option key={i} value={i}>
+                        {i + 1} / {source.count}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              )}
+              <button
+                disabled={!source.items.length}
+                onClick={() =>
+                  download(
+                    purchaseCsv(source.items, tr),
+                    event + "-Day" + page.day + "-purchases.csv",
+                  )
+                }
+              >
+                导出筛选列表 CSV
+              </button>
+            </>
+          )}
+          {map && (
+            <>
+              <label>
+                导出范围
+                <select
+                  aria-label="导出范围"
+                  value={page.area}
+                  onChange={(e) => choose(e.target.value)}
+                >
+                  {Object.entries(areas).map(([k, v]) => (
+                    <option key={k} value={k}>
+                      {v.title}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <label>
+                图片长边
+                <select
+                  aria-label="图片长边"
+                  value={page.edge}
+                  onChange={(e) => patch({ edge: +e.target.value })}
+                >
+                  <option value="2048">2048 px</option>
+                  <option value="4096">4096 px</option>
+                </select>
+              </label>
+              <label>
+                分页
+                <select
+                  aria-label="分页"
+                  value=""
+                  onChange={(e) => split(e.target.value)}
+                >
+                  <option value="" disabled>
+                    切分本页
+                  </option>
+                  {["2x1", "1x2", "2x2", "3x2", "3x3"].map((g) => (
+                    <option key={g} value={g}>
+                      {g.replace("x", " × ")}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              {detail && floor === 1 && (
+                <label>
+                  摊位显示
+                  <select
+                    aria-label="摊位显示"
+                    value={radius}
+                    onChange={(e) => setRadius(e.target.value)}
+                  >
+                    <option value="all">全部摊位</option>
+                    <option value="0">仅标记</option>
+                    <option value="1">标记及周围 1 桌</option>
+                    <option value="2">标记及周围 2 桌</option>
+                  </select>
+                </label>
+              )}
+            </>
+          )}
+          {!list && (
+            <label>
+              页面比例
+              <select
+                aria-label="页面比例"
+                value={
+                  Math.abs(rect.w / rect.h - 297 / 210) < 0.001
+                    ? "wide"
+                    : Math.abs(rect.w / rect.h - 210 / 297) < 0.001
+                      ? "tall"
+                      : "auto"
+                }
+                onChange={(e) =>
+                  patch({
+                    rect:
+                      e.target.value === "auto"
+                        ? page.base
+                        : resizePage(
+                            rect,
+                            e.target.value === "wide" ? 297 / 210 : 210 / 297,
+                          ),
+                  })
+                }
+              >
+                <option value="auto">原始范围</option>
+                <option value="wide">A4 横向</option>
+                <option value="tall">A4 纵向</option>
+              </select>
+            </label>
+          )}
+        </div>
+        {kind !== "blank" && (
+          <PrintMarks
+            key={page.id + "-" + page.day}
+            booths={days[page.day].booths}
+            filter={page.filter}
+            onChange={(filter) => patch({ filter, part: 0 })}
+          />
         )}
-        <PrintMarks booths={booths} filter={filter} onChange={setFilter} />
-        {!list && (
+        {map && (
           <>
             <strong>地图图层</strong>
             <LayerChecks
@@ -512,7 +852,6 @@ export function PrintMap({
             {!detail && floor !== 0 && <small>场馆示意 · 本届配置待公布</small>}
           </>
         )}
-        <small>筛选应用于所有视图和购买列表。</small>
       </fieldset>
     </section>
   );

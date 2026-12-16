@@ -324,7 +324,7 @@ async function pngUrl(blob) {
 export async function printHtml(pages, { event, day, language = "zh-CN" }) {
   const lang = Object.hasOwn(strings, language) ? language : "zh-CN";
   const data = {
-    title: event + " · Day " + day,
+    title: day ? event + " · Day " + day : event,
     labels: strings[lang],
     pages: [],
   };

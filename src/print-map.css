@@ -1,8 +1,12 @@
 .print-map {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(302px, 26%);
-  gap: 16px;
-  --print-height: clamp(340px, calc(100dvh - 410px), 770px);
+  grid-template-columns: clamp(144px, 13vw, 182px) minmax(0, 1fr) minmax(
+      287px,
+      25%
+    );
+  gap: 12px;
+  --rail-height: calc(var(--print-height) + 124px);
+  --print-height: clamp(340px, calc(100dvh - 306px), 770px);
   align-items: start;
 }
 .print-work,
@@ -23,50 +27,89 @@
   min-height: 34px;
   padding: 6px 10px;
 }
-.print-work button {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-}
-.print-work button[aria-pressed="true"] {
-  background: #eeefff;
-  color: #4642c5;
-  border-color: #c7c6ff;
+
+.top .days[hidden] {
+  display: none;
 }
 .print-toolbar,
+.print-toolbar fieldset,
+.print-heading,
 .print-save,
-.print-sheets {
+.print-map button {
   display: flex;
   align-items: center;
   gap: 6px;
+}
+.print-map button {
+  justify-content: center;
+}
+.print-toolbar,
+.print-status {
+  grid-column: 1/-1;
+}
+.print-toolbar {
+  background: var(--panel, #fff);
+  border: 1px solid var(--line);
+  padding: 9px;
+  border-radius: 14px;
   flex-wrap: wrap;
 }
-.print-toolbar strong {
+.print-toolbar fieldset {
+  flex-direction: row;
+  padding: 0;
+  border: none;
+  margin: 0;
+  min-width: 0;
+  flex-wrap: wrap;
+}
+.print-toolbar button,
+.print-heading button {
+  white-space: nowrap;
+}
+.print-map :is(.print-heading, .print-toolbar) svg {
+  width: 16px;
+  height: 16px;
+}
+.print-save {
   margin-left: auto;
-  color: var(--gray);
-  font-size: 13px;
-}
-.print-sheets {
-  overflow-x: auto;
-  flex-wrap: nowrap;
-  scrollbar-width: thin;
-}
-.print-sheets button {
-  font-size: 12px;
-  min-height: 30px;
-  padding: 4px 8px;
-  flex: none;
+  min-width: 0;
 }
 .print-save select {
   width: auto;
+  min-width: 0;
 }
-.print-save button {
-  margin-left: auto;
-  min-width: 115px;
+.print-heading input {
+  min-width: 0;
+  flex: 1;
+  font-size: 14px;
+}
+.print-heading strong {
+  white-space: nowrap;
+  font-size: 13px;
+  color: var(--gray);
+}
+.print-map .static-page {
+  padding: 12px;
+}
+.print-map .static-page[data-enlarged] {
+  display: block;
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+.print-map .static-page[data-enlarged] .print-surface {
+  width: max(100%, 827px);
+  touch-action: pan-x pan-y;
+}
+.print-map .print-work small button {
+  display: inline-flex;
+  margin-inline-start: 8px;
+}
+.print-map .static-page .print-surface {
+  cursor: default;
 }
 .print-controls {
   font-size: 14px;
-  max-height: calc(var(--print-height) + 174px);
+  max-height: var(--rail-height);
   overflow: auto;
   scrollbar-width: thin;
 }
@@ -119,88 +162,65 @@
   flex: none;
   accent-color: var(--blue);
 }
-.print-list {
-  overflow: auto;
-  max-height: var(--print-height);
-  font-size: 13px;
-}
-.print-list table {
-  border-collapse: collapse;
-  width: 100%;
-  text-align: left;
-}
-.print-list th,
-.print-list td {
-  padding: 10px 8px;
-  border-bottom: 1px solid var(--line);
-  min-width: 60px;
-  overflow-wrap: anywhere;
-}
-.print-list td:nth-child(-n + 2) {
-  min-width: 134px;
-}
-.print-list th {
-  background: var(--panel, #f2f5fb);
-  position: sticky;
-  top: 0;
-}
-.print-list tfoot th {
-  bottom: 0;
-}
-@media (max-width: 860px) {
+
+@media (max-width: 1000px) {
   .print-map {
     grid-template-columns: minmax(0, 1fr);
-    --print-height: clamp(240px, 34dvh, 370px);
-    gap: 10px;
+    --print-height: clamp(300px, 43dvh, 530px);
+    gap: 8px;
   }
-  .print-work,
-  .print-controls {
+  .print-controls,
+  .print-work {
     padding: 10px;
     gap: 8px;
   }
   .print-controls {
-    max-height: clamp(310px, 44dvh, 530px);
+    max-height: none;
   }
-  .print-map .print-save button {
-    min-width: 0;
-    flex: auto;
-  }
-  .print-map .print-save select {
-    max-width: 40%;
-    padding-inline: 4px;
-  }
-  .print-map .print-toolbar button {
+  .print-map .print-toolbar :is(button, select) {
     padding-inline: 6px;
+    font-size: 12px;
   }
-  .print-map .print-controls {
-    scroll-padding-block: 12px;
+  .print-toolbar fieldset,
+  .print-save {
+    overflow: auto;
+    flex-wrap: nowrap;
+    scrollbar-width: thin;
+    width: 100%;
+    gap: 4px;
   }
-  .print-map .print-work {
-    scroll-margin-top: 72px;
+  .print-save select {
+    flex: 1;
+  }
+  .print-toolbar fieldset button {
+    flex: none;
+  }
+  .print-map :is(button, select, input, summary) {
+    scroll-margin-block: 80px;
   }
 }
 @media (max-width: 450px) {
   main:has(.print-map) .top .actions {
     display: none;
   }
-  .print-map .print-save {
-    flex-wrap: nowrap;
-  }
-  .print-map .print-save button {
-    white-space: normal;
-  }
-  .print-map .print-list {
-    max-height: 38dvh;
-  }
-  .print-map .print-save select:nth-child(2) {
-    flex-shrink: 0;
-    min-width: 92px;
-  }
-  .print-map .print-save button svg {
+  .print-toolbar fieldset button:nth-child(-n + 4) svg,
+  .print-save .primary svg {
     display: none;
   }
-  .print-map :is(button, select, input, summary) {
-    scroll-margin-block: 80px;
+  .print-toolbar fieldset {
+    flex-wrap: wrap;
+  }
+  .print-toolbar fieldset button {
+    flex: auto;
+  }
+  .print-toolbar fieldset button:nth-child(n + 5) {
+    padding-inline: 4px;
+  }
+}
+@media (max-width: 360px) {
+  .print-map .print-save select {
+    font-size: 11px;
+    padding-inline: 2px;
   }
 }
 @media (min-width: 1161px) and (max-width: 1500px) {
