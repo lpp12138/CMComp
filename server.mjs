@@ -195,7 +195,7 @@ function locationKey({ day = 1, hall = '', space = '', name }) {
       .normalize('NFKC')
       .replace(/東/g, '东')
       .replace(/[\s「」『』‐ー–—−·・-]/gu, '')
-  return JSON.stringify([Number(day), clean(hall), clean(space) || clean(name)])
+  return JSON.stringify([Number(day), clean(hall), clean(space), clean(space) ? null : clean(name)])
 }
 
 const insertItem = `INSERT INTO items(id,boothId,name,price,quantity,purchaseLimit,bundle,purchased,requesterId,source,sourceItem)
@@ -262,6 +262,11 @@ function api(db, method, path, token, data) {
     return { ...team, me, members, booths, items, shares, maps: {} }
   }
 
+  function newId(table, clientId) {
+    if (!clientId) return randomUUID()
+    const id = text(clientId, true)
+    return query('SELECT 1 FROM ' + table + ' WHERE id=?').get(id) ? randomUUID() : id
+  }
   const getBooth = (id) =>
     query('SELECT * FROM booths WHERE teamId=? AND id=?').get(teamId, text(id, true)) ??
     fail(404, '摊位不存在')
@@ -327,6 +332,8 @@ function api(db, method, path, token, data) {
       target.id,
     )
     const remaining = new Map(mine.map((r) => [r.sourceItem, r]))
+    if (data.previous != null && (!Array.isArray(data.previous) || data.previous.some(r => !r?.id)))
+      fail(400, '上次分享记录无效')
     const baseline = new Map((data.previous || []).map((r) => [r.id, r]))
     const insert = query(insertItem)
     const update = query(
@@ -343,6 +350,12 @@ function api(db, method, path, token, data) {
         const merged = publicItem(current)
         for (const field of ['name', 'price', 'quantity', 'limit', 'bundle', 'purchased']) {
           if (!prior || prior[field] !== item[field]) merged[field] = item[field]
+        }
+        // A concurrent purchase is already real. Preserve it when the requester
+        // reduces demand without editing the purchased count.
+        if (prior && prior.purchased === item.purchased && current.purchased > merged.quantity) {
+          number(merged.quantity, 1, 9999)
+          merged.quantity = current.purchased
         }
         update.run(...itemFields(merged), current.id)
         remaining.delete(key)
@@ -365,7 +378,7 @@ function api(db, method, path, token, data) {
       try {
         return publicItem(
           insert.get(
-            row?.clientId ? text(row.clientId, true) : randomUUID(),
+            newId('items', row?.clientId),
             boothId,
             ...itemFields(row),
             me.id,
@@ -386,7 +399,7 @@ function api(db, method, path, token, data) {
   const [, kind, existingId] = route
   if (existingId ? !['PATCH', 'DELETE'].includes(method) : method !== 'POST')
     fail(405, '请求方法错误')
-  const id = existingId || (data.clientId ? text(data.clientId, true) : randomUUID())
+  const id = existingId || newId(kind, data.clientId)
 
   if (kind === 'booths') {
     if (!existingId) {
@@ -489,7 +502,12 @@ function api(db, method, path, token, data) {
 }
 
 async function serveFile(path, res) {
-  let file = resolve(dist, '.' + decodeURIComponent(path))
+  let file
+  try {
+    file = resolve(dist, '.' + decodeURIComponent(path))
+  } catch {
+    fail(400, '路径编码无效')
+  }
   if (file !== dist && !file.startsWith(dist + sep)) fail(404, '文件不存在')
   if (!extname(file)) file = join(dist, 'index.html')
   const info = await stat(file).catch(() => null)
@@ -530,7 +548,12 @@ export function createApp(dir = process.env.DATA_DIR || 'data', env = process.en
   const googleTemplateUrl = env.GOOGLE_TEMPLATE_URL?.trim()
   const db = mode === 'web' ? null : openStore(dir)
   const streams = new Map()
+  function notify(client, message) {
+    if (client.destroyed || client.writableEnded) return
+    try { client.write(message) } catch { client.destroy() }
+  }
   function subscribe(teamId, res) {
+    res.on('error', () => res.destroy())
     if (!streams.has(teamId)) streams.set(teamId, new Set())
     const subscribers = streams.get(teamId)
     subscribers.add(res)
@@ -540,7 +563,7 @@ export function createApp(dir = process.env.DATA_DIR || 'data', env = process.en
       'X-Accel-Buffering': 'no',
     })
     res.write(': connected\n\n')
-    const timer = setInterval(() => res.write(': heartbeat\n\n'), 20000)
+    const timer = setInterval(() => notify(res, ': heartbeat\n\n'), 20000).unref()
     res.once('close', () => {
       clearInterval(timer)
       subscribers.delete(res)
@@ -550,6 +573,7 @@ export function createApp(dir = process.env.DATA_DIR || 'data', env = process.en
   let gateway
   const server = createServer(async (req, res) => {
     const json = (status, body) => {
+      if (res.headersSent || res.destroyed) return
       res.writeHead(status, {
         'Content-Type': 'application/json; charset=utf-8',
         'Cache-Control': 'no-store',
@@ -585,17 +609,17 @@ export function createApp(dir = process.env.DATA_DIR || 'data', env = process.en
         }
         const writing = req.method !== 'GET'
         const data =
-          writing && (req.method !== 'DELETE' || Number(req.headers['content-length']) > 0)
+          writing && (req.method !== 'DELETE' || Number(req.headers['content-length']) > 0 || req.headers['transfer-encoding'])
             ? await readBody(req)
             : null
         let updated
         const result = transact(db, writing, () => {
-          const receiptId = data?.operationId
+          const receiptId = data?.operationId && text(data.operationId, true)
           const owner = writing && member.get(token)
           if (receiptId && owner) {
             const prior = db
               .prepare('SELECT response FROM receipts WHERE memberId=? AND operationId=?')
-              .get(owner.id, text(receiptId, true))
+              .get(owner.id, receiptId)
             if (prior) return JSON.parse(prior.response)
           }
           const value = api(db, req.method, path, token, data)
@@ -612,7 +636,7 @@ export function createApp(dir = process.env.DATA_DIR || 'data', env = process.en
         })
         json(200, result)
         if (updated)
-          for (const client of streams.get(updated) || []) client.write('data: refresh\n\n')
+          for (const client of streams.get(updated) || []) notify(client, 'data: refresh\n\n')
       } else {
         if (mode === 'team') fail(404, '此站点仅提供队伍服务')
         await serveFile(path, res)

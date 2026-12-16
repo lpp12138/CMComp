@@ -397,3 +397,14 @@ test('offline share remaps provisional booth and item IDs before replaying depen
   await api(a, 'PATCH', 'booths/' + other.id, { thumbnailUrl: 'blob:temporary' }, 400)
   assert.equal((await store.list()).length, 0)
 })
+
+test('operation ids are normalized and client ids can collide across teams', async (t) => {
+  const { api, a, request } = await setup(t)
+  const booth = { name: 'Circle', clientId: 'offline', operationId: '  retry ' }
+  const created = await api(a, 'POST', 'booths', booth)
+  assert.deepEqual(await api(a, 'POST', 'booths', { ...booth, operationId: 'retry' }), created)
+  const { token } = await api('', 'POST', 'teams', { name: 'other', nickname: 'B' })
+  const other = await api(token, 'POST', 'booths', booth)
+  assert.notEqual(other.id, created.id)
+  assert.equal((await request(a, 'GET', '/%GG')).status, 400)
+})
