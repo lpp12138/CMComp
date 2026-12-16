@@ -40,3 +40,55 @@ export function createScrollGate() {
     },
   };
 }
+
+// A chat search has no directory polling loop. Let the current screen paint
+// without navigating, scrolling, or consuming another search.
+export async function settleChatScreen(first, watch, signal) {
+  signal.throwIfAborted();
+  if (!first.url || !["ready", "empty"].includes(first.status)) return first;
+  let frame = first;
+  const hasCards = () => frame.visibleIds?.length || frame.rows.length;
+  for (const delay of [300, 600, 850, 1100]) {
+    const cutsOnly = hasCards();
+    if (
+      cutsOnly &&
+      (!frame.rows.length || frame.rows.some((r) => r.images?.some(Boolean)))
+    )
+      break;
+    await waitForPaint(cutsOnly ? 450 : delay, signal);
+    signal.throwIfAborted();
+    const next = await watch();
+    signal.throwIfAborted();
+    if (next.status === "idle") break;
+    if (!["ready", "empty"].includes(next.status)) return next;
+    if (next.url !== first.url) break;
+    if (cutsOnly) {
+      // A watch can contain only the changed rows, or a different viewport.
+      const updated = new Map(
+        next.rows
+          .filter((r) => r.images?.some(Boolean))
+          .map((r) => [r.webId, r]),
+      );
+      return {
+        ...frame,
+        rows: frame.rows.map((row) => updated.get(row.webId) ?? row),
+      };
+    }
+    frame = next;
+  }
+  return frame;
+}
+
+function waitForPaint(ms, signal) {
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => {
+      signal.removeEventListener("abort", cancel);
+      resolve();
+    }, ms);
+    function cancel() {
+      clearTimeout(timer);
+      reject(signal.reason);
+    }
+    signal.addEventListener("abort", cancel, { once: true });
+  });
+}

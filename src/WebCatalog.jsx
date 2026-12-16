@@ -5,7 +5,7 @@ import { Search, ExternalLink } from "lucide-react";
 import { canExpand, findWords } from "./queryExpansion.js";
 import { agentRequest } from "./agent.js";
 import { personalApi } from "./personal.js";
-import { appendScreen, createScrollGate } from "./feed.js";
+import { appendScreen, createScrollGate, settleChatScreen } from "./feed.js";
 import "./webcatalog.css";
 
 export function Countdown({ until }) {
@@ -160,12 +160,24 @@ export function useFeed(active, booths, load, options) {
       say(action === "next" ? "正在加载下一屏…" : "正在连接 Circle.ms…");
     }
     try {
-      const result = await agentRequest(
+      let result = await agentRequest(
         "webcatalog",
         { action, query, day: selectedDay, known: known.current },
         ctrl.signal,
       );
       if (ctrl.signal.aborted) return;
+      if (chatSignal && action === "search") {
+        result = await settleChatScreen(
+          result,
+          () =>
+            agentRequest(
+              "webcatalog",
+              { action: "watch", known: known.current },
+              ctrl.signal,
+            ),
+          ctrl.signal,
+        );
+      }
       if (chatSignal && !["ready", "empty"].includes(result.status)) {
         throw Error(result.message || "请连接 Circle.ms 后重试");
       }
