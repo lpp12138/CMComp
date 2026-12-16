@@ -99,3 +99,12 @@
   min-width: 0;
   font-size: 16px;
 }
+@media (max-width: 740px) {
+  .top .days .company-tab svg {
+    display: none;
+  }
+  .top .days:has(:nth-child(5)) button {
+    min-width: 0;
+    font-size: 12px;
+  }
+}

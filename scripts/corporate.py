@@ -9,7 +9,7 @@ import pymupdf
 from PIL import Image
 
 SOURCE = "https://www.comiket.co.jp/info-a/C109/C109kigyou/C109_Kigyou_Booth_Pamphlet.pdf"
-OUTPUT = Path(__file__).resolve().parents[1] / "src/corporate.json"
+OUTPUT = Path(__file__).resolve().parents[1] / ".cmcomp/exports/corporate.json"
 SCALE = 1.4
 # Tiny booths are marked by leader lines in the PDF. Assign the numbers
 # following those lines, in reading order for each row of squares.
@@ -128,7 +128,7 @@ def export_cuts(doc, groups):
                 cuts[space] = image["xref"]
     if cuts.keys() != spaces:
         raise ValueError(f"Missing company cuts: {spaces - cuts.keys()}")
-    folder = OUTPUT.parents[1] / "public/companies/C109"
+    folder = OUTPUT.parent / "companies/C109"
     folder.mkdir(parents=True, exist_ok=True)
     for space, xref in cuts.items():
         with Image.open(BytesIO(doc.extract_image(xref)["image"])) as cut:

@@ -1,3 +1,4 @@
+import "./company-fixture.mjs";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
@@ -63,10 +64,10 @@ test("spaces preserve latin case, full-width labels, sides and day exclusions", 
     assert.equal(resolveSpace(space, d), null);
   assert.equal(resolveSpace("東2ア16", 3), null);
 });
-test("C109 corporate booths follow their printed rectangles on all days", () => {
+test("C109 corporate booths use the supplied rectangles on all days", () => {
   const all = Object.values(corporatePlans).flatMap((p) => p.tables);
-  assert.equal(all.length, 127);
-  assert.equal(new Set(all.map((t) => t.code)).size, 127);
+  assert.equal(all.length, 3);
+  assert.equal(new Set(all.map((t) => t.code)).size, 3);
   for (const t of all) {
     const plan = corporatePlans[t.group];
     assert.equal(groupForHall(t.hall), t.group);

@@ -1,15 +1,11 @@
-import { locate } from "./layout.js";
-import { basePath } from "./runtime.js";
+import { normalize } from "./layout.js";
 
-// Resolve at display time so saved and shared booths follow the current app base.
+// Saved records can predate the corporate flag. Keep user-provided images only.
 export function withCompanyArt(b) {
-  if (!/[0-9０-９]{3}/.test(b.space)) return b;
-  const cell = locate(b);
-  if (!cell?.corporate) return b;
-  return {
-    ...b,
-    corporate: true,
-    thumbnailUrl:
-      b.thumbnailUrl || basePath + "companies/C109/" + cell.space + ".webp",
-  };
+  if (b.corporate) return b;
+  const corporate =
+    /^corp-[123]-\d{3,4}$/.test(b.id) ||
+    (/^[西南](?:34|3|4)(?:馆|館|ホール)?$/.test(normalize(b.hall)) &&
+      /^\d{3,4}$/.test(normalize(b.space)));
+  return corporate ? { ...b, corporate: true } : b;
 }

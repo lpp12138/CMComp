@@ -1,3 +1,4 @@
+import "./company-fixture.mjs";
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
@@ -27,7 +28,7 @@ function fromSite({ group, x, y }) {
 
 test("C109 atlas transforms round trip across floors, and queries cull unavailable desks", () => {
   const full = { x: 0, y: 0, w: 870, h: 560 };
-  assert.equal(desks.size, 5734);
+  assert.equal(desks.size, 5610);
   for (const p of desks.values()) {
     const q = fromSite(p);
     assert.ok(
