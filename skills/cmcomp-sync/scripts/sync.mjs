@@ -43,7 +43,7 @@ export async function posts([site, handle], get) {
     return feed
       .filter(
         ({ post, reason }) =>
-          !reason && [post.author.handle.toLowerCase(), post.author.did].includes(handle),
+          !reason && typeof post?.record?.text === "string" && [post.author.handle.toLowerCase(), post.author.did].includes(handle),
       )
       .map(({ post }) => ({
         menuUrl: 'https://bsky.app/profile/' + name + '/post/' + post.uri.split('/').at(-1),
@@ -57,9 +57,10 @@ export async function posts([site, handle], get) {
 
 function read(key) {
   try {
-    return JSON.parse(readFileSync(join(cache, key), 'utf8'))
+    const data = JSON.parse(readFileSync(join(cache, key), 'utf8'))
+    if (Number.isFinite(data?.until) && data.until <= Date.now() + sixHours) return data
   } catch (err) {
-    if (err.code !== 'ENOENT') throw err
+    if (!(err instanceof SyntaxError) && err.code !== 'ENOENT') throw err
   }
 }
 
@@ -75,8 +76,8 @@ function cleanExpired() {
   for (const key of readdirSync(cache)) {
     const file = join(cache, key)
     if (
-      (key.endsWith('.tmp') && Date.now() - statSync(file).mtimeMs > sixHours) ||
-      (key.endsWith('.json') && read(key)?.until <= Date.now())
+      (key.endsWith('.tmp') && Date.now() - statSync(file, { throwIfNoEntry: false })?.mtimeMs > sixHours) ||
+      (key.endsWith('.json') && (read(key)?.until ?? 0) <= Date.now())
     )
       rmSync(file, { force: true })
   }
@@ -96,13 +97,15 @@ async function social(site, url, signal) {
     signal: AbortSignal.any([AbortSignal.timeout(20000), ...(signal ? [signal] : [])]),
   })
   if (!res.ok) {
+    if (res.status === 400 || res.status === 404)
+      throw Object.assign(Error('HTTP ' + res.status), { code: 'account' })
     const after = res.headers.get('retry-after')
     const retryAt = Number.isFinite(Number(after))
       ? Date.now() + Number(after) * 1000
       : Date.parse(after)
     const resetAt = Number(res.headers.get('x-rate-limit-reset')) * 1000
     store(lock, {
-      until: Math.max(Date.now() + 15 * 60_000, retryAt || 0, resetAt || 0),
+      until: Math.min(Date.now() + sixHours, Math.max(Date.now() + 15 * 60_000, retryAt || 0, resetAt || 0)),
     })
     throw Error('HTTP ' + res.status)
   }
@@ -125,7 +128,7 @@ export async function scan(team, { signal, readX } = {}) {
     const [site] = ref
     const key = createHash('sha256').update(site === 'x' ? 'web/'+ref.join('/') : ref.join('/')).digest('hex') + '.json'
     let entry = read(key)
-    if (!entry || entry.until <= Date.now()) {
+    if (!Array.isArray(entry?.candidates) || entry.until <= Date.now()) {
       if (blocked.has(site) || left <= 0) {
         results.push({ id, status: 'deferred' })
         continue
@@ -136,14 +139,14 @@ export async function scan(team, { signal, readX } = {}) {
           throw Error('X cooldown active')
         const feed = site === 'x' ? await readX(ref[1], signal) : await posts(ref, (url) => social(site, url, signal))
         const candidates = feed.filter((p) =>
-          /品書|しながき|品がき|menu|頒布物|価格表|お品かき|ラインナップ/i.test(p.text.normalize('NFKC')),
+          /品書|しながき|品がき|menu|頒布物|価格表|お品かき|ラインナップ/i.test(typeof p?.text === 'string' ? p.text.normalize('NFKC') : ''),
         )
         entry = { until: Date.now() + sixHours, candidates }
         store(key, entry)
       } catch (err) {
         signal?.throwIfAborted()
         const status = ['x-login', 'x-unavailable'].includes(err.code) ? err.code : 'blocked'
-        if (status !== 'x-unavailable') blocked.add(site)
+        if (status !== 'x-unavailable' && err.code !== 'account') blocked.add(site)
         if (site === 'x' && err.until) store('x-web.json', { until: err.until })
         results.push({ id, status, error: err.message })
         continue

@@ -139,11 +139,12 @@ def extract(page, e7):
 
 
 if __name__ == "__main__":
+    root = Path(__file__).resolve().parents[1]
     with pymupdf.open(
-        sys.argv[1] if len(sys.argv) > 1 else ".cache/ref/plan.pdf"
+        sys.argv[1] if len(sys.argv) > 1 else root / ".cache/ref/plan.pdf"
     ) as pdf:
         data = {"e123": extract(pdf[2], False), "e7": extract(pdf[3], True)}
-    Path("src/east.json").write_text(
+    (root / "src/east.json").write_text(
         json.dumps(data, ensure_ascii=False, separators=(",", ":")) + "\n",
         encoding="utf-8",
     )

@@ -2,8 +2,11 @@ import { rm } from "node:fs/promises";
 for (const path of [
   "dist",
   "output/pages",
+  "output/windows",
+  "output/mobile",
+  "output/mobile-reader.js",
   ".cache",
   "node_modules/.vite",
   "node_modules/.vite-temp",
 ])
-  await rm(path, { recursive: true, force: true });
+  await rm(new URL(path, import.meta.url), { recursive: true, force: true });

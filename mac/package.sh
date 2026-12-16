@@ -6,8 +6,8 @@ image="output/CMComp-macOS-$(uname -m).dmg"
 temp=$(mktemp -d)
 mount="$temp/volume"
 cleanup() {
-  if [ -d "$mount/CMComp.app" ]; then
-    hdiutil detach "$mount" || return
+  if [ -d "$mount" ] && mount | grep -Fq " on $mount ("; then
+    hdiutil detach "$mount" || hdiutil detach -force "$mount" || return 1
   fi
   rmdir "$mount" 2>/dev/null || true
   rm -f "$temp/CMComp.dmg"

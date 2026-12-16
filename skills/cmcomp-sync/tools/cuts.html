@@ -41,16 +41,16 @@
             const f = files.get(name);
             if (!f) throw Error("找不到 " + name);
             const bytes = new Uint8Array(await f.arrayBuffer());
-            const type =
-              bytes[0] === 82
-                ? "webp"
-                : bytes[0] === 137
-                  ? "png"
-                  : bytes[0] === 255
-                    ? "jpeg"
-                    : bytes[0] === 71
-                      ? "gif"
-                      : null;
+            const header = String.fromCharCode(...bytes.subarray(0, 12));
+            const type = /^RIFF[\s\S]{4}WEBP/.test(header)
+              ? "webp"
+              : header.startsWith("\x89PNG\r\n\x1a\n")
+                ? "png"
+                : header.startsWith("\xff\xd8\xff")
+                  ? "jpeg"
+                  : /^GIF8[79]a/.test(header)
+                    ? "gif"
+                    : null;
             if (!type) throw Error("图片格式未知 " + name);
             let content = "";
             for (let i = 0; i < bytes.length; i += 16384)

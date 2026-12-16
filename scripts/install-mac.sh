@@ -25,7 +25,7 @@ fi
 plutil -insert RunAtLoad -bool YES "$tmp"
 plutil -insert KeepAlive -bool YES "$tmp"
 for stream in StandardOutPath StandardErrorPath; do
-  plutil -insert "$stream" -string "$HOME/Library/Logs/CMComp.log" "$tmp"
+  plutil -insert "$stream" -string "$HOME/Library/Logs/CMComp-$1.log" "$tmp"
 done
 if cmp -s "$tmp" "$config" && launchctl print "$domain/$label" >/dev/null 2>&1; then
   launchctl kickstart -k "$domain/$label"
@@ -45,9 +45,19 @@ for attempt in {1..20}; do
   fi
   sleep 1
 done
-tail "$HOME/Library/Logs/CMComp.log"
+tail "$HOME/Library/Logs/CMComp-$1.log"
 exit 1
 )
-if [[ -z "${TEAM_SERVER:-}" ]]; then install_cmcomp_service team 4318; fi
+if [[ -z "${TEAM_SERVER:-}" ]]; then
+  install_cmcomp_service team 4318
+elif [[ ! "$TEAM_SERVER" =~ ^http://(127\.0\.0\.1|localhost):4318/?$ ]]; then
+  label=local.cmcomp.team
+  domain="gui/$(id -u)"
+  config="$HOME/Library/LaunchAgents/$label.plist"
+  if [[ -f "$config" ]] && [[ "$(plutil -extract WorkingDirectory raw "$config")" == "$PWD" ]]; then
+    if launchctl print "$domain/$label" >/dev/null 2>&1; then launchctl bootout "$domain/$label"; fi
+    rm -f "$config"
+  fi
+fi
 install_cmcomp_service web 4317
 mac/build.sh
