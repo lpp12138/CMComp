@@ -649,7 +649,7 @@ test("a web-only lead gets a targeted lookup within the same budget and excludes
   t.mock.method(globalThis, "fetch", async () => {
     web++;
     return Response.json({
-      results: [{ title: "C109 · Moon Press", snippet: "Day 2" }],
+      results: [{ title: "C109 · Moon Press", snippet: "Day 2 西1ケ03b" }],
     });
   });
   const ctx = workspace({
@@ -660,7 +660,14 @@ test("a web-only lead gets a targeted lookup within the same budget and excludes
       return {
         results: [
           booth,
-          { id: "found", name: "ＭＯＯＮ　ＰＲＥＳＳ", day: 2, marked: false },
+          {
+            id: "found",
+            name: "ＭＯＯＮ　ＰＲＥＳＳ",
+            day: 2,
+            hall: "西1",
+            space: "ケ03b",
+            marked: false,
+          },
         ],
       };
     },
@@ -676,8 +683,12 @@ test("a web-only lead gets a targeted lookup within the same budget and excludes
       requests++;
       if (requests === 1) {
         assert.match(messages[0].content, /未收藏/);
-        assert.deepEqual(JSON.parse(messages[1].content).cards, []);
-        return { tool_calls: [call("web_search", { query: "C109 game" })] };
+        assert.equal(JSON.parse(messages[1].content).cards[0].marked, true);
+        return {
+          tool_calls: [
+            call("web_search", { query: "C109 game", marked: false }),
+          ],
+        };
       }
       if (requests === 2) return { content: "Unverified Moon Press" };
       if (requests === 3) {
@@ -705,6 +716,7 @@ test("a web-only lead gets a targeted lookup within the same budget and excludes
   assert.equal(answer, "月亮社，具体商品未确认。");
   assert.equal(web, 1);
   assert.equal(requests, 4);
+  assert.equal(reports[0].matches[0].evidence.status, "space");
   assert.deepEqual(
     reports.map((r) => r.matches.map((m) => m.id)),
     [["found"]],
@@ -761,4 +773,64 @@ test("plain answers tolerate width, whitespace and case variations without showi
     ["full"],
   );
   assert.equal(finalCards(groups, "Start here", false), undefined);
+});
+
+test("an empty search can pivot to past work and still check this event in three rounds", async (t) => {
+  const config = { base: "https://ollama.com/v1", key: "fixture" };
+  const queries = [];
+  t.mock.method(globalThis, "fetch", async (_, options) => {
+    queries.push(JSON.parse(options.body).query);
+    return Response.json({
+      results:
+        queries.length === 1
+          ? []
+          : [
+              {
+                title: "C108 Snow Garden",
+                snippet: "Winter book",
+                url: "https://example.org/book",
+              },
+            ],
+    });
+  });
+  const ctx = workspace({
+    capabilities: { webSearch: true, catalog: true },
+    modelSettings: () => config,
+    searchOfficial: async (query) => ({
+      results: [{ id: "sg", name: query, day: 1, space: "A03b", hall: "东1" }],
+    }),
+  });
+  const reports = [];
+  let turn = 0;
+  await runAgentTurn({
+    question: "帮我找冬日主题的画集",
+    getContext: () => ctx,
+    signal: new AbortController().signal,
+    report: (r) => reports.push(r),
+    complete: async ({ messages, tools }) => {
+      turn++;
+      if (turn === 1)
+        return {
+          tool_calls: [call("web_search", { query: "C109 winter book" })],
+        };
+      if (turn === 2) {
+        assert.match(messages.at(-1).content, /以往作品/);
+        return { tool_calls: [call("web_search", { query: "winter book" })] };
+      }
+      if (turn === 3) {
+        assert.ok(!tools.some((t) => t.function.name === "web_search"));
+        return { tool_calls: [call("web_catalog", { query: "Snow Garden" })] };
+      }
+      assert.equal(
+        JSON.parse(messages.at(-1).content).results[0].crossCheck.status,
+        "past",
+      );
+      return {
+        content:
+          "Snow Garden 曾出版相关画集，本届是否再版尚未公布。[[cards:1]]",
+      };
+    },
+  });
+  assert.deepEqual(queries, ["C109 winter book", "winter book"]);
+  assert.equal(reports[0].matches[0].evidence.edition, "C108");
 });

@@ -82,35 +82,30 @@ test("empty chat searches Circle by day, then saves and revokes automatic starre
   await page.route("**/api/agent/chat", (route) => {
     const request = route.request().postDataJSON();
     asks.push(request);
-    const message =
-      asks.length === 1 || asks.length === 6
-        ? {
-            role: "assistant",
-            content: "INTERMEDIATE",
-            tool_calls: [
-              {
-                id: "q",
-                type: "function",
-                function: {
-                  name: "web_catalog",
-                  arguments: JSON.stringify({ query, day: 2 }),
-                },
-              },
-            ],
-          }
-        : {
-            role: "assistant",
-            content:
-              "<think>HIDDEN</think>OK" +
-              asks.length +
-              (asks.length === 2
-                ? " " + circle
-                : asks.length === 7
-                  ? " " + circle
-                  : asks.length === 8
-                    ? " [[cards:1]]"
-                    : ""),
-          };
+    const n = asks.length;
+    const tool = (name, args) => ({
+      role: "assistant",
+      content: "INTERMEDIATE",
+      tool_calls: [
+        {
+          id: "q" + n,
+          type: "function",
+          function: { name, arguments: JSON.stringify(args) },
+        },
+      ],
+    });
+    let message;
+    if (n === 1 || n === 6) message = tool("web_catalog", { query, day: 2 });
+    else if (n === 9) message = tool("web_search", { query: "Winter book" });
+    else if (n === 10) message = tool("web_catalog", { query: circle, day: 2 });
+    else
+      message = {
+        role: "assistant",
+        content:
+          "<think>HIDDEN</think>OK" +
+          n +
+          ([2, 7].includes(n) ? " " + circle : n >= 8 ? " [[cards:1]]" : ""),
+      };
     return route.fulfill({ json: { message } });
   });
   await page.goto(base);
@@ -188,7 +183,7 @@ test("empty chat searches Circle by day, then saves and revokes automatic starre
   await button("偏好推荐").click();
   await page.getByText("OK5").waitFor();
   assert.doesNotMatch(JSON.stringify(asks[4]), /base64|blob:/);
-  // Ask again after a real directory search. The follow-up refers to a
+  // Ask again after a directory search. The follow-up refers to a
   // card by number only and must still open the cached booth.
   await button("清空对话").click();
   await button("在 Circle 搜索第二天的蔚蓝档案社团").click();
@@ -203,6 +198,45 @@ test("empty chat searches Circle by day, then saves and revokes automatic starre
   assert.equal(
     await page.locator("dialog[open] h3").first().innerText(),
     circle,
+  );
+  await page.locator('dialog[open] button[aria-label="关闭"]').first().click();
+  await button("模型设置").click();
+  await page
+    .getByLabel("接口地址", { exact: true })
+    .fill("https://ollama.com/v1");
+  await page.getByPlaceholder("本机免密服务可留空").fill("fixture-key");
+  await page.route("**/api/agent/websearch", (route) =>
+    route.fulfill({
+      json: {
+        results: [
+          {
+            title: "C108 Snow Garden",
+            snippet: "Winter book",
+            url: "https://example.org/past",
+          },
+        ],
+      },
+    }),
+  );
+  await button("保存并打开品书助手").click();
+  await page.getByLabel("向品书助手提问").fill("帮我找冬日主题的本子");
+  await button("发送问题").click();
+  const evidence = page.locator(".ac-evidence");
+  await evidence.waitFor();
+  assert.match(await evidence.innerText(), /往届资料 C108/);
+  assert.equal(
+    await evidence.locator("a").getAttribute("href"),
+    "https://example.org/past",
+  );
+  assert.equal(
+    JSON.parse(asks[10].messages.at(-1).content).results[0].crossCheck.status,
+    "past",
+  );
+  assert.ok(
+    await page
+      .locator(".ac-card")
+      .last()
+      .evaluate((el) => el.scrollWidth <= el.clientWidth),
   );
   assert.deepEqual(errors, []);
 });

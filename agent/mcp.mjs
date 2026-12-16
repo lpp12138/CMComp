@@ -18,7 +18,7 @@ const prompts = [
     name: 'filter_preferences',
     description: '按个人偏好筛选摊位并说明推荐理由',
     arguments: [{ name: 'query', description: '感兴趣的题材、作品或社团', required: false }],
-    text: '推荐新社团时先用 web_search 搜索公开资料，用 web_catalog 或 search_circles 核对当届摊位后再推荐。用户要求仅查本地时用 recommend_circles。按日期、展馆和桌号列出推荐理由与购买进度。没有匹配时说明缺少哪些资料，不改动收藏。',
+    text: '推荐新社团时先用 web_search 搜索公开资料，从网页作品和作者判断题材，用社团原名、作者在 web_catalog 交叉核对当届日期与摊位，标明来源及冲突。目录不可用时用 search_circles 并说明范围。找社团时按创作方向推荐。找本子时优先核对对应作品，未找到时推荐曾出过相关作品的社团，说明旧作依据和本届未知信息。用户要求仅查本地时用 recommend_circles。按日期、展馆和桌号列出推荐理由与购买进度。没有匹配时说明缺少哪些资料，不改动收藏。',
   },
 ]
 const rpcError = (code, message, data) => Object.assign(Error(message), { code, data })

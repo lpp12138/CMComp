@@ -70,13 +70,42 @@ function reason(text) {
   const m = text.match(/^(偏好色|常标题材|常标颜色) (.+)$/);
   return m ? tr(m[1]) + " " + m[2] : tr(text);
 }
+function Evidence({ check }) {
+  const labels = {
+    local: "仅本地记录",
+    space: "日期与摊位吻合",
+    identity: "创作者信息吻合",
+    partial: "仅名称线索",
+    past: "往届资料",
+    conflict: "参展信息有冲突",
+    unmatched: "未匹配到网页资料",
+  };
+  return (
+    <small className="ac-evidence" data-status={check.status}>
+      <span>
+        {check.origin === "circle"
+          ? "Circle.ms · "
+          : check.origin === "cache"
+            ? tr("Circle 缓存") + " · "
+            : ""}
+        {tr(labels[check.status])}
+        {check.edition && " " + check.edition}
+      </span>
+      {check.url && (
+        <a href={check.url} target="_blank" rel="noreferrer">
+          {tr("网页来源")} ↗
+        </a>
+      )}
+    </small>
+  );
+}
 function BoothCards({ matches, index, onDetails, onMap, menu, batch = 3 }) {
   const [limit, expand] = useState(batch);
   const rows = matches.filter((m) => index.has(m.id));
   if (!rows.length) return null;
   return (
     <section className="ac-cards">
-      {rows.slice(0, limit).map(({ id, reasons }) => {
+      {rows.slice(0, limit).map(({ id, reasons, evidence }) => {
         const b = index.get(id);
         const hint = reasons?.length
           ? reasons.map(reason).join(" · ")
@@ -124,6 +153,7 @@ function BoothCards({ matches, index, onDetails, onMap, menu, batch = 3 }) {
             >
               <MapPin size={18} />
             </button>
+            {evidence && <Evidence check={evidence} />}
           </article>
         );
       })}

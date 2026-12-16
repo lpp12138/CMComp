@@ -425,3 +425,28 @@ button.ac-launch {
 :root[data-theme="dark"] .ac-panel :is(.ac-error, .ac-fail, .ac-review b) {
   color: #ffabba;
 }
+
+.ac-card:has(.ac-evidence) {
+  flex-wrap: wrap;
+}
+.ac-card .ac-evidence {
+  flex: 1 0 100%;
+  display: flex;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 4px;
+  border-top: 1px solid var(--line);
+  padding: 6px 10px;
+  line-height: 1.4;
+}
+.ac-evidence a {
+  color: var(--blue);
+  font-weight: 600;
+}
+.ac-evidence[data-status="conflict"] span {
+  font-weight: 700;
+  color: #b33b39;
+}
+:root[data-theme="dark"] .ac-evidence[data-status="conflict"] span {
+  color: #ffabba;
+}
