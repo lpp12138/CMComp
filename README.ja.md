@@ -1,6 +1,6 @@
 # CMComp · コミックマーケットの買い物ガイド
 
-[简体中文](README.md) · [繁體中文](README.zh-Hant.md) · **日本語** · [English](README.en.md)
+[English](README.md) · [简体中文](README.zh-CN.md) · [繁體中文](README.zh-Hant.md) · **日本語** · [한국어](README.ko.md)
 
 X や Bluesky でお品書きを探し、AI で商品名と価格を読み取って、友達と手分けして買い物をしましょう。会場マップと買い物リストをまとめて印刷したり、検索できるマップをスマホに入れて持ち歩いたりできます。
 

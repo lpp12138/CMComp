@@ -1,6 +1,6 @@
 # CMComp · Comic Market 逛展助手
 
-[简体中文](README.md) · **繁體中文** · [日本語](README.ja.md) · [English](README.en.md)
+[English](README.md) · [简体中文](README.zh-CN.md) · **繁體中文** · [日本語](README.ja.md) · [한국어](README.ko.md)
 
 從 X 和 Bluesky 找到社團的品書，讓 AI 看圖列出商品與價格，再和朋友分頭採買。出發前，可以把攤位地圖和購買清單一起印出來，或在手機上存一份能搜尋的互動式地圖。
 
