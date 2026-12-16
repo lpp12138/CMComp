@@ -41,6 +41,24 @@ async function operation(mode, execute) {
 export function storage(scope, client) {
   const key = JSON.stringify(scope) + ":";
   return {
+    // Serialize a single team's replay across tabs, without holding a database
+    // transaction while waiting for a network response.
+    exclusive(task) {
+      const locks = globalThis.navigator?.locks;
+      return locks ? locks.request("cmcomp-team:" + key, task) : task();
+    },
+    confirm(action) {
+      return operation("readwrite", (s) => {
+        if (action.path === "share") {
+          const { previous, ...payload } = action.data;
+          const follow = key + "follow:" + payload.source;
+          if (payload.remove) s.delete(follow);
+          else s.put(JSON.stringify(payload), follow);
+        }
+        s.put(action.id, key + "confirmed");
+        return s.delete(key + "op:" + action.id);
+      });
+    },
     async read(name) {
       const saved = await operation("readonly", (s) => s.get(key + name));
       if (!client?.decryptQueue || !saved) return saved;
@@ -259,19 +277,38 @@ export function createServerBoard({
   let serial = Promise.resolve(),
     snapshot;
   function run(task) {
-    const result = serial.then(task);
+    const result = serial.then(() => store.exclusive(task));
     serial = result.catch(() => {});
     return result;
   }
   async function flush(current) {
     const queue = await store.list();
+    let confirmed = await store.read("confirmed");
     let result,
       warning = "";
     for (const [index, action] of queue.entries()) {
       const { id, path, method, data } = action;
       try {
-        const value = await request(path, method, { ...data, operationId: id });
+        const value = await request(
+          path,
+          method,
+          { ...data, operationId: id },
+          confirmed,
+        );
         if (id === current?.id) result = value;
+        // Only advance our next edit to the version returned by this write.
+        // Replaying a receipt must never pick up a teammate's later version.
+        if (method === "PATCH" && data.progress && value.progressAt != null) {
+          const next = queue
+            .slice(index + 1)
+            .find(
+              (a) => a.path === path && a.method === "PATCH" && a.data.progress,
+            );
+          if (next && next.data.expectedProgressAt !== value.progressAt) {
+            next.data.expectedProgressAt = value.progressAt;
+            await store.put("op:" + next.id, next);
+          }
+        }
         // An offline share uses provisional IDs. Record every dependent
         // rewrite before deleting its parent so retry after interruption is safe.
         if (method === "POST") {
@@ -332,7 +369,8 @@ export function createServerBoard({
         if (current?.id === id) throw error;
         continue;
       }
-      await acknowledge(store, action);
+      await store.confirm(action);
+      confirmed = id;
     }
     if (queue.length) report(warning);
     return result;
@@ -356,7 +394,9 @@ export function createServerBoard({
     return result;
   }
   async function send(action) {
-    action = await enqueue(store, action);
+    // A previous request may already have committed, even after a timeout.
+    // Every new intent gets its own immutable operation ID.
+    await store.put("op:" + action.id, action);
     const result = await flush(action);
     return result || fallback(action);
   }

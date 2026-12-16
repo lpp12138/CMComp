@@ -154,8 +154,11 @@ function openStore(dir) {
         memberId TEXT REFERENCES members ON DELETE CASCADE,
         operationId TEXT, response TEXT, created INTEGER DEFAULT (unixepoch()),
         PRIMARY KEY(memberId, operationId));
-      CREATE INDEX IF NOT EXISTS receipt_cleanup ON receipts(created);
     `)
+    if (!db.prepare("SELECT 1 FROM pragma_table_info('receipts') WHERE name='acknowledged'").get()) {
+      db.exec('ALTER TABLE receipts ADD COLUMN acknowledged INTEGER; DROP INDEX IF EXISTS receipt_cleanup')
+    }
+    db.exec('CREATE INDEX IF NOT EXISTS receipt_cleanup ON receipts(acknowledged) WHERE acknowledged IS NOT NULL')
   })
   return db
 }
@@ -553,7 +556,7 @@ function cors(req, res, origins) {
     res.setHeader('Access-Control-Allow-Origin', origin)
     if (req.method === 'OPTIONS') {
       res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PATCH, DELETE, OPTIONS')
-      res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization')
+      res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization, X-CMComp-Ack')
       res.setHeader('Access-Control-Max-Age', '600')
     }
   }
@@ -640,6 +643,12 @@ export function createApp(dir = process.env.DATA_DIR || 'data', env = process.en
           const receiptId = data?.operationId && text(data.operationId, true)
           const owner = writing && member.get(token)
           if (receiptId && owner) {
+            // Only the client that durably removed a queued operation can retire
+            // its receipt. Offline time alone never authorizes a second write.
+            const ack = req.headers['x-cmcomp-ack']
+            if (ack && ack !== receiptId)
+              db.prepare('UPDATE receipts SET acknowledged=unixepoch() WHERE memberId=? AND operationId=? AND acknowledged IS NULL')
+                .run(owner.id, ack)
             const prior = db
               .prepare('SELECT response FROM receipts WHERE memberId=? AND operationId=?')
               .get(owner.id, receiptId)
@@ -647,7 +656,7 @@ export function createApp(dir = process.env.DATA_DIR || 'data', env = process.en
           }
           const value = api(db, req.method, path, token, data)
           if (receiptId && owner) {
-            db.prepare('DELETE FROM receipts WHERE created < unixepoch()-604800').run()
+            db.prepare('DELETE FROM receipts WHERE rowid IN (SELECT rowid FROM receipts WHERE acknowledged < unixepoch()-604800 LIMIT 64)').run()
             db.prepare('INSERT INTO receipts(memberId,operationId,response) VALUES(?,?,?)').run(
               owner.id,
               receiptId,

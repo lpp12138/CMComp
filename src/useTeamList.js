@@ -60,8 +60,8 @@ export function useTeamList({
       store && !cloud
         ? createServerBoard({
             store,
-            request: (path, method, data) =>
-              request(path, method, data, auth, root),
+            request: (path, method, data, confirmed) =>
+              request(path, method, data, auth, root, confirmed),
             report: (value) => {
               if (active.current?.store === store) report(value);
             },

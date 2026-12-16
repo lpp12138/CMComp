@@ -51,6 +51,7 @@ export async function api(
   data,
   token = localStorage[eventKey("cmcomp.token")],
   root = teamRoot(),
+  confirmed,
 ) {
   if (token === local) return personalApi(path, method, data);
   const res = await fetch(teamEndpoint(root) + "/api/" + path, {
@@ -58,6 +59,7 @@ export async function api(
     method,
     headers: {
       ...(token ? { Authorization: "Bearer " + token } : {}),
+      ...(confirmed ? { "X-CMComp-Ack": confirmed } : {}),
       "Content-Type": "application/json",
     },
     body: JSON.stringify(data),

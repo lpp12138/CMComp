@@ -53,6 +53,7 @@ async function setup(t) {
     b,
     team,
     request,
+    origin: () => base,
     restart: async (prepare) => {
       await stop()
       prepare?.(join(dir, 'cmcomp.sqlite'))
@@ -435,4 +436,89 @@ test('reducing demand preserves purchases recorded while the requester was away'
   const [item] = (await api(a, 'GET', 'team')).items
   assert.equal(item.quantity, 4)
   assert.equal(item.purchased, 4)
+})
+
+async function queuedTeam(t) {
+  await import('fake-indexeddb/auto')
+  const { api: client } = await import('../src/client.js')
+  const { createServerBoard, newAction, storage } = await import('../src/teamBoard.js')
+  const setupResult = await setup(t)
+  const { a, origin } = setupResult
+  const store = storage(['retry', a])
+  let drop = false
+  const warnings = []
+  function connect() {
+    return createServerBoard({
+      store,
+      report: value => { if (value) warnings.push(value) },
+      async request(path, method, body, confirmed) {
+        const result = await client(path, method, body, a, origin(), confirmed)
+        if (drop) {
+          drop = false
+          throw new TypeError('Failed to fetch')
+        }
+        return result
+      },
+    })
+  }
+  return { ...setupResult, connect, newAction, store, warnings, loseReply() { drop = true } }
+}
+
+test('lost progress replies advance only the next local revision across restart', async t => {
+  const { api, a, b, connect, store, loseReply, newAction, warnings } = await queuedTeam(t)
+  const booth = await api(a, 'POST', 'booths', { name: 'A' })
+  const path = 'booths/' + booth.id
+  const progress = (value, expectedProgressAt = '') =>
+    newAction(path, 'PATCH', { progress: value, expectedProgressAt })
+  loseReply()
+  const first = progress('queued')
+  await connect().send(first)
+  const second = progress('bought')
+  const bought = await connect().send(second)
+  assert.equal(bought.progress, 'bought')
+  assert.equal((await store.list()).length, 0)
+  assert.equal(await store.read('confirmed'), second.id)
+  assert.equal((await api(a, 'GET', 'team')).booths[0].progress, 'bought')
+  loseReply()
+  await connect().send(progress('queued', bought.progressAt))
+  await api(b, 'PATCH', path, { progress: 'other' })
+  await assert.rejects(connect().send(progress('pending', bought.progressAt)), { status: 409 })
+  assert.equal((await connect().get()).booths[0].progress, 'other')
+  assert.ok(warnings.some(v => v.includes('队友')))
+})
+
+test('only durably acknowledged receipts expire, including single and batch inserts', async t => {
+  const { api, a, b, restart, connect, newAction, loseReply } = await queuedTeam(t)
+  const { id: boothId } = await api(a, 'POST', 'booths', { name: 'A' })
+  const row = { name: 'Book', price: 500, quantity: 1 }
+  let prior
+  for (const batch of [false, true]) {
+    const action = batch
+      ? newAction('items/batch', 'POST', { boothId, rows: [row, row] })
+      : newAction('items', 'POST', { boothId, ...row })
+    loseReply()
+    await connect().send(action)
+    await restart(file => {
+      const db = new DatabaseSync(file)
+      try {
+        db.exec('UPDATE receipts SET created=unixepoch()-691200, acknowledged=acknowledged-691200')
+      } finally {
+        db.close()
+      }
+    })
+    await api(b, 'PATCH', 'booths/' + boothId, { marked: true, operationId: action.id })
+    const team = await connect().get()
+    assert.equal(team.items.length, batch ? 3 : 1)
+    await restart(file => {
+      const db = new DatabaseSync(file)
+      try {
+        const get = db.prepare('SELECT acknowledged FROM receipts WHERE memberId=? AND operationId=?')
+        assert.equal(get.get(team.me.id, action.id).acknowledged, null)
+        if (prior) assert.equal(get.get(team.me.id, prior), undefined)
+      } finally {
+        db.close()
+      }
+    })
+    prior = action.id
+  }
 })
