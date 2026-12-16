@@ -195,6 +195,32 @@ test("MV3 reader scrolls only on next and verifies edits on a fresh simulated pa
   const patch = (data) =>
     run({ action: "favorite", name: "测试", space: "ア16", day: 2, ...data });
   const list = tabs.get(1);
+  const edit = {
+    action: "favorite",
+    name: "测试",
+    space: "ア16",
+    day: 2,
+    color: 18,
+  };
+  const first = run({ action: "watch" });
+  let connected = true;
+  const queued = run(edit, () => {
+    if (!connected) throw Error("disconnected");
+  });
+  connected = false;
+  await first;
+  await assert.rejects(queued, /disconnected/);
+  assert.equal(created.length, 1);
+  // Disconnect after lookup starts but before editor dispatch.
+  let checks = 0;
+  await assert.rejects(
+    run(edit, () => {
+      if (++checks === 3) throw Error("disconnected");
+    }),
+    /disconnected/,
+  );
+  assert.equal(created.length, 2);
+  assert.equal(tabs.size, 1);
   assert.equal((await patch({ inspect: true })).circleNote, "备注");
   await assert.rejects(patch({ webId: "2", color: 19 }), /收藏色/);
   await assert.rejects(

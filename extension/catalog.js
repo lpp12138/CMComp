@@ -217,7 +217,8 @@
     };
   }
 
-  async function lookup(patch) {
+  async function lookup(patch, checkGrant) {
+    checkGrant?.();
     checkLimit();
     const work = await chrome.tabs.create({
       url: searchUrl(patch.name, +patch.day),
@@ -244,6 +245,7 @@
       if (!/^\d+$/.test(id))
         throw Error("未在官网确认目标社团，请确认登录状态及摊位信息");
       checkLimit();
+      checkGrant?.();
       const result = await runIn(tab, editor, { id, patch });
       checkLimit();
       if (result.error) throw Error(result.error);
@@ -252,7 +254,7 @@
       await chrome.tabs.remove(work.id).catch(() => {});
     }
   }
-  async function favorite(patch) {
+  async function favorite(patch, checkGrant) {
     if (!patch.name?.trim() || ![1, 2, 3].includes(+patch.day))
       throw Error("需要社团名和参展日期来核对官网收藏");
     if (
@@ -260,8 +262,9 @@
       (!Number.isInteger(+patch.color) || +patch.color < 1 || +patch.color > 18)
     )
       throw Error("请选择 1 至 18 的收藏色");
-    const { value, changed } = await lookup(patch);
+    const { value, changed } = await lookup(patch, checkGrant);
     if (!changed) return value;
+    // Once dispatched, finish only the read-back even if disconnected.
     const { value: confirmed } = await lookup({
       ...patch,
       webId: value.webId,
@@ -312,7 +315,7 @@
     return tab;
   }
   let mapSequence = 0;
-  globalThis.cmcompCatalog = async (input) => {
+  globalThis.cmcompCatalog = async (input, checkGrant) => {
     if (
       ![
         "open",
@@ -335,6 +338,7 @@
       await busy.promise;
       if (viewport && viewport !== mapSequence) return idle;
     }
+    checkGrant?.();
     busy = Promise.withResolvers();
     try {
       const saved = await chrome.storage.session.get([
@@ -426,7 +430,7 @@
         }
       }
       return input.action === "favorite"
-        ? await favorite(input)
+        ? await favorite(input, checkGrant)
         : await catalog(input, saved);
     } finally {
       busy.resolve();

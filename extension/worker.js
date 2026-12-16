@@ -96,11 +96,15 @@ function staticSite(value) {
   );
 }
 const activeKey = (id) => "pages:" + id;
+// A reconnect grants only new calls. In-flight calls retain their old grant.
+const grants = new Map();
 async function releaseTab(id) {
+  grants.delete(id);
   const key = activeKey(id);
   const state = await chrome.storage.session.get(null);
   if (!state[key]) return;
   await chrome.storage.session.remove(key);
+  grants.delete(id);
   if (
     !state.mapReader ||
     Object.keys(state).some((k) => k !== key && k.startsWith("pages:"))
@@ -212,8 +216,14 @@ async function fromSite(request, sender) {
     return { enabled: false };
   }
   if (!enabled) throw Error("请在 CMComp 标签页点击扩展图标");
-  if (request.action === "catalog")
-    return globalThis.cmcompCatalog(request.input);
+  if (request.action === "catalog") {
+    const id = sender.tab.id;
+    if (!grants.has(id)) grants.set(id, {});
+    const grant = grants.get(id);
+    return globalThis.cmcompCatalog(request.input, () => {
+      if (grants.get(id) !== grant) throw Error("CMComp 已断开连接");
+    });
+  }
   if (request.action === "read")
     return read(request.handle, AbortSignal.timeout(30000));
   throw Error("不支持此操作");

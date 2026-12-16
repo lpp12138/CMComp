@@ -7,7 +7,7 @@ import { extensionOrigin } from "../agent/x-extension.mjs";
 import { browserRequest, probeExtension } from "../src/browserTools.js";
 
 test("static site extension uses a tab grant and dispatches catalog calls without a relay", async (t) => {
-  let clicked, message, removed, updated;
+  let clicked, message, removed, updated, checkGrant;
   const sessions = {};
   const sender = {
     tab: { id: 17 },
@@ -78,7 +78,10 @@ test("static site extension uses a tab grant and dispatches catalog calls withou
       URL,
       importScripts() {},
       sameReaderURL: (a, b) => a === b,
-      cmcompCatalog: async (input) => ({ message: input.query }),
+      cmcompCatalog: async (input, check) => {
+        checkGrant = check;
+        return { message: input.query };
+      },
     },
   );
   globalThis.chrome = chrome;
@@ -92,6 +95,12 @@ test("static site extension uses a tab grant and dispatches catalog calls withou
       .message,
     "test",
   );
+  checkGrant();
+  await new Promise((resolve) =>
+    message({ action: "disconnect" }, sender, resolve),
+  );
+  await click();
+  assert.throws(checkGrant, /已断开/);
   sender.tab.id = 18;
   assert.equal(await probeExtension(), false);
   sender.tab.id = 17;
