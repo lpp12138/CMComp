@@ -1,3 +1,4 @@
+import { usePreview } from "./ImagePreview.jsx";
 import { menuPatch, samePost } from "./menuDecision.js";
 import { useMenuImage } from "./menuCache.js";
 import { searchNames } from "../agent/webSearch.js";
@@ -27,6 +28,7 @@ function Photo({ url, ...props }) {
 }
 
 function Saved({ b, post }) {
+  const preview = usePreview();
   const src = useMenuImage(b.imageUrl);
   return (
     <div className="ms-post">
@@ -44,11 +46,18 @@ function Saved({ b, post }) {
                   : "未缓存，使用在线图片",
             )}
           </small>
-          <img
-            style={{ maxHeight: 320, objectFit: "contain" }}
-            src={src}
-            alt={b.name}
-          />
+          <button
+            className="preview-image"
+            type="button"
+            aria-label={tr("放大品书") + " · " + b.name}
+            onClick={() => preview(b, [b.imageUrl], 0, "品书原图")}
+          >
+            <img
+              style={{ maxHeight: 320, objectFit: "contain" }}
+              src={src}
+              alt={b.name}
+            />
+          </button>
         </>
       ) : (
         <small>{tr("已关联原帖，暂未取得配图")}</small>

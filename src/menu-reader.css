@@ -245,6 +245,8 @@ button.mr-name {
   flex-wrap: wrap;
 }
 .mr-zoom-bar button {
+  min-width: 38px;
+  min-height: 40px;
   padding: 7px;
   color: inherit;
   background: #2e3346;
@@ -271,6 +273,10 @@ button.mr-name {
   max-height: none;
   user-select: none;
 }
+.mr-zoom-error {
+  padding: 2rem;
+  text-align: center;
+}
 .mr-zoom-pane:active {
   cursor: grabbing;
 }
@@ -283,6 +289,8 @@ button.mr-name {
     max-width: none;
     flex-basis: 100%;
   }
+}
+@media (max-width: 760px) {
   .mr-zoom-bar strong {
     flex-basis: 100%;
     order: -1;

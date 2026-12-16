@@ -1,3 +1,4 @@
+import { ImagePreview, usePreview } from "./ImagePreview.jsx";
 import { cacheMenuImage, useMenuImage } from "./menuCache.js";
 import { menuProvider, scanMenusAI } from "./menuSearch.js";
 import "./webview.js";
@@ -148,7 +149,7 @@ const pages = [
 const key = eventKey("cmcomp.token");
 let gasInvite = takeGasInvite();
 const invite = new URLSearchParams(location.search).get("join");
-function CircleEdit({ b }) {
+function CircleEdit({ b, onEdit }) {
   const [choice, pick] = useState(b.color || 1);
   return (
     <>
@@ -167,7 +168,10 @@ function CircleEdit({ b }) {
                 style={{ "--tone": hex }}
                 aria-label={"收藏色 " + i}
                 aria-pressed={choice === i}
-                onClick={() => pick(i)}
+                onClick={() => {
+                  if (i !== choice) onEdit();
+                  pick(i);
+                }}
               >
                 {i}
               </button>
@@ -208,18 +212,24 @@ function Link({ url, children }) {
     )
   );
 }
-function MenuPoster({ url }) {
+function MenuPoster({ b }) {
+  const url = b.imageUrl;
+  const preview = usePreview();
   const src = useMenuImage(url);
   return (
     <>
-      <a href={src} target="_blank" rel="noreferrer">
+      <button
+        className="preview-image"
+        type="button"
+        onClick={() => preview(b, [url], 0, "品书原图")}
+      >
         <img
           className="poster"
           src={src}
           alt="打开品书原图"
           referrerPolicy="no-referrer"
         />
-      </a>
+      </button>
       {/^https?:/.test(url) && (
         <small>
           {tr(
@@ -376,6 +386,23 @@ function App() {
   const [sheetTask, setSheetTask] = useState(false);
   const sheetLock = useRef(false);
   const dialogVersion = useRef(0);
+  const backdropStart = useRef(null);
+  const edited = useRef(false);
+  function outside(e) {
+    if (e.currentTarget !== e.target) return false;
+    const rect = e.currentTarget.getBoundingClientRect();
+    return (
+      e.clientX < rect.left ||
+      e.clientX > rect.right ||
+      e.clientY < rect.top ||
+      e.clientY > rect.bottom
+    );
+  }
+  function dismiss() {
+    if (busy) return;
+    if (form && edited.current && !confirm(tr("放弃尚未保存的修改？"))) return;
+    open("");
+  }
   const taskDialog = dialogVersion.current;
   const sameDialog = () => taskDialog === dialogVersion.current;
   const sessionRef = useRef(null);
@@ -942,6 +969,8 @@ function App() {
   }
   function open(m) {
     dialogVersion.current++;
+    edited.current = false;
+    backdropStart.current = null;
     if (sheets && modal === "发布我的表格" && git.personal && m !== modal) {
       setGit((current) =>
         current?.client === git.client && current.personal
@@ -2447,9 +2476,28 @@ function App() {
       <dialog
         className={modal === "摊位详情" ? "booth-sheet" : ""}
         ref={dialog}
+        onPointerDown={(e) => {
+          backdropStart.current =
+            e.isPrimary && e.button === 0 && outside(e)
+              ? { x: e.clientX, y: e.clientY }
+              : null;
+        }}
+        onPointerCancel={() => {
+          backdropStart.current = null;
+        }}
+        onClick={(e) => {
+          const start = backdropStart.current;
+          backdropStart.current = null;
+          if (
+            start &&
+            outside(e) &&
+            Math.hypot(e.clientX - start.x, e.clientY - start.y) < 8
+          )
+            dismiss();
+        }}
         onCancel={(e) => {
           e.preventDefault();
-          if (!busy) open("");
+          dismiss();
         }}
       >
         <div className="dialogtitle">
@@ -2459,13 +2507,19 @@ function App() {
           <button
             className="flat"
             disabled={busy}
-            onClick={() => open("")}
+            onClick={dismiss}
             aria-label="关闭"
           >
             <X />
           </button>
         </div>
-        <form key={modal} onSubmit={submit}>
+        <form
+          key={modal}
+          onSubmit={submit}
+          onChangeCapture={() => {
+            edited.current = true;
+          }}
+        >
           {sheetModal && sheetBusy && (
             <small role="status">
               表格正在后台同步，可关闭此窗口继续操作。
@@ -2912,12 +2966,17 @@ function App() {
               </>
             )}
             {["标记本地社团", "修改 Circle 收藏"].includes(modal) && b && (
-              <CircleEdit b={officialEdit || b} />
+              <CircleEdit
+                b={officialEdit || b}
+                onEdit={() => {
+                  edited.current = true;
+                }}
+              />
             )}
             {modal === "摊位详情" && b && (
               <>
                 <div className="detail">
-                  <Art b={b} />
+                  <Art b={b} standalone />
                   <div className="grow">
                     <h3>{b.name}</h3>
                     <small>
@@ -3063,7 +3122,7 @@ function App() {
                     </button>
                   )}
                 </div>
-                {b.imageUrl && <MenuPoster url={b.imageUrl} />}
+                {b.imageUrl && <MenuPoster b={b} />}
                 <div className="links">
                   {isLocal && (
                     <button type="button" onClick={() => need("上传品书")}>
@@ -3381,7 +3440,11 @@ if (
 if (mobile) document.documentElement.classList.add("native");
 applyAppearance();
 Promise.all([configure(), discoverModelTransport()]).then(() =>
-  createRoot(document.getElementById("root")).render(<App />),
+  createRoot(document.getElementById("root")).render(
+    <ImagePreview>
+      <App />
+    </ImagePreview>,
+  ),
 );
 
 if (!mobile && import.meta.env.PROD && "serviceWorker" in navigator) {

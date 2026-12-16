@@ -1,8 +1,11 @@
+import { usePreview } from "./ImagePreview.jsx";
+import { tr } from "./i18n.js";
 import { useMenuImage } from "./menuCache.js";
 import React, { useState, useRef } from "react";
 import { swatches } from "./circle.js";
 
-export function Art({ b, menu = false }) {
+export function Art({ b, menu = false, standalone = false }) {
+  const preview = usePreview();
   const [broken, hide] = useState(() => new Set());
   const cut =
     b.thumbnailUrl && (!menu || !b.imageUrl || broken.has(b.imageUrl));
@@ -11,8 +14,18 @@ export function Art({ b, menu = false }) {
   const urls = (
     cut ? [b.thumbnailUrl, b.secondThumbnailUrl] : [b.imageUrl]
   ).filter((u) => u && !broken.has(u));
+  const label = tr(cut ? "放大社团头图" : "放大品书") + " · " + b.name;
+  function open(e) {
+    e.stopPropagation();
+    const index = Number(e.target.dataset.side) || 0;
+    preview(b, urls, index, cut ? "社团头图" : "品书原图");
+  }
+  const Tag = standalone && urls.length ? "button" : "span";
   return (
-    <span
+    <Tag
+      {...(Tag === "button"
+        ? { type: "button", onClick: open, "aria-label": label }
+        : {})}
       ref={ref}
       className={"art" + (urls.length === 2 ? " double-cut" : "")}
       style={
@@ -27,6 +40,9 @@ export function Art({ b, menu = false }) {
         ? urls.map((src, i) => (
             <img
               key={src + i}
+              title={label}
+              data-side={i}
+              onClick={standalone ? undefined : open}
               src={cut ? src : poster}
               alt={i ? "" : b.name}
               loading="lazy"
@@ -36,6 +52,6 @@ export function Art({ b, menu = false }) {
             />
           ))
         : Array.from(b.name)[0]}
-    </span>
+    </Tag>
   );
 }

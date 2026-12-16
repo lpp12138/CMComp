@@ -171,21 +171,42 @@
     width: 28px;
   }
 }
-dialog.cg-preview {
-  width: fit-content;
-  max-width: 94vw;
-  padding: 12px;
+.cg-images .cg-zoom,
+.cg-images button.cg-fallback {
+  border: 0;
+  border-radius: 0;
+  padding: 0;
+  flex: 1 1 0;
+  min-width: 0;
+  height: 100%;
 }
-.cg-preview div {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  margin-bottom: 8px;
+.cg-images .cg-zoom {
+  background: transparent;
+  cursor: zoom-in;
 }
-.cg-preview img {
+.cg-images .cg-zoom img {
+  width: 100%;
+}
+.cg-pr,
+.art img,
+.mr-cuts img,
+button.preview-image {
+  cursor: zoom-in;
+}
+button.art,
+button.preview-image {
+  padding: 0;
+  border: 0;
+  gap: 0;
+  cursor: zoom-in;
+}
+button.preview-image {
   display: block;
-  max-width: 85vw;
-  max-height: 74dvh;
+  width: 100%;
+  background: transparent;
+}
+.preview-image img {
+  display: block;
+  width: 100%;
   object-fit: contain;
 }

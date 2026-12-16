@@ -1,3 +1,4 @@
+import { usePreview } from "./ImagePreview.jsx";
 import { useMenuImage, cacheMenuImage } from "./menuCache.js";
 import { tr } from "./i18n.js";
 import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
@@ -80,6 +81,7 @@ function Story({
   enlarge,
   renderItems,
 }) {
+  const preview = usePreview();
   const cuts = [b.thumbnailUrl, b.secondThumbnailUrl].filter(Boolean);
 
   return (
@@ -116,8 +118,27 @@ function Story({
         <button
           type="button"
           className={b.imageUrl ? "mr-poster" : "mr-cuts"}
-          onClick={() => (b.imageUrl ? enlarge() : onOpen(b))}
-          aria-label={(b.imageUrl ? "放大品书 " : "查看摊位详情 ") + b.name}
+          onClick={(e) => {
+            if (b.imageUrl) enlarge();
+            else if (cuts.length)
+              preview(
+                b,
+                cuts,
+                Math.max(0, cuts.indexOf(e.target.getAttribute("src"))),
+              );
+            else onOpen(b);
+          }}
+          aria-label={
+            tr(
+              b.imageUrl
+                ? "放大品书"
+                : cuts.length
+                  ? "放大社团头图"
+                  : "查看摊位详情",
+            ) +
+            " " +
+            b.name
+          }
         >
           {b.imageUrl ? (
             <Picture menu src={b.imageUrl} alt={b.name + " 品书"} />

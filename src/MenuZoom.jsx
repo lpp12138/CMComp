@@ -1,3 +1,4 @@
+import { tr } from "./i18n.js";
 import { useMenuImage } from "./menuCache.js";
 import React, { useEffect, useRef, useState } from "react";
 import {
@@ -9,14 +10,41 @@ import {
   Maximize2,
 } from "lucide-react";
 
-export function MenuZoom({ stories, index, move, close, onAdd }) {
+// object-fit: contain leaves margins inside the image element. Hit-test
+// the painted rectangle, even when the pane is zoomed and scrolled.
+function outsidePhoto(pane, e) {
+  const img = pane.querySelector("img");
+  if (!img?.naturalWidth) return true;
+  const box = img.getBoundingClientRect();
+  const fit = Math.min(
+    box.width / img.naturalWidth,
+    box.height / img.naturalHeight,
+  );
+  return (
+    Math.abs(2 * (e.clientX - box.left) - box.width) > fit * img.naturalWidth ||
+    Math.abs(2 * (e.clientY - box.top) - box.height) > fit * img.naturalHeight
+  );
+}
+
+export function MenuZoom({
+  stories,
+  index,
+  move,
+  close,
+  onAdd,
+  label = "品书原图",
+}) {
   const dialog = useRef(null),
     pane = useRef(null),
     fingers = useRef(new Map()),
+    tap = useRef(null),
     level = useRef(1);
   const [scale, zoom] = useState(1);
   const b = stories[index];
-  const poster = useMenuImage(b.imageUrl);
+  const menu = useMenuImage(b.cut ? undefined : b.imageUrl);
+  const poster = b.cut ? b.imageUrl : menu;
+  const [failed, fail] = useState(null);
+  const generic = label !== "品书原图";
   const next = (direction) => {
     for (let i = index + direction; stories[i]; i += direction)
       if (stories[i].imageUrl) return i;
@@ -43,11 +71,12 @@ export function MenuZoom({ stories, index, move, close, onAdd }) {
     return () => el.close();
   }, []);
   useEffect(() => {
+    tap.current = null;
     fingers.current.clear();
     level.current = 1;
     zoom(1);
     pane.current.scrollTo(0, 0);
-  }, [b.id]);
+  }, [b.id, b.imageUrl]);
   useEffect(() => {
     const el = pane.current;
     function wheel(e) {
@@ -57,10 +86,19 @@ export function MenuZoom({ stories, index, move, close, onAdd }) {
     el.addEventListener("wheel", wheel, { passive: false });
     return () => el.removeEventListener("wheel", wheel);
   }, []);
+  function onBackground(e) {
+    return pane.current.contains(e.target)
+      ? outsidePhoto(pane.current, e)
+      : e.target === dialog.current ||
+          e.target.matches(".mr-zoom-bar, .mr-zoom-footer");
+  }
   function drag(e) {
     const points = fingers.current,
       old = points.get(e.pointerId);
     if (!old) return;
+    const start = tap.current;
+    if (start && Math.hypot(start.x - e.clientX, start.y - e.clientY) > 6)
+      tap.current = null;
     points.set(e.pointerId, e);
     if (points.size === 1) {
       pane.current.scrollBy(old.clientX - e.clientX, old.clientY - e.clientY);
@@ -82,9 +120,44 @@ export function MenuZoom({ stories, index, move, close, onAdd }) {
     <dialog
       className="mr-zoom"
       ref={dialog}
-      aria-label="品书原图"
-      onCancel={close}
+      aria-label={tr(label)}
+      onCancel={(e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        close();
+      }}
+      onPointerDownCapture={(e) => {
+        tap.current =
+          e.button === 0 &&
+          e.isPrimary &&
+          !fingers.current.size &&
+          onBackground(e)
+            ? { x: e.clientX, y: e.clientY }
+            : null;
+      }}
+      onPointerDown={(e) => e.stopPropagation()}
+      onPointerCancel={() => {
+        tap.current = null;
+      }}
+      onClick={(e) => {
+        e.stopPropagation();
+        const start = tap.current;
+        tap.current = null;
+        if (
+          start &&
+          Math.hypot(start.x - e.clientX, start.y - e.clientY) <= 6 &&
+          onBackground(e)
+        )
+          close();
+      }}
       onKeyDown={(e) => {
+        e.stopPropagation();
+        if (e.altKey || e.metaKey || e.ctrlKey || e.isComposing) return;
+        if (["ArrowRight", "ArrowLeft", "+", "=", "-", "0"].includes(e.key))
+          e.preventDefault();
+        if (e.key === "+" || e.key === "=") change(level.current * 1.5);
+        if (e.key === "-") change(level.current / 1.5);
+        if (e.key === "0") change(1);
         if (e.key === "ArrowRight" && after != null) move(after);
         if (e.key === "ArrowLeft" && prev != null) move(prev);
       }}
@@ -92,7 +165,7 @@ export function MenuZoom({ stories, index, move, close, onAdd }) {
       <div className="mr-zoom-bar">
         <button
           type="button"
-          aria-label="上一张品书"
+          aria-label={tr(generic ? "上一张图片" : "上一张品书")}
           disabled={prev == null}
           onClick={() => move(prev)}
         >
@@ -101,7 +174,7 @@ export function MenuZoom({ stories, index, move, close, onAdd }) {
         <strong>{b.name}</strong>
         <button
           type="button"
-          aria-label="下一张品书"
+          aria-label={tr(generic ? "下一张图片" : "下一张品书")}
           disabled={after == null}
           onClick={() => move(after)}
         >
@@ -125,7 +198,11 @@ export function MenuZoom({ stories, index, move, close, onAdd }) {
         >
           <Plus />
         </button>
-        <button type="button" aria-label="关闭品书原图" onClick={close}>
+        <button
+          type="button"
+          aria-label={tr(generic ? "关闭图片预览" : "关闭品书原图")}
+          onClick={close}
+        >
           <X />
         </button>
       </div>
@@ -134,19 +211,27 @@ export function MenuZoom({ stories, index, move, close, onAdd }) {
         ref={pane}
         onDoubleClick={(e) => change(scale > 1 ? 1 : 2.5, e.clientX, e.clientY)}
         onPointerDown={(e) => {
+          if (e.button !== 0) return;
           pane.current.setPointerCapture(e.pointerId);
           fingers.current.set(e.pointerId, e);
         }}
         onPointerMove={drag}
         onLostPointerCapture={(e) => fingers.current.delete(e.pointerId)}
       >
-        <img
-          src={poster}
-          alt={b.name}
-          referrerPolicy="no-referrer"
-          draggable="false"
-          style={{ width: scale * 100 + "%", height: scale * 100 + "%" }}
-        />
+        {failed && failed === poster ? (
+          <div className="mr-zoom-error" role="status">
+            {tr("图片无法加载")}
+          </div>
+        ) : (
+          <img
+            src={poster}
+            onError={() => fail(poster)}
+            alt={b.name}
+            referrerPolicy="no-referrer"
+            draggable="false"
+            style={{ width: scale * 100 + "%", height: scale * 100 + "%" }}
+          />
+        )}
       </div>
       <div className="mr-zoom-footer">
         <span>
