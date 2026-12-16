@@ -3,7 +3,7 @@ import test from "node:test";
 import { existsSync } from "node:fs";
 import { preview } from "vite";
 
-test("circle images zoom in place and dismiss only the topmost dialog", async (t) => {
+test("circle cards open details before zooming either AB image and dismiss only the topmost dialog", async (t) => {
   const { chromium } = await import("playwright-core").catch(() => ({}));
   if (
     !chromium ||
@@ -83,23 +83,31 @@ test("circle images zoom in place and dismiss only the topmost dialog", async (t
   const zoom = page.locator("dialog.mr-zoom[open]");
   const card = page.locator(".cg-card").filter({ hasText: "Blue Garden" });
   await card.locator(".cg-images img").nth(1).click();
+  await sheet.waitFor();
+  assert.equal(await zoom.count(), 0);
+  await sheet.locator(".detail .art img").nth(1).click();
   await zoom.waitFor();
-  assert.equal(await sheet.count(), 0);
   const photo = zoom.locator("img");
   await photo.evaluate((img) => img.decode());
   assert.equal(await photo.getAttribute("src"), "/cut.svg?b");
   await page.keyboard.press("ArrowLeft");
   await zoom.locator('img[src="/cut.svg?a"]').waitFor();
-  assert.equal(await zoom.evaluate(el => el.contains(document.activeElement)), true);
+  assert.equal(
+    await zoom.evaluate((el) => el.contains(document.activeElement)),
+    true,
+  );
   await page.keyboard.press("ArrowRight");
   await zoom.locator('img[src="/cut.svg?b"]').waitFor();
   await photo.click();
   assert.equal(await zoom.isVisible(), true);
   await page.keyboard.press("Escape");
   await zoom.waitFor({ state: "hidden" });
-  assert.equal(await sheet.count(), 0);
-
-  await card.locator(".cg-name").click();
+  assert.equal(await sheet.count(), 1);
+  await page.keyboard.press("Escape");
+  await sheet.waitFor({ state: "hidden" });
+  await card.locator(".cg-images img").first().click();
+  await sheet.waitFor();
+  assert.equal(await zoom.count(), 0);
   await sheet.locator(".detail .art img").first().click();
   await zoom.waitFor();
   await zoom.locator(".mr-zoom-bar button").last().click();
@@ -120,6 +128,18 @@ test("circle images zoom in place and dismiss only the topmost dialog", async (t
   await page.mouse.click(bounds.x / 2, bounds.y + bounds.height / 2);
   await sheet.waitFor({ state: "hidden" });
   assert.equal(await card.isVisible(), true);
+  const mode = page.locator(".wc-view select").first();
+  await mode.selectOption("small");
+  await card.locator(".cg-name").click();
+  await sheet.waitFor();
+  await page.keyboard.press("Escape");
+  await sheet.waitFor({ state: "hidden" });
+  await mode.selectOption("list");
+  await page.locator(".dir-main .art img").first().click();
+  await sheet.waitFor();
+  assert.equal(await zoom.count(), 0);
+  await page.keyboard.press("Escape");
+  await sheet.waitFor({ state: "hidden" });
   await page.getByRole("button", { name: "品书库", exact: true }).click();
   await page.locator(".gallery .art img").click();
   await dismissInMargin();

@@ -109,44 +109,6 @@ export default function CatalogGrid({
                 className={"cg-card" + (double ? " cg-double" : "")}
                 style={color ? { "--cg-color": color } : undefined}
               >
-                <div className="cg-images">
-                  {images.length ? (
-                    images.map((src, i) => (
-                      <button
-                        type="button"
-                        className="cg-zoom"
-                        key={i + src}
-                        aria-label={
-                          tr(menu ? "放大品书" : "放大社团头图") +
-                          " · " +
-                          b.name +
-                          (images.length > 1 ? " " + (i + 1) : "")
-                        }
-                        onClick={(e) =>
-                          e.currentTarget.querySelector("img")
-                            ? enlarge(
-                                b,
-                                images,
-                                i,
-                                menu ? "品书原图" : "社团头图",
-                              )
-                            : onOpen(b)
-                        }
-                      >
-                        <Cut src={src} name={b.name} menu={menu} />
-                      </button>
-                    ))
-                  ) : (
-                    <button
-                      type="button"
-                      className="cg-fallback"
-                      onClick={() => onOpen(b)}
-                      aria-label={tr("查看摊位详情") + " · " + b.name}
-                    >
-                      {Array.from(b.name)[0]}
-                    </button>
-                  )}
-                </div>
                 <button
                   type="button"
                   className="cg-open"
@@ -154,6 +116,22 @@ export default function CatalogGrid({
                   title={b.name}
                   onClick={() => onOpen(b)}
                 >
+                  <span className="cg-images">
+                    {images.length ? (
+                      images.map((src, i) => (
+                        <Cut
+                          key={i + src}
+                          src={src}
+                          name={b.name}
+                          menu={menu}
+                        />
+                      ))
+                    ) : (
+                      <span className="cg-fallback">
+                        {Array.from(b.name)[0]}
+                      </span>
+                    )}
+                  </span>
                   <span className="cg-space">{space}</span>
                   <span className="cg-name">{b.name}</span>
                 </button>

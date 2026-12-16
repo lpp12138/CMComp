@@ -16,7 +16,11 @@ export function Art({ b, menu = false, standalone = false }) {
   ).filter((u) => u && !broken.has(u));
   const cutLabel = b.corporate ? "企业头图" : "社团头图";
   const zoomLabel = b.corporate ? "放大企业头图" : "放大社团头图";
-  const label = tr(cut ? zoomLabel : "放大品书") + " · " + b.name;
+  const opensDetails = cut && !standalone;
+  const label =
+    tr(opensDetails ? "查看摊位详情" : cut ? zoomLabel : "放大品书") +
+    " · " +
+    b.name;
   function open(e) {
     e.stopPropagation();
     const index = Number(e.target.dataset.side) || 0;
@@ -29,7 +33,11 @@ export function Art({ b, menu = false, standalone = false }) {
         ? { type: "button", onClick: open, "aria-label": label }
         : {})}
       ref={ref}
-      className={"art" + (urls.length === 2 ? " double-cut" : "")}
+      className={
+        "art" +
+        (opensDetails ? " art-details" : "") +
+        (urls.length === 2 ? " double-cut" : "")
+      }
       style={
         !urls.length && swatches[b.color]
           ? {
@@ -44,7 +52,7 @@ export function Art({ b, menu = false, standalone = false }) {
               key={src + i}
               title={label}
               data-side={i}
-              onClick={standalone ? undefined : open}
+              onClick={standalone || opensDetails ? undefined : open}
               src={cut ? src : poster}
               alt={i ? "" : b.name}
               loading="lazy"
