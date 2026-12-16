@@ -49,7 +49,7 @@ Name: "{userdesktop}\CMComp"; Filename: "{app}\CMComp.exe"
 Filename: "{app}\CMComp.exe"; Description: "{cm:LaunchProgram,CMComp}"; Flags: nowait postinstall skipifsilent
 
 [Code]
-function MoveFileEx(Source, Target: String; Flags: Cardinal): LongBool;
+function MoveFileEx(Source, Target: String; Flags: Cardinal): Integer;
   external 'MoveFileExW@kernel32.dll stdcall';
 
 procedure PublishIndex;
@@ -58,7 +58,7 @@ var
 begin
   Root := ExpandConstant('{app}\wwwroot\');
   { Swap on the same volume only after all bundles are available. }
-  if not MoveFileEx(Root + 'index.pending', Root + 'index.html', 1) then
+  if MoveFileEx(Root + 'index.pending', Root + 'index.html', 1) = 0 then
     RaiseException(SysErrorMessage(DLLGetLastError));
 end;
 
