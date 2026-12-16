@@ -12,7 +12,7 @@ for size in 16 32 128 256 512; do
   sips -z "$((size*2))" "$((size*2))" ../public/icon-512.png --out "$icons/CMComp.iconset/icon_${size}x${size}@2x.png" >/dev/null
 done
 iconutil -c icns "$icons/CMComp.iconset" -o "$app/Contents/Resources/CMComp.icns"
-swiftc -swift-version 5 -target "$(uname -m)-apple-macosx13.0" -O -o "$app/Contents/MacOS/CMComp" Bridge.swift main.swift
+swiftc -swift-version 5 -target "$(uname -m)-apple-macosx13.0" -O -o "$app/Contents/MacOS/CMComp" Bridge.swift LinkWindow.swift main.swift
 codesign --force --sign - "$app"
 if [ "${1:-}" = --open ]; then
   open "$app"

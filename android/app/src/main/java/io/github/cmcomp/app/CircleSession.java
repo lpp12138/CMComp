@@ -2,6 +2,7 @@ package io.github.cmcomp.app;
 
 import android.app.AlertDialog;
 import android.graphics.Bitmap;
+import android.net.Uri;
 import android.os.Handler;
 import android.os.Looper;
 import android.view.View;
@@ -31,6 +32,23 @@ public class CircleSession extends Plugin {
     private final Handler ui = new Handler(Looper.getMainLooper());
     private final Map<String, Reader> readers = new HashMap<>();
     private boolean destroyed;
+    private SocialBrowser browser;
+
+    @PluginMethod
+    public void openSocial(PluginCall call) {
+        ui.post(() -> {
+            Uri url = Uri.parse(call.getString("url", ""));
+            if (destroyed || getActivity().isFinishing() || browser != null
+                    || !SocialBrowser.isWebLink(url)) {
+                call.reject("Cannot open link");
+                return;
+            }
+            browser = new SocialBrowser(getActivity(), url);
+            browser.setOnDismissListener(dialog -> browser = null);
+            browser.show();
+            call.resolve();
+        });
+    }
 
     private static JSObject status(String value) {
         return new JSObject().put("status", value);
@@ -64,6 +82,7 @@ public class CircleSession extends Plugin {
     protected void handleOnDestroy() {
         getActivity().runOnUiThread(() -> {
             destroyed = true;
+            if (browser != null) browser.dismiss();
             for (Reader reader : readers.values()) reader.close();
             readers.clear();
             ui.removeCallbacksAndMessages(null);

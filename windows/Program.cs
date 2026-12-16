@@ -36,10 +36,21 @@ internal sealed class MainWindow : Form
     static bool Local(string url) => Uri.TryCreate(url, UriKind.Absolute, out var uri)
         && uri.Scheme == "https" && uri.Host == Host && uri.IsDefaultPort;
 
-    static void OpenLink(string link)
+    LinkWindow? reader;
+    async void OpenLink(string link)
     {
-        if (Uri.TryCreate(link, UriKind.Absolute, out var uri) && uri.Scheme is "https" or "http")
+        if (!Uri.TryCreate(link, UriKind.Absolute, out var uri) || uri.Scheme is not ("https" or "http")) return;
+        // Keep account setup and downloads in the existing browser session.
+        if (new[] { "circle.ms", "google.com", "sheets.new", "github.com" }
+            .Any(domain => uri.Host == domain || uri.Host.EndsWith("." + domain, StringComparison.OrdinalIgnoreCase)))
+        {
             Process.Start(new ProcessStartInfo(uri.AbsoluteUri) { UseShellExecute = true });
+            return;
+        }
+        await Task.Yield();
+        if (IsDisposed) return;
+        if (reader == null || reader.IsDisposed) reader = new LinkWindow(this, environment);
+        reader.Open(uri);
     }
 
     async void Initialize(object? sender, EventArgs args)
@@ -110,3 +121,73 @@ internal sealed class MainWindow : Form
 }
 
 internal sealed record Call(string id, string slot, string? url, bool show, string script);
+
+// Dedicated WebView2, with no CMComp host mapping or app message handler.
+internal sealed class LinkWindow : Form
+{
+    readonly WebView2 page = new() { Dock = DockStyle.Fill };
+    readonly CoreWebView2Environment environment;
+    readonly ToolStrip tools = new() { GripStyle = ToolStripGripStyle.Hidden };
+    readonly ToolStripButton back = new("←") { Enabled = false };
+    readonly ToolStripButton forward = new("→") { Enabled = false };
+    bool initializing;
+    Uri? latest;
+
+    public LinkWindow(Form owner, CoreWebView2Environment environment)
+    {
+        this.environment = environment;
+        Owner = owner;
+        Icon = owner.Icon;
+        StartPosition = FormStartPosition.CenterParent;
+        ClientSize = new Size(860, 800);
+        MinimumSize = new Size(380, 440);
+        back.Click += (_, _) => page.GoBack();
+        forward.Click += (_, _) => page.GoForward();
+        tools.Items.Add(back);
+        tools.Items.Add(forward);
+        tools.Items.Add("↻", null, (_, _) => page.CoreWebView2?.Reload());
+        tools.Items.Add("⧉", null, (_, _) => {
+            if (page.Source != null) Clipboard.SetText(page.Source.AbsoluteUri);
+        });
+        Controls.Add(page);
+        Controls.Add(tools);
+    }
+
+    public async void Open(Uri uri)
+    {
+        latest = uri;
+        Text = uri.Host + " · CMComp";
+        if (!Visible) Show();
+        if (WindowState == FormWindowState.Minimized) WindowState = FormWindowState.Normal;
+        Activate();
+        if (initializing) return;
+        try
+        {
+            if (page.CoreWebView2 == null)
+            {
+                initializing = true;
+                await page.EnsureCoreWebView2Async(environment);
+                if (IsDisposed || page.CoreWebView2 is not { } core) return;
+                core.HistoryChanged += (_, _) => {
+                    back.Enabled = core.CanGoBack;
+                    forward.Enabled = core.CanGoForward;
+                };
+                core.SourceChanged += (_, _) => {
+                    if (Uri.TryCreate(core.Source, UriKind.Absolute, out var source))
+                        Text = source.Host + " · CMComp";
+                };
+                core.NewWindowRequested += (_, e) => {
+                    e.Handled = true;
+                    if (Uri.TryCreate(e.Uri, UriKind.Absolute, out var next) && next.Scheme is "https" or "http")
+                        core.Navigate(next.AbsoluteUri);
+                };
+            }
+            page.CoreWebView2?.Navigate(latest.AbsoluteUri);
+        }
+        catch (Exception ex)
+        {
+            if (!IsDisposed) MessageBox.Show(this, ex.Message, "CMComp · WebView2");
+        }
+        finally { initializing = false; }
+    }
+}

@@ -56,7 +56,23 @@ final class Companion: NSObject, NSApplicationDelegate, WKNavigationDelegate, WK
         window.title = "CMComp · " + msg
     }
 
-    @objc private func reloadLocal() { local.load(URLRequest(url: Bridge.local)) }
+    private var reader: LinkWindow?
+    private func openLink(_ url: URL) {
+        if Bridge.usesSystemBrowser(url) {
+            NSWorkspace.shared.open(url)
+            return
+        }
+        if reader == nil {
+            reader = LinkWindow()
+            reader?.onClose = { [weak self] in self?.reader = nil }
+        }
+        reader?.show(url)
+    }
+
+    @objc private func reloadLocal() {
+        if let reader, reader.isKeyWindow { reader.page.reload(); return }
+        local.load(URLRequest(url: Bridge.local))
+    }
     @objc private func openCSV() {
         let panel = NSOpenPanel()
         // Spreadsheet apps can register their own UTI for .csv files.
@@ -76,10 +92,10 @@ final class Companion: NSObject, NSApplicationDelegate, WKNavigationDelegate, WK
     }
     func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction,
                  decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
-        if let url = action.request.url, !Bridge.isLocal(url),
+        if action.targetFrame?.isMainFrame != false, let url = action.request.url, !Bridge.isLocal(url),
            ["https","http"].contains(url.scheme) {
             decisionHandler(.cancel)
-            NSWorkspace.shared.open(url)
+            openLink(url)
             return
         }
         decisionHandler(action.shouldPerformDownload ? .download : .allow)
@@ -90,7 +106,7 @@ final class Companion: NSObject, NSApplicationDelegate, WKNavigationDelegate, WK
         if url.scheme == "blob" {
             local.startDownload(using: action.request) { $0.delegate = self }
         } else if Bridge.isLocal(url) { local.load(action.request) }
-        else if ["https","http"].contains(url.scheme) { NSWorkspace.shared.open(url) }
+        else if ["https","http"].contains(url.scheme) { openLink(url) }
         return nil
     }
     func webView(_ webView: WKWebView, navigationAction: WKNavigationAction, didBecome download: WKDownload) {

@@ -1,4 +1,5 @@
 import Capacitor
+import SafariServices
 import UIKit
 import WebKit
 
@@ -13,7 +14,27 @@ final class CatalogViewController: CAPBridgeViewController {
 final class CircleSession: CAPPlugin, CAPBridgedPlugin {
     let identifier = "CircleSession"
     let jsName = "CircleSession"
-    let pluginMethods: [CAPPluginMethod] = [CAPPluginMethod(name: "run", returnType: CAPPluginReturnPromise)]
+    let pluginMethods: [CAPPluginMethod] = [
+        CAPPluginMethod(name: "run", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "openSocial", returnType: CAPPluginReturnPromise)
+    ]
+
+    @objc func openSocial(_ call: CAPPluginCall) {
+        DispatchQueue.main.async {
+            guard let host = self.bridge?.viewController,
+                  host.presentedViewController == nil,
+                  let url = call.getString("url").flatMap(URL.init(string:)),
+                  let scheme = url.scheme?.lowercased(),
+                  ["http", "https"].contains(scheme), url.host != nil else {
+                call.reject("Cannot open link")
+                return
+            }
+            // Keep the app's current dialog and the two catalog sessions in place.
+            let browser = SFSafariViewController(url: url)
+            browser.dismissButtonStyle = .close
+            host.present(browser, animated: true) { call.resolve() }
+        }
+    }
 
     // The scrolling directory remains in place while a second view reads
     // a map region or verifies a favorite. Both use WebKit's default store.

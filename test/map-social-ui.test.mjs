@@ -34,6 +34,20 @@ test("C109 desk links stay with the selected circle and open in map details", as
   await page.addInitScript(() =>
     Object.defineProperty(navigator, "onLine", { value: false }),
   );
+  await page.addInitScript(() => {
+    window.androidBridge = {};
+    window.socialCalls = [];
+    window.Capacitor = {
+      PluginHeaders: [
+        {
+          name: "CircleSession",
+          methods: [{ name: "openSocial", rtype: "promise" }],
+        },
+      ],
+      nativePromise: async (name, method, input) =>
+        window.socialCalls.push([name, method, input.url]),
+    };
+  });
   await page.goto(origin);
   await page.locator(".cv-find").waitFor();
   await page.evaluate(
@@ -93,9 +107,16 @@ test("C109 desk links stay with the selected circle and open in map details", as
     });
     await group.waitFor();
     await links(group, side);
-    await group
-      .getByRole("link", { name: "X", exact: true })
-      .tap({ trial: true });
+    await group.getByRole("link", { name: "X", exact: true }).tap();
+    await page.waitForFunction(
+      (side) =>
+        window.socialCalls.some(
+          ([, method, url]) =>
+            method === "openSocial" && url === "https://x.com/circle_" + side,
+        ),
+      side,
+    );
+    assert.equal(page.context().pages().length, 1);
   }
   assert.ok(await info.evaluate((e) => e.scrollWidth <= e.clientWidth + 1));
   for (const side of ["b", "a"]) {
@@ -121,6 +142,18 @@ test("C109 desk links stay with the selected circle and open in map details", as
     const dialog = page.locator("dialog[open].booth-sheet");
     await dialog.waitFor();
     await links(dialog, side);
+    await dialog.locator(".mr-links a").first().tap();
+    await page.waitForFunction(
+      (side) =>
+        window.socialCalls.some(
+          ([name, method, url]) =>
+            name === "CircleSession" &&
+            method === "openSocial" &&
+            url === "https://example.org/menu/" + side,
+        ),
+      side,
+    );
+    assert.equal(page.context().pages().length, 1);
     await dialog.locator(".dialogtitle button").tap();
   }
 });
