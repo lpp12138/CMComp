@@ -5,7 +5,6 @@ import android.net.Uri;
 import android.os.Bundle;
 import android.view.View;
 import android.view.ViewGroup.LayoutParams;
-import android.view.WindowManager;
 import android.webkit.WebChromeClient;
 import android.webkit.WebResourceRequest;
 import android.webkit.WebView;
@@ -73,7 +72,7 @@ final class SocialBrowser extends AppCompatDialog {
         content.addView(page, new LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, 0, 1));
         setContentView(content);
         getWindow().setLayout(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT);
-        getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
+        BrowserInsets.install(getWindow());
         getOnBackPressedDispatcher().addCallback(new OnBackPressedCallback(true) {
             @Override public void handleOnBackPressed() {
                 if (page.canGoBack()) page.goBack();

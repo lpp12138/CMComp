@@ -164,7 +164,7 @@ public class CircleSession extends Plugin {
             Window window = login.getWindow();
             if (window == null) return;
             window.clearFlags(WindowManager.LayoutParams.FLAG_ALT_FOCUSABLE_IM);
-            window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
+            BrowserInsets.install(window);
             window.setLayout(-1, -1);
             page.requestFocus();
         }
