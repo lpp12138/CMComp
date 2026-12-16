@@ -1,7 +1,7 @@
 import { chinaProvider, chinaSearch } from "./chinaSearch.js";
 import { responsesSearch } from "./responsesSearch.js";
 import { nativeSearch } from "./nativeSearch.js";
-import { chatURL } from "./model.js";
+import { chatURL, interactiveGrok } from "./model.js";
 
 const providers = {
   "https://ollama.com": "ollama",
@@ -115,7 +115,9 @@ export async function searchWeb(config, signal) {
   if (!supportsWebSearch(config)) throw Error("当前接口未启用联网搜索");
   const query = config.query?.trim();
   if (!query) throw Error("请输入搜索词");
-  const timeout = AbortSignal.timeout(60000);
+  const timeout = AbortSignal.timeout(
+    interactiveGrok(new URL(config.base), config.model) ? 90000 : 60000,
+  );
   const abort = signal ? AbortSignal.any([signal, timeout]) : timeout;
   const provider = searchProvider(config);
   const input = { ...config, query };

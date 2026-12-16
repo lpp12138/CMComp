@@ -181,6 +181,7 @@ export async function runAgentTurn({
   complete,
   approve,
   report = () => {},
+  onPhase = () => {},
   onGrounding = () => {},
   onSearchFailure = () => {},
   signal,
@@ -264,6 +265,7 @@ export async function runAgentTurn({
       remainingCalls &&
       current().capabilities?.catalog
     ) {
+      onPhase("正在核对 Circle.ms…");
       await paceSearch(signal);
       const ctx = current();
       if (ctx.capabilities?.catalog && ctx.searchOfficial) {
@@ -396,6 +398,7 @@ export async function runAgentTurn({
     };
     if (!names.length || ctx.capabilities?.starredCuts !== true)
       return fallback;
+    onPhase("正在分析星标偏好…");
     const batch = await preferenceCuts(ctx, args, signal);
     const latest = current();
     if (!latest.capabilities?.starredCuts) return fallback;
@@ -473,6 +476,7 @@ export async function runAgentTurn({
       if (name === "web_catalog") return catalogCalls < 2;
       return true;
     });
+    onPhase(final ? "正在整理回复…" : "思考中…");
     const response = await complete(
       {
         messages: messages.slice(),
@@ -618,6 +622,13 @@ export async function runAgentTurn({
           )
             throw Error("官网连接状态已变化，请重新确认");
         }
+        onPhase(
+          name === "web_search"
+            ? "正在联网搜索…"
+            : name === "web_catalog"
+              ? "正在核对 Circle.ms…"
+              : title + "…",
+        );
         if (name === starVision.name) {
           result = await readStars(args, images);
         } else if (image) {

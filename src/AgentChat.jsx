@@ -24,6 +24,24 @@ import { searchCircles } from "./discovery.js";
 import { useVisibleCuts } from "./useVisibleCuts.js";
 import "./agent-chat.css";
 
+function TurnStatus({ phase, started }) {
+  const [elapsed, tick] = useState(0);
+  useEffect(() => {
+    const update = () => tick(Math.floor((performance.now() - started) / 1000));
+    update();
+    const timer = setInterval(update, 1000);
+    return () => clearInterval(timer);
+  }, [started]);
+  return (
+    <small className="ac-progress">
+      <span role="status">{tr(phase)}</span>{" "}
+      <time aria-hidden="true">
+        {Math.floor(elapsed / 60)}:{String(elapsed % 60).padStart(2, "0")}
+      </time>
+    </small>
+  );
+}
+
 const preferencePrompt = "分析我的星标偏好，推荐 3 个新社团";
 const examples = [
   "查找我星标中已有品书的社团",
@@ -229,7 +247,9 @@ export function AgentChat({
   );
   const [lines, setLines] = useState([]);
   const [draft, setDraft] = useState("");
-  const [busy, setBusy] = useState(false);
+  const [started, setStarted] = useState(null);
+  const busy = started !== null;
+  const [phase, setPhase] = useState("思考中…");
   const [searchFailed, setSearchFailed] = useState(false);
   const [review, setReview] = useState(null);
   const [mini, setMini] = useState(false);
@@ -330,7 +350,8 @@ export function AgentChat({
     });
     append({ role: "user", content: question });
     if (text == null) setDraft("");
-    setBusy(true);
+    setPhase("思考中…");
+    setStarted(performance.now());
     setSearchFailed(false);
     try {
       let results;
@@ -341,6 +362,7 @@ export function AgentChat({
         signal: controller.signal,
         getContext: () => latest.current,
         approve,
+        onPhase: setPhase,
         onGrounding: (grounding) => append({ role: "grounding", grounding }),
         onSearchFailure: () => setSearchFailed(true),
         complete: (body, signal) => chatCompletion(options, body, signal),
@@ -359,7 +381,7 @@ export function AgentChat({
       });
     } finally {
       running.current = null;
-      setBusy(false);
+      setStarted(null);
       setReview(null);
     }
   }
@@ -533,7 +555,6 @@ export function AgentChat({
               </div>
             ),
           )}
-          {busy && !review && <small role="status">正在处理…</small>}
         </div>
         {review && (
           <div className="ac-review">
@@ -585,11 +606,15 @@ export function AgentChat({
               )}
             </small>
           )}
-          {configured && (
-            <small>
-              {options.model} ·{" "}
-              {ctx.viewGit ? "合并地图只读" : "可查清单，写入需确认"}
-            </small>
+          {busy && !review ? (
+            <TurnStatus phase={phase} started={started} />
+          ) : (
+            configured && (
+              <small>
+                {options.model} ·{" "}
+                {ctx.viewGit ? "合并地图只读" : "可查清单，写入需确认"}
+              </small>
+            )
           )}
           <div>
             <textarea

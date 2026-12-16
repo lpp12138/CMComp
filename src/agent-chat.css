@@ -489,3 +489,11 @@ button.ac-launch {
 .ac-google > div:last-child {
   overflow-x: auto;
 }
+.ac-progress span {
+  color: var(--blue);
+  font-weight: 550;
+}
+.ac-progress time {
+  margin-inline-start: 4px;
+  font-variant-numeric: tabular-nums;
+}

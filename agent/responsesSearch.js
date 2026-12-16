@@ -1,4 +1,4 @@
-import { chatURL } from "./model.js";
+import { chatURL, interactiveGrok } from "./model.js";
 
 function endpoint(base) {
   const url = chatURL(base);
@@ -62,7 +62,8 @@ export async function responsesSearch(
   signal,
 ) {
   const grok = provider === "xai";
-  const response = await fetch(endpoint(base), {
+  const url = endpoint(base);
+  const response = await fetch(url, {
     method: "POST",
     headers: {
       "Content-Type": "application/json",
@@ -70,6 +71,9 @@ export async function responsesSearch(
     },
     body: JSON.stringify({
       model,
+      ...(grok && interactiveGrok(url, model)
+        ? { reasoning: { effort: "low" } }
+        : {}),
       store: false,
       input: query,
       instructions:
@@ -91,6 +95,18 @@ export async function responsesSearch(
     if (item.type !== "message") continue;
     for (const part of item.content || [])
       if (part.type === "output_text") citedLines(part, hits);
+  }
+  // Some xAI responses contain only a URL list, with no inline excerpts.
+  if (grok && !hits.size && Array.isArray(data.citations)) {
+    for (const link of data.citations) {
+      const source = URL.parse(link);
+      if (["http:", "https:"].includes(source?.protocol))
+        hits.set(source.href, {
+          title: source.hostname,
+          url: source.href,
+          snippet: "",
+        });
+    }
   }
   if (
     !hits.size &&

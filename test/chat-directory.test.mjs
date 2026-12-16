@@ -51,11 +51,14 @@ test("empty chat searches Circle by day, then saves and revokes automatic starre
     );
   const button = (name) =>
     page.getByRole("button", { name, exact: true }).first();
+  const phase = page.locator(".ac-progress [role=status]");
   const asks = [],
     searches = [];
   const query = "ブルアカ";
   const circle = "Snow Garden";
-  await page.route("**/api/agent/webcatalog", (route) => {
+  await page.route("**/api/agent/webcatalog", async (route) => {
+    if (!searches.length)
+      await phase.filter({ hasText: "正在核对 Circle.ms…" }).waitFor();
     const body = route.request().postDataJSON();
     searches.push(body);
     const visibleIds =
@@ -92,7 +95,14 @@ test("empty chat searches Circle by day, then saves and revokes automatic starre
       },
     });
   });
-  await page.route("**/api/agent/chat", (route) => {
+  await page.route("**/api/agent/chat", async (route) => {
+    if (!asks.length) {
+      await phase.filter({ hasText: "思考中…" }).waitFor();
+      await page
+        .locator(".ac-progress time")
+        .filter({ hasText: /0:0[1-9]/ })
+        .waitFor();
+    }
     const request = route.request().postDataJSON();
     asks.push(request);
     const n = asks.length;
@@ -198,6 +208,7 @@ test("empty chat searches Circle by day, then saves and revokes automatic starre
   await page.getByText("当前接口未启用联网搜索", { exact: true }).waitFor();
   await button("在 Circle 搜索第二天的蔚蓝档案社团").click();
   await page.getByText("OK2 " + circle, { exact: true }).waitFor();
+  await phase.waitFor({ state: "detached" });
   assert.doesNotMatch(
     await page.locator(".ac-panel").innerText(),
     /HIDDEN|INTERMEDIATE|读取官网目录/,

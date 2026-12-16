@@ -1,4 +1,10 @@
 {
+  "思考中…": ["Thinking…","考え中…","思考中…"],
+  "正在整理回复…": ["Preparing reply…","回答をまとめています…","正在整理回覆…"],
+  "正在分析星标偏好…": ["Reviewing favorites…","お気に入りを分析中…","正在分析星號偏好…"],
+  "正在核对 Circle.ms…": ["Checking Circle.ms…","Circle.ms と照合中…","正在核對 Circle.ms…"],
+  "正在联网搜索…": ["Searching the web…","ウェブを検索中…","正在搜尋網路…"],
+  "模型请求超时": ["Model request timed out","モデルへのリクエストがタイムアウトしました","模型請求逾時"],
   "获取模型列表": ["Fetch models","モデル一覧を取得","取得模型清單"],
   "正在获取模型…": ["Fetching models…","モデルを取得中…","正在取得模型…"],
   "无法获取列表，请检查接口和密钥，或手动填写模型 ID。": ["Could not load models. Check the endpoint and key or enter a model ID manually.","一覧を取得できません。接続先とキーを確認するか、モデル ID を直接入力してください。","無法取得清單，請檢查介面和金鑰，或手動填寫模型 ID。"],

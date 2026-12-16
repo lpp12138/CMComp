@@ -42,13 +42,20 @@ export function chatURL(base) {
   url.pathname += "chat/completions";
   return url;
 }
+// Keep optional xAI parameters off third-party Chat Completions gateways.
+export function interactiveGrok(url, model) {
+  return (
+    ["https://api.x.ai", "https://us.api.x.ai"].includes(url.origin) &&
+    /^grok-4\.[567](?:-latest)?$/i.test(model)
+  );
+}
 export async function complete({ base, key, model, messages, tools }, signal) {
   if (!model?.trim()) throw Error("请填写模型名称");
   const url = chatURL(base);
+  const grok = interactiveGrok(url, model);
+  const timeout = AbortSignal.timeout(grok ? 90000 : 60000);
   const response = await fetch(url, {
-    signal: signal
-      ? AbortSignal.any([signal, AbortSignal.timeout(60000)])
-      : AbortSignal.timeout(60000),
+    signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
     method: "POST",
     headers: {
       "Content-Type": "application/json",
@@ -59,6 +66,7 @@ export async function complete({ base, key, model, messages, tools }, signal) {
     },
     body: JSON.stringify({
       model,
+      ...(grok ? { reasoning_effort: "low" } : {}),
       messages,
       ...(tools?.length ? { tools } : {}),
       stream: false,
@@ -82,7 +90,11 @@ export async function complete({ base, key, model, messages, tools }, signal) {
             ? "，请检查接口路径及模型名称"
             : ""),
     );
-  const data = await response.json().catch(() => null);
+  const data = await response.json().catch(() => {
+    if (signal?.aborted) throw Error("已取消");
+    if (timeout.aborted) throw Error("模型请求超时");
+    return null;
+  });
   const message = data?.choices?.[0]?.message;
   const text = typeof message?.content === "string" ? message.content : "";
   if (!text.trim() && !message?.tool_calls?.length)

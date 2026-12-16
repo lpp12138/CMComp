@@ -114,3 +114,35 @@ test("Grok distinguishes empty searches from ignored tools and transport failure
   await assert.rejects(run(), /不可用/);
   await assert.rejects(run(), /429/);
 });
+
+test("interactive Grok reduces effort only on supported first-party models and keeps bare citations separate", async (t) => {
+  const { complete } = await import("../agent/model.js");
+  const bodies = [];
+  t.mock.method(globalThis, "fetch", async (url, init) => {
+    bodies.push(JSON.parse(init.body));
+    return url.pathname.endsWith("/responses")
+      ? Response.json({
+          output: [],
+          citations: [
+            "https://example.org/a",
+            "https://example.org/a",
+            "invalid",
+          ],
+        })
+      : Response.json({ choices: [{ message: { content: "ok" } }] });
+  });
+  for (const [host, model, fast] of [
+    ["api.x.ai", "grok-4.7-latest", true],
+    ["us.api.x.ai", "grok-4.6", true],
+    ["api.x.ai", "grok-4.20-multi-agent", false],
+    ["relay.example", "grok-4.7-latest", false],
+  ]) {
+    const config = { ...options, base: "https://" + host + "/v1", model };
+    await complete({ ...config, messages: [] });
+    assert.equal(bodies.at(-1).reasoning_effort, fast ? "low" : undefined);
+    assert.deepEqual(await responsesSearch("xai", config), [
+      { url: "https://example.org/a", title: "example.org", snippet: "" },
+    ]);
+    assert.equal(bodies.at(-1).reasoning?.effort, fast ? "low" : undefined);
+  }
+});
