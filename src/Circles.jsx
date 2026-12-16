@@ -1,3 +1,8 @@
+import {
+  expansionPolicy,
+  expansionTimes,
+  expansionTimeout,
+} from "../agent/expansion.js";
 import { ModelPicker } from "./ModelPicker.jsx";
 import { tr } from "./i18n.js";
 import { activeEvent, eventKey, dayNumbers } from "./events.js";
@@ -63,6 +68,7 @@ function Directory({
   filter,
   change,
   aliases,
+  expansionStatus,
   onQuery,
   prefs,
   setPrefs,
@@ -187,10 +193,34 @@ function Directory({
           )}
         </div>
       </div>
-      {aliases?.length > 0 && (
-        <div className="wc-status">
-          {tr("同时查找")} · {aliases.join(" · ")}
+      {expansionStatus && (
+        <div className="wc-status" role="status">
+          {tr(expansionStatus)}
         </div>
+      )}
+      {online && feed.pendingAliases?.length > 0 ? (
+        <div className="wc-status">
+          {tr("翻到底自动查别名，也可点选直接搜索")}
+          {feed.pendingAliases.map((word) => (
+            <button
+              type="button"
+              key={word}
+              disabled={feed.busy || !!feed.until}
+              onClick={() => {
+                feed.setKeyword(word);
+                feed.run("search", word, feed.day);
+              }}
+            >
+              {word}
+            </button>
+          ))}
+        </div>
+      ) : (
+        aliases?.length > 0 && (
+          <div className="wc-status">
+            {tr("同时查找")} · {aliases.join(" · ")}
+          </div>
+        )
       )}
       {online ? (
         <div className="wc-status" role="status">
@@ -531,6 +561,45 @@ export function LocalSettings({
             <small>
               配置模型后，自动补充日文原名和常用别称。仅向模型发送搜索词。
             </small>
+            {value.expandSearch && (
+              <>
+                <label>
+                  {tr("扩词思考强度")}
+                  <select
+                    aria-label={tr("扩词思考强度")}
+                    className="model-choice"
+                    value={value.expandEffort ?? "auto"}
+                    onChange={(e) => set({ expandEffort: e.target.value })}
+                  >
+                    <option value="auto">
+                      {tr("优先关闭，否则用最低强度")}
+                    </option>
+                    <option value="low">{tr("低强度")}</option>
+                    <option value="default">{tr("模型默认")}</option>
+                  </select>
+                </label>
+                <small>
+                  {tr("扩词请求设置")} · {tr(expansionPolicy(value).label)}
+                </small>
+                <label>
+                  {tr("扩词等待时间")}
+                  <select
+                    aria-label={tr("扩词等待时间")}
+                    className="model-choice"
+                    value={expansionTimeout(value.expandTimeout)}
+                    onChange={(e) =>
+                      set({ expandTimeout: Number(e.target.value) })
+                    }
+                  >
+                    {expansionTimes.map((s) => (
+                      <option key={s} value={s}>
+                        {s} s
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              </>
+            )}
             {check("starredCuts", "允许助手读取星标社团头图")}
             <small>
               {

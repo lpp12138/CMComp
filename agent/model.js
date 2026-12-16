@@ -1,3 +1,4 @@
+import { expansionPolicy } from "./expansion.js";
 const local = new Set(["127.0.0.1", "localhost", "[::1]"]);
 export function modelBase(base) {
   let url;
@@ -49,7 +50,10 @@ export function interactiveGrok(url, model) {
     /^grok-4\.[567](?:-latest)?$/i.test(model)
   );
 }
-export async function complete({ base, key, model, messages, tools }, signal) {
+export async function complete(
+  { base, key, model, messages, tools, expandEffort },
+  signal,
+) {
   if (!model?.trim()) throw Error("请填写模型名称");
   const url = chatURL(base);
   const grok = interactiveGrok(url, model);
@@ -66,7 +70,11 @@ export async function complete({ base, key, model, messages, tools }, signal) {
     },
     body: JSON.stringify({
       model,
-      ...(grok ? { reasoning_effort: "low" } : {}),
+      ...(expandEffort !== undefined
+        ? expansionPolicy({ base, model, expandEffort }).params
+        : grok
+          ? { reasoning_effort: "low" }
+          : {}),
       messages,
       ...(tools?.length ? { tools } : {}),
       stream: false,

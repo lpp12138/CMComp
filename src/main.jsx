@@ -565,29 +565,29 @@ function App() {
     !browsing &&
     typedQuery === criteria.query &&
     canExpand(options, typedQuery);
+  const currentExpansion =
+    expandLocal &&
+    expanded?.query === typedQuery &&
+    expanded.options === options
+      ? expanded
+      : null;
   useEffect(() => {
-    if (
-      !expandLocal ||
-      (expanded?.query === typedQuery && expanded.options === options)
-    )
-      return;
+    if (!expandLocal || currentExpansion) return;
     const ctrl = new AbortController();
     const timer = setTimeout(async () => {
-      const words = await findWords(options, typedQuery, ctrl.signal);
+      const result = await findWords(options, typedQuery, ctrl.signal);
       if (!ctrl.signal.aborted)
-        setExpanded({ query: typedQuery, options, words });
+        setExpanded({ query: typedQuery, options, ...result });
     }, 600);
     return () => {
       clearTimeout(timer);
       ctrl.abort();
     };
-  }, [expandLocal, typedQuery, options, expanded]);
-  const aliases =
-    expandLocal &&
-    expanded?.query === typedQuery &&
-    expanded.options === options
-      ? expanded.words
-      : [];
+  }, [expandLocal, typedQuery, options, currentExpansion]);
+  const aliases = currentExpansion?.words ?? [];
+  const expansionStatus = expandLocal
+    ? (currentExpansion?.status ?? "正在扩展搜索词…")
+    : "";
   const feed = useFeed(
     browsing && page === 3 && !modal && !!team,
     t.booths,
@@ -1781,6 +1781,9 @@ function App() {
                 items={t.items}
                 filter={criteria}
                 aliases={browsing ? feed.aliases : aliases}
+                expansionStatus={
+                  browsing ? feed.expansionStatus : expansionStatus
+                }
                 onQuery={setTypedQuery}
                 change={criteriaChange}
                 prefs={prefs}

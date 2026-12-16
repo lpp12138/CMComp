@@ -1,3 +1,4 @@
+import { expansionTimeout } from "../agent/expansion.js";
 import { agentRequest } from "./agent.js";
 import { isTextQuery } from "./discovery.js";
 
@@ -18,15 +19,21 @@ export async function findWords(
   signal,
   request = agentRequest,
 ) {
-  if (!canExpand(options, query)) return [];
+  if (!canExpand(options, query)) return { words: [], status: "" };
   const { base, key, model } = options;
+  const timeout = AbortSignal.timeout(
+    expansionTimeout(options.expandTimeout) * 1000,
+  );
+  const combined = AbortSignal.any([signal, timeout]);
   try {
+    combined.throwIfAborted();
     const { text } = await request(
       "chat",
       {
         base,
         key,
         model,
+        expandEffort: options.expandEffort ?? "auto",
         messages: [
           {
             role: "system",
@@ -36,13 +43,14 @@ export async function findWords(
           { role: "user", content: query.trim() },
         ],
       },
-      AbortSignal.any([signal, AbortSignal.timeout(8000)]),
+      combined,
     );
-    signal.throwIfAborted();
+    combined.throwIfAborted();
+    const answer = text.replace(/<think>[\s\S]*?<\/think>/gi, "").trim();
     const list = JSON.parse(
-      text.trim().replace(/^\x60{3}(?:json)?\s*|\s*\x60{3}$/gi, ""),
+      answer.slice(answer.indexOf("["), answer.lastIndexOf("]") + 1),
     );
-    if (!Array.isArray(list)) return [];
+    if (!Array.isArray(list)) throw Error();
     const norm = (value) => value.normalize("NFKC").toLowerCase().trim();
     const seen = new Set([norm(query)]);
     const words = [];
@@ -59,9 +67,15 @@ export async function findWords(
       words.push(item.trim());
       if (words.length === 6) break;
     }
-    return words;
-  } catch {
-    // The original search works independently of the model.
-    return [];
+    return { words, status: words.length ? "" : "没有找到其他别名" };
+  } catch (err) {
+    if (signal.aborted) return { words: [], status: "" };
+    return {
+      words: [],
+      status:
+        timeout.aborted || err.name === "TimeoutError"
+          ? "扩词超时，保留原词结果"
+          : "扩词失败，保留原词结果",
+    };
   }
 }

@@ -64,11 +64,13 @@ export function useFeed(active, booths, load, options) {
 
   last.current = { load, active };
   const series = useRef(null);
+  const [expansionStatus, showExpansion] = useState("");
   const [aliases, setAliases] = useState([]);
   function stopExpansion() {
     series.current?.ctrl.abort();
     series.current = null;
     setAliases([]);
+    showExpansion("");
   }
   function searchDirectory(query, selectedDay = day) {
     if (request.current && request.current.action !== "watch") return;
@@ -81,8 +83,11 @@ export function useFeed(active, booths, load, options) {
       index: 0,
     };
     series.current = batch;
-    findWords(options, query, batch.ctrl.signal).then((words) => {
-      if (series.current === batch) setAliases(words.slice(0, 2));
+    showExpansion("正在扩展搜索词…");
+    findWords(options, query, batch.ctrl.signal).then(({ words, status }) => {
+      if (series.current !== batch) return;
+      showExpansion(status);
+      setAliases(words.slice(0, 2));
     });
     return run("search", query, selectedDay, 0, null, batch);
   }
@@ -328,6 +333,8 @@ export function useFeed(active, booths, load, options) {
   const byId = new Map(booths.filter((b) => b.webId).map((b) => [b.webId, b]));
   return {
     aliases,
+    expansionStatus,
+    pendingAliases: frame.more ? aliases.slice(series.current?.index ?? 0) : [],
     searchDirectory,
     rows: [...new Set([...(frame.prefix || []), ...frame.ids])]
       .map((id) => byId.get(id))

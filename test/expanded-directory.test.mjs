@@ -83,10 +83,17 @@ test("manual Circle search tries the original before a Japanese alias, preserves
     await page.goto(base);
     await button("本地设置").click();
     await page.getByLabel("接口地址", { exact: true }).fill(base + "/v1");
-    await page.getByLabel("模型名称", { exact: true }).fill("fixture");
+    await page.getByLabel("模型名称", { exact: true }).fill("grok-4.7-latest");
     const toggle = page.getByRole("checkbox", { name: "社团列表扩展搜索" });
     assert.equal(await toggle.isChecked(), true);
-    if (!enabled) await toggle.uncheck();
+    const effort = page.getByLabel("扩词思考强度", { exact: true });
+    await page.getByText("扩词请求设置 · 低强度", { exact: true }).waitFor();
+    await effort.selectOption("low");
+    await page.getByLabel("扩词等待时间", { exact: true }).selectOption("45");
+    if (!enabled) {
+      await toggle.uncheck();
+      assert.equal(await effort.count(), 0);
+    }
     await button("保存设置").click();
     await page.reload();
     await button("社团列表").click();
@@ -113,6 +120,7 @@ test("manual Circle search tries the original before a Japanese alias, preserves
         [alias, 2],
       ]);
       assert.equal(asks.length, 1);
+      assert.equal(asks[0].expandEffort, "low");
       assert.deepEqual(asks[0].messages.at(-1), {
         role: "user",
         content: original,
@@ -133,6 +141,7 @@ test("manual Circle search tries the original before a Japanese alias, preserves
       await local.fill(original);
       await page.locator(".wc-status").filter({ hasText: alias }).waitFor();
       assert.equal(asks.length, 2);
+      assert.equal(asks[1].expandEffort, "low");
       assert.equal(asks[1].messages.at(-1).content, original);
       assert.equal(calls.length, 2);
     }

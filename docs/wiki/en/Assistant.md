@@ -35,7 +35,7 @@ If your relay supports Responses search, choose OpenAI or Grok under **Web searc
 
 - **Questions and query results** go to your chosen provider and may include notes and purchases. The assistant asks before sending a full menu image or changing records. Check the booth and edits before selecting **Confirm modification**. Changes to official favorites affect your real account.
 - **Preference analysis** samples starred circle names by default. Enable **Allow the assistant to read starred circle cuts** in Model interface and save to automatically include image samples from up to 12 circles per batch during analysis. Simply viewing cards sends no pictures.
-- **Expand circle searches** defaults to on after configuring a model. It sends search terms to look up original Japanese names and aliases. Turn it off in Model interface and save to search only the terms you type.
+- **Expand circle searches** defaults to on after configuring a model. It sends search terms to look up original Japanese names and aliases. Turn it off in Model interface and save to search only the terms you type. You can adjust reasoning and the timeout below the switch. By default, expansion requests no reasoning where supported and waits up to 30 seconds. Original results appear first. Tap an alias to search it immediately or scroll to the end of the official results to continue automatically.
 - **Model keys** stay in the current window by default. Enabling **Remember the model key on this device** saves the key locally in plain text. Personal backups exclude it.
 
 ## Connection problems
