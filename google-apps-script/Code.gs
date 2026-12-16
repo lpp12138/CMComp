@@ -193,16 +193,41 @@ function onEdit(e) {
     const language = sheetLanguage_();
     header_(sheet, personalHeaders, language);
     if (phase) translateStatusCells_(sheet, start, count, language);
-    const data = sheet.getRange(start, 1, count, 26).getValues();
+    // A note-only edit on a product row inherits the booth's current phase.
+    // Read once so editing another row cannot revive an older phase or time.
+    const notesOnly = note && !phase;
+    const all = notesOnly
+      ? sheet.getRange(2, 1, sheet.getLastRow() - 1, 26).getValues()
+      : null;
+    const data = all
+      ? all.slice(start - 2, start - 2 + count)
+      : sheet.getRange(start, 1, count, 26).getValues();
+    const key = (row) =>
+      String(row[14]).trim() ||
+      JSON.stringify(row.slice(0, 4).map((v) => String(v).trim()));
+    const latest = new Map();
+    for (const row of all || []) {
+      const status = String(row[7]).trim();
+      if (!statusIndexes_.has(status) || row[14] === "@CMComp-progress")
+        continue;
+      const id = key(row);
+      const at = Date.parse(row[18]) || 0;
+      if (!latest.has(id) || latest.get(id).at < at)
+        latest.set(id, { status, at });
+    }
+    const inherited = [];
     const times = [],
       actors = [];
     const now = Date.now();
     for (const row of data) {
-      const status = String(row[7]).trim();
+      const prior = latest.get(key(row));
+      const status = prior
+        ? statusLabel_(prior.status, language)
+        : String(row[7]).trim();
+      inherited.push(prior && status !== row[7] ? [status] : null);
       if (row[0] && row[1] && row[2] && row[3] && statusIndexes_.has(status)) {
-        times.push([
-          new Date(Math.max(now, (Date.parse(row[18]) || 0) + 1)).toISOString(),
-        ]);
+        const at = prior ? prior.at : Date.parse(row[18]) || 0;
+        times.push([new Date(Math.max(now, at + 1)).toISOString()]);
         actors.push([editor]);
       } else {
         times.push([status ? row[18] : ""]);
@@ -213,7 +238,7 @@ function onEdit(e) {
       const formulas = sheet.getRange(start, column, count, 1).getFormulas();
       let batch = [];
       for (let i = 0; i <= count; i++) {
-        if (i < count && !formulas[i][0]) {
+        if (i < count && values[i] && !formulas[i][0]) {
           const v = values[i][0];
           batch.push([typeof v === "string" && v ? "'" + v : v]);
         } else if (batch.length) {
@@ -224,6 +249,7 @@ function onEdit(e) {
         }
       }
     }
+    if (inherited.some(Boolean)) literals(8, inherited);
     literals(26, actors);
     literals(19, times);
   });

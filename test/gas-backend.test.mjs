@@ -8,7 +8,7 @@ import {
   summaryHeaders,
   summaryFormula,
 } from "../src/sheetsMacro.js";
-import { encodeRows } from "../src/sheets.js";
+import { encodeRows, decodeRows } from "../src/sheets.js";
 import { gasSession } from "../src/gasClient.js";
 
 const script = new vm.Script(
@@ -594,4 +594,33 @@ test("GAS rejects malformed rows before changing a member tab, and reads respect
     }).code,
     "CONFLICT",
   );
+});
+
+test("editing only R3 inherits the booth phase and survives a read/write cycle", () => {
+  const { ctx, get, send } = setup();
+  ctx.CMCompSetup();
+  const rows = encodeRows(demand("Demo"), "alice");
+  rows[0][18] = "2099-01-01T00:00:00.000Z";
+  assert.equal(rows[1][7], "");
+  assert.ok(
+    send({ action: "write", expected: send().members[0].sha, rows }).ok,
+  );
+  for (const note of ["临时排队", ""]) {
+    const range = get("CM·alice").getRange(3, 18);
+    range.setValues([[note]]);
+    ctx.onEdit({ range });
+    const member = send({ action: "read" }).members[0];
+    const table = decodeRows(member.rows, "alice");
+    const booth = table.booths[0];
+    assert.equal(booth.progress, "queued");
+    assert.equal(booth.progressNote, note);
+    assert.match(booth.progressBy, /^表格用户-/);
+    assert.ok(Date.parse(booth.progressAt) > Date.parse(rows[0][18]));
+    const written = send({
+      action: "write",
+      expected: member.sha,
+      rows: encodeRows(table, "alice"),
+    });
+    assert.equal(written.members[0].rows[0][17], note);
+  }
 });
