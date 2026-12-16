@@ -249,7 +249,9 @@ export function useTeamList({
     const stop = board ? watchTeam(root, auth, run) : null;
     if (isLocal && board)
       board.get().catch((e) => {
-        if (active.current?.store === store && e.status === 401) update(null);
+        if (active.current?.store !== store) return;
+        if (e.status === 401) update(null);
+        if (e.code === "TEAM_HTTPS_REQUIRED") report(e.message);
       });
     if (sheets) sheets.resume();
     else if (cloud)

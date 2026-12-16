@@ -1,3 +1,4 @@
+import { teamEndpoint } from "./teamEndpoint.js";
 import { eventKey, activeEvent, dayNumbers } from "./events.js";
 import { pages } from "./runtime.js";
 import Papa from "papaparse";
@@ -42,10 +43,7 @@ export function teamRoot() {
   return localStorage[eventKey("cmcomp.server")] ?? defaultRoot ?? "";
 }
 export function normalizeServer(url) {
-  const value = new URL(url.trim() || location.origin);
-  if (!["http:", "https:"].includes(value.protocol))
-    throw Error("请填写服务器网址");
-  return value.origin;
+  return teamEndpoint(url.trim());
 }
 export async function api(
   path,
@@ -55,7 +53,7 @@ export async function api(
   root = teamRoot(),
 ) {
   if (token === local) return personalApi(path, method, data);
-  const res = await fetch(root + "/api/" + path, {
+  const res = await fetch(teamEndpoint(root) + "/api/" + path, {
     signal: AbortSignal.timeout(45000),
     method,
     headers: {

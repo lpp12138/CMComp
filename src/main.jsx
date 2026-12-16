@@ -1157,7 +1157,7 @@ function App() {
         logout();
         open("加入队伍");
         fail("请重新加入队伍");
-      } else setOffline(true);
+      } else setOffline(e.code === "TEAM_HTTPS_REQUIRED" ? "https" : true);
     }
   }
   function logout() {
@@ -1575,8 +1575,17 @@ function App() {
       <div className="empty">
         {offline ? (
           <>
-            <p>未能连接服务器</p>
-            <button onClick={load}>重试</button>
+            {offline === "https" ? (
+              <>
+                <p>远程队伍服务器请使用 HTTPS 地址</p>
+                <button onClick={() => open("加入队伍")}>更改队伍服务器</button>
+              </>
+            ) : (
+              <>
+                <p>未能连接服务器</p>
+                <button onClick={load}>重试</button>
+              </>
+            )}
             {!isLocal && (
               <button onClick={() => switchTo(local)}>返回个人版</button>
             )}

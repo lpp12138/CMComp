@@ -1,3 +1,4 @@
+import { teamEndpoint } from "./teamEndpoint.js";
 import { uid } from "./teamCloud.js";
 import { boothKey } from "./tables.js";
 
@@ -369,6 +370,12 @@ export function createServerBoard({
 // Native EventSource cannot use the Authorization header. Stream fetch keeps
 // recovery tokens out of URLs and lets switching a team cancel immediately.
 export function watchTeam(root, token, refresh) {
+  try {
+    root = teamEndpoint(root);
+  } catch {
+    // The regular team request reports configuration errors to the UI.
+    return () => {};
+  }
   const abort = new AbortController();
   let timer, debounce;
   async function connect() {
