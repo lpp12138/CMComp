@@ -5,6 +5,7 @@ import {
   purchaseRows,
   purchaseCsv,
   purchasePages,
+  purchaseSheets,
 } from "../src/purchaseExport.js";
 
 const t = {
@@ -106,4 +107,47 @@ test("empty list has no pages, long descriptions continue without losing rows", 
   assert.equal(pages.flat().join("").match(/壱/g).length, 2600);
   assert.ok(pages.at(-1).includes("Free"));
   assert.equal(canvas.width, 0);
+});
+
+test("list sheets retain source rows across boundaries and draw independently in any order", (ctx) => {
+  const options = { event: "C109", day: 1, tr: (s) => s };
+  assert.deepEqual(purchaseSheets([], options), []);
+  let draws = 0;
+  globalThis.document = {
+    createElement() {
+      const text = [];
+      const c = {
+        measureText: (s) => ({ width: s.length * 14 }),
+        scale() {
+          draws++;
+        },
+        fillRect() {},
+        fillText(s) {
+          text.push(s);
+        },
+      };
+      return { text, getContext: () => c };
+    },
+  };
+  ctx.after(() => {
+    delete globalThis.document;
+  });
+  const rows = purchaseRows(t, 1);
+  rows[0].bundle = "壱".repeat(650);
+  const sheets = purchaseSheets(rows, options);
+  assert.equal(draws, 0);
+  assert.equal(sheets.length, 2);
+  assert.equal(sheets[0].rows.length, 1);
+  assert.equal(sheets[0].rows[0], rows[0]);
+  assert.equal(sheets[1].rows[0], rows[0]);
+  assert.deepEqual(sheets[1].rows, rows);
+  const last = sheets[1].draw(4, 6);
+  const first = sheets[0].draw();
+  assert.equal(first.text.at(-1), "1 / 2");
+  assert.equal(last.text.at(-1), "4 / 6");
+  assert.ok(!first.text.includes("Free"));
+  assert.ok(last.text.includes("Free"));
+  assert.notEqual(first, sheets[0].draw());
+  assert.equal(first.width, 1654);
+  assert.equal(first.height, 2338);
 });

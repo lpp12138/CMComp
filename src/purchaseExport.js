@@ -112,7 +112,7 @@ function paginate(c, rows, tr) {
       const h = n * line + 14;
       pages
         .at(-1)
-        .push({ cells: cells.map((a) => a.slice(start, start + n)), h });
+        .push({ row, cells: cells.map((a) => a.slice(start, start + n)), h });
       left -= h;
       start += n;
     }
@@ -120,16 +120,13 @@ function paginate(c, rows, tr) {
   return pages;
 }
 
-// Draw one A4 page at a time at 200 dpi. The preview and PDF use these same pixels.
-export async function purchasePages(rows, { event, day, tr }) {
+// Paginate without allocating a full bitmap per slide. Continuations retain
+// the original row reference so the editor can identify the request.
+export function purchaseSheets(rows, { event, day, tr }) {
   if (!rows.length) return [];
-  const canvas = document.createElement("canvas");
-  canvas.width = width * 2;
-  canvas.height = height * 2;
-  const c = canvas.getContext("2d");
-  c.scale(2, 2);
-  const pages = paginate(c, rows, tr);
-  const blobs = [];
+  const measure = document.createElement("canvas").getContext("2d");
+  const pages = paginate(measure, rows, tr);
+  const title = tr("购买列表");
   const total = (key) => rows.reduce((sum, row) => sum + row[key], 0);
   const summary = [
     tr("已购") + " " + total("purchased") + " / " + total("quantity"),
@@ -147,7 +144,7 @@ export async function purchasePages(rows, { event, day, tr }) {
     "小计",
   ].map(tr);
   const ink = "#172333";
-  function drawCells(cells, y, heading = false) {
+  function drawCells(c, cells, y, heading = false) {
     let x = margin;
     cells.forEach((lines, i) => {
       const w = widths[i];
@@ -164,14 +161,20 @@ export async function purchasePages(rows, { event, day, tr }) {
       x += w;
     });
   }
-  try {
-    for (const [page, entries] of pages.entries()) {
+  return pages.map((entries, page) => ({
+    rows: entries.map(({ row }) => row),
+    draw(number = page + 1, count = pages.length) {
+      const canvas = document.createElement("canvas");
+      canvas.width = width * 2;
+      canvas.height = height * 2;
+      const c = canvas.getContext("2d");
+      c.scale(2, 2);
       c.fillStyle = "white";
       c.fillRect(0, 0, width, height);
       c.fillStyle = ink;
       c.textAlign = "left";
       c.font = "bold 24px system-ui";
-      c.fillText(tr("购买列表"), margin, 54, 420);
+      c.fillText(title, margin, 54, 420);
       c.textAlign = "right";
       c.font = "bold 16px system-ui";
       c.fillText(event + "   /   Day " + day, width - margin, 54, 280);
@@ -181,13 +184,14 @@ export async function purchasePages(rows, { event, day, tr }) {
       c.fillStyle = "#e8eff7";
       c.fillRect(margin, 100, width - 2 * margin, 32);
       drawCells(
+        c,
         labels.map((label) => [label]),
         100,
         true,
       );
       let y = 132;
       for (const { cells, h } of entries) {
-        drawCells(cells, y);
+        drawCells(c, cells, y);
         y += h;
         c.fillStyle = "#b8c6d7";
         c.fillRect(margin, y, width - 2 * margin, 1);
@@ -197,15 +201,26 @@ export async function purchasePages(rows, { event, day, tr }) {
       c.textAlign = "left";
       c.fillText("CMComp", margin, height - 28);
       c.textAlign = "right";
-      c.fillText(page + 1 + " / " + pages.length, width - margin, height - 28);
+      c.fillText(number + " / " + count, width - margin, height - 28);
+      return canvas;
+    },
+  }));
+}
+
+// Draw one A4 page at a time at 200 dpi for the standalone list.
+export async function purchasePages(rows, options) {
+  const blobs = [];
+  for (const sheet of purchaseSheets(rows, options)) {
+    const canvas = sheet.draw();
+    try {
       const blob = await new Promise((resolve) =>
         canvas.toBlob(resolve, "image/png"),
       );
       if (!blob) throw new Error("Purchase page encoding failed");
       blobs.push(blob);
+    } finally {
+      canvas.width = 0;
     }
-    return blobs;
-  } finally {
-    canvas.width = 0;
   }
+  return blobs;
 }
