@@ -46,6 +46,7 @@ export function createGateway() {
       req,
       path === "/api/agent/chat" ? 16 * 1024 * 1024 : undefined,
     );
+    if (res.destroyed || req.aborted) return;
     const ctrl = new AbortController();
     res.once("close", () => ctrl.abort());
     try {

@@ -452,3 +452,19 @@ test("Grok X menu preview through gateway verifies original image before applyin
   assert.equal((await scan(true)).updated, 0);
   assert.equal(searches, 1);
 });
+
+test("tool dispatch enforces schema before invoking a connector", async () => {
+  for (const [name, args] of [
+    ["scan_menus", { apply: "false" }],
+    ["search_circles", { limit: -1 }],
+    ["web_search", { query: "a".repeat(101) }],
+    ["update_menu", { id: "a", menuUrl: "ftp://example.org" }],
+  ])
+    await assert.rejects(
+      dispatchTool(name, args, { writable: true }),
+      /工具参数/,
+    );
+  const t = { booths: [], items: [{ boothId: "lost", name: "art book" }] };
+  const [item] = await dispatchTool("list_items", {}, { t });
+  assert.equal(item.name, "art book");
+});

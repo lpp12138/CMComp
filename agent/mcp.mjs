@@ -116,6 +116,7 @@ async function handle(line) {
     return
   }
   const controller = new AbortController()
+  if (pending.has(id)) return send(id, { error: { code: -32600, message: '请求编号重复' } })
   pending.set(id, controller)
   try {
     const version = params?._meta?.['io.modelcontextprotocol/protocolVersion']

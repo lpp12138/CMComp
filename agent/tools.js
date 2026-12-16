@@ -121,9 +121,10 @@ export function valid(input, schema) {
     case 'string':
       return (
         typeof input === 'string' &&
+        (schema.maxLength == null || Array.from(input).length <= schema.maxLength) &&
         (!schema.enum || schema.enum.includes(input)) &&
         input.trim().length >= (schema.minLength ?? 0) &&
-        (schema.format !== 'uri' || URL.canParse(input))
+        (schema.format !== 'uri' || /^https?:$/.test(URL.parse(input)?.protocol))
       )
     case 'boolean':
       return typeof input === 'boolean'

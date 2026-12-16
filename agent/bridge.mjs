@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto'
-import { tools } from './tools.js'
+import { tools, valid } from './tools.js'
 
 const prefix = '/api/agent/bridge/'
 const unavailable = '请在 CMComp 客户端开启 MCP 连接，核对连接密钥并保持页面打开。'
@@ -37,6 +37,7 @@ export function createBridge() {
     if (req.method !== 'POST' || !['call', 'reply'].includes(action))
       return json(404, { error: '未知的连接操作' })
     const body = await readBody(req)
+    if (res.destroyed || req.aborted) return
     const client = clients.get(key)
     if (!client) return json(503, { error: unavailable })
     if (action === 'reply') {
@@ -45,7 +46,9 @@ export function createBridge() {
       return json(200, { accepted: Boolean(finish) })
     }
 
-    if (!tools.some((t) => t.name === body.name)) return json(400, { error: '未知工具' })
+    const tool = tools.find((t) => t.name === body.name)
+    if (!tool) return json(400, { error: '未知工具' })
+    if (!valid(body.args ?? {}, tool.inputSchema)) return json(400, { error: '工具参数不正确' })
     const id = randomUUID()
     const send = (message) => client.stream.write('data: ' + JSON.stringify(message) + '\n\n')
     const timer = setTimeout(

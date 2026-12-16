@@ -10,7 +10,7 @@ import { desktop, mobile, modelProxy } from "./runtime.js";
 import { complete } from "../agent/model.js";
 import { listBooths } from "./library.js";
 import { searchCircles } from "./discovery.js";
-import { tools } from "../agent/tools.js";
+import { tools, valid } from "../agent/tools.js";
 import genres from "./genres.json" with { type: "json" };
 
 export const snapshot = (b) => ({
@@ -28,12 +28,12 @@ export function settings() {
   }
 }
 export function saveSettings(value) {
-  const { key, xToken, ...options } = value;
+  const { key, xToken, bridgeKey, ...options } = value;
   localStorage["cmcomp.agent"] = JSON.stringify(
-    value.remember ? { ...options, key } : options,
+    value.remember ? { ...options, key, bridgeKey } : options,
   );
   sessionStorage["cmcomp.agent"] = JSON.stringify(
-    value.remember ? {} : { key },
+    value.remember ? {} : { key, bridgeKey },
   );
 }
 export async function agentRequest(route, body, signal) {
@@ -47,7 +47,8 @@ export async function agentRequest(route, body, signal) {
   if (route === "chat" && !modelProxy) return complete(body, signal);
   if (
     !desktop ||
-    (["scan", "webcatalog", "x"].includes(route) && (await probeExtension()))
+    (["scan", "webcatalog", "x"].includes(route) &&
+      (await probeExtension(signal)))
   ) {
     return browserRequest(route, body, signal);
   }
@@ -91,7 +92,13 @@ export async function syncFavorite(api, b, patch, signal) {
         data.circleNote?.replace(/\r\n?/g, "\n"))
   )
     throw Error("官网回读与本次修改不一致，请核对 Circle.ms 收藏");
-  if (!patch.inspect) await api("confirmed/" + b.id, "PATCH", data);
+  if (!patch.inspect) {
+    const result = await api("confirmed/" + b.id, "PATCH", {
+      ...data,
+      revision: b.favoritePending?.revision,
+    });
+    if (result?.favoritePending) throw Error("收藏已再次修改，请核对最新状态");
+  }
   return data;
 }
 export async function scanSocial(booths, event, signal) {
@@ -215,9 +222,11 @@ export async function dispatchTool(name, args = {}, ctx, signal) {
   const writing =
     !tool.annotations.readOnlyHint &&
     name !== "locate_circle" &&
-    (!["scan_menus", "web_catalog"].includes(name) || args.apply);
+    (!["scan_menus", "web_catalog"].includes(name) || args?.apply === true);
   if (writing && (viewGit || !ctx.writable))
     throw Error("当前 MCP 连接只读，请在本地设置开启写入");
+  if (!valid(args, tool.inputSchema))
+    throw Error("工具参数不正确，请核对字段和类型");
   signal?.throwIfAborted();
   if (name === "web_search") {
     const { base, key, model, searchMode } = ctx.modelSettings?.() ?? {};
@@ -299,7 +308,7 @@ export async function dispatchTool(name, args = {}, ctx, signal) {
           progressNote,
           progressBy,
           progressAt,
-        } = booth(i.boothId);
+        } = t.booths.find((b) => b.id === i.boothId) ?? {};
         return { ...i, progress, progressNote, progressBy, progressAt };
       });
   if (name === "locate_circle") {
@@ -319,6 +328,7 @@ export async function dispatchTool(name, args = {}, ctx, signal) {
         const patch = menuPatch(b, r.candidates);
         if (b.marked && patch) batch.push(patch);
       }
+    if (batch.length && ctx.approveMenus) await ctx.approveMenus(batch);
     const updated = await applyMenus(batch, ctx, signal);
     return {
       updated,
