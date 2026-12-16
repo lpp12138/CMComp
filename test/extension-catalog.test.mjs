@@ -89,6 +89,13 @@ function worker(context) {
   return { run: env.cmcompCatalog, created, tabs, response };
 }
 
+test("429 without Retry-After still blocks subsequent navigation", async () => {
+  const { run, response } = worker();
+  response({ statusCode: 429 });
+  await assert.rejects(run({ action: "search" }), /已限流/);
+  await assert.rejects(run({ action: "next" }), /已限流/);
+});
+
 test("watch never opens tabs, a 429 delays navigation and edits", async () => {
   const { run, response } = worker();
   assert.equal((await run({ action: "watch" })).status, "idle");

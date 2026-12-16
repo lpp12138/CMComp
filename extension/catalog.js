@@ -27,29 +27,32 @@
   };
 
   let until = 0,
-    limited = false,
     busy;
   // Observe only rate-limit responses for the catalog. No account headers or
   // private API responses are passed to CMComp.
   chrome.webRequest.onCompleted.addListener(
     ({ statusCode, responseHeaders }) => {
       if (statusCode !== 429) return;
-      limited = true;
       const retry = responseHeaders
         ?.find((h) => h.name.toLowerCase() === "retry-after")
         ?.value?.trim();
-      if (!retry) return;
+
       const end = /^\d+$/.test(retry)
         ? Date.now() + Number(retry) * 1000
         : Date.parse(retry);
-      if (Number.isFinite(end) && end > until) {
-        until = end;
-        chrome.storage.session.set({ limitedUntil: until });
-      }
+      cooldown(end);
     },
     { urls: [origin + "/*"], types: ["main_frame", "xmlhttprequest"] },
     ["responseHeaders"],
   );
+  function cooldown(end) {
+    const now = Date.now();
+    until = Math.max(
+      until,
+      Number.isFinite(end) && end > now ? end : now + 60_000,
+    );
+    return chrome.storage.session.set({ limitedUntil: until });
+  }
   function checkLimit() {
     if (until > Date.now())
       throw Error(
@@ -57,7 +60,6 @@
           Math.ceil((until - Date.now()) / 1000) +
           " 秒后再试",
       );
-    if (limited) throw Error("Circle.ms 已限流，请稍后再试");
   }
   async function runIn(tab, func, arg) {
     if (!official(tab)) throw Error("请在 Circle.ms 标签页完成登录");
@@ -344,7 +346,6 @@
         "mapReader",
       ]);
       until = Math.max(until, saved.limitedUntil || 0);
-      limited = false;
       if (!["open", "read", "watch"].includes(input.action)) checkLimit();
       if (input.action === "refreshFavorites" || input.action === "mapCuts") {
         const map = input.action === "mapCuts";
@@ -375,7 +376,7 @@
           if (tab) {
             // A tab may close mid-read or have no C109 index yet.
             const tiles = await runIn(tab, mapTiles, target).catch(() => null);
-            if (tiles?.status === "limited") limited = true;
+            if (tiles?.status === "limited") await cooldown();
             checkLimit();
             if (tiles?.status === "ready") return tiles;
           }

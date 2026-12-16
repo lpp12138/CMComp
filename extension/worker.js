@@ -39,7 +39,8 @@ async function waitForPage(id, signal) {
 }
 
 async function read(handle, signal) {
-  if (!/^\w{1,15}$/.test(handle)) return { error: "x-unavailable" };
+  if (typeof handle !== "string" || !/^\w{1,15}$/.test(handle))
+    return { error: "x-unavailable" };
   const tab = await chrome.tabs.create({
     active: false,
     url: "https://x.com/" + handle,
@@ -91,7 +92,7 @@ function staticSite(value) {
     url?.protocol === "http:" &&
     ["127.0.0.1", "localhost"].includes(url.hostname) &&
     ((url.port === "4317" && url.pathname === "/") ||
-      url.pathname.startsWith("/CMComp/"))
+      (url.port === "4173" && url.pathname.startsWith("/CMComp/")))
   );
 }
 const activeKey = (id) => "pages:" + id;
@@ -117,10 +118,30 @@ async function releaseTab(id) {
     await chrome.tabs.remove(tab.id).catch(() => {});
 }
 chrome.tabs.onRemoved.addListener(releaseTab);
+chrome.tabs.onUpdated.addListener(async (id, change) => {
+  if (!change.url && change.status !== "complete") return;
+  const key = activeKey(id);
+  const origin = (await chrome.storage.session.get(key))[key];
+  if (!origin) return;
+  const tab = await chrome.tabs.get(id).catch(() => null);
+  const current = change.url || tab?.pendingUrl || tab?.url;
+  if (!staticSite(current) || URL.parse(current)?.origin !== origin) {
+    await releaseTab(id);
+    if (tab)
+      await chrome.action.setBadgeText({ tabId: id, text: "" }).catch(() => {});
+  }
+});
 async function setEnabled(id, origin, enabled) {
   const key = activeKey(id);
-  if (enabled) await chrome.storage.session.set({ [key]: origin });
-  else await releaseTab(id);
+  if (enabled) {
+    await chrome.storage.session.set({ [key]: origin });
+    const tab = await chrome.tabs.get(id).catch(() => null);
+    const current = tab?.pendingUrl || tab?.url;
+    if (!staticSite(current) || URL.parse(current)?.origin !== origin) {
+      await releaseTab(id);
+      throw Error("请在 CMComp 站点重新连接");
+    }
+  } else await releaseTab(id);
   await chrome.action.setBadgeText({ tabId: id, text: enabled ? "ON" : "" });
 }
 
@@ -189,6 +210,8 @@ chrome.runtime.onMessageExternal.addListener((request, sender, reply) => {
   fromSite(request, sender).then(reply, (err) => reply({ error: err.message }));
   return true;
 });
+// A restarted MV3 worker has no running poll. Reset its global badge.
+show("", "连接本机 CMComp");
 chrome.action.onClicked.addListener(async (tab) => {
   if (staticSite(tab.url)) {
     const key = activeKey(tab.id),

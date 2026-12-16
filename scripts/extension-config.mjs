@@ -12,6 +12,7 @@ export function extensionManifest({ CMCOMP_PAGES_URL, GITHUB_REPOSITORY }) {
       throw Error("CMCOMP_PAGES_URL 请填写 HTTPS 站点地址和部署路径");
     const base = url.pathname.replace(/\/+$/, "");
     result.externally_connectable.matches.push(url.origin + base + "/*");
+    result.host_permissions.push(url.origin + "/*");
   }
   return result;
 }
