@@ -6,7 +6,11 @@ import { indexCuts, attachCuts } from "./mapCuts";
 import { inLibrary } from "./library";
 import { activeEvent, events, eventKey, dayNumbers } from "./events.js";
 import { tr, syncLanguage, localDate, wikiUrl } from "./i18n.js";
-import { Preferences, applyAppearance } from "./Preferences.jsx";
+import {
+  Preferences,
+  LanguagePreference,
+  applyAppearance,
+} from "./Preferences.jsx";
 import { TeamDirectory } from "./TeamDirectory.jsx";
 import { Totals, InlineNote, BoothOrder } from "./Shopping.jsx";
 import { orderLines, purchasedQuantity } from "./shopping.js";
@@ -1527,11 +1531,6 @@ function App() {
         {page === 4 ? (
           <>
             <Preferences
-              preference={preference}
-              onLanguage={(value) => {
-                localStorage["cmcomp.lang"] = value;
-                updateLanguage(syncLanguage());
-              }}
               local={isLocal}
               t={t}
               inherit={() =>
@@ -1555,6 +1554,13 @@ function App() {
                 setSource("local");
                 criteriaChange({ preferred: true });
                 go(3);
+              }}
+            />
+            <LanguagePreference
+              preference={preference}
+              onLanguage={(value) => {
+                localStorage["cmcomp.lang"] = value;
+                updateLanguage(syncLanguage());
               }}
             />
           </>

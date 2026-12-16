@@ -51,6 +51,11 @@ test("settings switch language live, preserve draft, persist choice and return t
     await page.locator('html[lang="' + lang + '"]').waitFor();
     assert.equal(await page.title(), "CMComp · " + title);
   };
+  const checkLanguagePosition = async () => {
+    const settings = await page.locator(".agent-local").boundingBox();
+    const language = await page.locator(".pref-language").boundingBox();
+    assert.ok(language.y >= settings.y + settings.height);
+  };
   await page.goto(origin + "/?event=C110");
   await verify("zh-TW", "攤位地圖");
   await page
@@ -58,6 +63,7 @@ test("settings switch language live, preserve draft, persist choice and return t
     .first()
     .click();
   await page.getByLabel("模型名稱", { exact: true }).fill("unsaved");
+  await checkLanguagePosition();
   await choose("English");
   await verify("en", "Map");
   assert.equal(
@@ -77,6 +83,7 @@ test("settings switch language live, preserve draft, persist choice and return t
     .first()
     .click();
   await page.setViewportSize({ width: 360, height: 760 });
+  await checkLanguagePosition();
   await choose("简体中文");
   await verify("zh-CN", "摊位地图");
   await choose("日本語");

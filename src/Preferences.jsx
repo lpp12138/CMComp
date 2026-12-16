@@ -21,7 +21,7 @@ export function applyAppearance() {
     Number(localStorage["cmcomp.scale"]) || 1,
   );
 }
-export function Preferences({ inherit, t, local, preference, onLanguage }) {
+export function Preferences({ inherit, t, local }) {
   const [scale, set] = useState(+localStorage["cmcomp.scale"] || 1);
   function change(key, v) {
     localStorage["cmcomp." + key] = v;
@@ -29,38 +29,6 @@ export function Preferences({ inherit, t, local, preference, onLanguage }) {
   }
   return (
     <section className="panel preferences">
-      <div
-        className="pref-language"
-        role="group"
-        aria-labelledby="pref-language-label"
-      >
-        <h3 id="pref-language-label">
-          <Languages size={18} />
-          {tr("界面语言")}
-          {tr("界面语言") === "Language" ? "" : " / Language"}
-        </h3>
-        <div>
-          <button
-            type="button"
-            aria-pressed={preference === "auto"}
-            onClick={() => onLanguage("auto")}
-          >
-            {tr("跟随系统")} ·{" "}
-            {languageNames[chooseLanguage("auto", navigator.language)]}
-          </button>
-          {Object.entries(languageNames).map(([id, name]) => (
-            <button
-              key={id}
-              type="button"
-              lang={id}
-              aria-pressed={preference === id}
-              onClick={() => onLanguage(id)}
-            >
-              {name}
-            </button>
-          ))}
-        </div>
-      </div>
       <h3>活动与显示</h3>
       <div className="pref-options">
         <label>
@@ -139,6 +107,42 @@ export function Preferences({ inherit, t, local, preference, onLanguage }) {
           )}
         </>
       )}
+    </section>
+  );
+}
+
+export function LanguagePreference({ preference, onLanguage }) {
+  return (
+    <section
+      className="panel preferences pref-language"
+      aria-labelledby="pref-language-label"
+    >
+      <h3 id="pref-language-label">
+        <Languages size={18} />
+        {tr("界面语言")}
+        {tr("界面语言") === "Language" ? "" : " / Language"}
+      </h3>
+      <div>
+        <button
+          type="button"
+          aria-pressed={preference === "auto"}
+          onClick={() => onLanguage("auto")}
+        >
+          {tr("跟随系统")} ·{" "}
+          {languageNames[chooseLanguage("auto", navigator.language)]}
+        </button>
+        {Object.entries(languageNames).map(([id, name]) => (
+          <button
+            key={id}
+            type="button"
+            lang={id}
+            aria-pressed={preference === id}
+            onClick={() => onLanguage(id)}
+          >
+            {name}
+          </button>
+        ))}
+      </div>
     </section>
   );
 }

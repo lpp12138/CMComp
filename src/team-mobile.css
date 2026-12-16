@@ -41,7 +41,7 @@
   .preferences > .pref-options label {
     flex-basis: 13em;
   }
-  .preferences .pref-language button {
+  .preferences.pref-language button {
     min-width: 0;
     max-width: 100%;
     white-space: normal;
