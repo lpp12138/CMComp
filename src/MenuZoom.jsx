@@ -67,6 +67,9 @@ export function MenuZoom({
   useEffect(() => {
     const el = dialog.current;
     el.showModal();
+    // The first enabled arrow can become disabled on the very next key.
+    // Keep keyboard navigation on the dialog across both ends of the gallery.
+    el.focus({ preventScroll: true });
     return () => el.close();
   }, []);
   useEffect(() => {
@@ -159,6 +162,8 @@ export function MenuZoom({
         if (e.key === "+" || e.key === "=") change(level.current * 1.5);
         if (e.key === "-") change(level.current / 1.5);
         if (e.key === "0") change(1);
+        if (e.key === "ArrowRight" || e.key === "ArrowLeft")
+          e.currentTarget.focus({ preventScroll: true });
         if (e.key === "ArrowRight" && after != null) move(after);
         if (e.key === "ArrowLeft" && prev != null) move(prev);
       }}

@@ -90,6 +90,7 @@ test("circle images zoom in place and dismiss only the topmost dialog", async (t
   assert.equal(await photo.getAttribute("src"), "/cut.svg?b");
   await page.keyboard.press("ArrowLeft");
   await zoom.locator('img[src="/cut.svg?a"]').waitFor();
+  assert.equal(await zoom.evaluate(el => el.contains(document.activeElement)), true);
   await page.keyboard.press("ArrowRight");
   await zoom.locator('img[src="/cut.svg?b"]').waitFor();
   await photo.click();
