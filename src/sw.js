@@ -36,6 +36,13 @@ const seasons = new Map();
 self.addEventListener("message", (e) => {
   if (e.source?.id && ["C109", "C110"].includes(e.data?.season))
     seasons.set(e.source.id, e.data.season);
+  const known = [...seasons.keys()];
+  e.waitUntil(
+    self.clients.matchAll({ includeUncontrolled: true }).then((clients) => {
+      const live = new Set(clients.map((c) => c.id));
+      for (const id of known) if (!live.has(id)) seasons.delete(id);
+    }),
+  );
 });
 self.addEventListener("fetch", (event) => {
   const { request } = event;
@@ -66,6 +73,8 @@ self.addEventListener("fetch", (event) => {
           .catch(() => null);
         if (cached && (cached.type !== "opaque" || request.mode === "no-cors"))
           return cached;
+        if (url.href.startsWith(scope.href + ".cmcomp-probe-"))
+          return Response.error();
         return fetch(request);
       })(),
     );

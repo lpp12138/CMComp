@@ -41,8 +41,11 @@ export async function tripCache() {
 
 // Personal and team packs may reference the same URL. Keep one response per
 // event and record the links still used by each workspace in a separate cache.
-export function packIndex() {
-  const scope = new URL(".", navigator.serviceWorker.controller.scriptURL);
+export async function packIndex() {
+  const worker = navigator.serviceWorker?.controller;
+  if (!worker || !globalThis.caches)
+    throw Error("离线服务尚未就绪，请联网后重新打开网站。");
+  const scope = new URL(".", worker.scriptURL);
   return caches.open(eventKey("cmcomp-packs-v1:" + scope.pathname));
 }
 export async function packReferences(index, key, links) {
@@ -101,16 +104,30 @@ export async function saveImage(cache, url, signal, verify = verifyImage) {
     (!res.ok || !res.headers.get("content-type")?.startsWith("image/"))
   )
     throw Error("无法下载图片");
-  const previous = await cache.match(url, { ignoreVary: true });
+  timeout.throwIfAborted();
+  // A unique URL forces the decoder to read this response, even when the
+  // original URL is already in the browser's decoded-image cache.
+  if (res.type === "opaque") {
+    const probe = new URL(
+      ".cmcomp-probe-" + crypto.randomUUID(),
+      navigator.serviceWorker.controller.scriptURL,
+    ).href;
+    await cache.put(probe, res.clone());
+    try {
+      await verify(probe, timeout);
+    } finally {
+      await cache.delete(probe, { ignoreVary: true });
+    }
+  } else {
+    const probe = URL.createObjectURL(await res.clone().blob());
+    try {
+      await verify(probe, timeout);
+    } finally {
+      URL.revokeObjectURL(probe);
+    }
+  }
   timeout.throwIfAborted();
   await cache.put(url, res);
-  try {
-    await verify(url, timeout);
-  } catch (error) {
-    if (previous) await cache.put(url, previous);
-    else await cache.delete(url, { ignoreVary: true });
-    throw error;
-  }
 }
 
 export async function updateTrip({

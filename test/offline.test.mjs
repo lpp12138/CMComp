@@ -131,8 +131,8 @@ test("Pages project opens offline at its scope, including an opaque photo, never
   const context = await browser.newContext();
   const dir = "/CMComp/";
   let script;
-  config({ mode: "pages" }).plugins
-    .find((plugin) => plugin.name === "offline-buyer")
+  config({ mode: "pages" })
+    .plugins.find((plugin) => plugin.name === "offline-buyer")
     .generateBundle.call(
       {
         emitFile: ({ source }) => {
@@ -170,7 +170,13 @@ test("Pages project opens offline at its scope, including an opaque photo, never
       res.end();
     }
   });
+  let broken = false;
   const photos = await serve(t, (req, res) => {
+    if (broken) {
+      res.writeHead(403);
+      res.end("expired");
+      return;
+    }
     res.setHeader("Content-Type", "image/png");
     res.end(readFileSync("public/icon-180.png"));
   });
@@ -191,6 +197,21 @@ test("Pages project opens offline at its scope, including an opaque photo, never
     return (await cache.match(url)).type;
   }, url);
   assert.equal(result, "opaque");
+  broken = true;
+  assert.equal(
+    await page.evaluate(async (url) => {
+      const img = new Image();
+      img.src = url;
+      await img.decode();
+      const { tripCache, saveImage } = await import("./offline.js");
+      const cache = await tripCache();
+      return saveImage(cache, url, new AbortController().signal).then(
+        () => false,
+        () => true,
+      );
+    }, url),
+    true,
+  );
   await context.setOffline(true);
   await page.goto(host + dir + "?join=invite");
   assert.equal(await page.textContent("h1"), "CMComp");

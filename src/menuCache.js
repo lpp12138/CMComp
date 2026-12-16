@@ -4,6 +4,7 @@ import { eventKey } from "./events.js";
 // Keep downloaded menus separate from uploaded originals and team data.
 // No service worker is required (including in the native web views).
 const database = eventKey("cmcomp-menu-images");
+const raster = /^image\/(png|jpeg|webp|gif|avif)$/i;
 const maxBytes = 256 * 1024 * 1024;
 const flight = new Map();
 const waiting = [];
@@ -44,9 +45,10 @@ function transaction(mode, work) {
 export async function readMenuImage(value) {
   const url = remote(value);
   if (!url || !globalThis.indexedDB) return;
-  return transaction("readonly", (images) => images.get(url)).catch(
+  const blob = await transaction("readonly", (images) => images.get(url)).catch(
     () => undefined,
   );
+  if (raster.test(blob?.type)) return blob;
 }
 
 async function store(url, blob, signal) {
@@ -100,13 +102,31 @@ async function download(url, signal) {
     signal: AbortSignal.any([signal, AbortSignal.timeout(20000)]),
   });
   const limit = 24 * 1024 * 1024;
-  if (!response.ok || Number(response.headers.get("content-length")) > limit) {
+  const type = response.headers.get("content-type")?.split(";")[0].trim();
+  if (
+    !raster.test(type) ||
+    !response.ok ||
+    Number(response.headers.get("content-length")) > limit
+  ) {
     await response.body?.cancel();
     return;
   }
-  const blob = await response.blob();
-  if (!blob.size || blob.size > limit || !blob.type.startsWith("image/"))
-    return;
+  const chunks = [];
+  let bytes = 0;
+  const reader = response.body?.getReader();
+  if (!reader) return;
+  while (true) {
+    const { value, done } = await reader.read();
+    if (done) break;
+    bytes += value.byteLength;
+    if (bytes > limit) {
+      await reader.cancel();
+      return;
+    }
+    chunks.push(value);
+  }
+  if (!bytes) return;
+  const blob = new Blob(chunks, { type });
   if (globalThis.Image?.prototype.decode) {
     const img = new Image();
     img.src = URL.createObjectURL(blob);

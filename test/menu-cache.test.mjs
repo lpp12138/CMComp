@@ -86,3 +86,24 @@ test("poster batches bound concurrent requests and drop oversized images", async
   assert.equal(await cacheMenuImage(url + "oversized"), false);
   await clearMenuCache();
 });
+test("reject SVG and cancel oversized responses without content-length", async (t) => {
+  let cancelled = false;
+  const responses = [
+    new Response("<svg/>", { headers: { "Content-Type": "image/svg+xml" } }),
+    new Response(
+      new ReadableStream({
+        pull(c) {
+          c.enqueue(new Uint8Array(1024 * 1024));
+        },
+        cancel() {
+          cancelled = true;
+        },
+      }),
+      { headers: { "Content-Type": "image/png" } },
+    ),
+  ];
+  t.mock.method(globalThis, "fetch", async () => responses.shift());
+  assert.equal(await cacheMenuImage(url), false);
+  assert.equal(await cacheMenuImage(url), false);
+  assert.ok(cancelled);
+});
