@@ -19,6 +19,8 @@ final class Companion: NSObject, NSApplicationDelegate, WKNavigationDelegate, WK
         window.isReleasedWhenClosed = false
         window.center()
 
+        local.configuration.userContentController.addUserScript(WKUserScript(
+            source: "window.cmcompNativeLinks = true", injectionTime: .atDocumentStart, forMainFrameOnly: true))
         local.navigationDelegate = self
         local.uiDelegate = self
         window.contentView = local

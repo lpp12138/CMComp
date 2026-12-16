@@ -1,0 +1,45 @@
+html:has(dialog.link-preview[open]) {
+  overflow: hidden;
+}
+dialog.link-preview[open] {
+  display: flex;
+  flex-direction: column;
+  width: min(800px, 96vw);
+  max-width: 96vw;
+  padding: 0;
+  overflow: hidden;
+  border-radius: 16px;
+}
+dialog.link-preview:has(iframe) {
+  height: min(900px, 92dvh);
+}
+.link-preview iframe {
+  flex: 1;
+  min-height: 0;
+  width: 100%;
+  border: none;
+  background: white;
+}
+.link-preview p {
+  padding: 0 16px;
+}
+.link-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  border-bottom: 1px solid var(--line);
+  padding: 6px 8px 6px 14px;
+}
+.link-toolbar strong {
+  flex: 1;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.link-toolbar :is(a, button) {
+  padding: 0 8px;
+  min-height: 40px;
+  gap: 4px;
+  border: 0;
+  white-space: nowrap;
+}

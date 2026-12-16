@@ -1,3 +1,4 @@
+import { LinkPreview } from "./LinkPreview.jsx";
 import { ImagePreview, usePreview } from "./ImagePreview.jsx";
 import { cacheMenuImage, useMenuImage } from "./menuCache.js";
 import { menuProvider, scanMenusAI } from "./menuSearch.js";
@@ -1052,32 +1053,6 @@ function App() {
     if (n === 1) restoreLibrary(day);
     window.scrollTo(0, 0);
   }
-  useEffect(() => {
-    if (import.meta.env.MODE !== "mobile") return;
-    // Keep creator sites, shops and posts inside the app. Leave account
-    // flows, Sheets and downloads with their existing handlers.
-    function openLink(event) {
-      const link = event.target.closest?.('a[target="_blank"][href]');
-      if (!link || event.defaultPrevented || link.hasAttribute("download"))
-        return;
-      const url = URL.parse(link.href);
-      if (
-        !url ||
-        !/^https?:$/.test(url.protocol) ||
-        url.origin === location.origin ||
-        /(^|\.)(circle\.ms|google\.com|sheets\.new|github\.com)$/i.test(
-          url.hostname,
-        )
-      )
-        return;
-      event.preventDefault();
-      import("./nativeSession.js")
-        .then(({ openSocial }) => openSocial(url.href))
-        .catch(() => notify(tr("无法在应用内打开链接")));
-    }
-    document.addEventListener("click", openLink);
-    return () => document.removeEventListener("click", openLink);
-  }, []);
   const noticeTimer = useRef();
   function notify(msg) {
     tell(msg);
@@ -2494,6 +2469,7 @@ function App() {
           <Link url="https://webcatalog.circle.ms/">Circle.ms 官方目录</Link>
         </footer>
       </main>
+      <LinkPreview notify={() => notify(tr("无法在应用内打开链接"))} />
       <dialog
         className={modal === "摊位详情" ? "booth-sheet" : ""}
         ref={dialog}
