@@ -48,6 +48,8 @@ import { SocialLinks } from "./MenuReader.jsx";
 import { Progress, progressIcons } from "./Progress.jsx";
 import { progressLabels } from "./progress.js";
 import { tr } from "./i18n.js";
+import { MapExport } from "./MapExport.jsx";
+import { islandView } from "./mapIslands.js";
 import { draw } from "./draw";
 import {
   boothPoint,
@@ -560,7 +562,7 @@ function Atlas({
   }
   function patchLayers(patch) {
     const next = { ...layers, ...patch };
-    saveLayers({ layers: next, preset: "custom", custom: next });
+    saveLayers({ ...options, layers: next, preset: "custom", custom: next });
   }
   function update(patch) {
     const value = { ...settings, ...patch };
@@ -785,10 +787,18 @@ function Atlas({
       day,
     });
   }, [settings, routeKey, day]);
-  const tables = useMemo(
-    () => (detail && ready && !custom ? visibleTables(floor, rect, day) : []),
-    [camera, size, day, detail, custom],
+  const islands = useMemo(
+    () =>
+      detail && !custom && options.radius != null
+        ? islandView(day, floor, marked, options.radius)
+        : null,
+    [day, floor, marked, detail, custom, options.radius],
   );
+  const tables = useMemo(() => {
+    if (!detail || !ready || custom) return [];
+    const all = visibleTables(floor, rect, day);
+    return islands ? all.filter((t) => islands.codes.has(t.code)) : all;
+  }, [camera, size, day, detail, custom, islands]);
   const genres = useMemo(
     () => (layers.genre && detail && !custom ? genreLayer(day, tables) : null),
     [layers.genre, detail, custom, day, tables],
@@ -804,6 +814,7 @@ function Atlas({
         marked,
         tables,
         layers,
+        boxes: islands?.boxes,
         focus: target,
         route,
         blockades: settings.barriers,
@@ -1425,9 +1436,54 @@ function Atlas({
         >
           {expanded ? <Shrink /> : <Expand />}
         </button>
+        {custom && !placing && (
+          <div className="atlas-menu">
+            <button
+              onClick={() => show(panel === "layers" ? "" : "layers")}
+              aria-label="导出地图"
+            >
+              <Layers size={17} />
+              <span>导出地图</span>
+            </button>
+          </div>
+        )}
         {panel === "layers" && (
           <LayerPanel
             value={options}
+            custom={custom}
+            setRadius={
+              detail && floor === 1
+                ? (radius) => saveLayers({ ...options, radius })
+                : null
+            }
+            exportControl={
+              <MapExport
+                {...{
+                  event,
+                  day,
+                  rect,
+                  floor,
+                  detail,
+                  layers,
+                  marked,
+                  route,
+                  enabled,
+                  islands,
+                }}
+                bounds={custom ? customBox : floorBounds[floor]}
+                paper={
+                  custom
+                    ? {
+                        image: port.current?.querySelector(".cv-paper img"),
+                        booths,
+                        ratio,
+                      }
+                    : null
+                }
+                blockades={settings.barriers}
+                closed={settings.closed}
+              />
+            }
             apply={apply}
             hideAux={() =>
               patchLayers({

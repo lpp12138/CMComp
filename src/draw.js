@@ -221,6 +221,9 @@ const fills = {
 export function draw(
   canvas,
   {
+    boxes = [],
+    pixelRatio,
+    deferRoute,
     camera,
     size,
     layers,
@@ -237,7 +240,7 @@ export function draw(
 ) {
   const { x: cx, y: cy, k, floor } = camera;
   if (!size.w || !size.h || !k) return;
-  const dpr = Math.min(devicePixelRatio || 1, 3),
+  const dpr = pixelRatio ?? Math.min(devicePixelRatio || 1, 3),
     width = Math.round(size.w * dpr),
     height = Math.round(size.h * dpr);
   if (canvas.width !== width) canvas.width = width;
@@ -390,6 +393,17 @@ export function draw(
     }
   }
   if (detail) {
+    if (boxes.length) {
+      c.fillStyle = layers.genre ? "#f8fafc55" : "#e5ebf2";
+      c.strokeStyle = "#8798ae";
+      c.lineWidth = Math.min(0.25, 1 / k);
+      for (const box of boxes) {
+        if (!intersects(box, viewport)) continue;
+        const { x, y, w, h } = box;
+        c.fillRect(x, y, w, h);
+        c.strokeRect(x, y, w, h);
+      }
+    }
     for (const t of tables) {
       if (t.cell.corporate && !layers.companies) continue;
       const { x, y, w, h, cell, code } = t;
@@ -555,46 +569,57 @@ export function draw(
       }
     }
   }
-  if (layers.closed)
-    for (const p of blockades.filter((p) => p.floor === floor)) {
-      c.beginPath();
-      c.arc(p.x, p.y, 3, 0, Math.PI * 2);
-      c.fillStyle = "#da395877";
-      c.fill();
-      label("×", p.x, p.y, "white", "#bb2444", 13);
-    }
-  if (!route || route.failed) return;
-  for (const leg of route.legs) {
-    for (const { a, b, path } of leg.edges) {
-      if (a.floor !== floor && b.floor !== floor) continue;
-      if (a.floor !== b.floor) {
-        if (layers.route) {
-          const here = a.floor === floor ? a : b;
-          label(
-            a.floor === floor ? "→ " + b.floor + "F" : a.floor + "F →",
-            here.x,
-            here.y,
-            "white",
-            "#0e6b60",
-          );
-        }
-      } else if (layers.route) {
-        line(path, "#ffffff", 6 / k);
-        line(path, "#087c72", 3.7 / k);
+  if (deferRoute) return paintRoute;
+  paintRoute();
+  function paintRoute() {
+    if (layers.closed)
+      for (const p of blockades.filter((p) => p.floor === floor)) {
+        c.beginPath();
+        c.arc(p.x, p.y, 3, 0, Math.PI * 2);
+        c.fillStyle = "#da395877";
+        c.fill();
+        label("×", p.x, p.y, "white", "#bb2444", 13);
       }
+    if (!route || route.failed) return;
+    for (const leg of route.legs) {
+      for (const { a, b, path } of leg.edges) {
+        if (a.floor !== floor && b.floor !== floor) continue;
+        if (a.floor !== b.floor) {
+          if (layers.route) {
+            const here = a.floor === floor ? a : b;
+            label(
+              a.floor === floor ? "→ " + b.floor + "F" : a.floor + "F →",
+              here.x,
+              here.y,
+              "white",
+              "#0e6b60",
+            );
+          }
+        } else if (layers.route) {
+          line(path, "#ffffff", 6 / k);
+          line(path, "#087c72", 3.7 / k);
+        }
+      }
+      if (layers.distances && floor === leg.b.floor)
+        label(
+          "≈ " + Math.round(leg.metres) + " m",
+          leg.b.x,
+          leg.b.y + 24 / k,
+          "#124b40",
+          "#ffffff",
+        );
     }
-    if (layers.distances && floor === leg.b.floor)
+    route.order.forEach((p, i) => {
+      if (floor !== p.floor || !(layers.stops || (layers.next && i === 1)))
+        return;
       label(
-        "≈ " + Math.round(leg.metres) + " m",
-        leg.b.x,
-        leg.b.y + 24 / k,
-        "#124b40",
-        "#ffffff",
+        String(i + 1),
+        p.x,
+        p.y,
+        "#fff",
+        i === 1 ? "#d04f23" : "#096e65",
+        14,
       );
+    });
   }
-  route.order.forEach((p, i) => {
-    if (floor !== p.floor || !(layers.stops || (layers.next && i === 1)))
-      return;
-    label(String(i + 1), p.x, p.y, "#fff", i === 1 ? "#d04f23" : "#096e65", 14);
-  });
 }

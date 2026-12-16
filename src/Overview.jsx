@@ -13,7 +13,17 @@ import { hallBoxes, layersList, links, presets, desks } from "./venueData.js";
 import { tr } from "./i18n.js";
 import "./overview.css";
 
-export function LayerPanel({ value, apply, toggle, reset, close, hideAux }) {
+export function LayerPanel({
+  value,
+  apply,
+  toggle,
+  reset,
+  close,
+  hideAux,
+  setRadius,
+  exportControl,
+  custom,
+}) {
   return (
     <section className="atlas-panel" aria-label="图层设置">
       <div className="atlas-header">
@@ -22,44 +32,75 @@ export function LayerPanel({ value, apply, toggle, reset, close, hideAux }) {
           <X />
         </button>
       </div>
-      <div className="atlas-presets">
-        {Object.entries(presets).map(([id, [label]]) => (
-          <button
-            key={id}
-            type="button"
-            onClick={() => apply(id)}
-            aria-pressed={id === value.preset}
-          >
-            {id === value.preset && <Check size={14} />}
-            {tr(label)}
-          </button>
-        ))}
-      </div>
-      <div className="atlas-quick">
-        <button onClick={hideAux}>隐藏辅助图层</button>
-        <button onClick={reset}>
-          <RotateCcw size={14} />
-          恢复默认
-        </button>
-      </div>
-      {layersList.map(([name, options]) => (
-        <fieldset key={name}>
-          <legend>{tr(name)}</legend>
-          {Object.entries(options).map(([id, label]) => (
-            <label className="check" key={id}>
-              <input
-                type="checkbox"
-                checked={!!value.layers[id]}
-                onChange={() => toggle(id)}
-              />
-              {tr(label)}
-            </label>
+      {setRadius && (
+        <div className="map-density">
+          <label>
+            摊位显示
+            <select
+              aria-label="摊位显示"
+              value={value.radius ?? "all"}
+              onChange={(e) =>
+                setRadius(
+                  e.target.value === "all" ? null : Number(e.target.value),
+                )
+              }
+            >
+              <option value="all">全部摊位</option>
+              <option value="0">仅标记</option>
+              <option value="1">标记及周围 1 桌</option>
+              <option value="2">标记及周围 2 桌</option>
+            </select>
+          </label>
+          {value.radius != null && (
+            <small>
+              保留收藏、自建和有需求的摊位及所选邻桌，其余按岛画框。队伍摊位也会保留。
+            </small>
+          )}
+        </div>
+      )}
+      {exportControl}
+      {!custom && (
+        <>
+          <div className="atlas-presets">
+            {Object.entries(presets).map(([id, [label]]) => (
+              <button
+                key={id}
+                type="button"
+                onClick={() => apply(id)}
+                aria-pressed={id === value.preset}
+              >
+                {id === value.preset && <Check size={14} />}
+                {tr(label)}
+              </button>
+            ))}
+          </div>
+          <div className="atlas-quick">
+            <button onClick={hideAux}>隐藏辅助图层</button>
+            <button onClick={reset}>
+              <RotateCcw size={14} />
+              恢复默认
+            </button>
+          </div>
+          {layersList.map(([name, options]) => (
+            <fieldset key={name}>
+              <legend>{tr(name)}</legend>
+              {Object.entries(options).map(([id, label]) => (
+                <label className="check" key={id}>
+                  <input
+                    type="checkbox"
+                    checked={!!value.layers[id]}
+                    onChange={() => toggle(id)}
+                  />
+                  {tr(label)}
+                </label>
+              ))}
+            </fieldset>
           ))}
-        </fieldset>
-      ))}
-      <small>
-        仅显示已确认资料。单向通行暂无已核实路段。图层显隐不改变路线。
-      </small>
+          <small>
+            仅显示已确认资料。单向通行暂无已核实路段。图层显隐不改变路线。
+          </small>
+        </>
+      )}
     </section>
   );
 }

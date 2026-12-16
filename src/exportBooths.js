@@ -63,7 +63,7 @@ function drawTile(c, { x, y, w, h, lines }, images) {
 
 export async function paintBooths(
   canvas,
-  { camera, size, layers, marked, tables, tr = (s) => s },
+  { camera, size, layers, marked, tables, pixelRatio = 1, tr = (s) => s },
 ) {
   const c = canvas.getContext("2d");
   const { k } = camera;
@@ -177,7 +177,7 @@ export async function paintBooths(
   const deadline = Date.now() + 8000;
   c.save();
   try {
-    c.setTransform(1, 0, 0, 1, 0, 0);
+    c.setTransform(pixelRatio, 0, 0, pixelRatio, 0, 0);
     c.textAlign = "center";
     c.textBaseline = "middle";
     // Bound the number of full-resolution menus decoded at once.
