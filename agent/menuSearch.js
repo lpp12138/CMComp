@@ -4,7 +4,8 @@ import { assessMenus } from "./assess.js";
 
 // A model citation can locate the post, but only the original can confirm
 // who posted it, what was said and which images actually belong to it.
-export async function verifyPosts(posts, signal) {
+export async function verifyPosts(posts, signal, readPost) {
+  let remaining = readPost ? 3 : 0;
   const checked = [];
   const deadline = AbortSignal.timeout(16000);
   for (const lead of posts) {
@@ -21,9 +22,47 @@ export async function verifyPosts(posts, signal) {
           ...(signal ? [signal] : []),
         ]),
       });
-      data = result.data;
+      data =
+        result.data?.__typename === "TweetTombstone" ? undefined : result.data;
     } catch {
       signal?.throwIfAborted();
+    }
+    if (
+      remaining &&
+      !deadline.aborted &&
+      (!data ||
+        (data.id_str === id &&
+          (!lead.handle ||
+            data.user?.screen_name?.toLowerCase() === lead.handle) &&
+          !data.mediaDetails?.some(
+            (m) => m.type === "photo" && m.media_url_https,
+          ) &&
+          !data.photos?.some((m) => m.url)))
+    ) {
+      remaining--;
+      const budget = AbortSignal.any([
+        deadline,
+        AbortSignal.timeout(7000),
+        ...(signal ? [signal] : []),
+      ]);
+      try {
+        const post = await readPost(id, budget);
+        budget.throwIfAborted();
+        if (
+          post?.menuUrl === "https://x.com/" + post?.handle + "/status/" + id &&
+          post.images?.length
+        )
+          data = {
+            id_str: id,
+            user: { screen_name: post.handle },
+            text: post.text,
+            created_at: post.date,
+            photos: post.images.map((url) => ({ url })),
+          };
+      } catch (err) {
+        signal?.throwIfAborted();
+        if (["blocked", "x-login"].includes(err.code)) remaining = 0;
+      }
     }
     if (!data) {
       if (lead.handle) checked.push({ ...lead, images: [], verified: false });
@@ -67,7 +106,7 @@ export async function verifyPosts(posts, signal) {
 
 // A normal web provider may cite X or another public announcement. Do
 // not treat a search excerpt as an authenticated post or a verified image.
-export async function findMenuSources(input, signal) {
+export async function findMenuSources(input, signal, readPost) {
   const { event, circle, handles = [] } = input;
   const target = circle || handles.map((h) => "@" + h).join(" OR ");
   const query = [
@@ -113,16 +152,34 @@ export async function findMenuSources(input, signal) {
       });
     }
   }
-  const posts = await verifyPosts(leads, signal);
+  const posts = await verifyPosts(leads, signal, readPost);
   return circle
     ? [...posts, ...links].slice(0, 6)
     : posts.filter((p) => handles.includes(p.handle));
 }
 
-export async function menuSearch(input, signal) {
-  if (input.useWeb) return findMenuSources(input, signal);
+export async function menuSearch(input, signal, readPost) {
+  // Refresh already linked posts without repeating a paid discovery call.
+  if (Array.isArray(input.links)) {
+    const leads = input.links.slice(0, 5).flatMap((link) => {
+      const ref = statusLink(link);
+      if (!ref) return [];
+      return [
+        {
+          menuUrl: "https://x.com/" + ref.handle + "/status/" + ref.id,
+          handle: ref.handle === "i" ? undefined : ref.handle,
+          text: "",
+          images: [],
+        },
+      ];
+    });
+    return (await verifyPosts(leads, signal, readPost)).filter(
+      (p) => p.verified,
+    );
+  }
+  if (input.useWeb) return findMenuSources(input, signal, readPost);
   const posts = await searchXMenus(input, signal, true);
-  const checked = await verifyPosts(posts, signal);
+  const checked = await verifyPosts(posts, signal, readPost);
   return input.handles?.length
     ? checked.filter((p) => input.handles.includes(p.handle))
     : checked;

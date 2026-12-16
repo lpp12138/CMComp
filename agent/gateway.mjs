@@ -1,6 +1,6 @@
 import { menuSearch } from "./menuSearch.js";
 import { createExtension, extensionOrigin } from "./x-extension.mjs";
-import { openX, closeX } from "./x.mjs";
+import { openX, closeX, readPost } from "./x.mjs";
 import { fileURLToPath } from "node:url";
 import { webCatalog, closeWebCatalog } from "./webcatalog.mjs";
 import { scanMenus } from "./social.mjs";
@@ -59,7 +59,7 @@ export function createGateway() {
         return json(200, await openX(data.action));
       }
       if (path === "/api/agent/menus")
-        return json(200, await menuSearch(data, ctrl.signal));
+        return json(200, await menuSearch(data, ctrl.signal, readPost));
       if (path === "/api/agent/models")
         return json(200, await listModels(data, ctrl.signal));
       if (path === "/api/agent/websearch")

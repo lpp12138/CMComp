@@ -1,5 +1,8 @@
 import { launch } from "./webcatalog.mjs";
-import { readX } from "./xpage.mjs";
+import { existsSync } from "node:fs";
+import { homedir } from "node:os";
+import { join } from "node:path";
+import { readX, readStatus } from "./xpage.mjs";
 
 const home =
   'a[href="/home"],[data-testid="AppTabBar_Home_Link"],[data-testid="SideNav_AccountSwitcher_Button"]';
@@ -147,6 +150,43 @@ export function createXReader(start, read, interval = 800) {
     });
   }
 
+  // Never use a visible login context for a background status lookup.
+  async function readPost(id, signal) {
+    signal.throwIfAborted();
+    if (!/^\d+$/.test(id)) return;
+    if (
+      login ||
+      (!context &&
+        start === launch &&
+        !existsSync(join(homedir(), ".cmcomp", "x", "Default")))
+    )
+      throw Object.assign(Error("X session unavailable"), { code: "x-login" });
+    const ctx = await browser(true);
+    if (
+      !(await ctx.cookies("https://x.com")).some((c) => c.name === "auth_token")
+    )
+      throw Object.assign(Error("X session unavailable"), { code: "x-login" });
+    signal.throwIfAborted();
+    const page = await ctx.newPage();
+    const close = () => page.close().catch(() => {});
+    signal.addEventListener("abort", close, { once: true });
+    let blocked = false;
+    page.on("response", (res) => {
+      if (res.status() === 429) blocked = true;
+    });
+    try {
+      signal.throwIfAborted();
+      await page.goto("https://x.com/i/status/" + id, {
+        waitUntil: "domcontentloaded",
+        timeout: 5000,
+      });
+      if (!blocked) return await readStatus(page, id, signal);
+    } finally {
+      signal.removeEventListener("abort", close);
+      await close();
+      if (blocked) throw Object.assign(Error("X 限流"), { code: "blocked" });
+    }
+  }
   async function readProfile(handle, signal) {
     signal?.throwIfAborted();
     if (login && !(await check()).connected)
@@ -200,6 +240,7 @@ export function createXReader(start, read, interval = 800) {
   }
   return {
     openX,
+    readPost: (id, signal) => exclusive(() => readPost(id, signal)),
     readProfile: (handle, signal) =>
       exclusive(() => readProfile(handle, signal)),
     close: () =>
@@ -211,6 +252,7 @@ export function createXReader(start, read, interval = 800) {
 }
 export const {
   openX,
+  readPost,
   readProfile,
   close: closeX,
 } = createXReader(launch, readX);

@@ -11,7 +11,18 @@ function failure(code) {
 
 // Playwright serializes this function into the profile page. Inspect rendered
 // posts only. X replaces older articles in the DOM as its timeline scrolls.
-function screen(handle) {
+function screen(target) {
+  const profile =
+    typeof target === "string"
+      ? target
+      : location.pathname.split("/")[1]?.toLowerCase();
+  if (
+    typeof target !== "string" &&
+    (location.origin !== "https://x.com" ||
+      !/^\w{1,15}$/.test(profile) ||
+      location.pathname.split("/")[3] !== target.id)
+  )
+    return { error: "x-unavailable" };
   if (/^\/(?:i\/flow\/login|login)(?:\/|$)/i.test(location.pathname))
     return { error: "x-login" };
   const visible = (node) =>
@@ -53,7 +64,7 @@ function screen(handle) {
       return { error: "x-login" };
     return { loading: true };
   }
-  if (location.pathname.split("/")[1]?.toLowerCase() !== handle)
+  if (location.pathname.split("/")[1]?.toLowerCase() !== profile)
     return { error: "x-unavailable" };
   if (
     has('[data-testid="UserName"] [data-testid="icon-lock"]') ||
@@ -91,7 +102,14 @@ function screen(handle) {
     const time = [...article.querySelectorAll("time")].find(main);
     const path = time?.closest("a")?.pathname;
     const match = path?.match(/^\/(\w+)\/status\/(\d+)\/?$/);
-    if (!match || match[1].toLowerCase() !== handle) continue;
+    if (!match) continue;
+    const handle = match[1].toLowerCase();
+    if (
+      typeof target === "string"
+        ? handle !== profile
+        : match[2] !== target.id || handle === "i"
+    )
+      continue;
     const text = [...article.querySelectorAll('[data-testid="tweetText"]')]
       .find(main)
       ?.innerText.trim();
@@ -130,6 +148,22 @@ function screen(handle) {
     bottom:
       window.scrollY + innerHeight >= document.documentElement.scrollHeight - 1,
   };
+}
+
+// Match the exact status, not another post or a reply in its thread.
+export async function readStatus(page, id, signal) {
+  for (let i = 0; i < 16; i++) {
+    signal.throwIfAborted();
+    const view = await page.evaluate(screen, { id });
+    if (view.error) throw failure(view.error);
+    const post = view.posts?.find((item) =>
+      item.menuUrl.endsWith("/status/" + id),
+    );
+    if (post?.images.length)
+      return { ...post, handle: new URL(post.menuUrl).pathname.split("/")[1] };
+    if (view.empty) return;
+    await wait(200, undefined, { signal });
+  }
 }
 
 export async function readX(page, handle, signal) {
