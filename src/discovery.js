@@ -86,6 +86,28 @@ function learnStars(booths) {
   };
 }
 
+export function directoryHall(booth) {
+  const hall = String(booth.hall || "")
+    .normalize("NFKC")
+    .trim()
+    .replace(/東/g, "东")
+    .replace(/ホール|[馆館]|\s/gu, "");
+  return hall || desk(booth.space)?.hall || "";
+}
+
+// Official rows have already passed the remote keyword/day search. Preserve
+// the site's order and apply the same structured conditions as local search.
+export function matchesDirectory(b, filter) {
+  return (
+    (!filter.day || b.day === filter.day) &&
+    (!filter.hall || directoryHall(b) === filter.hall) &&
+    (!filter.genre || b.genre === filter.genre) &&
+    (!filter.marked || !!b.marked) &&
+    (!filter.color || b.color === filter.color) &&
+    (!filter.hasMenu || !!(b.menuUrl || b.imageUrl))
+  );
+}
+
 export function searchCircles(
   booths,
   items = [],
@@ -108,10 +130,7 @@ export function searchCircles(
   const results = [],
     additional = [];
   for (const b of booths) {
-    if (filter.day && b.day !== filter.day) continue;
-    if (filter.marked && !b.marked) continue;
-    if (filter.color && b.color !== filter.color) continue;
-    if (filter.hasMenu && !(b.menuUrl || b.imageUrl)) continue;
+    if (!matchesDirectory(b, filter)) continue;
     const name = fold(b.name);
     const author = fold(b.author);
     const genre = fold(b.genre);

@@ -7,7 +7,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createApp } from "../server.mjs";
 
-test("manual Circle search tries the original before a Japanese alias, preserves input and respects the expansion toggle", async (t) => {
+async function directoryApp(t) {
   if (!existsSync(new URL("../dist/index.html", import.meta.url)))
     return t.skip("Run npm run build first");
   const { chromium } = await import("playwright-core").catch(() => ({}));
@@ -34,6 +34,13 @@ test("manual Circle search tries the original before a Japanese alias, preserves
   app.listen(0, "127.0.0.1");
   await once(app, "listening");
   const base = "http://127.0.0.1:" + app.address().port;
+  return { base, browser };
+}
+
+test("manual Circle search tries the original before a Japanese alias, preserves input and respects the expansion toggle", async (t) => {
+  const app = await directoryApp(t);
+  if (!app) return;
+  const { base, browser } = app;
   const original = "蔚蓝档案";
   const alias = "ブルアカ";
   const circle = "Snow Garden";
@@ -145,6 +152,129 @@ test("manual Circle search tries the original before a Japanese alias, preserves
       assert.equal(asks[1].messages.at(-1).content, original);
       assert.equal(calls.length, 2);
     }
+    assert.deepEqual(errors, []);
+    await page.close();
+  }
+});
+
+test("directory filters loaded rows without paging, clears individual conditions and keeps local filters separate", async (t) => {
+  const app = await directoryApp(t);
+  if (!app) return;
+  const { base, browser } = app;
+  for (const [locale, entry, online, local] of [
+    ["zh-CN", "社团列表", "官网目录", "本地社团"],
+    ["zh-TW", "社團列表", "官網目錄", "本地社團"],
+    ["ja", "サークル一覧", "公式ウェブサイト目録", "ローカルサークル"],
+    ["en", "Circles", "Official website directory", "Local circle"],
+  ]) {
+    const page = await browser.newPage({
+      locale,
+      viewport: { width: 340, height: 830 },
+      hasTouch: true,
+      serviceWorkers: "block",
+    });
+    page.setDefaultTimeout(4000);
+    const calls = [],
+      errors = [];
+    page.on("pageerror", (e) => errors.push(e.message));
+    const rows = ["Moon", "Cloud", "Star"].map((name, i) => ({
+      webId: String(8100 + i),
+      name,
+      day: 2,
+      space: "ア" + (16 + i) + "a",
+      hall: "东1",
+      genre: "Games",
+      favoriteColor: [2, 0, 3][i],
+      menuUrl: i === 2 ? "" : "https://example.org/book",
+    }));
+    let url = "https://webcatalog.circle.ms/circle/list?day=2&keyword=books";
+    let more = true;
+    await page.route("**/api/agent/webcatalog", (r) => {
+      const { action, query, day } = r.request().postDataJSON();
+      if (action === "search") {
+        calls.push([query, day]);
+        url =
+          "https://webcatalog.circle.ms/circle/list?day=" +
+          day +
+          "&keyword=" +
+          encodeURIComponent(query);
+      }
+      if (action === "next") {
+        calls.push(action);
+        more = false;
+      }
+      return r.fulfill({
+        json: {
+          status: "ready",
+          rows,
+          url,
+          visibleIds: rows.map((b) => b.webId),
+          more,
+        },
+      });
+    });
+    const button = (name) =>
+      page.getByRole("button", { name, exact: true }).first();
+    const summary = page.locator(".dir-summary strong");
+    const quick = page.locator(".discovery-filters");
+    const chips = page.locator(".dir-chips button");
+    const fits = async () =>
+      assert.deepEqual(
+        await page
+          .locator(".directory")
+          .evaluate((el) =>
+            [
+              el,
+              ...el.querySelectorAll(
+                ".discovery-filters,.dir-summary,.dir-chips,.wc-tabs",
+              ),
+            ]
+              .filter((n) => n.scrollWidth > n.clientWidth + 1)
+              .map((n) => n.className),
+          ),
+        [],
+        locale,
+      );
+    await page.goto(base);
+    await page.locator("nav .more-pages").click();
+    await button(entry).click();
+    await button(online).click();
+    await summary.filter({ hasText: /3\s*\/\s*3/ }).waitFor();
+    await quick.locator("button").first().click();
+    await quick.locator("button").last().click();
+    const hall = await quick
+      .locator("select")
+      .first()
+      .locator("option")
+      .nth(1)
+      .getAttribute("value");
+    await quick.locator("select").first().selectOption(hall);
+    await summary.filter({ hasText: /1\s*\/\s*3/ }).waitFor();
+    assert.equal(await page.locator(".cg-name").first().innerText(), "Moon");
+    await fits();
+    assert.deepEqual(calls, []);
+    await quick.locator("select").last().selectOption("3");
+    await summary.filter({ hasText: /0\s*\/\s*3/ }).waitFor();
+    await page.locator(".wc-end button").click();
+    await page.locator(".wc-end button").waitFor({ state: "detached" });
+    assert.deepEqual(calls, ["next"]);
+    await quick.locator("select").last().selectOption("0");
+    await page.locator(".wc-inline input").fill("draft");
+    await chips.filter({ hasText: "Day 2" }).click();
+    await chips.filter({ hasText: "books" }).waitFor();
+    await page.locator(".dir-summary button").click();
+    await summary.filter({ hasText: /3\s*\/\s*3/ }).waitFor();
+    await page.locator(".dir-chips").waitFor({ state: "detached" });
+    assert.deepEqual(calls, ["next", ["books", 0], ["", 0]]);
+    await page.locator(".wc-tabs button").filter({ hasText: local }).click();
+    await page.locator(".discovery-search input").fill("Moon");
+    await summary.filter({ hasText: /1\s*\/\s*3/ }).waitFor();
+    await fits();
+    await button(online).click();
+    await summary.filter({ hasText: /3\s*\/\s*3/ }).waitFor();
+    await page.locator(".wc-tabs button").filter({ hasText: local }).click();
+    await chips.filter({ hasText: "Moon" }).click();
+    await summary.filter({ hasText: /3\s*\/\s*3/ }).waitFor();
     assert.deepEqual(errors, []);
     await page.close();
   }

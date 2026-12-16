@@ -1,3 +1,5 @@
+import { directoryHall } from "./discovery.js";
+import { tr, locale } from "./i18n.js";
 import React, { useId, useState } from "react";
 import {
   Search,
@@ -21,7 +23,7 @@ export default function Discovery({
   const settingsId = useId();
   const colors = preferences.colors || [];
   const marks = booths.filter((b) => b.marked).length;
-  const options = new Set(booths.map((b) => b.color).filter(Boolean));
+
   const hasSignal = Boolean(
     preferences.include?.trim() ||
     preferences.exclude?.trim() ||
@@ -46,42 +48,7 @@ export default function Discovery({
             onChange={(e) => edit({ query: e.target.value })}
           />
         </div>
-        <div className="discovery-filters">
-          <button
-            type="button"
-            aria-pressed={!!filter.marked}
-            onClick={() => edit({ marked: !filter.marked })}
-          >
-            <Star fill={filter.marked ? "currentColor" : "none"} />
-            星标
-          </button>
-          <button
-            type="button"
-            aria-pressed={!!filter.hasMenu}
-            onClick={() => edit({ hasMenu: !filter.hasMenu })}
-          >
-            <BookOpen />
-            有品书
-          </button>
-          {(options.size > 0 || filter.color > 0) && (
-            <select
-              aria-label="收藏颜色"
-              value={filter.color || 0}
-              onChange={(e) => edit({ color: Number(e.target.value) })}
-            >
-              <option value={0}>全部颜色</option>
-              {swatches.map(
-                (hex, n) =>
-                  n > 0 &&
-                  (options.has(n) || filter.color === n) && (
-                    <option key={n} value={n} style={{ color: hex }}>
-                      ● 色号 {n}
-                    </option>
-                  ),
-              )}
-            </select>
-          )}
-        </div>
+        <QuickFilters booths={booths} filter={filter} onChange={onChange} />
         <div className="discovery-rank">
           <button
             type="button"
@@ -186,5 +153,83 @@ export default function Discovery({
         )}
       </div>
     </section>
+  );
+}
+
+export function QuickFilters({ booths, filter, onChange }) {
+  const edit = (patch) => onChange({ ...filter, ...patch });
+  const options = new Set(booths.map((b) => b.color).filter(Boolean));
+  const choices = (values, active) =>
+    [...new Set([...values, active].filter(Boolean))].sort((a, b) =>
+      String(a).localeCompare(String(b), locale, { numeric: true }),
+    );
+  const halls = choices(booths.map(directoryHall), filter.hall);
+  const genres = choices(
+    booths.map((b) => b.genre),
+    filter.genre,
+  );
+  return (
+    <div className="discovery-filters">
+      <button
+        type="button"
+        aria-pressed={!!filter.marked}
+        onClick={() => edit({ marked: !filter.marked })}
+      >
+        <Star fill={filter.marked ? "currentColor" : "none"} />
+        星标
+      </button>
+      <button
+        type="button"
+        aria-pressed={!!filter.hasMenu}
+        onClick={() => edit({ hasMenu: !filter.hasMenu })}
+      >
+        <BookOpen />
+        有品书
+      </button>
+      <select
+        aria-label="筛选展馆"
+        value={filter.hall || ""}
+        onChange={(e) => edit({ hall: e.target.value })}
+      >
+        <option value="">全部展馆</option>
+        {halls.map((h) => (
+          <option key={h} value={h}>
+            {tr(h)}
+          </option>
+        ))}
+      </select>
+      {genres.length > 0 && (
+        <select
+          aria-label="题材"
+          value={filter.genre || ""}
+          onChange={(e) => edit({ genre: e.target.value })}
+        >
+          <option value="">全部题材</option>
+          {genres.map((g) => (
+            <option key={g} value={g}>
+              {g}
+            </option>
+          ))}
+        </select>
+      )}
+      {(options.size > 0 || filter.color > 0) && (
+        <select
+          aria-label="收藏颜色"
+          value={filter.color || 0}
+          onChange={(e) => edit({ color: Number(e.target.value) })}
+        >
+          <option value={0}>全部颜色</option>
+          {swatches.map(
+            (hex, n) =>
+              n > 0 &&
+              (options.has(n) || filter.color === n) && (
+                <option key={n} value={n} style={{ color: hex }}>
+                  ● 色号 {n}
+                </option>
+              ),
+          )}
+        </select>
+      )}
+    </div>
   );
 }

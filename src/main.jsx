@@ -94,7 +94,7 @@ import "./next.css";
 import "./field.css";
 import { Circles, LocalSettings } from "./Circles.jsx";
 import { canExpand, findWords } from "./queryExpansion.js";
-import { searchCircles } from "./discovery.js";
+import { matchesDirectory, searchCircles } from "./discovery.js";
 import MenusScan from "./MenusScan.jsx";
 import { connectBridge } from "./bridge.js";
 import {
@@ -516,6 +516,7 @@ function App() {
     }
   });
   const [criteria, criteriaChange] = useState({});
+  const [webFilters, setWebFilters] = useState({});
   const [bridgeStatus, setStatus] = useState("未开启");
   const [returnPage, rememberPage] = useState(0);
   const invoke = useRef();
@@ -635,11 +636,9 @@ function App() {
   );
   const circles =
     browsing && page === 3
-      ? feed.rows
+      ? feed.rows.filter((b) => matchesDirectory(b, webFilters))
       : page === 3
-        ? searchCircles(t.booths, t.items, criteria, prefs, aliases).filter(
-            (v) => !criteria.genre || criteria.genre === v.genre,
-          )
+        ? searchCircles(t.booths, t.items, criteria, prefs, aliases)
         : [];
   if (!browsing && criteria.order === "space")
     circles.sort(
@@ -668,6 +667,7 @@ function App() {
     addItem(v.id);
   }
   function switchTo(next) {
+    setWebFilters({});
     criteriaChange({});
     gitMode(false);
     version.current++;
@@ -746,7 +746,8 @@ function App() {
     change(3);
   }
   function searchOfficial(keyword, selectedDay = 0) {
-    criteriaChange({ query: keyword, day: selectedDay });
+    if (canBrowse) setWebFilters({});
+    else criteriaChange({ query: keyword, day: selectedDay });
     open("");
     change(3);
     setSource(canBrowse ? "web" : "local");
@@ -1663,6 +1664,9 @@ function App() {
                 ).map((n) => (
                   <button
                     key={n}
+                    disabled={
+                      page === 3 && browsing && (feed.busy || !!feed.until)
+                    }
                     className={
                       (page === 3
                         ? browsing
@@ -1831,22 +1835,19 @@ function App() {
                     : null
                 }
                 source={canBrowse ? source : null}
-                setSource={(n) => {
-                  setSource(n);
-                  criteriaChange({});
-                }}
+                setSource={setSource}
                 feed={feed}
                 onFavorite={isLocal ? favorite : null}
                 booths={t.booths}
                 results={circles}
                 items={t.items}
-                filter={criteria}
+                filter={browsing ? webFilters : criteria}
                 aliases={browsing ? feed.aliases : aliases}
                 expansionStatus={
                   browsing ? feed.expansionStatus : expansionStatus
                 }
                 onQuery={setTypedQuery}
-                change={criteriaChange}
+                change={browsing ? setWebFilters : criteriaChange}
                 prefs={prefs}
                 setPrefs={(v) => {
                   setPrefs(v);
@@ -2530,7 +2531,7 @@ function App() {
                 type="button"
                 onClick={() => {
                   setSource("web");
-                  criteriaChange({});
+                  setWebFilters({});
                   open("");
                   change(3);
                 }}

@@ -123,3 +123,38 @@ test("Japanese genres support direct search, phrase preferences and cross-day le
   )[0];
   assert.ok(hit.reasons.includes("常标题材 ゲーム"));
 });
+
+test("directory combines hall, genre, menu, star, color, date and query without changing input", () => {
+  const rows = [
+    { ...booths[0], hall: "東７ホール", genre: "Games", menuUrl: "post" },
+    { ...booths[0], id: 4, hall: "东7", genre: "Games", imageUrl: "photo" },
+    { ...booths[0], id: 5, hall: "东7", genre: "Games" },
+    { ...booths[0], id: 6, hall: "西3·4", genre: "Games", menuUrl: "post" },
+  ];
+  const before = structuredClone(rows);
+  const all = {
+    hall: "东7",
+    day: 1,
+    marked: true,
+    hasMenu: true,
+    color: 2,
+    genre: "Games",
+    query: "作者",
+  };
+  assert.deepEqual(
+    searchCircles(rows, [], all).map((b) => b.id),
+    [1, 4],
+  );
+  for (const patch of [
+    { day: 2 },
+    { genre: "Art" },
+    { color: 1 },
+    { query: "missing" },
+  ])
+    assert.equal(searchCircles(rows, [], { ...all, ...patch }).length, 0);
+  assert.deepEqual(
+    searchCircles(rows, [], { hall: "西3·4" }).map((b) => b.id),
+    [6],
+  );
+  assert.deepEqual(rows, before);
+});

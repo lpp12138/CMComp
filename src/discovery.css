@@ -194,3 +194,68 @@
     flex: 1;
   }
 }
+
+.directory .discovery-filters {
+  flex-wrap: wrap;
+  min-width: 0;
+}
+.directory .discovery-filters select {
+  max-width: min(180px, 100%);
+  text-overflow: ellipsis;
+}
+.dir-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: -5px 0 15px;
+}
+.dir-chips button {
+  max-width: 100%;
+  font-size: 13px;
+  padding: 6px 10px;
+  min-height: 34px;
+  color: var(--blue);
+  background: color-mix(in srgb, var(--blue) 7%, transparent);
+  border-color: color-mix(in srgb, var(--blue) 25%, transparent);
+  border-radius: 24px;
+  gap: 6px;
+}
+.dir-chips span {
+  white-space: normal;
+  overflow-wrap: anywhere;
+  text-align: start;
+}
+.dir-chips svg {
+  flex: none;
+}
+@container (max-width:540px) {
+  .directory .discovery-filters {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    width: 100%;
+    gap: 6px;
+  }
+  .directory .discovery-filters select {
+    width: 100%;
+    max-width: none;
+    min-width: 0;
+  }
+  .directory .discovery-filters button {
+    white-space: normal;
+    min-width: 0;
+  }
+  .directory .discovery-filters button svg {
+    display: inline;
+    flex: none;
+  }
+  .directory .discovery-filters > :last-child:nth-child(odd) {
+    grid-column: 1/-1;
+  }
+}
+@media (max-width: 620px) {
+  .directory .dir-chips button,
+  .directory .dir-summary button,
+  .directory .wc-end button {
+    min-height: 40px;
+  }
+}

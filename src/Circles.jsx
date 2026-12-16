@@ -11,6 +11,7 @@ import { desktop, mobile, modelProxy } from "./runtime.js";
 import { XConnection } from "./XConnection.jsx";
 import React, { useState, useEffect, useLayoutEffect, useRef } from "react";
 import {
+  X,
   Star,
   MapPin,
   ShoppingBag,
@@ -28,7 +29,7 @@ import {
 } from "lucide-react";
 import CatalogGrid from "./CatalogGrid.jsx";
 import WebCatalog, { Countdown, useEndScroll } from "./WebCatalog.jsx";
-import Discovery from "./Discovery.jsx";
+import Discovery, { QuickFilters } from "./Discovery.jsx";
 import { swatches } from "./circle.js";
 import { agentRequest } from "./agent.js";
 import { tools } from "../agent/tools.js";
@@ -43,7 +44,8 @@ export function Circles({ scope = "personal", ...params }) {
     activeEvent(),
     scope,
     source,
-    source === "web" ? feed.url : filter,
+    source === "web" ? feed.url : null,
+    filter,
   ]);
   return (
     <Directory
@@ -92,7 +94,7 @@ function Directory({
   const more = online ? feed.more : count < results.length;
   const next = online ? feed.next : () => show((n) => n + 40);
   const loading = online && (feed.busy || feed.paging || !!feed.until);
-  const end = useEndScroll(more, loading, next, online ? feed.url : filter);
+  const end = useEndScroll(more, loading, next, positionKey);
   const shown = online ? results : results.slice(0, count);
   const filterKey = eventKey("cmcomp.browser.filter." + scope);
   const restored = useRef(false);
@@ -139,9 +141,38 @@ function Directory({
   const byBooth = new Map();
   for (const i of items)
     byBooth.set(i.boothId, (byBooth.get(i.boothId) || 0) + 1);
-  const genres = [
-    ...new Set(booths.map((b) => b.genre).filter(Boolean)),
-  ].sort();
+  const applied = online
+    ? URL.parse(feed.url)?.searchParams.get("keyword") || ""
+    : filter.query;
+  const day = online ? feed.day : filter.day;
+  const chips = [
+    ["query", applied?.trim()],
+    ["day", day ? "Day " + day : ""],
+    ["hall", tr(filter.hall)],
+    ["genre", filter.genre],
+    ["marked", filter.marked && tr("仅星标")],
+    ["hasMenu", filter.hasMenu && tr("有品书")],
+    ["color", filter.color ? tr("色号") + " " + filter.color : ""],
+    ["preferred", filter.preferred && tr("偏好优先")],
+  ].filter(([, label]) => label);
+  const remote = (key) =>
+    online && (key === "query" || key === "day" || (!key && (applied || day)));
+  function remove(key) {
+    if (remote(key)) {
+      const query = key === "day" ? applied : "";
+      feed.setKeyword(query);
+      feed.searchDirectory(query, key === "query" ? day : 0);
+    }
+    if (!online && (!key || key === "query")) onQuery("");
+    if (!key) {
+      if (online && !remote(key)) feed.setKeyword("");
+      change(filter.order ? { order: filter.order } : {});
+    } else if (!remote(key)) {
+      const next = { ...filter };
+      delete next[key];
+      change(next);
+    }
+  }
   return (
     <section className="panel directory">
       <div className="wc-tabs">
@@ -223,57 +254,89 @@ function Directory({
         )
       )}
       {online ? (
-        <div className="wc-status" role="status">
-          {feed.until ? (
-            <Countdown until={feed.until} />
-          ) : (
-            feed.message ||
-            "已浏览 " + feed.rows.length + " 个社团 · 自动保存至本地"
-          )}
-        </div>
-      ) : (
         <>
-          <Discovery
-            booths={booths}
-            items={items}
-            filter={filter}
-            onChange={(next) => {
-              if (next.query !== filter.query) onQuery(next.query);
-              change(next);
-            }}
-            preferences={prefs}
-            onPreferences={setPrefs}
-          />
-          <div className="dir-summary">
-            <strong>
-              {results.length} <small>／ {booths.length} 个本地社团记录</small>
-            </strong>
-            {genres.length > 0 && (
-              <select
-                value={filter.genre || ""}
-                onChange={(e) => change({ ...filter, genre: e.target.value })}
-                aria-label="题材"
-              >
-                <option value="">全部题材</option>
-                {genres.map((g) => (
-                  <option key={g}>{g}</option>
-                ))}
-              </select>
-            )}
-            <select
-              aria-label="社团排序"
-              value={filter.order || ""}
-              onChange={(e) => change({ ...filter, order: e.target.value })}
-            >
-              <option value="">相关度</option>
-              <option value="space">日期和摊位</option>
-              <option value="name">社团名</option>
-            </select>
-            <button type="button" className="flat" onClick={() => change({})}>
-              清除筛选
-            </button>
+          {(feed.until || feed.message) && (
+            <div className="wc-status" role="status">
+              {feed.until ? <Countdown until={feed.until} /> : feed.message}
+            </div>
+          )}
+          <div className="discovery">
+            <div className="discovery-tools">
+              <QuickFilters
+                booths={feed.rows}
+                filter={filter}
+                onChange={change}
+              />
+            </div>
           </div>
         </>
+      ) : (
+        <Discovery
+          booths={booths}
+          filter={filter}
+          onChange={(next) => {
+            if (next.query !== filter.query) onQuery(next.query);
+            change(next);
+          }}
+          preferences={prefs}
+          onPreferences={setPrefs}
+        />
+      )}
+      <div className="dir-summary">
+        <strong role="status" aria-live="polite">
+          {tr("已匹配")} {results.length}{" "}
+          <small>
+            {" "}
+            / {online ? feed.rows.length : booths.length}{" "}
+            {tr(online ? "已加载社团" : "个本地社团记录")}
+          </small>
+        </strong>
+        {!online && (
+          <select
+            aria-label="社团排序"
+            value={filter.order || ""}
+            onChange={(e) => change({ ...filter, order: e.target.value })}
+          >
+            <option value="">相关度</option>
+            <option value="space">日期和摊位</option>
+            <option value="name">社团名</option>
+          </select>
+        )}
+        {(chips.length > 0 || (online && feed.keyword)) && (
+          <button
+            type="button"
+            disabled={loading && !!remote()}
+            className="flat"
+            onClick={() => remove()}
+          >
+            清除筛选
+          </button>
+        )}
+      </div>
+      {chips.length > 0 && (
+        <div className="dir-chips" role="group" aria-label={tr("已选条件")}>
+          {chips.map(([key, label]) => (
+            <button
+              key={key}
+              type="button"
+              disabled={loading && remote(key)}
+              onClick={() => remove(key)}
+              aria-label={tr("移除条件") + " " + label}
+            >
+              <span>{label}</span>
+              <X aria-hidden="true" size={15} />
+            </button>
+          ))}
+        </div>
+      )}
+      {online && !loading && !results.length && feed.rows.length > 0 && (
+        <p className="wc-status">
+          {tr(
+            more
+              ? "已加载的社团中没有匹配项，可继续加载或移除条件。"
+              : "没有匹配的社团，试试移除条件。",
+          )}
+        </p>
       )}
       {size !== "list" ? (
         <CatalogGrid
@@ -363,7 +426,11 @@ function Directory({
       <div ref={end} className="wc-end">
         {more ? (
           <button type="button" disabled={loading} onClick={() => next()}>
-            {loading ? "正在加载下一屏…" : "继续向下滑动加载"}
+            {loading
+              ? "正在加载下一屏…"
+              : online && !results.length
+                ? tr("加载下一屏")
+                : "继续向下滑动加载"}
           </button>
         ) : results.length > 0 ? (
           "已到底"
