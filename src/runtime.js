@@ -17,7 +17,7 @@ export const inviteBase = () =>
 export let modelProxy = desktop;
 export async function discoverModelTransport() {
   if (!desktop) return;
-  // A cached PWA may outlive its local companion or run against a static host.
+  // The web client can run without a local companion.
   try {
     const response = await fetch("/api/agent/info", {
       signal: AbortSignal.timeout(1800),

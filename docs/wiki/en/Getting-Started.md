@@ -18,7 +18,7 @@ Open **Shopping** for the same day. Look for one 星屑工房 entry with two row
 
 | Goal or device | Recommendation |
 |---|---|
-| Keep a list, join a team or shop for friends | Use the [web app](https://lpp12138.github.io/CMComp/). On mobile you can [add it to your home screen](Offline.md). |
+| Keep a list, join a team or shop for friends | Use the [web app](https://lpp12138.github.io/CMComp/). Opening the web version requires an internet connection. |
 | Sync favorites on Android | Download the [Android preview APK](https://github.com/lpp12138/CMComp/releases/latest/download/CMComp-Android-preview.apk) and open it to install. Check your backup before upgrading. |
 | Sync favorites on iPhone | You'll need to sign the unsigned IPA yourself. Alternatively, use the web app for teams, sync on a computer and [transfer your list](Offline.md). |
 | Windows 10 or 11, x64 | Run the [Windows installer](https://github.com/lpp12138/CMComp/releases/latest/download/CMComp-Windows-x64-Setup.exe), follow the prompts and launch from Start. |

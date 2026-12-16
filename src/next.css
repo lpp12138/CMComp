@@ -536,32 +536,6 @@ nav .more-pages {
     );
   }
 }
-.install-app {
-  border-top: 1px solid #8883;
-  padding-top: 14px;
-  display: grid;
-  gap: 8px;
-}
-.install-app div,
-.install-app strong {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  flex-wrap: wrap;
-}
-.install-app p {
-  margin: 0;
-  line-height: 1.7;
-}
-@media (display-mode: standalone) {
-  body {
-    padding-inline: env(safe-area-inset-left) env(safe-area-inset-right);
-  }
-  header {
-    padding-top: env(safe-area-inset-top);
-  }
-}
-
 .preferences.pref-language {
   display: flex;
   flex-wrap: wrap;

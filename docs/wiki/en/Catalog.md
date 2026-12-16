@@ -19,9 +19,9 @@ A **circle** is a creator or group exhibiting at the event. A **circle cut** is 
 
 **Standalone iPhone and Android apps (preview).** Choose **Circle.ms → Log in to Circle.ms** and sign in through the official site on your device. The window closes when the app detects the catalog. Choose **Refresh from Circle** in Menus or switch to the official directory in Circles. Zoom into individual booths to load pictures in view. You can skip desktop pairing and extensions, and your team server doesn't need your password.
 
-**Mobile web, home-screen web app and Safari.** You can view saved data and teammates' records. These versions can't directly reuse a Circle.ms login from another page. The app and browser store data separately. Back up before switching and restore on the new device.
+**Mobile web and Safari.** You can view saved data and teammates' records. These versions can't directly reuse a Circle.ms login from another page. The app and browser store data separately. Back up before switching and restore on the new device.
 
-**Chrome and Edge on desktop, including the installed web app.** Connect using the extension.
+**Chrome and Edge on desktop.** Connect using the extension.
 
 1. Download and extract [CMComp-X.zip](https://github.com/lpp12138/CMComp/releases/latest/download/CMComp-X.zip). Upgrade an existing extension to 1.3.1 or later.
 2. In the browser profile you use for CMComp, open extension management, turn on Developer mode and select **Load unpacked**. Choose the CMComp-X folder containing manifest.json. To update, replace the contents of the existing folder and reload the extension.
@@ -56,6 +56,6 @@ Use **Import directory** for your own spreadsheet. The first four columns are ci
 
 Tap **Locate** on a circle card or **View on map** in details. Check day and hall, then zoom in for table numbers and cuts. For split booths, tap the correct a or b half. Block letters can be case-sensitive. A and a may be in different places.
 
-If pictures are missing, check layers and zoom. Uncached cuts require an official connection. Before leaving, use **Settings → Offline travel pack** to download pictures and try opening them offline. Follow staff instructions for aisles and queues on site.
+If pictures are missing, check layers and zoom. Uncached cuts require an official connection. Save important pictures to your device before leaving. Follow staff instructions for aisles and queues on site.
 
 [Guide home](Home.md) · [Menu assistant](Assistant.md) · [Troubleshooting](Troubleshooting.md)

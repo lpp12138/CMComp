@@ -12,7 +12,7 @@
 
 On mobile, open **More → Circles**. **Local circle** searches records already on this device. On first use, try adding a booth manually in **Menus**.
 
-For C109, [connect to Circle.ms](Catalog.md) in Personal view. Mobile browsers and home-screen web apps can't directly reuse a login from another page. Use the standalone mobile app or back up your personal library on a connected computer and restore it on your phone. For other events, check whether the catalog is open.
+For C109, [connect to Circle.ms](Catalog.md) in Personal view. Mobile browsers can't directly reuse a login from another page. Use the standalone mobile app or back up your personal library on a connected computer and restore it on your phone. For other events, check whether the catalog is open.
 
 ## The map shows only numbers, or menus are missing
 
@@ -44,8 +44,8 @@ On a computer, open the lead's **copy of the template**, refresh and wait. If mu
 
 Old copies keep their original script. After the lead [updates the script (Chinese)](../../maintenance.md#google-表格) and redeploys, choose **CMComp → Refresh summary** to convert older statuses. Keep the original spreadsheet. Copying a blank template leaves past data behind.
 
-## I can't install the web app or open it offline
+## I can't open the web version offline
 
-Open it online over HTTPS or localhost and wait for **Ready to launch offline** in Settings. Offline features may be unavailable over plain HTTP from a computer on your local network. Standalone apps don't require a separate web installation. [Download external images separately](Offline.md).
+Opening the web version requires an internet connection. For offline access, [transfer your list to the standalone app](Offline.md) before leaving.
 
 [Guide home](Home.md) · [Assistant connection help](Assistant.md)

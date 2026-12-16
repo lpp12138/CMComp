@@ -9,7 +9,7 @@ import {
 } from "./circleEvidence.js";
 import { preferenceCuts, preferenceNames } from "./preferenceCuts.js";
 import { tr } from "./i18n.js";
-import { tripCache } from "./offline.js";
+import { readTripImage } from "./offline.js";
 import { tools, valid } from "../agent/tools.js";
 import { dispatchTool, linked, snapshot } from "./agent.js";
 
@@ -125,9 +125,7 @@ export async function asImage(url, remaining, signal) {
     ? new Response(menuBlob)
     : /^(blob|data):/.test(url)
       ? null
-      : await tripCache()
-          .then((cache) => cache.match(url, { ignoreVary: true }))
-          .catch(() => null);
+      : await readTripImage(url).catch(() => null);
   signal.throwIfAborted();
   const response = cached?.ok
     ? cached

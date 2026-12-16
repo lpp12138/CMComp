@@ -5,14 +5,12 @@ import {
 } from "../agent/expansion.js";
 import { ModelPicker } from "./ModelPicker.jsx";
 import { tr } from "./i18n.js";
-import { OfflinePack } from "./OfflinePack.jsx";
 import { desktop, mobile, modelProxy } from "./runtime.js";
 import { XConnection } from "./XConnection.jsx";
 import React, { useState, useEffect, useRef } from "react";
 import {
   ShieldCheck,
   Brain,
-  HardDrive,
   Palette,
   Search,
   ArrowLeft,
@@ -33,14 +31,12 @@ import { tools } from "../agent/tools.js";
 import { reasoningPolicy } from "../agent/model.js";
 import { Preferences, LanguagePreference } from "./Preferences.jsx";
 import { GoogleOAuthSettings } from "./SheetsTeam.jsx";
-import { Install } from "./Install.jsx";
 import "./settings.css";
 
 const sections = [
   ["model", "模型", Brain],
   ["search", "搜索", Search],
   ["connections", "服务连接", Plug],
-  ["offline", "离线", HardDrive],
   ["display", "界面", Palette],
 ];
 
@@ -557,23 +553,6 @@ export function LocalSettings({
                 ))}
               </details>
             </section>
-          </div>
-          <div
-            role="tabpanel"
-            id="panel-offline"
-            aria-labelledby="tab-offline"
-            hidden={section !== "offline"}
-          >
-            {!mobile && (
-              <section className="panel agent-box">
-                <h3>
-                  <HardDrive />
-                  {tr("安装与更新")}
-                </h3>
-                <Install />
-              </section>
-            )}
-            <OfflinePack t={t} />
           </div>
           <div
             role="tabpanel"

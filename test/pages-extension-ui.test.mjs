@@ -4,7 +4,7 @@ import { existsSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { preview } from "vite";
 
-test("Pages standalone window connects to Circle through the packaged extension without a toolbar", async (t) => {
+test("Pages browser tab connects to Circle through the packaged extension", async (t) => {
   const { chromium } = await import("playwright-core").catch(() => ({}));
   const dir = fileURLToPath(new URL("../output/CMComp-X", import.meta.url));
   if (
@@ -21,7 +21,7 @@ test("Pages standalone window connects to Circle through the packaged extension 
     preview: { host: "127.0.0.1", port: 0 },
   });
   t.after(() => server.close());
-  const url = server.resolvedUrls.local[0];
+  const url = "http://127.0.0.1:4173/CMComp/";
   const context = await chromium.launchPersistentContext("", {
     channel: "chromium",
     headless: true,
@@ -30,11 +30,18 @@ test("Pages standalone window connects to Circle through the packaged extension 
       "--host-resolver-rules=MAP *.circle.ms ~NOTFOUND",
       "--disable-extensions-except=" + dir,
       "--load-extension=" + dir,
-      "--app=" + url,
     ],
   });
   t.after(() => context.close());
   context.setDefaultTimeout(24000);
+  // Exercise the extension's registered preview origin without reserving a shared port.
+  await context.route(url + "**", async (route) => {
+    const local = route
+      .request()
+      .url()
+      .replace(url, server.resolvedUrls.local[0]);
+    await route.fulfill({ response: await route.fetch({ url: local }) });
+  });
   await context.route("https://webcatalog.circle.ms/**", (route) =>
     route.fulfill({
       contentType: "text/html",
@@ -45,10 +52,6 @@ test("Pages standalone window connects to Circle through the packaged extension 
   await page.goto(url);
   const button = (root, name) =>
     root.getByRole("button", { name, exact: true });
-  assert.equal(
-    await page.evaluate(() => matchMedia("(display-mode: standalone)").matches),
-    true,
-  );
   await button(page, "连接 Circle.ms").first().click();
   const modal = page.locator("dialog[open]");
   async function respond(id) {

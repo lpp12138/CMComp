@@ -3443,14 +3443,3 @@ Promise.all([configure(), discoverModelTransport()]).then(() =>
     </ImagePreview>,
   ),
 );
-
-if (!mobile && import.meta.env.PROD && "serviceWorker" in navigator) {
-  const inform = () =>
-    navigator.serviceWorker.controller?.postMessage({ season: activeEvent() });
-  inform();
-  navigator.serviceWorker.addEventListener("controllerchange", inform);
-  navigator.serviceWorker
-    .register(basePath + "sw.js", { updateViaCache: "none" })
-    .then(inform)
-    .catch((error) => console.warn("离线缓存不可用", error));
-}

@@ -4,7 +4,7 @@
 
 ## 先确认客户端是否符合条件
 
-[官方开发指引](https://docs.circle.ms/webcatalog/ctn/developer/003.html) 明确排除 Web 应用，且只有 Gold 会员账号可使用 API。CMComp 目前的 macOS 客户端通过 WKWebView 显示本机网页，不能假定桌面外壳就符合条件。下方草稿会如实说明架构，询问个人自用客户端和独立原生版的许可范围。当前网页与 PWA 可通过本机服务或已连接的浏览器扩展读取官网，仍支持导入历史文件。
+[官方开发指引](https://docs.circle.ms/webcatalog/ctn/developer/003.html) 明确排除 Web 应用，且只有 Gold 会员账号可使用 API。CMComp 目前的 macOS 客户端通过 WKWebView 显示本机网页，不能假定桌面外壳就符合条件。下方草稿会如实说明架构，询问个人自用客户端和独立原生版的许可范围。当前网页版可通过本机服务或已连接的浏览器扩展读取官网，仍支持导入历史文件。
 
 ## 如何申请
 

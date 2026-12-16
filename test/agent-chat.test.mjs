@@ -270,25 +270,16 @@ test("vision prefers the offline trip cache without re-fetching linked media", a
   const ctx = workspace();
   ctx.t.booths = [{ ...booth, imageUrl: url }];
   const savedCache = globalThis.caches;
-  const savedWorker = navigator.serviceWorker;
   t.after(() => {
     if (savedCache) globalThis.caches = savedCache;
     else delete globalThis.caches;
-    if (savedWorker) navigator.serviceWorker = savedWorker;
-    else delete navigator.serviceWorker;
   });
-  navigator.serviceWorker = {
-    controller: { scriptURL: "https://example.org/CMComp/sw.js" },
-  };
   globalThis.caches = {
-    open: async (name) => {
-      assert.match(name, /CMComp/);
-      return {
-        match: async (key) =>
-          key === url
-            ? new Response(new Blob(["cached"], { type: "image/jpeg" }))
-            : null,
-      };
+    match: async (key, { cacheName }) => {
+      assert.equal(cacheName, "cmcomp-images-v1:/");
+      return key === url
+        ? new Response(new Blob(["cached"], { type: "image/jpeg" }))
+        : null;
     },
   };
   const lookup = t.mock.method(globalThis, "fetch", () => {

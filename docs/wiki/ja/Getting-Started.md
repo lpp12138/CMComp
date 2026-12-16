@@ -18,7 +18,7 @@
 
 | 用途 | おすすめ |
 |---|---|
-| メモやチーム参加、買い物の手伝い | [ウェブ版](https://lpp12138.github.io/CMComp/)で十分です。スマホでは[ホーム画面に追加](Offline.md)できます。 |
+| メモやチーム参加、買い物の手伝い | [ウェブ版](https://lpp12138.github.io/CMComp/)で十分です。ウェブ版を開くには通信が必要です。 |
 | Android でお気に入りを同期 | [Android プレビュー版 APK](https://github.com/lpp12138/CMComp/releases/latest/download/CMComp-Android-preview.apk) を開いてインストールします。更新前にバックアップを確認しましょう。 |
 | iPhone でお気に入りを同期 | 専用アプリの IPA は未署名で、自分で署名する必要があります。難しい場合はウェブ版でチームに参加し、PC で同期後に[個人リストを移行](Offline.md)できます。 |
 | Windows 10 / 11 x64 | [インストーラー](https://github.com/lpp12138/CMComp/releases/latest/download/CMComp-Windows-x64-Setup.exe)の案内に従い、スタートメニューから起動します。 |

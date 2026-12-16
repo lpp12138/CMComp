@@ -1,7 +1,5 @@
 import { languagePlugin } from "./scripts/ui-language.mjs";
-import { readFileSync, readdirSync } from "node:fs";
-import { join, relative, sep } from "node:path";
-import { createHash } from "node:crypto";
+import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 const native = (mode) => mode === "mobile" || mode === "windows";
 export default ({ mode }) => ({
@@ -44,45 +42,6 @@ export default ({ mode }) => ({
       load(id) {
         if (id === "\0omit-reader")
           return "export const runCatalog = undefined";
-      },
-    },
-    !native(mode) && {
-      name: "offline-buyer",
-      apply: "build",
-      generateBundle(_, bundle) {
-        const assets = readdirSync("public", {
-          recursive: true,
-          withFileTypes: true,
-        })
-          .filter((entry) => entry.isFile())
-          .map((entry) =>
-            relative("public", join(entry.parentPath, entry.name))
-              .split(sep)
-              .join("/"),
-          )
-          .sort();
-        const files = [
-          "index.html",
-          ...Object.keys(bundle).filter((k) => k.startsWith("assets/")),
-          ...assets,
-        ];
-        const shell = [...new Set(files)];
-        const worker = readFileSync("src/sw.js", "utf8").replace(
-          "__SHELL__",
-          () => JSON.stringify(shell),
-        );
-        const hash = createHash("sha256")
-          .update(worker)
-          .update(readFileSync("index.html"));
-        for (const file of assets) hash.update(readFileSync("public/" + file));
-        this.emitFile({
-          type: "asset",
-          fileName: "sw.js",
-          source: worker.replace(
-            "__BUILD__",
-            JSON.stringify(hash.digest("hex").slice(0, 12)),
-          ),
-        });
       },
     },
   ],

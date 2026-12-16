@@ -18,7 +18,7 @@
 
 | 使用情境 | 建議 |
 |---|---|
-| 只想記清單、入隊或代買 | [網頁版](https://lpp12138.github.io/CMComp/)即可。手機上可[加入主畫面](Offline.md)。 |
+| 只想記清單、入隊或代買 | [網頁版](https://lpp12138.github.io/CMComp/)即可。網頁版需要連上網路才能開啟。 |
 | Android 上同步收藏 | 下載 [Android 預覽版 APK](https://github.com/lpp12138/CMComp/releases/latest/download/CMComp-Android-preview.apk)，開啟檔案安裝。升級前確認備份能用。 |
 | iPhone 上同步收藏 | 獨立 App 的 IPA 未簽署，需要自行簽署。無法自行簽署時可用網頁組隊，在電腦同步後[轉移個人清單](Offline.md)。 |
 | Windows 10 / 11 x64 | 開啟 [Windows 安裝程式](https://github.com/lpp12138/CMComp/releases/latest/download/CMComp-Windows-x64-Setup.exe)，按提示安裝，從開始選單開啟。 |

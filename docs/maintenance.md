@@ -45,7 +45,7 @@ npm start
 | `npm run build:all` | 构建本机网站、静态站和扩展 |
 | `npm run clean` | 清理构建与技能缓存，保留数据库和备份。之后请重新构建 |
 
-静态站点使用 HTTPS。部署到其他路径时，调整 package.json 中静态构建和预览的 base。浏览器安装与离线检查见[出发前准备](wiki/Offline.md)。使用自建队伍时，需要另行提供队员能访问的队伍服务。
+静态站点使用 HTTPS。部署到其他路径时，调整 package.json 中静态构建和预览的 base。独立 App 离线检查与个人备份见[出发前准备](wiki/Offline.md)。使用自建队伍时，需要另行提供队员能访问的队伍服务。
 
 安装桌面 Chrome 扩展时在 `chrome://extensions` 打开开发者模式，加载已解压的 `output/CMComp-X`。登录 X 或 Circle.ms 后，在 CMComp 标签页点扩展图标，确认显示 ON。扩展默认只启用本机页面。给静态站打包前，在本机未跟踪的 `.env.local` 设置 `CMCOMP_PAGES_URL=https://example.org/CMComp/`，换成实际网址再构建。GitHub Actions 可从 GITHUB_REPOSITORY 推导默认 Pages 地址。更换地址后重新加载扩展。
 
@@ -139,7 +139,7 @@ done
 - Android 用 `CMComp-Android-preview.apk`。这是预览版 Release 包。工作流可通过 CMCOMP_KEYSTORE_BASE64、CMCOMP_STORE_PASSWORD、CMCOMP_KEY_ALIAS、CMCOMP_KEY_PASSWORD 四个 GitHub Secrets 复用签名。未配置密钥库时使用临时测试签名，更新前先备份个人库。若系统提示签名不一致，确认备份后再卸载旧版、安装新版并恢复。
 - iPhone 的 `CMComp-iOS-unsigned.ipa` 未签名，无法直接点开安装。可以使用自己的开发签名，或在 Mac 上用 Xcode 选择自己的开发团队和设备运行。没有签名条件可继续使用网页版入队和购物。
 - 首次打开后点「Circle.ms → 登录 Circle.ms」。登录状态由手机上的官网窗口保存。查看目录、更新收藏和加载新图片时需要联网。App 内置界面、地图和本地个人库可离线打开。远程图片可能需要联网重新加载。
-- 手机端 Google 表格使用 Apps Script 入口。自用网页 OAuth、已登录 Chrome 的 X 读取和 PWA 离线图片包仍在网页版提供。队伍邀请链接默认指向公开站点，网页和 App 的个人数据分别存储。
+- 手机端 Google 表格使用 Apps Script 入口。自用网页 OAuth 和已登录 Chrome 的 X 读取仍在网页版提供。队伍邀请链接默认指向公开站点，网页和 App 的个人数据分别存储。
 
 从源码构建时先执行 `npm ci` 和 `npm run mobile`，再用 `npx cap open ios` 或 `npx cap open android` 打开工程。每次更改界面或目录读取逻辑后重新执行 `npm run mobile`。自建站点可以在构建时配置 `VITE_PUBLIC_APP_URL`，填完整的站点地址并以斜线结尾。
 

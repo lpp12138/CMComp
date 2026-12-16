@@ -12,7 +12,6 @@ const types = {
   ".html": "text/html; charset=utf-8",
   ".js": "text/javascript",
   ".css": "text/css",
-  ".webmanifest": "application/manifest+json",
   ".png": "image/png",
   ".svg": "image/svg+xml",
 };
@@ -41,7 +40,7 @@ function useTool(name, args) {
   };
 }
 
-test("Pages project works without an application server, calls local tools with approval, and reopens offline", async (t) => {
+test("Pages project works without an application server, calls local tools with approval, and retains data across visits", async (t) => {
   if (!existsSync(new URL("index.html", root)))
     return t.skip("Build output/pages first");
   const { chromium } = await import("playwright-core").catch(() => ({}));
@@ -226,46 +225,35 @@ test("Pages project works without an application server, calls local tools with 
   await page.locator(".canvas").waitFor();
   await page.locator(".ac-mini").click();
   await button(assistant, "关闭助手").click();
-  await page.waitForFunction(() => !!navigator.serviceWorker.controller);
+  assert.equal(await page.locator('link[rel="manifest"]').count(), 0);
   assert.equal(
     await page.evaluate(
-      async () => (await navigator.serviceWorker.ready).scope,
+      async () => (await navigator.serviceWorker.getRegistrations()).length,
     ),
-    url,
+    0,
   );
-  const manifest = await page.evaluate(async () => {
-    const link = document.querySelector('link[rel="manifest"]').href;
-    const data = await (await fetch(link)).json();
-    return {
-      ...data,
-      launch: new URL(data.start_url, link).href,
-      links: data.shortcuts.map((s) => new URL(s.url, link).href),
-    };
-  });
-  assert.equal(manifest.display, "standalone");
-  assert.equal(manifest.launch, url);
-  assert.ok(manifest.icons.some((i) => i.purpose === "maskable"));
   await page.close();
-  await context.setOffline(true);
-  const offline = await context.newPage();
-  const response = await offline.goto(url);
-  assert.equal(response.fromServiceWorker(), true);
-  await button(offline, "购买清单").click();
-  await offline.getByText(item, { exact: true }).waitFor();
-  await offline.getByText(name, { exact: true }).first().waitFor();
+  const reopened = await context.newPage();
+  await reopened.goto(url);
+  await button(reopened, "购买清单").click();
+  await reopened.getByText(item, { exact: true }).waitFor();
+  await reopened.getByText(name, { exact: true }).first().waitFor();
+  const links = [url + "?open=shopping", url + "?open=menus"];
   for (const [index, title] of ["购买清单", "品书库"].entries()) {
-    const shortcut = await offline.goto(manifest.links[index]);
-    assert.ok(shortcut.fromServiceWorker());
-    await offline.locator(".bar nav .current").waitFor();
-    assert.equal(await offline.locator(".bar nav .current").innerText(), title);
+    await reopened.goto(links[index]);
+    await reopened.locator(".bar nav .current").waitFor();
+    assert.equal(
+      await reopened.locator(".bar nav .current").innerText(),
+      title,
+    );
   }
-  const stars = button(offline, "仅看星标");
+  const stars = button(reopened, "仅看星标");
   await stars.click();
-  await button(offline, "摊位地图").click();
+  await button(reopened, "摊位地图").click();
   assert.equal(await stars.getAttribute("aria-pressed"), "false");
-  await button(offline, "品书库").click();
+  await button(reopened, "品书库").click();
   assert.equal(await stars.getAttribute("aria-pressed"), "true");
-  await offline.goto(manifest.links[1]);
+  await reopened.goto(links[1]);
   assert.equal(await stars.getAttribute("aria-pressed"), "true");
   assert.deepEqual(unexpected, []);
   assert.deepEqual(errors, []);

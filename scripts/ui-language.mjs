@@ -90,7 +90,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   for (const name of readdirSync("src").filter(
     (n) =>
       /\.jsx?$/.test(n) &&
-      !["i18n.js", "planner.js", "sw.js", "sheetsMacro.js"].includes(n),
+      !["i18n.js", "planner.js", "sheetsMacro.js"].includes(n),
   )) {
     const path = resolve("src", name);
     formatUI(readFileSync(path, "utf8"), path);
