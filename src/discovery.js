@@ -1,3 +1,4 @@
+import { matchesSide } from "./layout.js";
 import { events, activeEvent } from "./events.js";
 
 // Normalize kana and text for free text only. A, a, ア and あ are four
@@ -230,7 +231,7 @@ export function searchCircles(
           (!d.day || d.day === b.day) &&
           d.codes.includes(seat?.code) &&
           (!d.hall || hall.startsWith(d.hall)) &&
-          (!d.side || !seat.side || seat.side.includes(d.side))
+          matchesSide(d.side, seat.side)
         );
       }),
     );

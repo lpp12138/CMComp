@@ -183,3 +183,15 @@ test("weekday and romanized addresses retain literal block, hall and side distin
   assert.deepEqual(find("东 I29"), [3]);
   assert.deepEqual(find("東イ29"), [1, 2, 6]);
 });
+
+test("local AB addresses include separate a and b rows as well as joint circles", () => {
+  const rows = ["せ11a", "せ11b", "セ11ab", "セ12a"].map((space, i) => ({
+    id: i + 1,
+    day: 1,
+    name: "Test",
+    space,
+    hall: i < 2 ? "西2" : "东2",
+  }));
+  assert.deepEqual(ids("se 11ab", {}, rows).sort(), [1, 2, 3]);
+  assert.deepEqual(ids("se 11b", {}, rows).sort(), [2, 3]);
+});

@@ -51,9 +51,19 @@ export default function PlacementSummary({
       change({ ...filter, query: value, day: d });
     }
   }
+  const fallback = !loading && !all.length && targets.length > 0;
+  if (
+    !fallback &&
+    !hidden &&
+    !retry &&
+    !otherDays.length &&
+    !alternatives.length &&
+    (loading || all.length)
+  )
+    return null;
   return (
     <section className="placement-summary" aria-label={tr("匹配的摊位")}>
-      {targets.length > 0 && (
+      {fallback && (
         <div>
           <strong>{tr("在地图查看")}</strong>
           {targets.map((t) => {

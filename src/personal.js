@@ -181,7 +181,8 @@ function decodeCuts(data, byWebId = false) {
       // A broken live card can be retried without losing its neighbours.
       // Explicit cut-file imports remain atomic.
       if (!byWebId) throw error;
-      missingCuts.add(resolveSpace(row.space, row.day).code);
+      const cell = resolveSpace(row.space, row.day);
+      if (cell) missingCuts.add(cell.code);
     }
   }
   return { cuts, total: data.rows.length, missingCuts: [...missingCuts] };
@@ -812,7 +813,13 @@ export async function personalApi(
       circleUrl,
     } of data.rows) {
       const p = resolveSpace(space, day);
-      if (!p || !name?.trim()) continue;
+      // A live directory entry can precede a local map correction.
+      // Its WCID still identifies the card and images without coordinates.
+      if (
+        !name?.trim() ||
+        (!p && !(data.directory && webId && dayNumbers(event).includes(+day)))
+      )
+        continue;
       const row = {
         name,
         day: +day,
@@ -822,8 +829,8 @@ export async function personalApi(
         secondThumbnailUrl,
         ...(favoriteColor != null ? { favoriteColor } : {}),
         ...(pr?.length ? { pr } : {}),
-        space: p.code + p.side,
-        hall: p.hall,
+        space: p ? p.code + p.side : space || "",
+        hall: p?.hall || "",
         circleUrl: circleUrl || lookupCircle(name),
         socialUrls,
         socialUrl,

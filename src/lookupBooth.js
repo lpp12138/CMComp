@@ -1,4 +1,4 @@
-import { boothRows } from "./boothSearch.js";
+import { rankBoothRows } from "./boothSearch.js";
 
 // A tile can succeed for just one half. Check the printed list once before
 // reporting that the requested side has no circle.
@@ -26,7 +26,7 @@ export async function lookupBooth(target, request, signal) {
     if (result.status !== "ready" || !Array.isArray(result.rows))
       throw Error(result.message || "无法读取官网，请确认目录已加载");
     return {
-      rows: boothRows(result.rows, target),
+      rows: result.rows,
       preview: result.rows.some((row) => row.mapPreview),
     };
   }
@@ -34,11 +34,11 @@ export async function lookupBooth(target, request, signal) {
   if (
     !preview ||
     [...(side || "ab")].every((s) =>
-      rows.some((r) => r.space.endsWith("ab") || r.space.endsWith(s)),
+      rows.some((r) => r.space?.endsWith("ab") || r.space?.endsWith(s)),
     )
   )
-    return rows;
+    return rankBoothRows(rows, target);
   const merged = new Map(rows.map((row) => [row.webId, row]));
   for (const row of (await read(false)).rows) merged.set(row.webId, row);
-  return [...merged.values()];
+  return rankBoothRows([...merged.values()], target);
 }

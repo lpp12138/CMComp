@@ -347,6 +347,7 @@ function Directory({
       {size !== "list" ? (
         <CatalogGrid
           rows={shown}
+          placement={!!address}
           items={items}
           onOpen={onOpen}
           onLocate={onLocate}

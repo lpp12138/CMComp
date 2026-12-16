@@ -1,4 +1,4 @@
-import { resolveSpace } from "./layout.js";
+import { resolveSpace, matchesSide } from "./layout.js";
 import { blockVariants } from "./discovery.js";
 import { dayNumbers, events } from "./events.js";
 
@@ -51,15 +51,13 @@ export function queryForTarget({ day, hall, code, side }) {
   );
 }
 
-export function boothRows(rows, target) {
-  return rows.flatMap((row) => {
-    if (!row.webId || row.day !== target.day) return [];
-    const cell = resolveSpace(row.space, row.day, row.hall);
-    if (
-      cell?.code !== target.code ||
-      (target.side && !(cell.side || "a").includes(target.side))
-    )
-      return [];
-    return [{ ...row, hall: cell.hall }];
-  });
+// Official rows are authoritative. The requested placement changes their
+// order only, never which circles are shown.
+export function rankBoothRows(rows, target) {
+  function rank(row) {
+    const cell = resolveSpace(row.space, row.day);
+    if (row.day !== target.day || cell?.code !== target.code) return 2;
+    return matchesSide(target.side, cell.side || "a") ? 0 : 1;
+  }
+  return [...rows].sort((a, b) => rank(a) - rank(b));
 }

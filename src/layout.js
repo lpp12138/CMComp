@@ -124,15 +124,23 @@ export function resolveSpace(space, day, hall = "") {
 export function locate(b) {
   return resolveSpace(b.space, b.day, b.hall);
 }
+// An AB query covers both halves, whether sold as one space or split.
+// A single side still includes a circle occupying the entire desk.
+export function matchesSide(requested, occupied) {
+  return (
+    !requested ||
+    !occupied ||
+    requested === "ab" ||
+    occupied === "ab" ||
+    requested === occupied
+  );
+}
 export function boothMatches(b, q) {
   const term = normalize(q);
   if (!term) return true;
   const p = resolveSpace(term, b.day);
   const hit = locate(b);
-  if (p && hit)
-    return (
-      p.code === hit.code && (!p.side || !hit.side || hit.side.includes(p.side))
-    );
+  if (p && hit) return p.code === hit.code && matchesSide(p.side, hit.side);
   return (
     normalize(b.hall + b.space).includes(term) ||
     [b.name, b.note, b.circleNote, b.author].some((v) =>

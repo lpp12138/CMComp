@@ -339,30 +339,29 @@ test("booth queries search official placements, keep weekday and side, then retu
   };
   await submit("火 东 i29");
   const cards = page.locator(".cg-open .cg-space");
-  await cards.nth(3).waitFor();
+  await cards.nth(5).waitFor();
   assert.deepEqual(calls, [
     [1, "イ", ["イ29"]],
     [1, "I", ["I29"]],
   ]);
   assert.match(await page.locator(".days .active").innerText(), /Day 1/);
   assert.equal(await input.inputValue(), "东 i29");
+  await page.locator(".discovery-filters button").first().click();
+  await page.locator(".placement-hidden").waitFor();
   await submit("東イ29b");
-  await page.waitForFunction(
-    () => document.querySelectorAll(".cg-open").length === 1,
-  );
-  assert.deepEqual(await cards.allTextContents(), ["1日目 東「イ」29b"]);
-  await page.locator(".days button").filter({ hasText: "全部" }).click();
-  await cards.nth(1).waitFor();
+  await cards.first().filter({ hasText: "29b" }).waitFor();
   assert.deepEqual(await cards.allTextContents(), [
-    "1日目 東「イ」29b",
-    "2日目 東「イ」29b",
+    "1日目 東1「イ」29b",
+    "1日目 東1「イ」29a",
+    "1日目 東1「イ」30a",
   ]);
+  await page.locator(".days button").filter({ hasText: "全部" }).click();
+  await cards.nth(5).waitFor();
+  assert.equal(await cards.nth(3).textContent(), "2日目 東1「イ」29b");
   assert.equal(calls.length, 5);
   await submit("水曜日 東イ29a");
-  await page.waitForFunction(
-    () => document.querySelectorAll(".cg-open").length === 1,
-  );
-  assert.deepEqual(await cards.allTextContents(), ["2日目 東「イ」29a"]);
+  await cards.first().filter({ hasText: "2日目 東1「イ」29a" }).waitFor();
+  assert.equal(await cards.count(), 3);
   await submit("火星社");
   await cards.first().waitFor({ state: "detached" });
   assert.equal(calls.length, 6);
@@ -429,12 +428,12 @@ test("K36a diagnoses hidden results and failed reads, reuses verified days and f
     [1, 1, 2, 3],
   );
   await page.locator(".cg-name").filter({ hasText: "Example 2a" }).waitFor();
-  assert.equal(await page.locator(".cg-name").count(), 1);
+  assert.equal(await page.locator(".cg-name").count(), 2);
   await page.locator(".discovery-filters button").first().tap();
   await summary.getByText("显示全部匹配").tap();
-  assert.equal(await page.locator(".cg-name").count(), 1);
+  assert.equal(await page.locator(".cg-name").count(), 2);
   assert.equal(calls.length, 4);
-  await summary.locator("button").filter({ hasText: "K36a" }).tap();
+  await page.locator(".cg-card .cg-locate").first().tap();
   await page
     .locator(".cv-info b")
     .filter({ hasText: "K36a" })
@@ -497,4 +496,69 @@ test("a late catalog resume cannot overwrite a new address or its selected day",
   await page.locator(".cg-open").nth(2).waitFor();
   assert.equal(await input.inputValue(), "东 K36a");
   assert.deepEqual(calls, [1, 2, 3]);
+});
+
+test("se 11ab displays split circles as separate cards, joint circles once and unfiltered official rows", async (t) => {
+  const app = await directoryApp(t);
+  if (!app) return;
+  const page = await app.browser.newPage({
+    locale: "zh-CN",
+    serviceWorkers: "block",
+    viewport: { width: 1280, height: 800 },
+  });
+  page.setDefaultTimeout(6000);
+  const calls = [];
+  await page.route("**/api/agent/webcatalog", (route) => {
+    const { lookup, day, block, tiles } = route.request().postDataJSON();
+    if (!lookup)
+      return route.fulfill({
+        json: {
+          status: "ready",
+          url: "https://webcatalog.circle.ms/circle/list",
+          rows: [],
+          visibleIds: [],
+        },
+      });
+    calls.push([day, block, tiles]);
+    const sides = day === 3 && block === "セ" ? ["ab"] : ["a", "b"];
+    const rows = sides.map((s, i) => ({
+      day,
+      webId: String(100 * day + (block === "セ" ? 20 : 10) + i),
+      name: block + s,
+      space: block + "11" + s,
+      mapPreview: true,
+    }));
+    if (day === 2 && block === "セ")
+      rows.push({ day, webId: "999", name: "Unmapped", space: "セ99a" });
+    return route.fulfill({ json: { status: "ready", rows } });
+  });
+  await page.goto(app.base);
+  for (const name of ["社团列表", "官网目录"])
+    await page.getByRole("button", { name, exact: true }).first().click();
+  await page.locator(".wc-inline input").fill("se 11ab");
+  await page.locator(".wc-inline .primary").click();
+  const cards = page.locator(".cg-card");
+  await cards.nth(11).waitFor();
+  assert.equal(calls.length, 6);
+  assert.ok(calls.every(([, , tiles]) => tiles === true));
+  assert.equal(await page.locator(".cg-double").count(), 1);
+  assert.equal(await page.locator(".placement-summary").count(), 0);
+  assert.equal(
+    await page.locator(".cg-name").filter({ hasText: "Unmapped" }).count(),
+    1,
+  );
+  const hit = cards.filter({ hasText: "2日目 東2「セ」11b" });
+  assert.equal(
+    await hit
+      .locator(".cg-actions")
+      .evaluate((n) => getComputedStyle(n).opacity),
+    "1",
+  );
+  await hit.getByRole("button", { name: /在地图定位/ }).click();
+  await page
+    .locator(".cv-info b")
+    .filter({ hasText: "セ11b" })
+    .first()
+    .waitFor();
+  assert.match(await page.locator(".days .active").innerText(), /Day 2/);
 });

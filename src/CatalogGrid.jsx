@@ -8,7 +8,7 @@ import { swatches } from "./circle.js";
 import { locate } from "./layout.js";
 import "./cataloggrid.css";
 
-function locationLabel(b) {
+function locationLabel(b, placement) {
   const p = activeEvent() === "C109" ? locate(b) : null;
   if (p?.corporate) return tr("企业") + " · " + p.hall + " " + p.code;
   if (!p || language === "en")
@@ -17,7 +17,7 @@ function locationLabel(b) {
       b.hall,
       b.space,
     ].join(" ");
-  const area = p.hall[0].replace("东", "東");
+  const area = (placement ? p.hall : p.hall[0]).replace("东", "東");
   return (
     b.day +
     "日目 " +
@@ -86,14 +86,15 @@ export default function CatalogGrid({
   onFavorite,
   size = "large",
   prCount = 3,
+  placement = false,
 }) {
   const enlarge = usePreview();
   const purchases = new Set(items.map((i) => i.boothId));
   return (
-    <div className={"cg-wrap cg-" + size}>
+    <div className={"cg-wrap cg-" + size + (placement ? " cg-placement" : "")}>
       <div className="cg-grid">
         {rows.map((b) => {
-          const space = locationLabel(b);
+          const space = locationLabel(b, placement);
           const menu = !b.thumbnailUrl && !!b.imageUrl;
           const images = [
             b.thumbnailUrl || b.imageUrl,
@@ -184,11 +185,14 @@ export default function CatalogGrid({
                 )}
                 <div className="cg-actions">
                   <button
+                    className="cg-locate"
                     type="button"
+                    aria-label={tr("在地图定位") + " · " + space + " " + b.name}
                     title={"在地图定位 " + b.name}
                     onClick={() => onLocate(b)}
                   >
                     <MapPin />
+                    {placement && <span>{tr("定位")}</span>}
                   </button>
                   {!readOnly && (
                     <button

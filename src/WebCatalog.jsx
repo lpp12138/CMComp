@@ -31,7 +31,7 @@ export function Countdown({ until }) {
   );
 }
 
-export function useFeed(active, booths, load, options) {
+export function useFeed(active, booths, load, options, clearFilters) {
   const event = activeEvent();
   active = !!active && event === "C109";
   const frameKey = eventKey("cmcomp.lastScreen");
@@ -82,6 +82,7 @@ export function useFeed(active, booths, load, options) {
   function searchDirectory(query, selectedDay = day) {
     if (request.current && request.current.action !== "watch") return;
     stopExpansion();
+    clearFilters();
     if (!canExpand(options, query)) return run("search", query, selectedDay);
     const batch = {
       ctrl: new AbortController(),
@@ -165,7 +166,12 @@ export function useFeed(active, booths, load, options) {
         );
         const rows = await lookupBooth(target, agentRequest, signal);
         if (!rows.length) continue;
-        await personalApi("webcatalog", "POST", { rows }, event);
+        await personalApi(
+          "webcatalog",
+          "POST",
+          { rows, directory: true },
+          event,
+        );
         signal.throwIfAborted();
         await last.current.load();
         signal.throwIfAborted();
@@ -285,7 +291,12 @@ export function useFeed(active, booths, load, options) {
         return;
       }
       if (result.rows.length) {
-        await personalApi("webcatalog", "POST", { rows: result.rows }, event);
+        await personalApi(
+          "webcatalog",
+          "POST",
+          { rows: result.rows, directory: true },
+          event,
+        );
         if (ctrl.signal.aborted) return;
         for (const row of result.rows) known.current[row.webId] = row.revision;
         if (Object.keys(known.current).length > 1000)

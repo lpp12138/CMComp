@@ -156,7 +156,9 @@
   right: 4px;
 }
 @media (hover: hover) and (pointer: fine) {
-  .cg-card:not(:hover):not(:focus-within) .cg-actions {
+  .cg-wrap:not(.cg-placement)
+    .cg-card:not(:hover):not(:focus-within)
+    .cg-actions {
     opacity: 0;
     pointer-events: none;
   }
@@ -209,4 +211,38 @@ button.preview-image {
   display: block;
   width: 100%;
   object-fit: contain;
+}
+
+/* Exact booth results keep actions visible without covering the cut. */
+.cg-placement .cg-grid {
+  gap: 8px;
+  --cg-track: min(var(--cg-width), calc((100cqi - 8px) / 2));
+}
+.cg-placement .cg-card.cg-double {
+  flex-basis: calc(2 * var(--cg-track) + 8px);
+}
+.cg-placement .cg-card .cg-actions {
+  position: static;
+  border-top: 1px solid var(--line);
+  border-radius: 0;
+  box-shadow: none;
+  opacity: 1;
+  pointer-events: auto;
+}
+.cg-placement .cg-actions button {
+  height: 40px;
+  min-width: 36px;
+  border-radius: 0;
+}
+.cg-placement .cg-actions .cg-locate {
+  flex: 1;
+  gap: 3px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--blue);
+  background: color-mix(in srgb, var(--blue) 8%, transparent);
+}
+.cg-placement .cg-actions .cg-locate:hover {
+  background: var(--blue);
+  color: white;
 }
