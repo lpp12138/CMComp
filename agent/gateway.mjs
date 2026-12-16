@@ -23,7 +23,7 @@ export function createGateway() {
       !["127.0.0.1", "::1", "::ffff:127.0.0.1"].includes(
         req.socket.remoteAddress,
       ) ||
-      !local.has(new URL("http://" + host).hostname) ||
+      !local.has(URL.parse("http://" + host)?.hostname) ||
       (extensionRoute
         ? origin !== extensionOrigin
         : origin && URL.parse(origin)?.host !== host)
