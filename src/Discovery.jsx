@@ -15,6 +15,7 @@ import "./discovery.css";
 
 export default function Discovery({
   booths,
+  hideSearch = false,
   filter = {},
   onChange,
   preferences = {},
@@ -44,24 +45,26 @@ export default function Discovery({
   return (
     <section className="discovery" aria-label="查找社团">
       <div className="discovery-tools">
-        <div className="discovery-search">
-          <Search size={18} />
-          <input
-            type="search"
-            aria-label="搜索社团、作者、题材、简介、摊位号或物品"
-            placeholder="社团、作者、题材、摊位号或物品"
-            value={filter.query || ""}
-            onChange={(e) => {
-              typed.current = true;
-              edit({ query: e.target.value });
-            }}
-            onBlur={remember}
-            onKeyDown={(e) => {
-              if (e.key === "Enter" && !e.nativeEvent.isComposing) remember();
-            }}
-          />
-          <SearchHistory onPick={(query, day) => edit({ query, day })} />
-        </div>
+        {!hideSearch && (
+          <div className="discovery-search">
+            <Search size={18} />
+            <input
+              type="search"
+              aria-label="搜索社团、作者、题材、简介、摊位号或物品"
+              placeholder="社团、作者、题材、摊位号或物品"
+              value={filter.query || ""}
+              onChange={(e) => {
+                typed.current = true;
+                edit({ query: e.target.value });
+              }}
+              onBlur={remember}
+              onKeyDown={(e) => {
+                if (e.key === "Enter" && !e.nativeEvent.isComposing) remember();
+              }}
+            />
+            <SearchHistory onPick={(query, day) => edit({ query, day })} />
+          </div>
+        )}
         <QuickFilters booths={booths} filter={filter} onChange={onChange} />
         <div className="discovery-rank">
           <button

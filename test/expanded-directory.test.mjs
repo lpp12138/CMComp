@@ -103,7 +103,7 @@ test("manual Circle search tries the original before a Japanese alias, preserves
     const toggle = page.getByRole("checkbox", { name: "社团列表扩展搜索" });
     assert.equal(await toggle.isChecked(), true);
     const effort = page.getByLabel("扩词思考强度", { exact: true });
-    await page.getByText("扩词请求设置 · 低强度", { exact: true }).waitFor();
+    await page.getByText("扩词请求设置 · 模型默认", { exact: true }).waitFor();
     await effort.selectOption("low");
     await page.getByLabel("扩词等待时间", { exact: true }).selectOption("45");
     if (!enabled) {
@@ -115,13 +115,12 @@ test("manual Circle search tries the original before a Japanese alias, preserves
     await button("本地设置").click();
     assert.equal(await chatEffort.inputValue(), "high");
     await button("社团列表").click();
-    await button("官网目录").click();
     // The automatic resume should restore the second-day search context.
     await page
       .locator(".days button.active")
       .filter({ hasText: "Day 2" })
       .waitFor();
-    const input = page.getByLabel("Circle.ms 网页关键词");
+    const input = page.locator(".wc-inline input");
     await input.fill(original);
     await page
       .locator(".wc-inline")
@@ -153,14 +152,13 @@ test("manual Circle search tries the original before a Japanese alias, preserves
     }
     assert.equal(await input.inputValue(), original);
     if (enabled) {
-      await page.getByRole("button", { name: /^本地社团/ }).click();
-      const local = page.getByLabel("搜索社团、作者、题材、简介、摊位号或物品");
-      await local.fill("蔚蓝");
-      await local.fill(original);
-      await page.locator(".wc-status").filter({ hasText: alias }).waitFor();
-      assert.equal(asks.length, 2);
-      assert.equal(asks[1].expandEffort, "low");
-      assert.equal(asks[1].messages.at(-1).content, original);
+      await input.fill(circle);
+      await page
+        .locator(".cg-name")
+        .filter({ hasText: circle })
+        .first()
+        .waitFor();
+      assert.equal(asks.length, 1);
       assert.equal(calls.length, 2);
     }
     assert.deepEqual(errors, []);
@@ -168,7 +166,7 @@ test("manual Circle search tries the original before a Japanese alias, preserves
   }
 });
 
-test("directory filters loaded rows without paging, clears individual conditions and keeps local filters separate", async (t) => {
+test("one directory filters loaded rows, clears conditions and previews local matches in four languages", async (t) => {
   const app = await directoryApp(t);
   if (!app) return;
   const { base, browser } = app;
@@ -249,7 +247,7 @@ test("directory filters loaded rows without paging, clears individual conditions
     await page.goto(base);
     await page.locator("nav .more-pages").click();
     await button(entry).click();
-    await button(online).click();
+    assert.equal(await button(online).count(), 0);
     await summary.filter({ hasText: /3\s*\/\s*3/ }).waitFor();
     await quick.locator("button").first().click();
     await quick.locator("button").last().click();
@@ -272,18 +270,33 @@ test("directory filters loaded rows without paging, clears individual conditions
     await quick.locator("select").last().selectOption("0");
     await page.locator(".wc-inline input").fill("draft");
     await chips.filter({ hasText: "Day 2" }).click();
-    await chips.filter({ hasText: "books" }).waitFor();
+    await chips.filter({ hasText: "draft" }).waitFor();
     await page.locator(".dir-summary button").click();
     await summary.filter({ hasText: /3\s*\/\s*3/ }).waitFor();
     await page.locator(".dir-chips").waitFor({ state: "detached" });
-    assert.deepEqual(calls, ["next", ["books", 0], ["", 0]]);
-    await page.locator(".wc-tabs button").filter({ hasText: local }).click();
-    await page.locator(".discovery-search input").fill("Moon");
+    assert.deepEqual(calls, ["next", ["draft", 0], ["", 0]]);
+    assert.equal(
+      await page.locator(".wc-tabs button").filter({ hasText: local }).count(),
+      0,
+    );
+    await page.locator(".wc-inline input").fill("Moon");
     await summary.filter({ hasText: /1\s*\/\s*3/ }).waitFor();
     await fits();
-    await button(online).click();
-    await summary.filter({ hasText: /3\s*\/\s*3/ }).waitFor();
-    await page.locator(".wc-tabs button").filter({ hasText: local }).click();
+    await quick.locator("button").first().click();
+    await page.context().setOffline(true);
+    await page.locator(".discovery-search input").waitFor();
+    assert.equal(
+      await page.locator(".discovery-search input").inputValue(),
+      "Moon",
+    );
+    assert.equal(
+      await quick.locator("button").first().getAttribute("aria-pressed"),
+      "true",
+    );
+    await summary.filter({ hasText: /1\s*\/\s*3/ }).waitFor();
+    await page.context().setOffline(false);
+    await page.locator(".wc-inline input").waitFor();
+    assert.equal(await page.locator(".wc-inline input").inputValue(), "Moon");
     await chips.filter({ hasText: "Moon" }).click();
     await summary.filter({ hasText: /3\s*\/\s*3/ }).waitFor();
     assert.deepEqual(errors, []);
@@ -331,11 +344,11 @@ test("booth queries search official placements, keep weekday and side, then retu
   await page.goto(app.base);
   await page.locator("nav .more-pages").click();
   await button("社团列表").click();
-  await button("官网目录").click();
   const input = page.locator(".wc-inline input");
   const submit = async (q) => {
     await input.fill(q);
     await page.locator(".wc-inline .primary").click();
+    await page.locator(".wc-inline .primary:enabled").waitFor();
   };
   await submit("火 东 i29");
   const cards = page.locator(".cg-open .cg-space");
@@ -411,7 +424,6 @@ test("K36a diagnoses hidden results and failed reads, reuses verified days and f
     .getByRole("button", { name: "社团列表", exact: true })
     .first()
     .tap();
-  await page.getByRole("button", { name: "官网目录", exact: true }).tap();
   const input = page.locator(".wc-inline input");
   await input.fill("火 东 K36a");
   await page.locator(".wc-inline .primary").tap();
@@ -487,7 +499,6 @@ test("a late catalog resume cannot overwrite a new address or its selected day",
     .getByRole("button", { name: "社团列表", exact: true })
     .first()
     .click();
-  await page.getByRole("button", { name: "官网目录", exact: true }).click();
   await resumed.promise;
   const input = page.locator(".wc-inline input");
   await input.fill("东 K36a");
@@ -533,8 +544,10 @@ test("se 11ab displays split circles as separate cards, joint circles once and u
     return route.fulfill({ json: { status: "ready", rows } });
   });
   await page.goto(app.base);
-  for (const name of ["社团列表", "官网目录"])
-    await page.getByRole("button", { name, exact: true }).first().click();
+  await page
+    .getByRole("button", { name: "社团列表", exact: true })
+    .first()
+    .click();
   await page.locator(".wc-inline input").fill("se 11ab");
   await page.locator(".wc-inline .primary").click();
   const cards = page.locator(".cg-card");

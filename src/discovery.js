@@ -299,3 +299,28 @@ export function searchCircles(
     ? results.slice(0, filter.limit)
     : results;
 }
+
+// The web feed already points at personal records. Match only the additional
+// records by text or booth, never re-interpret a Circle search result.
+export function mergedDirectory(
+  official,
+  booths,
+  items,
+  query,
+  day,
+  filter,
+  prefs,
+  aliases,
+) {
+  const seen = new Set(official.map((b) => b.id));
+  const local = searchCircles(
+    booths,
+    items,
+    { query, day, preferred: filter.preferred },
+    prefs,
+    aliases,
+  );
+  const rows = [...official, ...local.filter((b) => !seen.has(b.id))];
+  const matches = rows.filter((b) => matchesDirectory(b, filter));
+  return { rows, matches };
+}

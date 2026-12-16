@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { searchCircles } from "../src/discovery.js";
+import { mergedDirectory, searchCircles } from "../src/discovery.js";
 
 const booths = [
   {
@@ -194,4 +194,37 @@ test("local AB addresses include separate a and b rows as well as joint circles"
   }));
   assert.deepEqual(ids("se 11ab", {}, rows).sort(), [1, 2, 3]);
   assert.deepEqual(ids("se 11b", {}, rows).sort(), [2, 3]);
+});
+
+test("official hits survive mismatched terms and merge with personal notes without duplicate cards", () => {
+  const first = { id: "official", name: "Alpha", day: 1 };
+  const both = {
+    id: "both",
+    name: "Beta",
+    day: 2,
+    note: "watercolor",
+    marked: true,
+  };
+  const extra = { id: "local", name: "Gamma", day: 2, note: "watercolor" };
+  const records = [extra, both, first, { ...extra, id: "other", day: 3 }];
+  const search = (filter) =>
+    mergedDirectory(
+      [first, both],
+      records,
+      [],
+      "watercolor",
+      2,
+      filter,
+      {},
+      [],
+    );
+  assert.deepEqual(
+    search({}).matches.map((b) => b.id),
+    ["official", "both", "local"],
+  );
+  assert.deepEqual(
+    search({ marked: true }).matches.map((b) => b.id),
+    ["both"],
+  );
+  assert.equal(records.length, 4);
 });

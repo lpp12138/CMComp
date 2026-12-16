@@ -6,7 +6,7 @@ import React, { useState, useLayoutEffect, useRef } from "react";
 import { X, Star, MapPin, ShoppingBag, BookOpen, Plug } from "lucide-react";
 import CatalogGrid from "./CatalogGrid.jsx";
 import WebCatalog, { Countdown, useEndScroll } from "./WebCatalog.jsx";
-import Discovery, { QuickFilters } from "./Discovery.jsx";
+import Discovery from "./Discovery.jsx";
 import { swatches } from "./circle.js";
 import "./circles.css";
 import "./catalog-mobile.css";
@@ -14,29 +14,21 @@ import "./catalog-mobile.css";
 const directoryPositions = new Map();
 
 export function Circles({ scope = "personal", ...params }) {
-  const { source, feed, filter } = params;
+  const { online, feed, filter } = params;
   const key = JSON.stringify([
     activeEvent(),
     scope,
-    source,
-    source === "web" ? feed.url : null,
+    online && feed.url,
+    online && feed.keyword,
     filter,
   ]);
-  return (
-    <Directory
-      key={scope + ":" + (source || "local")}
-      positionKey={key}
-      scope={scope}
-      {...params}
-    />
-  );
+  return <Directory key={scope} positionKey={key} scope={scope} {...params} />;
 }
 function Directory({
   scope,
   positionKey,
   onConnect,
-  source,
-  setSource,
+  online,
   feed,
   onFavorite,
   booths,
@@ -59,25 +51,42 @@ function Directory({
   const [count, show] = useState(
     () => directoryPositions.get(positionKey)?.count || 40,
   );
-  const online = source === "web";
   const [size, resize] = useState(
     () => localStorage["cmcomp.cards"] || "large",
   );
   const [prCount, setPr] = useState(() =>
     Number(localStorage["cmcomp.pr"] ?? 3),
   );
-  const more = online ? feed.more : count < results.length;
-  const next = online ? feed.next : () => show((n) => n + 40);
+  const more = (online && feed.more) || count < results.length;
+  function next(lead) {
+    if (
+      online &&
+      feed.more &&
+      (feed.officialCount <= count || results.length <= count)
+    )
+      feed.next(lead);
+    if (count < results.length || (online && feed.more)) show((n) => n + 40);
+  }
   const loading = online && (feed.busy || feed.paging || !!feed.until);
   const end = useEndScroll(more, loading, next, positionKey);
-  const shown = online ? results : results.slice(0, count);
+  const shown = results.slice(0, count);
   const filterKey = eventKey("cmcomp.browser.filter." + scope);
   const restored = useRef(false);
   useLayoutEffect(() => {
-    if (online) return;
-    if (!restored.current) {
+    if (online) {
+      try {
+        sessionStorage.setItem(
+          filterKey,
+          JSON.stringify({ ...filter, query: feed.keyword, day: feed.day }),
+        );
+      } catch {}
+      restored.current = "online";
+      return;
+    }
+    if (restored.current !== true) {
+      const disconnected = restored.current === "online";
       restored.current = true;
-      if (!Object.keys(filter).length)
+      if (disconnected || !Object.keys(filter).length)
         try {
           const value = JSON.parse(sessionStorage.getItem(filterKey));
           if (value && Object.keys(value).length) {
@@ -91,7 +100,7 @@ function Directory({
     try {
       sessionStorage.setItem(filterKey, JSON.stringify(filter));
     } catch {}
-  }, [filterKey, online, filter]);
+  }, [filterKey, online, filter, feed.keyword, feed.day]);
   const limit = useRef(count);
   limit.current = count;
   useLayoutEffect(() => {
@@ -116,9 +125,7 @@ function Directory({
   const byBooth = new Map();
   for (const i of items)
     byBooth.set(i.boothId, (byBooth.get(i.boothId) || 0) + 1);
-  const applied = online
-    ? URL.parse(feed.url)?.searchParams.get("keyword") || ""
-    : filter.query;
+  const applied = online ? feed.keyword.trim() : filter.query;
   const day = online ? feed.day : filter.day;
   const address =
     activeEvent() === "C109" &&
@@ -161,16 +168,6 @@ function Directory({
             <Plug />
             连接 Circle.ms
           </button>
-        )}
-        {source && (
-          <>
-            <button aria-pressed={online} onClick={() => setSource("web")}>
-              官网目录
-            </button>
-            <button aria-pressed={!online} onClick={() => setSource("local")}>
-              本地社团 · {booths.length}
-            </button>
-          </>
         )}
         {online && <WebCatalog feed={feed} />}
         <div className="wc-view">
@@ -233,59 +230,43 @@ function Directory({
           </div>
         )
       )}
-      {online ? (
-        <>
-          {(feed.until || feed.message) && (
-            <div className="wc-status" role="status">
-              {feed.until ? <Countdown until={feed.until} /> : feed.message}
-            </div>
-          )}
-          <div className="discovery">
-            <div className="discovery-tools">
-              <QuickFilters
-                booths={feed.rows}
-                filter={filter}
-                onChange={change}
-              />
-            </div>
-          </div>
-        </>
-      ) : (
-        <Discovery
-          booths={booths}
-          filter={filter}
-          onChange={(next) => {
-            if (next.query !== filter.query) {
-              onQuery(next.query);
-              const explicit = boothQuery(next.query)?.day;
-              if (explicit > 0) next = { ...next, day: explicit };
-            }
-            change(next);
-          }}
-          preferences={prefs}
-          onPreferences={setPrefs}
-        />
+      {online && (feed.until || feed.message) && (
+        <div className="wc-status" role="status">
+          {feed.until ? <Countdown until={feed.until} /> : feed.message}
+        </div>
       )}
+      <Discovery
+        hideSearch={online}
+        booths={booths}
+        filter={filter}
+        onChange={(next) => {
+          if (next.query !== filter.query) {
+            onQuery(next.query);
+            const explicit = boothQuery(next.query)?.day;
+            if (explicit > 0) next = { ...next, day: explicit };
+          }
+          change(next);
+        }}
+        preferences={prefs}
+        onPreferences={setPrefs}
+      />
       <div className="dir-summary">
         <strong role="status" aria-live="polite">
           {tr("已匹配")} {results.length}{" "}
           <small>
             {" "}
-            / {online ? feed.rows.length : booths.length}{" "}
-            {tr(online ? "已加载社团" : "个本地社团记录")}
+            / {booths.length} {tr("已加载社团")}
           </small>
         </strong>
-        {!online && (
-          <select
-            aria-label="社团排序"
-            value={filter.order || ""}
-            onChange={(e) => change({ ...filter, order: e.target.value })}
-          >
-            <option value="">相关度</option>
-            <option value="space">日期和摊位</option>
-            <option value="name">社团名</option>
-          </select>
-        )}
+        <select
+          aria-label="社团排序"
+          value={filter.order || ""}
+          onChange={(e) => change({ ...filter, order: e.target.value })}
+        >
+          <option value="">相关度</option>
+          <option value="space">日期和摊位</option>
+          <option value="name">社团名</option>
+        </select>
         {(chips.length > 0 || (online && feed.keyword)) && (
           <button
             type="button"
@@ -331,6 +312,16 @@ function Directory({
           }}
         />
       )}
+      {online &&
+        !loading &&
+        !results.length &&
+        !feed.rows.length &&
+        !feed.message &&
+        !address && (
+          <p className="wc-status" role="status">
+            {tr("本地没有匹配的社团")}
+          </p>
+        )}
       {!address &&
         online &&
         !loading &&

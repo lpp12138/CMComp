@@ -94,7 +94,7 @@ import "./field.css";
 import { Circles } from "./Circles.jsx";
 import { LocalSettings } from "./LocalSettings.jsx";
 import { canExpand, findWords } from "./queryExpansion.js";
-import { boothQuery, matchesDirectory, searchCircles } from "./discovery.js";
+import { boothQuery, mergedDirectory, searchCircles } from "./discovery.js";
 import MenusScan from "./MenusScan.jsx";
 import { connectBridge } from "./bridge.js";
 import {
@@ -551,7 +551,6 @@ function App() {
     }
   });
   const [criteria, criteriaChange] = useState({});
-  const [webFilters, setWebFilters] = useState({});
   const [bridgeStatus, setStatus] = useState("未开启");
   const [returnPage, rememberPage] = useState(0);
   const invoke = useRef();
@@ -628,21 +627,17 @@ function App() {
     );
   }, [options.enabled, options.bridgeKey]);
 
-  const [source, setSource] = useState("local");
   useVisibleCuts(
-    canBrowse &&
-      !modal &&
-      ((page === 1 && !reading) || (page === 3 && source === "local")),
+    canBrowse && !modal && ((page === 1 && !reading) || page === 3),
     t.booths,
     load,
     page,
   );
-  const browsing = canBrowse && source === "web";
   const [typedQuery, setTypedQuery] = useState("");
   const [expanded, setExpanded] = useState(null);
   const expandLocal =
     page === 3 &&
-    !browsing &&
+    !canBrowse &&
     typedQuery === criteria.query &&
     canExpand(options, typedQuery);
   const currentExpansion =
@@ -669,26 +664,58 @@ function App() {
     ? (currentExpansion?.status ?? "正在扩展搜索词…")
     : "";
   const feed = useFeed(
-    browsing && page === 3 && !modal && !!team,
+    canBrowse && page === 3 && !modal && !!team,
     t.booths,
     load,
     options,
-    () => setWebFilters({}),
+    () => criteriaChange({}),
+  );
+  const directoryFilter = React.useMemo(() => {
+    if (!canBrowse) return criteria;
+    // The official viewport supplies its own keyword and date.
+    const { query, day, ...filters } = criteria;
+    return filters;
+  }, [canBrowse, criteria]);
+  const directory = React.useMemo(
+    () =>
+      canBrowse && page === 3
+        ? mergedDirectory(
+            feed.rows,
+            t.booths,
+            t.items,
+            feed.keyword.trim(),
+            feed.day,
+            directoryFilter,
+            prefs,
+            feed.aliases,
+          )
+        : null,
+    [
+      canBrowse,
+      page,
+      feed.rows,
+      t.booths,
+      t.items,
+      feed.keyword,
+      feed.day,
+      directoryFilter,
+      prefs,
+      feed.aliases,
+    ],
   );
   const circles =
-    browsing && page === 3
-      ? feed.rows.filter((b) => matchesDirectory(b, webFilters))
-      : page === 3
-        ? searchCircles(t.booths, t.items, criteria, prefs, aliases)
-        : [];
-  if (!browsing && criteria.order === "space")
+    directory?.matches ??
+    (page === 3
+      ? searchCircles(t.booths, t.items, criteria, prefs, aliases)
+      : []);
+  if (directoryFilter.order === "space")
     circles.sort(
       (a, b) =>
         a.day - b.day ||
         halls.indexOf(a.hall) - halls.indexOf(b.hall) ||
         a.space.localeCompare(b.space, "ja", { numeric: true }),
     );
-  if (!browsing && criteria.order === "name")
+  if (directoryFilter.order === "name")
     circles.sort((a, b) => a.name.localeCompare(b.name, "ja"));
   const [officialEdit, setOfficialEdit] = useState(null);
   function favorite(v) {
@@ -708,7 +735,6 @@ function App() {
     addItem(v.id);
   }
   function switchTo(next) {
-    setWebFilters({});
     criteriaChange({});
     gitMode(false);
     version.current++;
@@ -782,21 +808,22 @@ function App() {
   }
   function browse(v) {
     if (!isLocal) switchTo(local);
-    setSource("local");
+    if (canBrowse) return searchOfficial(v.name, v.day);
+    feed.setKeyword(v.name);
     criteriaChange({ query: v.name, day: v.day });
     open("");
     change(3);
   }
   function searchOfficial(keyword, selectedDay = 0) {
-    if (canBrowse) setWebFilters({});
+    if (canBrowse) criteriaChange({});
     else criteriaChange({ query: keyword, day: selectedDay });
     open("");
     change(3);
-    setSource(canBrowse ? "web" : "local");
+    feed.setKeyword(keyword);
     if (
       canBrowse &&
       !(
-        feed.keyword === keyword &&
+        feed.applied === keyword &&
         feed.day === selectedDay &&
         feed.rows.length
       )
@@ -1355,7 +1382,7 @@ function App() {
           count += result.added;
           extra += result.enriched;
         }
-        setSource("local");
+        feed.setKeyword("");
         criteriaChange({});
         await load();
         notify("新增 " + count + " 个社团，补充 " + extra + " 条资料");
@@ -1686,7 +1713,7 @@ function App() {
             onBack={() => go(returnPage)}
             onScan={viewGit ? null : () => open("从社交媒体寻找品书")}
             onExplore={() => {
-              setSource("local");
+              feed.setKeyword("");
               criteriaChange({ preferred: true });
               go(3);
             }}
@@ -1717,11 +1744,11 @@ function App() {
                   <button
                     key={n}
                     disabled={
-                      page === 3 && browsing && (feed.busy || !!feed.until)
+                      page === 3 && canBrowse && (feed.busy || !!feed.until)
                     }
                     className={
                       (page === 3
-                        ? browsing
+                        ? canBrowse
                           ? feed.day
                           : criteria.day || 0
                         : day) === n
@@ -1730,7 +1757,7 @@ function App() {
                     }
                     onClick={() => {
                       if (page === 3) {
-                        if (browsing) {
+                        if (canBrowse) {
                           feed.searchDirectory(feed.keyword.trim(), n);
                           return;
                         }
@@ -1888,20 +1915,26 @@ function App() {
                     ? () => open("Circle.ms")
                     : null
                 }
-                source={canBrowse ? source : null}
-                setSource={setSource}
-                feed={feed}
+                online={canBrowse}
+                feed={{
+                  ...feed,
+                  rows: directory?.rows ?? [],
+                  officialCount: feed.rows.length,
+                }}
                 onFavorite={isLocal ? favorite : null}
                 booths={t.booths}
                 results={circles}
                 items={t.items}
-                filter={browsing ? webFilters : criteria}
-                aliases={browsing ? feed.aliases : aliases}
+                filter={directoryFilter}
+                aliases={canBrowse ? feed.aliases : aliases}
                 expansionStatus={
-                  browsing ? feed.expansionStatus : expansionStatus
+                  canBrowse ? feed.expansionStatus : expansionStatus
                 }
-                onQuery={setTypedQuery}
-                change={browsing ? setWebFilters : criteriaChange}
+                onQuery={(value) => {
+                  setTypedQuery(value);
+                  if (isLocal) feed.setKeyword(value || "");
+                }}
+                change={criteriaChange}
                 prefs={prefs}
                 setPrefs={(v) => {
                   setPrefs(v);
@@ -2621,8 +2654,7 @@ function App() {
               <button
                 type="button"
                 onClick={() => {
-                  setSource("web");
-                  setWebFilters({});
+                  criteriaChange({});
                   open("");
                   change(3);
                 }}

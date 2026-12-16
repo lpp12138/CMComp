@@ -1,7 +1,7 @@
 import { tr } from "./i18n.js";
 import { eventKey, activeEvent, dayNumbers } from "./events.js";
 import React, { useState, useRef, useEffect } from "react";
-import { Search, ExternalLink } from "lucide-react";
+import { Search } from "lucide-react";
 import { canExpand, findWords } from "./queryExpansion.js";
 import { boothQuery } from "./discovery.js";
 import { lookupBooth } from "./lookupBooth.js";
@@ -30,6 +30,8 @@ export function Countdown({ until }) {
     </>
   );
 }
+
+const emptyRows = [];
 
 export function useFeed(active, booths, load, options, clearFilters) {
   const event = activeEvent();
@@ -427,15 +429,24 @@ export function useFeed(active, booths, load, options, clearFilters) {
       setUntil(0);
     };
   }, [active]);
-  const byId = new Map(booths.filter((b) => b.webId).map((b) => [b.webId, b]));
+  const officialRows = React.useMemo(() => {
+    const byId = new Map(
+      booths.filter((b) => b.webId).map((b) => [b.webId, b]),
+    );
+    return [...new Set([...(frame.prefix || []), ...frame.ids])]
+      .map((id) => byId.get(id))
+      .filter(Boolean);
+  }, [booths, frame]);
+  const applied =
+    frame.original || URL.parse(frame.url)?.searchParams.get("keyword") || "";
+  const current = keyword.trim() === applied;
   return {
+    applied,
     aliases,
     expansionStatus,
     pendingAliases: frame.more ? aliases.slice(series.current?.index ?? 0) : [],
     searchDirectory,
-    rows: [...new Set([...(frame.prefix || []), ...frame.ids])]
-      .map((id) => byId.get(id))
-      .filter(Boolean),
+    rows: current ? officialRows : emptyRows,
     async searchForChat(query, selectedDay = 0, signal) {
       const result = await run("search", query, selectedDay, 0, signal);
       signal.throwIfAborted();
@@ -452,7 +463,7 @@ export function useFeed(active, booths, load, options, clearFilters) {
           : tr("当前屏幕没有社团"),
       };
     },
-    placement: frame.placement,
+    placement: current && frame.placement,
     interrupted: frame.pending && !busy && !until,
     otherDays: Object.keys(frame.otherDays || {}).map(Number),
     selectOtherDay(date) {
@@ -474,6 +485,7 @@ export function useFeed(active, booths, load, options, clearFilters) {
     day,
     setKeyword(value) {
       editing.current = true;
+      say("");
       if (
         request.current &&
         !request.current.backgroundChat &&
@@ -503,7 +515,7 @@ export function useFeed(active, booths, load, options, clearFilters) {
     ),
     until,
     url: frame.initialUrl || frame.url,
-    more: frame.more,
+    more: current && frame.more,
     next: (lead = 0) => {
       if (!retry.current) run("next", undefined, day, lead);
     },
@@ -617,7 +629,7 @@ export default function WebCatalog({ feed }) {
     >
       <input
         type="search"
-        aria-label="Circle.ms 网页关键词"
+        aria-label="搜索社团、作者、题材、简介、摊位号或物品"
         placeholder="社团、作者、作品或摊位（东 i 29）"
         value={feed.keyword}
         onChange={(e) => feed.setKeyword(e.target.value)}
@@ -631,14 +643,6 @@ export default function WebCatalog({ feed }) {
       <button disabled={feed.busy} className="primary">
         <Search size={16} />
         搜索
-      </button>
-      <button
-        type="button"
-        onClick={() => feed.run("open")}
-        title="打开官网窗口"
-      >
-        <ExternalLink size={15} />
-        官网
       </button>
     </form>
   );
