@@ -44,7 +44,7 @@ Open **Find menus on social media** in the library. Check the model and choose *
 
 - **Disabled text box.** Fill in the API address and model name and choose **Save and open Menu Assistant**. Shortcuts still work without a model.
 - **Connection test fails.** Check the address, model ID and key. Read the message below the test button. If the browser contacts the model directly, the provider must allow requests from this site. The full local version can use its local service.
-- **Chat works but it can't find booths.** Use **To buy** to check the current list, then confirm tool calling support. To find new circles, test a search in **Circles → Official website directory**.
+- **Chat works but it can't find booths.** Use **To buy** to check the current list, then confirm tool calling support. To find new circles, test a search in **Circles**.
 
 ## Optional external assistants
 

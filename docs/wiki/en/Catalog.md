@@ -14,10 +14,10 @@ A **circle** is a creator or group exhibiting at the event. A **circle cut** is 
 
 1. Check **Settings → Event and display**. Official catalog access and booth locations currently focus on C109.
 2. Return to Personal view. In the Windows installer version or full local desktop version, choose **Circle.ms → Log in to Circle.ms**. Use the dedicated window to sign in. It closes automatically after sign-in.
-3. Open **Circles → Official website directory**, choose a day, enter a circle name, creator or title and tap **Search**. Scroll to load more. Switch between **Large image**, **Small image** and **Detailed list**. Image cards also let you hide extra promotional art.
-4. Circles you've viewed are saved locally. Switch to **Local circle** to search across days by booth number, note or requested item. To narrow results by taste, try **Settings → Built-in skills → Filter circles by tag preferences**.
+3. Open **Circles**, choose a day, enter a circle name, creator or title and tap **Search**. Scroll to load more. Switch between **Large image**, **Small image** and **Detailed list**. Image cards also let you hide extra promotional art.
+4. As you type, the app searches saved circles, booth numbers, notes and requested items. Tap **Search** to see official results first, followed by local matches. Each record appears once. To narrow results by taste, try **Settings → Built-in skills → Filter circles by tag preferences**.
 
-**Standalone iPhone and Android apps (preview).** Choose **Circle.ms → Log in to Circle.ms** and sign in through the official site on your device. The window closes when the app detects the catalog. Choose **Refresh from Circle** in Menus or switch to the official directory in Circles. Zoom into individual booths to load pictures in view. You can skip desktop pairing and extensions, and your team server doesn't need your password.
+**Standalone iPhone and Android apps (preview).** Choose **Circle.ms → Log in to Circle.ms** and sign in through the official site on your device. The window closes when the app detects the catalog. Choose **Refresh from Circle** in Menus or search in **Circles**. Zoom into individual booths to load pictures in view. You can skip desktop pairing and extensions, and your team server doesn't need your password.
 
 **Mobile web and Safari.** You can view saved data and teammates' records. These versions can't directly reuse a Circle.ms login from another page. The app and browser store data separately. Back up before switching and restore on the new device.
 

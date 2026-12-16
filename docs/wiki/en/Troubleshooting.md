@@ -8,9 +8,9 @@
 2. Tap the gear at the top right and check **Event and display → Event**. Switch to Personal view, choose the correct day and clear searches and filters.
 3. Once you find your data, [export a personal backup](Offline.md). If the data was deleted, restore an existing backup.
 
-## Circles is empty or the official directory is missing
+## Circles is empty or new circles are missing
 
-On mobile, open **More → Circles**. **Local circle** searches records already on this device. On first use, try adding a booth manually in **Menus**.
+On mobile, open **More → Circles**. Offline search covers only the records saved on this device. On first use, try adding a booth manually in **Menus**.
 
 For C109, [connect to Circle.ms](Catalog.md) in Personal view. Mobile browsers can't directly reuse a login from another page. Use the standalone mobile app or back up your personal library on a connected computer and restore it on your phone. For other events, check whether the catalog is open.
 
