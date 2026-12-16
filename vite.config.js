@@ -3,6 +3,34 @@ import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 const native = (mode) => mode === "mobile" || mode === "windows";
 export default ({ mode }) => ({
+  build: {
+    rolldownOptions: {
+      output: {
+        codeSplitting: {
+          includeDependenciesRecursively: true,
+          // Claim static data and React first so shared dependencies stay
+          // outside the application chunk. Keep native sessions lazy.
+          groups: [
+            {
+              name: "translations",
+              test: /\/src\/messages\.json$/,
+              priority: 3,
+            },
+            { name: "venue-data", priority: 2, test: /\/src\/[^/]+\.json$/ },
+            {
+              name: "react",
+              priority: 1,
+              test: /\/node_modules\/(react|react-dom|scheduler|lucide-react)\//,
+            },
+            {
+              name: "core",
+              test: /^(?!.*\/node_modules\/).*\/(src|agent)\/(?!nativeSession|windowsSession|mobileCatalog)[^/]+\.js$/,
+            },
+          ],
+        },
+      },
+    },
+  },
   resolve: {
     alias: native(mode)
       ? {
@@ -22,6 +50,20 @@ export default ({ mode }) => ({
   },
   plugins: [
     languagePlugin,
+    {
+      // These are browser-only builds, so React Server Component boundaries
+      // in Lucide's icon modules don't apply.
+      name: "lucide-client-directive",
+      apply: "build",
+      transform: {
+        filter: {
+          id: /\/node_modules\/lucide-react\/dist\/esm\/(Icon|context)\.mjs$/,
+        },
+        handler(code) {
+          return code.replace(/^"use client";$/m, "");
+        },
+      },
+    },
     native(mode) && {
       name: "catalog-reader",
       generateBundle() {
@@ -37,11 +79,12 @@ export default ({ mode }) => ({
     !native(mode) && {
       name: "omit-mobile-reader",
       resolveId(id) {
-        if (id === "virtual:native-session") return "\0omit-reader";
+        if (id === "virtual:native-session" || id === "virtual:mobile-reader")
+          return "\0omit-reader";
       },
       load(id) {
         if (id === "\0omit-reader")
-          return "export const runCatalog = undefined";
+          return "export const runCatalog = undefined; export default undefined";
       },
     },
   ],

@@ -4,7 +4,7 @@
   "license": "MIT",
   "description": "Comic Market 小队地图与购物协作",
   "scripts": {
-    "test": "node --test test/*.test.mjs skills/cmcomp-sync/scripts/*.test.mjs",
+    "test": "node --test --test-concurrency=2 test/*.test.mjs skills/cmcomp-sync/scripts/*.test.mjs",
     "build": "vite build && node scripts/extension.mjs",
     "start": "node scripts/start.mjs web",
     "dev": "vite",
@@ -49,5 +49,8 @@
   },
   "optionalDependencies": {
     "playwright-core": "^1.66.0"
+  },
+  "allowScripts": {
+    "fsevents@2.3.3": true
   }
 }
