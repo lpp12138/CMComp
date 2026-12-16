@@ -205,6 +205,7 @@ export async function scanMenusAI(
         return row;
       const [post] = row.candidates;
       if (
+        post.verified === false ||
         statusLink(post.menuUrl)?.handle !== handle ||
         !exactMenu(post, b, event)
       )
@@ -230,6 +231,7 @@ export async function scanMenusAI(
       row.candidates.map((c) => [
         c.menuUrl,
         c.text,
+        c.verified,
         c.confident,
         c.reason,
         c.images,

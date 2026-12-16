@@ -79,3 +79,35 @@ test("linked posts are refreshed without a paid discovery or judgment for exact 
   assert.deepEqual(calls, [{ route: "menus", data: { links: [menuUrl] } }]);
   assert.equal(row.candidates[0].confident, true);
 });
+
+test("an exact search excerpt without a readable post remains display-only", async () => {
+  const [row] = await scanMenusAI(
+    [booth],
+    "C109",
+    {
+      base: "https://api.deepseek.com/v1",
+      model: "deepseek-v4-flash",
+      key: "test",
+    },
+    new AbortController().signal,
+    async (route) =>
+      route === "menus"
+        ? [
+            {
+              menuUrl,
+              handle: "moon",
+              verified: false,
+              text: "C109お品書き ク-53ab 月見本舗",
+              images: [],
+            },
+          ]
+        : { text: "[1]" },
+  );
+  const [candidate] = row.candidates;
+  assert.equal(candidate.verified, false);
+  assert.equal(candidate.confident, false);
+  assert.equal(
+    menuPatch(booth, [{ ...candidate, confident: true }]),
+    undefined,
+  );
+});
