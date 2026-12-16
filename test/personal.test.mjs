@@ -1,3 +1,4 @@
+import "./company-fixture.mjs";
 import "fake-indexeddb/auto";
 import assert from "node:assert/strict";
 import test from "node:test";
@@ -366,8 +367,8 @@ test("corporate booths are persisted once on first purchase, separately per day"
   assert.equal(team.items.length, 2);
   assert.equal(team.booths.length, 1);
   assert.equal(team.booths[0].marked, true);
-  assert.equal(missingCompanies(team.booths, 1).length, 126);
-  assert.equal(missingCompanies(team.booths, 2).length, 127);
+  assert.equal(missingCompanies(team.booths, 1).length, 2);
+  assert.equal(missingCompanies(team.booths, 2).length, 3);
   assert.equal(
     missingCompanies([], 1).find((b) => b.space === "1111").marked,
     false,

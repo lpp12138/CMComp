@@ -19,10 +19,16 @@ export function Companies({
   const [q, search] = useState(""),
     [area, hall] = useState(""),
     [marked, only] = useState(false);
-  const matched = rows
+  const booths = rows.filter((b) => b.corporate || locate(b)?.corporate);
+  if (!booths.length)
+    return (
+      <p className="empty company-directory">
+        Day {day} · {tr("本日尚未添加企业摊位")}
+      </p>
+    );
+  const matched = booths
     .filter(
       (b) =>
-        (b.corporate || locate(b)?.corporate) &&
         (!area || b.hall.startsWith(area)) &&
         (!marked || b.marked) &&
         boothMatches(b, q),
@@ -51,7 +57,7 @@ export function Companies({
           星标
         </button>
         <small>
-          {matched.length}
+          Day {day} · {matched.length}
           {tr("个摊位")} · 10:30–{day === 3 ? "16" : "17"}:00
         </small>
       </div>

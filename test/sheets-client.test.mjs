@@ -394,7 +394,7 @@ test("同一共享表格可以独立维护两届及整摊备注、限购、部�
   const a = await sheetsSession(auth);
   const table = structuredClone(data);
   table.booths[0].socialUrls = [
-    "https://x.com/Example 1111",
+    "https://x.com/ExampleCompany",
     "https://www.pixiv.net/users/1",
   ];
   Object.assign(table.items[0], { limit: 3, bundle: "附海报", purchased: 0 });

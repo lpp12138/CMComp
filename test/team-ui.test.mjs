@@ -89,7 +89,7 @@ test("手机邀请入队、跨成员推送、离线重连、同步个人需求�
   const { id } = await api("booths", token, {
     day: 1,
     hall: "西3·4",
-    name: "Example 1111",
+    name: "Demo Booth",
     space: "1111",
   });
   await api("items", token, {
@@ -160,9 +160,25 @@ test("手机邀请入队、跨成员推送、离线重连、同步个人需求�
   assert.equal(writes.filter((w) => w === "PATCH /api/booths/" + id).length, 2);
 
   await click(guest, "个人版");
-  await click(guest, "更多");
-  await click(guest, "企业摊");
-  await guest.getByPlaceholder("企业名称或摊位号").fill("Example 1111");
+  const companyTab = button(guest.locator(".top .days"), "企业摊");
+  await companyTab.tap();
+  await visible(guest, /Day 1.*本日尚未添加企业摊位/);
+  assert.equal(await companyTab.getAttribute("aria-pressed"), "true");
+  for (const day of [2, 1]) {
+    await dates.nth(day - 1).tap();
+    await guest
+      .locator(".days button.active")
+      .filter({ hasText: "Day " + day })
+      .waitFor();
+    await companyTab.tap();
+    await click(guest.locator(".top"), "添加摊位");
+    const dialog = guest.locator("dialog[open]");
+    await dialog.locator('[name="name"]').fill("Demo Booth");
+    await dialog.locator('[name="space"]').fill("1111");
+    await dialog.locator('button[type="submit"].primary').tap();
+    await visible(guest.locator(".company-grid"), "Demo Booth");
+  }
+  await guest.getByPlaceholder("企业名称或摊位号").fill("Demo Booth");
   async function addItem(name) {
     await guest.getByPlaceholder("物品名称").first().fill(name);
     await guest.locator("dialog button[type=submit].primary").tap();
@@ -170,12 +186,12 @@ test("手机邀请入队、跨成员推送、离线重连、同步个人需求�
   }
   await click(guest, "添加物品");
   const purchaseDay = guest.getByLabel("购买日期");
+  const booth = guest.locator('select[name="boothId"]');
+  const firstDay = await booth.inputValue();
   await purchaseDay.selectOption("2");
-  assert.match(
-    await guest.locator('select[name="boothId"]').inputValue(),
-    /^corp-2-/,
-  );
+  assert.notEqual(await booth.inputValue(), firstDay);
   await purchaseDay.selectOption("1");
+  assert.equal(await booth.inputValue(), firstDay);
   await addItem("第二项");
   await guest.locator("dialog .share-toggle").click();
   await button(guest, "移出队伍列表").waitFor();
@@ -208,7 +224,7 @@ test("手机邀请入队、跨成员推送、离线重连、同步个人需求�
   await guest.getByRole("button", { name: /Test/ }).first().click();
   await click(guest, "清除本机登录");
   await click(guest, "品书库");
-  await visible(guest, "Example 1111");
+  await visible(guest, "Demo Booth");
   assert.equal(await guest.locator(".share-toggle").count(), 0);
   assert.deepEqual(errors, []);
 });
