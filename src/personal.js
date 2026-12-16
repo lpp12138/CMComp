@@ -788,6 +788,29 @@ function decodeBackup(data) {
   return { state, blobs };
 }
 
+// Keep writes short, but match inherited favorites only after all batches
+// have been merged. A later row can make an earlier name ambiguous.
+export async function importCatalog(rows, event = activeEvent()) {
+  const size = 250;
+  let added = 0,
+    enriched = 0;
+  for (let i = 0; i < rows.length; i += size) {
+    const result = await personalApi(
+      "catalog",
+      "POST",
+      {
+        manualCatalog: true,
+        moreBatches: i + size < rows.length,
+        rows: rows.slice(i, i + size),
+      },
+      event,
+    );
+    added += result.added;
+    enriched += result.enriched;
+  }
+  return { added, enriched };
+}
+
 // A request observes and writes the latest workspace in one short IDB transaction.
 // Decoding and encoding backup images happens outside the transaction.
 export async function personalApi(
@@ -937,6 +960,7 @@ export async function personalApi(
           state.event = event;
           if (
             state.following?.length &&
+            !(path === "catalog" && data.moreBatches) &&
             [
               "inherit",
               "catalog",

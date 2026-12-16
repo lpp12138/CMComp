@@ -76,7 +76,7 @@ import {
   CircleMinus,
   CheckCircle2,
 } from "lucide-react";
-import { personalApi } from "./personal";
+import { importCatalog, personalApi } from "./personal";
 import BatchItems from "./BatchItems";
 import MenuReader from "./MenuReader";
 import Venue from "./Venue";
@@ -1420,16 +1420,7 @@ function App() {
         if (c109(t.event))
           for (const row of rows)
             row.hall = resolveSpace(row.space, row.day)?.hall || row.hall;
-        let count = 0,
-          extra = 0;
-        for (let i = 0; i < rows.length; i += 250) {
-          const result = await personalApi("catalog", "POST", {
-            manualCatalog: true,
-            rows: rows.slice(i, i + 250),
-          });
-          count += result.added;
-          extra += result.enriched;
-        }
+        const { added: count, enriched: extra } = await importCatalog(rows);
         feed.setKeyword("");
         criteriaChange({});
         await load();
