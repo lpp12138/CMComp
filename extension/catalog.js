@@ -326,6 +326,7 @@
         "next",
         "favorite",
         "mapCuts",
+        "companies",
         "refreshFavorites",
       ].includes(input.action)
     )
@@ -348,9 +349,65 @@
         "limitedUntil",
         "mapLoginRequired",
         "mapReader",
+        "companyReader",
       ]);
       until = Math.max(until, saved.limitedUntil || 0);
       if (!["open", "read", "watch"].includes(input.action)) checkLimit();
+      if (input.action === "companies") {
+        const url = origin + "/booth/list";
+        const previous = saved.companyReader;
+        let tab =
+          previous && (await chrome.tabs.get(previous.id).catch(() => null));
+        if (
+          tab?.active ||
+          tab?.pendingUrl ||
+          !globalThis.sameReaderURL(tab?.url, url)
+        )
+          tab = null;
+        const resume = !!input.next && !!tab;
+        if (!resume) {
+          tab = tab
+            ? await chrome.tabs.update(tab.id, { url })
+            : await chrome.tabs.create({ url, active: false });
+          await chrome.storage.session.set({
+            companyReader: { id: tab.id, url },
+          });
+        }
+        let keep = false;
+        const login = {
+          ...idle,
+          status: "login",
+          message: "请连接 Circle.ms 后重试",
+        };
+        try {
+          tab = await loaded(tab.id);
+          if (!official(tab)) return login;
+          const result = await runIn(tab, readCompanies, { next: resume });
+          if (result.status === "limited" && until <= Date.now())
+            await cooldown();
+          checkLimit();
+          if (result.status === "login") return login;
+          keep = !!result.more;
+          return result;
+        } catch (err) {
+          checkLimit();
+          const current = await chrome.tabs.get(tab.id).catch(() => null);
+          if (current && !official(current)) return login;
+          throw err;
+        } finally {
+          if (!keep) {
+            await chrome.storage.session.remove("companyReader");
+            const current = await chrome.tabs.get(tab.id).catch(() => null);
+            if (
+              current &&
+              !current.active &&
+              !current.pendingUrl &&
+              globalThis.sameReaderURL(current.url, tab.url)
+            )
+              await chrome.tabs.remove(tab.id).catch(() => {});
+          }
+        }
+      }
       if (input.action === "refreshFavorites" || input.action === "mapCuts") {
         const map = input.action === "mapCuts";
         const target = map ? mapRequest(input) : null;

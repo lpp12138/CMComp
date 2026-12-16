@@ -98,7 +98,7 @@ internal sealed class MainWindow : Form
         try
         {
             var request = JsonSerializer.Deserialize<Call>(e.WebMessageAsJson);
-            if (request == null || request.slot is not ("list" or "work")) return;
+            if (request == null || request.slot is not ("list" or "work" or "companies")) return;
             id = request.id;
             // Leave the WebView2 callback before creating a new controller.
             await Task.Yield();

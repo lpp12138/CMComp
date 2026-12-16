@@ -86,7 +86,7 @@ public class CircleSession extends Plugin {
         ui.post(() -> {
             String slot = call.getString("slot");
             String url = call.getString("url");
-            if (destroyed || getActivity() == null || getActivity().isFinishing() || !localPage() || (!"list".equals(slot) && !"work".equals(slot))
+            if (destroyed || getActivity() == null || getActivity().isFinishing() || !localPage() || (!"list".equals(slot) && !"work".equals(slot) && !"companies".equals(slot))
                     || (url != null && !url.startsWith(ORIGIN + "/"))
                     || readerSource == null || call.getObject("input") == null) {
                 call.reject("无法读取官网，请确认目录已加载");

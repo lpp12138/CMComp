@@ -51,7 +51,7 @@ final class CircleSession: CAPPlugin, CAPBridgedPlugin {
                   caller.host == bridge.config.localURL.host,
                   caller.port == bridge.config.localURL.port,
                   let host = bridge.viewController,
-                  let slot = call.getString("slot"), ["list", "work"].contains(slot),
+                  let slot = call.getString("slot"), ["list", "work", "companies"].contains(slot),
                   let input = call.getObject("input"),
                   let path = Bundle.main.url(forResource: "catalog-reader", withExtension: "js", subdirectory: "public"),
                   let script = try? String(contentsOf: path, encoding: .utf8) else {

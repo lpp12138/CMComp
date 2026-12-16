@@ -35,6 +35,11 @@ export async function probeExtension(signal) {
 export async function browserRequest(route, body, signal) {
   if (route === "webcatalog") {
     if (
+      body.action === "companies" &&
+      !(await request({ action: "status" }, signal)).companies
+    )
+      return { status: "updateExtension" };
+    if (
       body.action === "mapCuts" &&
       !(await request({ action: "status" }, signal)).reusableMap
     )

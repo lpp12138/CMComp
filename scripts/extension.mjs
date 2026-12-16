@@ -1,3 +1,4 @@
+import { readCompanies } from "../agent/companyReader.mjs";
 import { matches, editor } from "../agent/catalogEditor.js";
 import { copyFile, mkdir, readFile, writeFile } from "node:fs/promises";
 import { existsSync } from "node:fs";
@@ -39,6 +40,7 @@ await writeFile(
     mapTiles.toString(),
     parseCard.toString(),
     readCards.toString(),
+    readCompanies.toString(),
     catalogPanel.toString(),
     catalog,
   ].join("\n"),

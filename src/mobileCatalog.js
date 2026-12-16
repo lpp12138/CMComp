@@ -20,7 +20,7 @@ function searchUrl(query, day) {
   return url.href;
 }
 
-// Two native pages share the device session, never the scroll position.
+// Native pages share the device session, never the scroll position.
 // A cancelled navigation may still finish natively. Drain it before reusing
 // its page, including both halves of an edit + readback.
 export async function mobileCatalog(input, signal, plugin, reader) {
@@ -28,7 +28,11 @@ export async function mobileCatalog(input, signal, plugin, reader) {
   const map = action === "mapCuts";
   const sequence = map ? ++viewport : 0;
   const slot =
-    map || ["favorite", "refreshFavorites"].includes(action) ? "work" : "list";
+    action === "companies"
+      ? "companies"
+      : map || ["favorite", "refreshFavorites"].includes(action)
+        ? "work"
+        : "list";
   function check() {
     signal?.throwIfAborted();
   }
@@ -58,8 +62,17 @@ export async function mobileCatalog(input, signal, plugin, reader) {
         };
       }
       if (result.status === "ready") loginRequired = false;
-      if (result.status === "empty") result.message = "没有匹配的摊位";
+      if (result.status === "empty" && action !== "companies")
+        result.message = "没有匹配的摊位";
       return result;
+    }
+    if (action === "companies") {
+      if (loginVisible) return { ...idle, status: "login", message: login };
+      if (input.next) {
+        const result = await page({ action, next: true });
+        if (result.status !== "idle") return result;
+      }
+      return page({ action, next: false }, origin + "/booth/list");
     }
     if (map) {
       if (loginRequired && !input.force)

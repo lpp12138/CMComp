@@ -3,6 +3,7 @@
 import { mkdir, writeFile } from "node:fs/promises";
 import { pathToFileURL } from "node:url";
 import { urlMethods } from "../src/urlMethods.js";
+import { readCompanies } from "../agent/companyReader.mjs";
 import { matches, editor } from "../agent/catalogEditor.js";
 import {
   mapRequest,
@@ -21,6 +22,7 @@ async function read(input) {
       "watch",
       "next",
       "search",
+      "companies",
       "tiles",
       "mapCuts",
       "refreshFavorites",
@@ -33,6 +35,7 @@ async function read(input) {
   const login = { status: "login" };
   if (location.origin !== "https://webcatalog.circle.ms" || action === "open")
     return login;
+  if (action === "companies") return readCompanies({ next: !!input.next });
   const signedOut = () =>
     document.querySelector('input[type=password],a[href*="/account/login" i]');
   if (action === "tiles")
@@ -132,6 +135,7 @@ export const reader = {
     "const URL = (" + urlMethods.toString() + ")(globalThis.URL);",
     parseCard,
     readCards,
+    readCompanies,
     mapTiles,
     catalogPanel,
     editor,

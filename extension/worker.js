@@ -105,21 +105,21 @@ async function releaseTab(id) {
   if (!state[key]) return;
   await chrome.storage.session.remove(key);
   grants.delete(id);
-  if (
-    !state.mapReader ||
-    Object.keys(state).some((k) => k !== key && k.startsWith("pages:"))
-  )
+  if (Object.keys(state).some((k) => k !== key && k.startsWith("pages:")))
     return;
-  const reader = state.mapReader;
-  const tab = await chrome.tabs.get(reader.id).catch(() => null);
-  await chrome.storage.session.remove("mapReader");
-  if (
-    tab &&
-    !tab.active &&
-    !tab.pendingUrl &&
-    globalThis.sameReaderURL(tab.url, reader.url)
-  )
-    await chrome.tabs.remove(tab.id).catch(() => {});
+  for (const name of ["mapReader", "companyReader"]) {
+    const reader = state[name];
+    if (!reader) continue;
+    const tab = await chrome.tabs.get(reader.id).catch(() => null);
+    await chrome.storage.session.remove(name);
+    if (
+      tab &&
+      !tab.active &&
+      !tab.pendingUrl &&
+      globalThis.sameReaderURL(tab.url, reader.url)
+    )
+      await chrome.tabs.remove(tab.id).catch(() => {});
+  }
 }
 chrome.tabs.onRemoved.addListener(releaseTab);
 chrome.tabs.onUpdated.addListener(async (id, change) => {
@@ -208,7 +208,7 @@ async function fromSite(request, sender) {
   const enabled =
     (await chrome.storage.session.get(key))[key] === new URL(sender.url).origin;
   if (request.action === "status")
-    return { enabled, canConnect: true, reusableMap: true };
+    return { enabled, canConnect: true, reusableMap: true, companies: true };
   if (request.action === "connect")
     return enabled ? { enabled } : askToConnect(sender, request.language);
   if (request.action === "disconnect") {

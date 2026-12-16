@@ -2,6 +2,8 @@ import { stat, mkdir, readFile, writeFile, rename } from "node:fs/promises";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 
+import { readCompanies } from "./companyReader.mjs";
+
 const origin = "https://webcatalog.circle.ms";
 const selector = "[data-webcatalog-wcid]";
 const limit = 60;
@@ -923,6 +925,7 @@ export function createWebCatalog(
   let mapLoginRequired = false;
   // Keep at most one private headless page while panning within a block.
   // The foreground catalog must never adopt it as its own result list.
+  let companyPage;
   let warmMap;
   async function takeMap(url) {
     if (!warmMap) return;
@@ -1021,6 +1024,7 @@ export function createWebCatalog(
         });
         browser.once("close", () => {
           if (context === browser) {
+            companyPage = null;
             context = null;
             stopMonitor();
           }
@@ -1034,6 +1038,7 @@ export function createWebCatalog(
   }
   async function close() {
     stopMonitor();
+    companyPage = null;
     await takeMap();
     const current = context || (await pending?.catch(() => null));
     context = null;
@@ -1071,6 +1076,7 @@ export function createWebCatalog(
     signal?.throwIfAborted();
     if (
       ![
+        "companies",
         "favorite",
         "refreshFavorites",
         "mapCuts",
@@ -1154,6 +1160,57 @@ export function createWebCatalog(
       }
       await getBrowser(!manual);
       signal?.throwIfAborted();
+      if (action === "companies") {
+        checkLimit();
+        const directory = origin + "/booth/list";
+        const resume =
+          !!input.next &&
+          companyPage &&
+          !companyPage.isClosed() &&
+          official(companyPage);
+        if (!companyPage || companyPage.isClosed())
+          companyPage = await context.newPage();
+        const page = companyPage;
+        const cancel = () => page.close().catch(() => {});
+        signal?.addEventListener("abort", cancel, { once: true });
+        let keep = false;
+        try {
+          signal?.throwIfAborted();
+          if (!resume) {
+            const response = await page.goto(directory, {
+              waitUntil: "domcontentloaded",
+              timeout: 20000,
+            });
+            if (response?.status() === 429) recordLimit(response);
+            checkLimit();
+            if (!official(page) || response?.status() === 401) return login;
+            if (response && !response.ok())
+              throw Error("无法读取 Circle.ms · HTTP " + response.status());
+          }
+          const result = await page.evaluate(readCompanies, { next: !!resume });
+          signal?.throwIfAborted();
+          if (result.status === "limited") {
+            limited = true;
+            if (!(next > now())) next = now() + 60000;
+          }
+          checkLimit();
+          if (result.status === "login") return login;
+          keep = !!result.more;
+          return result;
+        } catch (err) {
+          signal?.throwIfAborted();
+          checkLimit();
+          if (!page.isClosed() && !official(page)) return login;
+          throw err;
+        } finally {
+          signal?.removeEventListener("abort", cancel);
+          if (!keep) {
+            companyPage = null;
+            await cancel();
+          }
+          if (limited) await remember(last, next, true);
+        }
+      }
       if (action === "mapCuts" || action === "refreshFavorites") {
         checkLimit();
         const map = !!target;
@@ -1331,7 +1388,9 @@ export function createWebCatalog(
         checkLimit();
         return result;
       }
-      const tabs = context.pages().filter((page) => page !== warmMap?.page);
+      const tabs = context
+        .pages()
+        .filter((page) => page !== warmMap?.page && page !== companyPage);
       // A failed tab may be reused for navigation, never for reading results.
       const pages = tabs.filter((page) => !failed.has(page));
       const active = await Promise.all(
@@ -1344,9 +1403,7 @@ export function createWebCatalog(
       );
       const current =
         pages.find((p, i) => active[i]) || pages.findLast(official);
-      let page = search
-        ? pages.find((p) => p.url() === url.href)
-        : current;
+      let page = search ? pages.find((p) => p.url() === url.href) : current;
       if (action !== "watch" && action !== "read" && action !== "open") {
         checkLimit();
       }
