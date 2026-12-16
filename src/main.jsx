@@ -9,11 +9,7 @@ import { indexCuts, attachCuts } from "./mapCuts";
 import { inLibrary } from "./library";
 import { activeEvent, events, eventKey, dayNumbers } from "./events.js";
 import { tr, syncLanguage, localDate, wikiUrl } from "./i18n.js";
-import {
-  Preferences,
-  LanguagePreference,
-  applyAppearance,
-} from "./Preferences.jsx";
+import { applyAppearance } from "./Preferences.jsx";
 import { TeamDirectory } from "./TeamDirectory.jsx";
 import { Totals, InlineNote, BoothOrder } from "./Shopping.jsx";
 import { orderLines, purchasedQuantity } from "./shopping.js";
@@ -93,7 +89,8 @@ import {
 import "./style.css";
 import "./next.css";
 import "./field.css";
-import { Circles, LocalSettings } from "./Circles.jsx";
+import { Circles } from "./Circles.jsx";
+import { LocalSettings } from "./LocalSettings.jsx";
 import { canExpand, findWords } from "./queryExpansion.js";
 import { matchesDirectory, searchCircles } from "./discovery.js";
 import MenusScan from "./MenusScan.jsx";
@@ -547,8 +544,12 @@ function App() {
   const [bridgeStatus, setStatus] = useState("未开启");
   const [returnPage, rememberPage] = useState(0);
   const invoke = useRef();
+  const [settingsTab, setSettingsTab] = useState("model");
   function settingsPage() {
-    rememberPage(page === 4 ? 3 : page);
+    setSettingsTab(
+      sessionStorage["cmcomp.googleSetup"] === "1" ? "connections" : "model",
+    );
+    if (page !== 4) rememberPage(page);
     open("");
     go(4);
     window.scrollTo(0, 0);
@@ -1586,7 +1587,7 @@ function App() {
           </div>
         </div>
       </header>
-      {!chat && <ChatLauncher onOpen={() => openChat(true)} />}
+      {!chat && page !== 4 && <ChatLauncher onOpen={() => openChat(true)} />}
       {chat && (
         <AgentChat
           key={String(t.id) + ":" + String(viewGit) + ":" + String(t.me?.id)}
@@ -1639,41 +1640,38 @@ function App() {
           </div>
         )}
         {page === 4 ? (
-          <>
-            <Preferences
-              local={isLocal}
-              t={t}
-              inherit={() =>
-                run(async () => {
-                  const result = await personalApi("inherit", "POST", {
-                    from: "C109",
-                  });
-                  notify("已继承 " + result.count + " 个关注");
-                })
-              }
-            />
-            <LocalSettings
-              t={t}
-              onChat={() => openChat(true)}
-              options={options}
-              save={storeOptions}
-              status={bridgeStatus}
-              onBack={() => go(returnPage)}
-              onScan={viewGit ? null : () => open("从社交媒体寻找品书")}
-              onExplore={() => {
-                setSource("local");
-                criteriaChange({ preferred: true });
-                go(3);
-              }}
-            />
-            <LanguagePreference
-              preference={preference}
-              onLanguage={(value) => {
-                localStorage["cmcomp.lang"] = value;
-                updateLanguage(syncLanguage());
-              }}
-            />
-          </>
+          <LocalSettings
+            section={settingsTab}
+            select={setSettingsTab}
+            local={isLocal}
+            t={t}
+            inherit={() =>
+              run(async () => {
+                const result = await personalApi("inherit", "POST", {
+                  from: "C109",
+                });
+                notify("已继承 " + result.count + " 个关注");
+              })
+            }
+
+            onChat={() => openChat(true)}
+            options={options}
+            save={storeOptions}
+            status={bridgeStatus}
+            onBack={() => go(returnPage)}
+            onScan={viewGit ? null : () => open("从社交媒体寻找品书")}
+            onExplore={() => {
+              setSource("local");
+              criteriaChange({ preferred: true });
+              go(3);
+            }}
+
+            preference={preference}
+            onLanguage={(value) => {
+              localStorage["cmcomp.lang"] = value;
+              updateLanguage(syncLanguage());
+            }}
+          />
         ) : (
           <>
             <section className="top">

@@ -52,7 +52,11 @@ test("settings switch language live, preserve draft, persist choice and return t
     assert.equal(await page.title(), "CMComp · " + title);
   };
   const checkLanguagePosition = async () => {
-    const settings = await page.locator(".agent-local").boundingBox();
+    await page.locator("#tab-display").click();
+    const settings = await page
+      .locator("#panel-display .preferences")
+      .first()
+      .boundingBox();
     const language = await page.locator(".pref-language").boundingBox();
     assert.ok(language.y >= settings.y + settings.height);
   };
@@ -66,10 +70,12 @@ test("settings switch language live, preserve draft, persist choice and return t
   await checkLanguagePosition();
   await choose("English");
   await verify("en", "Map");
+  await page.locator("#tab-model").click();
   assert.equal(
     await page.getByLabel("Model name", { exact: true }).inputValue(),
     "unsaved",
   );
+  await page.locator("#tab-display").click();
   assert.equal(
     await page
       .getByRole("button", { name: "English" })

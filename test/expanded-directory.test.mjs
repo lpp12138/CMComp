@@ -91,6 +91,15 @@ test("manual Circle search tries the original before a Japanese alias, preserves
     await button("本地设置").click();
     await page.getByLabel("接口地址", { exact: true }).fill(base + "/v1");
     await page.getByLabel("模型名称", { exact: true }).fill("grok-4.7-latest");
+    const chatEffort = page.getByLabel("对话思考强度", { exact: true });
+    assert.deepEqual(
+      await chatEffort
+        .locator("option")
+        .evaluateAll((options) => options.map((o) => o.value)),
+      ["auto", "default", "low", "medium", "high"],
+    );
+    await chatEffort.selectOption("high");
+    await page.locator("#tab-search").click();
     const toggle = page.getByRole("checkbox", { name: "社团列表扩展搜索" });
     assert.equal(await toggle.isChecked(), true);
     const effort = page.getByLabel("扩词思考强度", { exact: true });
@@ -103,6 +112,8 @@ test("manual Circle search tries the original before a Japanese alias, preserves
     }
     await button("保存设置").click();
     await page.reload();
+    await button("本地设置").click();
+    assert.equal(await chatEffort.inputValue(), "high");
     await button("社团列表").click();
     await button("官网目录").click();
     // The automatic resume should restore the second-day search context.

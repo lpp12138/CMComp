@@ -1,0 +1,167 @@
+.agent-local {
+  max-width: 1010px;
+  margin-inline: auto;
+  --tint: color-mix(in srgb, var(--blue) 9%, transparent);
+  --settings-bg: #f5f6fa;
+}
+[data-theme="dark"] .agent-local {
+  --settings-bg: #121522;
+}
+.agent-local .settings-title {
+  position: sticky;
+  top: 0;
+  background: var(--settings-bg);
+  z-index: 5;
+  padding: 16px 0;
+  gap: 12px;
+}
+.settings-title h1 {
+  font-size: clamp(21px, 3vw, 28px);
+  line-height: 1.25;
+}
+.settings-title button {
+  min-height: 42px;
+}
+.settings-title > button:first-child {
+  padding: 10px;
+}
+.settings-title small {
+  font-size: 12px;
+}
+.settings-title .settings-dirty {
+  color: var(--blue);
+}
+.settings-layout {
+  display: grid;
+  grid-template-columns: 215px minmax(0, 1fr);
+  align-items: start;
+  gap: 22px;
+}
+.settings-tabs {
+  position: sticky;
+  top: 96px;
+  display: grid;
+  gap: 4px;
+  padding: 7px;
+}
+.settings-tabs button {
+  justify-content: flex-start;
+  text-align: start;
+  min-height: 46px;
+  background: transparent;
+  border: 0;
+  gap: 12px;
+  color: var(--gray);
+}
+.settings-tabs svg {
+  width: 19px;
+  height: 19px;
+  flex: none;
+}
+.agent-local .settings-tabs [aria-selected="true"] {
+  color: var(--blue);
+  font-weight: 650;
+  background: var(--tint);
+}
+.settings-content [role="tabpanel"]:not([hidden]) {
+  display: grid;
+  gap: 16px;
+  grid-template-columns: minmax(0, 1fr);
+}
+.settings-content .preferences {
+  margin: 0;
+}
+.settings-content .agent-box,
+.settings-content .preferences {
+  padding: clamp(16px, 3vw, 28px);
+  overflow-wrap: anywhere;
+}
+.settings-content h3 {
+  font-size: 18px;
+}
+.settings-content .agent-box h3 {
+  padding-bottom: 10px;
+  border-bottom: 1px solid var(--line);
+}
+.settings-content .agent-box label:not(.check) {
+  gap: 6px;
+}
+.settings-content .agent-box label.check {
+  gap: 9px;
+}
+.settings-content .agent-box label.check input {
+  accent-color: var(--blue);
+  width: 18px;
+  height: 18px;
+  flex: none;
+}
+.settings-content .agent-box label.check + small {
+  margin-top: -8px;
+  padding-inline-start: 27px;
+}
+.settings-content .agent-box button {
+  min-height: 42px;
+  white-space: normal;
+}
+.settings-content .thinking-choice {
+  border-radius: 12px;
+  background: var(--tint);
+  padding: 12px 14px;
+}
+.thinking-choice label:not(.check) {
+  display: grid;
+  grid-template-columns: 1fr minmax(0, 48%);
+  align-items: center;
+}
+.thinking-choice small {
+  display: block;
+  margin-top: 6px;
+}
+@media (max-width: 740px) {
+  .settings-layout {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 12px;
+  }
+  .agent-local .settings-title {
+    gap: 6px;
+    padding: 10px 0;
+  }
+  .settings-title small:not(.settings-dirty) {
+    display: none;
+  }
+  .settings-title .settings-dirty {
+    order: 4;
+    flex-basis: 100%;
+  }
+  .settings-tabs {
+    position: static;
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+    padding: 4px;
+    gap: 2px;
+  }
+  .agent-local .settings-tabs button {
+    padding: 8px 1px;
+    flex-direction: column;
+    text-align: center;
+    justify-content: center;
+    gap: 5px;
+    font-size: 0.85rem;
+    line-height: 1.25;
+  }
+  .thinking-choice label:not(.check) {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+.model-fields {
+  display: grid;
+  gap: 14px;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 245px), 1fr));
+}
+.model-fields label {
+  min-width: 0;
+}
+@media (max-width: 740px) {
+  :root:lang(en) .agent-local .settings-tabs button {
+    font-size: 12px;
+  }
+}

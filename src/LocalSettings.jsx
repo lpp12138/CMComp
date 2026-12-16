@@ -1,0 +1,594 @@
+import {
+  expansionPolicy,
+  expansionTimes,
+  expansionTimeout,
+} from "../agent/expansion.js";
+import { ModelPicker } from "./ModelPicker.jsx";
+import { tr } from "./i18n.js";
+import { OfflinePack } from "./OfflinePack.jsx";
+import { desktop, mobile, modelProxy } from "./runtime.js";
+import { XConnection } from "./XConnection.jsx";
+import React, { useState, useEffect, useRef } from "react";
+import {
+  ShieldCheck,
+  Brain,
+  HardDrive,
+  Palette,
+  Search,
+  ArrowLeft,
+  Sparkles,
+  ChevronRight,
+  BookOpen,
+  Settings2,
+  RefreshCw,
+  Copy,
+  Check,
+  Eye,
+  EyeOff,
+  Plug,
+  WandSparkles,
+} from "lucide-react";
+import { agentRequest } from "./agent.js";
+import { tools } from "../agent/tools.js";
+import { reasoningPolicy } from "../agent/model.js";
+import { Preferences, LanguagePreference } from "./Preferences.jsx";
+import { GoogleOAuthSettings } from "./SheetsTeam.jsx";
+import { Install } from "./Install.jsx";
+import "./settings.css";
+
+const sections = [
+  ["model", "模型", Brain],
+  ["search", "搜索", Search],
+  ["connections", "服务连接", Plug],
+  ["offline", "离线", HardDrive],
+  ["display", "界面", Palette],
+];
+
+const efforts = {
+  auto: "自动适配",
+  default: "模型默认",
+  none: "关闭思考",
+  low: "低强度",
+  medium: "中强度",
+  high: "高强度",
+  max: "最高强度",
+};
+function Thinking({ value, set }) {
+  const policy = reasoningPolicy(value);
+  const current = value.reasoningEffort || "auto";
+  return (
+    <div className="thinking-choice">
+      <label>
+        {tr("对话思考强度")}
+        <select
+          aria-label={tr("对话思考强度")}
+          className="model-choice"
+          value={current}
+          onChange={(e) => set({ reasoningEffort: e.target.value })}
+        >
+          {Object.entries(efforts)
+            .filter(([id]) => policy.supported.includes(id) || id === current)
+            .map(([id, name]) => (
+              <option
+                key={id}
+                value={id}
+                disabled={!policy.supported.includes(id)}
+              >
+                {tr(name)}
+              </option>
+            ))}
+        </select>
+      </label>
+      <small role="status">
+        {policy.supported.length === 2
+          ? tr("此接口或模型未识别出可调强度，将使用模型默认值。")
+          : tr("实际请求") + " · " + tr(policy.label)}
+      </small>
+    </div>
+  );
+}
+
+function Secret({ label, value, set, placeholder }) {
+  const [visible, toggle] = useState(false);
+  return (
+    <label>
+      {label}
+      <div className="secret-entry">
+        <input
+          type={visible ? "text" : "password"}
+          placeholder={placeholder}
+          value={value || ""}
+          spellCheck={false}
+          autoComplete="off"
+          onChange={(e) => set(e.target.value)}
+        />
+        <button
+          type="button"
+          title={visible ? "隐藏" : "显示"}
+          onClick={() => toggle(!visible)}
+        >
+          {visible ? <EyeOff /> : <Eye />}
+        </button>
+      </div>
+    </label>
+  );
+}
+function newKey() {
+  return Array.from(crypto.getRandomValues(new Uint8Array(24)), (x) =>
+    x.toString(16).padStart(2, "0"),
+  ).join("");
+}
+export function LocalSettings({
+  section,
+  select,
+  preference,
+  onLanguage,
+  inherit,
+  local,
+  t,
+  onChat,
+  options,
+  save,
+  status,
+  onBack,
+  onScan,
+  onExplore,
+}) {
+  const nav = useRef(null);
+  const [dirty, mark] = useState(false);
+  function store() {
+    save(value);
+    mark(false);
+    say("已保存本机设置");
+  }
+  function choose(id) {
+    select(id);
+    window.scrollTo({ top: 0, behavior: "instant" });
+  }
+  const [value, update] = useState({ expandSearch: true, ...options }),
+    [info, found] = useState(),
+    [report, say] = useState(""),
+    [testing, wait] = useState(false),
+    [copied, copy] = useState("");
+  useEffect(() => {
+    if (!desktop) return;
+    agentRequest("info")
+      .then(found)
+      .catch((e) => say(e.message));
+  }, []);
+  const set = (patch) => {
+    mark(true);
+    update((old) => ({ ...old, ...patch }));
+    say("");
+    copy("");
+  };
+  async function test() {
+    wait(true);
+    say("");
+    try {
+      const result = await agentRequest("chat", {
+        base: value.base,
+        model: value.model,
+        key: value.key,
+        reasoningEffort: value.reasoningEffort,
+        messages: [{ role: "user", content: "Reply with OK." }],
+      });
+      say("已连接 · " + result.text.slice(0, 32));
+    } catch (e) {
+      say(e.message);
+    } finally {
+      wait(false);
+    }
+  }
+  const check = (name, title) => (
+    <label className="check">
+      <input
+        type="checkbox"
+        checked={!!value[name]}
+        onChange={(e) =>
+          set({
+            [name]: e.target.checked,
+            ...(name === "enabled" && e.target.checked && !value.bridgeKey
+              ? { bridgeKey: newKey() }
+              : {}),
+          })
+        }
+      />
+      {tr(title)}
+    </label>
+  );
+  async function config(type) {
+    const command = info.command,
+      args = [info.path],
+      env = { CMCOMP_URL: location.origin, CMCOMP_BRIDGE_KEY: value.bridgeKey };
+    const code =
+      type === "JSON"
+        ? JSON.stringify(
+            { mcpServers: { cmcomp: { command, args, env } } },
+            null,
+            2,
+          )
+        : "[mcp_servers.cmcomp]\ncommand = " +
+          JSON.stringify(command) +
+          "\nargs = " +
+          JSON.stringify(args) +
+          "\ntool_timeout_sec = 320\n[mcp_servers.cmcomp.env]\n" +
+          Object.entries(env)
+            .map(([k, v]) => k + " = " + JSON.stringify(v))
+            .join("\n");
+    try {
+      await navigator.clipboard.writeText(code);
+      copy(type);
+    } catch {
+      copy(code);
+    }
+  }
+  return (
+    <section className="agent-local">
+      <div className="settings-title">
+        <button
+          type="button"
+          aria-label={tr("返回")}
+          title={tr("返回")}
+          onClick={onBack}
+        >
+          <ArrowLeft />
+        </button>
+        <div>
+          <small>CMComp · 当前设备</small>
+          <h1>本地设置</h1>
+        </div>
+        {dirty && <small className="settings-dirty">{tr("尚未保存")}</small>}
+        <button type="button" className="primary" onClick={store}>
+          <Check />
+          保存设置
+        </button>
+      </div>
+      <div className="settings-layout">
+        <div
+          role="tablist"
+          ref={nav}
+          className="settings-tabs panel"
+          aria-label={tr("设置分类")}
+          onKeyDown={(e) => {
+            const i = sections.findIndex(([id]) => id === section);
+            const direction = {
+              ArrowLeft: -1,
+              ArrowRight: 1,
+              ArrowDown: 1,
+              ArrowUp: -1,
+              Home: -i,
+              End: sections.length - 1 - i,
+            }[e.key];
+            if (direction == null) return;
+            e.preventDefault();
+            const index = (i + direction + sections.length) % sections.length;
+            choose(sections[index][0]);
+            nav.current.children[index].focus({ preventScroll: true });
+          }}
+        >
+          {sections.map(([id, title, Icon]) => (
+            <button
+              key={id}
+              type="button"
+              role="tab"
+              id={"tab-" + id}
+              aria-controls={"panel-" + id}
+              aria-selected={section === id}
+              tabIndex={section === id ? 0 : -1}
+              onClick={() => choose(id)}
+            >
+              <Icon aria-hidden="true" />
+              {tr(title)}
+            </button>
+          ))}
+        </div>
+        <div className="settings-content">
+          <div
+            role="tabpanel"
+            id="panel-model"
+            aria-labelledby="tab-model"
+            hidden={section !== "model"}
+          >
+            <section className="panel agent-box">
+              <h3>
+                <Sparkles />
+                模型接口
+              </h3>
+              <small>兼容支持工具调用的 Chat Completions 接口。</small>
+              <label>
+                接口地址
+                <input
+                  value={value.base || ""}
+                  placeholder="https://api.openai.com/v1 或本机接口"
+                  onChange={(e) =>
+                    set({ base: e.target.value.trim(), searchMode: "auto" })
+                  }
+                />
+              </label>
+              <div className="model-fields">
+                <label>
+                  模型名称
+                  <input
+                    placeholder="服务商提供的模型 ID"
+                    value={value.model || ""}
+                    onChange={(e) => set({ model: e.target.value.trim() })}
+                  />
+                </label>
+                <Secret
+                  label="API Key"
+                  value={value.key}
+                  placeholder="本机免密服务可留空"
+                  set={(key) => set({ key: key.trim() })}
+                />
+              </div>
+              <ModelPicker value={value} set={set} />
+              <Thinking value={value} set={set} />
+              <button disabled={testing} onClick={test}>
+                <Plug />
+                {testing ? "测试中…" : "测试模型连接"}
+              </button>
+              {report && <p role="status">{tr(report)}</p>}
+              <small>
+                {modelProxy
+                  ? "通过本机服务访问模型。"
+                  : "浏览器直接访问模型，接口需允许本站跨域访问。"}
+                品书助手可以搜索官网和本地清单。发送品书原图或修改数据前会先询问。
+              </small>
+              <button
+                className="primary"
+                onClick={() => {
+                  store();
+                  onChat();
+                }}
+              >
+                <Sparkles />
+                保存并打开品书助手
+              </button>
+            </section>
+            <section className="panel agent-box">
+              <h3>
+                <ShieldCheck />
+                {tr("助手权限")}
+              </h3>
+              {check("remember", "在这台设备记住模型密钥")}
+              <small>
+                默认仅本次窗口使用。勾选后以明文保存在此客户端本地存储，个人备份不含密钥。
+              </small>
+              {check("starredCuts", "允许助手读取星标社团头图")}
+              <small>
+                {
+                  "分析偏好时，开启后自动向模型发送星标社团头图样本。关闭时仅提供社团名，助手可据此搜索 Circle.ms。"
+                }
+              </small>
+            </section>
+          </div>
+          <div
+            role="tabpanel"
+            id="panel-search"
+            aria-labelledby="tab-search"
+            hidden={section !== "search"}
+          >
+            <section className="panel agent-box">
+              <h3>
+                <Search />
+                {tr("社团搜索")}
+              </h3>{" "}
+              {check("expandSearch", "社团列表扩展搜索")}
+              <small>
+                配置模型后，自动补充日文原名和常用别称。仅向模型发送搜索词。
+              </small>
+              {value.expandSearch && (
+                <>
+                  <label>
+                    {tr("扩词思考强度")}
+                    <select
+                      aria-label={tr("扩词思考强度")}
+                      className="model-choice"
+                      value={value.expandEffort ?? "auto"}
+                      onChange={(e) => set({ expandEffort: e.target.value })}
+                    >
+                      <option value="auto">
+                        {tr("优先关闭，否则用最低强度")}
+                      </option>
+                      <option value="low">{tr("低强度")}</option>
+                      <option value="default">{tr("模型默认")}</option>
+                    </select>
+                  </label>
+                  <small>
+                    {tr("扩词请求设置")} · {tr(expansionPolicy(value).label)}
+                  </small>
+                  <label>
+                    {tr("扩词等待时间")}
+                    <select
+                      aria-label={tr("扩词等待时间")}
+                      className="model-choice"
+                      value={expansionTimeout(value.expandTimeout)}
+                      onChange={(e) =>
+                        set({ expandTimeout: Number(e.target.value) })
+                      }
+                    >
+                      {expansionTimes.map((s) => (
+                        <option key={s} value={s}>
+                          {s} s
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                </>
+              )}
+            </section>{" "}
+            <section className="panel agent-box">
+              <h3>
+                <WandSparkles />
+                内置技能
+              </h3>
+              <button
+                onClick={() => {
+                  store();
+                  onExplore();
+                }}
+              >
+                按标记偏好筛选社团
+                <ChevronRight />
+              </button>
+              {onScan && (
+                <button
+                  onClick={() => {
+                    store();
+                    onScan();
+                  }}
+                >
+                  <Sparkles size={16} />
+                  从社交媒体寻找品书
+                  <ChevronRight />
+                </button>
+              )}
+              <small>
+                启动技能时会保存当前设置。自动关联仅补全可确定届次和来源的空白品书。
+              </small>
+            </section>
+          </div>
+          <div
+            role="tabpanel"
+            id="panel-connections"
+            aria-labelledby="tab-connections"
+            hidden={section !== "connections"}
+          >
+            <section className="panel agent-box">
+              <h3>
+                <RefreshCw />
+                社交媒体
+              </h3>
+              {!mobile && (
+                <>
+                  <small>
+                    已登录的 Chrome 可通过扩展读取社团原帖和配图。
+                    {desktop
+                      ? "使用「连接 X 网页」时，专用窗口会在登录成功后自动关闭。"
+                      : "在本站点击扩展图标，开启 X 和 Circle.ms 网页连接。"}
+                  </small>
+                  <XConnection />
+                </>
+              )}
+              <small>
+                Bluesky 使用公开接口。采集仅处理已填主页的社团，每批最多 10
+                个新账号。相同结果缓存 6 小时。
+              </small>
+            </section>
+            {!mobile && (
+              <section className="panel agent-box">
+                <h3>
+                  <BookOpen />
+                  Google 表格
+                </h3>
+                <GoogleOAuthSettings />
+              </section>
+            )}{" "}
+            <section className="panel agent-box">
+              <h3>
+                <Settings2 />
+                MCP 工具连接
+              </h3>
+              {!desktop ? (
+                <small>
+                  当前使用浏览器内置工具。外部 MCP 连接需要本机完整版。
+                </small>
+              ) : (
+                <>
+                  <small>
+                    转发到此窗口当前清单。请保持窗口打开。连接密钥单独保存在本机，持有者可以读取社团、备注和购买记录。
+                  </small>
+                  {check("enabled", "开启本机 MCP 连接")}
+                  {value.enabled && (
+                    <>
+                      {check("writable", "允许 MCP 写入当前清单")}
+                      <Secret
+                        label="MCP 连接密钥"
+                        value={value.bridgeKey}
+                        set={(bridgeKey) =>
+                          set({ bridgeKey: bridgeKey.trim() })
+                        }
+                      />
+                      <button onClick={() => set({ bridgeKey: newKey() })}>
+                        重新生成密钥
+                      </button>
+                      <small>
+                        {value.bridgeKey !== options.bridgeKey ||
+                        !options.enabled
+                          ? "请先保存设置，再复制配置"
+                          : tr(status)}
+                      </small>
+                      {info &&
+                        value.bridgeKey &&
+                        options.enabled &&
+                        value.bridgeKey === options.bridgeKey && (
+                          <>
+                            <div className="agent-buttons">
+                              {["TOML", "JSON"].map((type) => (
+                                <button key={type} onClick={() => config(type)}>
+                                  <Copy size={15} />
+                                  {copied === type
+                                    ? "已复制"
+                                    : type === "TOML"
+                                      ? "复制 Codex 配置"
+                                      : "复制 JSON"}
+                                </button>
+                              ))}
+                            </div>
+                            <small>
+                              配置包含连接密钥，粘贴到自己的 MCP 客户端。
+                            </small>
+                            {copied.length > 6 && (
+                              <textarea readOnly value={copied} />
+                            )}
+                          </>
+                        )}
+                    </>
+                  )}
+                </>
+              )}
+              <details>
+                <summary>可调用的 {tools.length} 个工具</summary>
+                {tools.map((tool) => (
+                  <p key={tool.name}>
+                    <code>{tool.name}</code>　{tr(tool.description)}
+                  </p>
+                ))}
+              </details>
+            </section>
+          </div>
+          <div
+            role="tabpanel"
+            id="panel-offline"
+            aria-labelledby="tab-offline"
+            hidden={section !== "offline"}
+          >
+            {!mobile && (
+              <section className="panel agent-box">
+                <h3>
+                  <HardDrive />
+                  {tr("安装与更新")}
+                </h3>
+                <Install />
+              </section>
+            )}
+            <OfflinePack t={t} />
+          </div>
+          <div
+            role="tabpanel"
+            id="panel-display"
+            aria-labelledby="tab-display"
+            hidden={section !== "display"}
+          >
+            <Preferences local={local} t={t} inherit={inherit} />
+            <LanguagePreference
+              preference={preference}
+              onLanguage={onLanguage}
+            />
+          </div>
+        </div>
+      </div>
+    </section>
+  );
+}

@@ -281,10 +281,13 @@ test("a background worker update prompts for manual reload without losing the se
   await page.goto(host + "/CMComp/");
   await page.waitForFunction(() => !!navigator.serviceWorker.controller);
   await button("本地设置").click();
+  await page.locator("#tab-offline").click();
   await button("检查更新").click();
   await page.getByText("已是最新版本").waitFor();
+  await page.locator("#tab-model").click();
   const input = page.getByLabel("模型名称", { exact: true });
   await input.fill("unsaved");
+  await page.locator("#tab-offline").click();
   version++;
   await page.evaluate(async () =>
     (await navigator.serviceWorker.ready).update(),
@@ -295,12 +298,14 @@ test("a background worker update prompts for manual reload without losing the se
   assert.equal(await button("检查更新").count(), 0);
   await button("摊位地图").click();
   await button("本地设置").click();
+  await page.locator("#tab-offline").click();
   await button("重新加载新版本").waitFor();
   await Promise.all([
     page.waitForEvent("load"),
     button("重新加载新版本").click(),
   ]);
   await button("本地设置").click();
+  await page.locator("#tab-offline").click();
   await button("检查更新").waitFor();
   assert.equal(await button("重新加载新版本").count(), 0);
 });

@@ -107,6 +107,11 @@ test("phone layouts keep localized controls, long links and item fields usable",
       document.documentElement.style.setProperty("--type-scale", "1.4");
     });
     await fit(".agent-local button");
+    for (const tab of await page.getByRole("tab").all()) {
+      await tab.tap();
+      await fit(".settings-tabs button");
+      await fit(".settings-content [role=tabpanel]:visible");
+    }
     await page.close();
   }
 });
