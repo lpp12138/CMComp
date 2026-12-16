@@ -83,7 +83,7 @@ test("empty chat searches Circle by day, then saves and revokes automatic starre
     const request = route.request().postDataJSON();
     asks.push(request);
     const message =
-      asks.length === 1
+      asks.length === 1 || asks.length === 6
         ? {
             role: "assistant",
             content: "INTERMEDIATE",
@@ -103,7 +103,13 @@ test("empty chat searches Circle by day, then saves and revokes automatic starre
             content:
               "<think>HIDDEN</think>OK" +
               asks.length +
-              (asks.length === 2 ? " " + circle : ""),
+              (asks.length === 2
+                ? " " + circle
+                : asks.length === 7
+                  ? " " + circle
+                  : asks.length === 8
+                    ? " [[cards:1]]"
+                    : ""),
           };
     return route.fulfill({ json: { message } });
   });
@@ -182,5 +188,21 @@ test("empty chat searches Circle by day, then saves and revokes automatic starre
   await button("偏好推荐").click();
   await page.getByText("OK5").waitFor();
   assert.doesNotMatch(JSON.stringify(asks[4]), /base64|blob:/);
+  // Ask again after a real directory search. The follow-up refers to a
+  // card by number only and must still open the cached booth.
+  await button("清空对话").click();
+  await button("在 Circle 搜索第二天的蔚蓝档案社团").click();
+  await page.getByText("OK7 " + circle, { exact: true }).waitFor();
+  await page.getByLabel("向品书助手提问").fill("刚才那家呢？");
+  await button("发送问题").click();
+  await page.getByText("OK8", { exact: true }).waitFor();
+  assert.equal(await page.locator(".ac-card").count(), 2);
+  assert.equal(searches.length, 2);
+  assert.doesNotMatch(await page.locator(".ac-panel").innerText(), /\[\[cards/);
+  await page.locator(".ac-open").last().click();
+  assert.equal(
+    await page.locator("dialog[open] h3").first().innerText(),
+    circle,
+  );
   assert.deepEqual(errors, []);
 });

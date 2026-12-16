@@ -641,3 +641,124 @@ test("search follows provider origin, regardless of the selected model", async (
     /未启用/,
   );
 });
+
+test("a web-only lead gets a targeted lookup within the same budget and excludes favorites on follow-up", async (t) => {
+  const config = { base: "https://ollama.com/v1", key: "fixture" };
+  let requests = 0,
+    web = 0;
+  t.mock.method(globalThis, "fetch", async () => {
+    web++;
+    return Response.json({
+      results: [{ title: "C109 · Moon Press", snippet: "Day 2" }],
+    });
+  });
+  const ctx = workspace({
+    capabilities: { catalog: true, webSearch: true },
+    modelSettings: () => config,
+    searchOfficial: async (query) => {
+      assert.equal(query, "Moon Press");
+      return {
+        results: [
+          booth,
+          { id: "found", name: "ＭＯＯＮ　ＰＲＥＳＳ", day: 2, marked: false },
+        ],
+      };
+    },
+  });
+  const reports = [];
+  const answer = await runAgentTurn({
+    question: "再给我几个没有收藏的选择",
+    history: [{ role: "assistant", cards: [booth] }],
+    signal: new AbortController().signal,
+    getContext: () => ctx,
+    report: (r) => reports.push(r),
+    complete: async ({ messages, tools }) => {
+      requests++;
+      if (requests === 1) {
+        assert.match(messages[0].content, /未收藏/);
+        assert.deepEqual(JSON.parse(messages[1].content).cards, []);
+        return { tool_calls: [call("web_search", { query: "C109 game" })] };
+      }
+      if (requests === 2) return { content: "Unverified Moon Press" };
+      if (requests === 3) {
+        assert.ok(
+          tools.every((t) =>
+            ["get_circle", "web_catalog", "search_circles"].includes(
+              t.function.name,
+            ),
+          ),
+        );
+        assert.equal(reports.length, 0);
+        return { tool_calls: [call("web_catalog", { query: "Moon Press" })] };
+      }
+      assert.deepEqual(tools, []);
+      const rows = JSON.parse(messages.at(-1).content).results;
+      assert.deepEqual(
+        rows.map((r) => r.id),
+        ["found"],
+      );
+      return {
+        content: "月亮社，具体商品未确认。\n[[cards:" + rows[0].card + "]]",
+      };
+    },
+  });
+  assert.equal(answer, "月亮社，具体商品未确认。");
+  assert.equal(web, 1);
+  assert.equal(requests, 4);
+  assert.deepEqual(
+    reports.map((r) => r.matches.map((m) => m.id)),
+    [["found"]],
+  );
+});
+
+test("card selection separates same-name tables, works on follow-ups and drops stale references", async () => {
+  const ctx = workspace();
+  ctx.t.booths = [booth, { ...booth, id: "second", day: 2 }];
+  const history = [
+    { role: "assistant", cards: [booth, { id: "deleted" }, { id: "second" }] },
+  ];
+  const reports = [];
+  const ask = (content) =>
+    runAgentTurn({
+      question: "第二天那个呢",
+      history,
+      getContext: () => ctx,
+      signal: new AbortController().signal,
+      report: (r) => reports.push(r),
+      complete: async ({ messages }) => {
+        assert.deepEqual(
+          JSON.parse(messages[1].content).cards.map((r) => r.id),
+          ["circle", "second"],
+        );
+        return { content };
+      },
+    });
+  assert.equal(
+    await ask("<think>[[cards:1]]</think>第二天这个。\n[[cards:2,99,2]]"),
+    "第二天这个。",
+  );
+  assert.deepEqual(
+    reports[0].matches.map((m) => m.id),
+    ["second"],
+  );
+  assert.equal(await ask("お花 不符合。[[cards:none]]"), "お花 不符合。");
+  assert.equal(reports.length, 1);
+});
+
+test("plain answers tolerate width, whitespace and case variations without showing nearby matches", async () => {
+  const { finalCards } = await import("../src/chatResults.js");
+  const groups = [
+    {
+      matches: [
+        { name: "ＡＲＴ　ＣＬＵＢ", id: "full" },
+        { name: "Art", id: "short" },
+        { name: "Lu", id: "partial" },
+      ],
+    },
+  ];
+  assert.deepEqual(
+    finalCards(groups, "推荐 Art   Club", false).matches.map((r) => r.id),
+    ["full"],
+  );
+  assert.equal(finalCards(groups, "Start here", false), undefined);
+});

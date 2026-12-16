@@ -277,7 +277,8 @@ export function AgentChat({
       return [
         {
           role: "assistant",
-          content: JSON.stringify({ query: l.catalogQuery, cards }),
+          query: l.catalogQuery,
+          cards,
         },
       ];
     });
