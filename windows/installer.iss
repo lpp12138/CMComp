@@ -33,12 +33,13 @@ ja.RuntimeError=Microsoft Edge WebView2 をインストールできません。�
 
 [Files]
 Source: "..\output\MicrosoftEdgeWebview2Setup.exe"; Flags: dontcopy
-Source: "..\output\win-x64\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs
+Source: "..\output\win-x64\*"; Excludes: "\wwwroot\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs
+Source: "..\output\windows\*"; Excludes: "\index.html"; DestDir: "{app}\wwwroot"; Flags: ignoreversion recursesubdirs
+Source: "..\output\windows\index.html"; DestDir: "{app}\wwwroot"; DestName: "index.pending"; Flags: ignoreversion
+Source: "..\output\bundles.txt"; DestDir: "{app}\wwwroot"; Flags: ignoreversion
 
-[InstallDelete]
-; Only remove obsolete Vite bundles in the app-owned content directory.
-Type: files; Name: "{app}\wwwroot\assets\*.js"
-Type: files; Name: "{app}\wwwroot\assets\*.css"
+[UninstallDelete]
+Type: files; Name: "{app}\wwwroot\index.html"
 
 [Icons]
 Name: "{userprograms}\CMComp"; Filename: "{app}\CMComp.exe"
@@ -48,6 +49,53 @@ Name: "{userdesktop}\CMComp"; Filename: "{app}\CMComp.exe"
 Filename: "{app}\CMComp.exe"; Description: "{cm:LaunchProgram,CMComp}"; Flags: nowait postinstall skipifsilent
 
 [Code]
+function MoveFileEx(Source, Target: String; Flags: Cardinal): LongBool;
+  external 'MoveFileExW@kernel32.dll stdcall';
+
+procedure PublishIndex;
+var
+  Root: String;
+begin
+  Root := ExpandConstant('{app}\wwwroot\');
+  { Swap on the same volume only after all bundles are available. }
+  if not MoveFileEx(Root + 'index.pending', Root + 'index.html', 1) then
+    RaiseException(SysErrorMessage(DLLGetLastError));
+end;
+
+procedure RemoveOldBundles(Pattern: String; Bundles: TStringList);
+var
+  Folder: String;
+  Entry: TFindRec;
+begin
+  Folder := ExpandConstant('{app}\wwwroot\assets\');
+  if FindFirst(Folder + Pattern, Entry) then
+  try
+    repeat
+      if Bundles.IndexOf(Entry.Name) < 0 then
+        if not DeleteFile(Folder + Entry.Name) then
+          Log('Could not remove obsolete bundle ' + Entry.Name);
+    until not FindNext(Entry);
+  finally
+    FindClose(Entry);
+  end;
+end;
+
+procedure CurStepChanged(CurStep: TSetupStep);
+var
+  Bundles: TStringList;
+begin
+  if CurStep <> ssPostInstall then Exit;
+  Bundles := TStringList.Create;
+  try
+    Bundles.LoadFromFile(ExpandConstant('{app}\wwwroot\bundles.txt'));
+    PublishIndex;
+    RemoveOldBundles('*-????????.js', Bundles);
+    RemoveOldBundles('*-????????.css', Bundles);
+  finally
+    Bundles.Free;
+  end;
+end;
+
 function HasWebView2(Root: Integer): Boolean;
 var
   Version: String;
