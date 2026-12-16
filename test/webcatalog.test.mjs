@@ -71,6 +71,7 @@ function fixture(status = 200, file, retryAfter = "120") {
     visits,
     focused,
     advance: (ms) => (time += ms),
+    recover: () => (status = 200),
   };
 }
 
@@ -496,4 +497,18 @@ test("a 429 with no Retry-After cools down across requests and expires", async (
   assert.deepEqual(mapRequest({ day: 1, block: "", spaces: ["A01A"] }).spaces, [
     "A01",
   ]);
+});
+
+test("resume after throttling and repeated searches after errors revisit the list", async () => {
+  for (const status of [429, 503]) {
+    const { run, visits, advance, recover } = fixture(status);
+    const search = { action: "search", query: "MochiPeach" };
+    await assert.rejects(run(search), status === 429 ? /限流/ : /503/);
+    assert.equal((await run({ action: "watch" })).status, "idle");
+    advance(120001);
+    recover();
+    const result = await run(status === 429 ? { action: "resume" } : search);
+    assert.equal(result.status, "ready");
+    assert.deepEqual(visits, [visits[0], visits[0]]);
+  }
 });

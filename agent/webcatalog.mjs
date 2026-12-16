@@ -1057,6 +1057,7 @@ export function createWebCatalog(
         timeout: 25000,
       });
       if (response?.status() === 429) {
+        failed.add(page);
         recordLimit(response);
         await remember(last, next, true);
         checkLimit();
@@ -1330,7 +1331,9 @@ export function createWebCatalog(
         checkLimit();
         return result;
       }
-      const pages = context.pages().filter((page) => page !== warmMap?.page);
+      const tabs = context.pages().filter((page) => page !== warmMap?.page);
+      // A failed tab may be reused for navigation, never for reading results.
+      const pages = tabs.filter((page) => !failed.has(page));
       const active = await Promise.all(
         pages.map(async (page) => {
           if (!official(page)) return false;
@@ -1342,9 +1345,8 @@ export function createWebCatalog(
       const current =
         pages.find((p, i) => active[i]) || pages.findLast(official);
       let page = search
-        ? pages.find((p) => p.url() === url.href && !failed.has(p))
+        ? pages.find((p) => p.url() === url.href)
         : current;
-      if (action === "resume" && failed.has(page)) page = null;
       if (action !== "watch" && action !== "read" && action !== "open") {
         checkLimit();
       }
@@ -1360,21 +1362,22 @@ export function createWebCatalog(
         page =
           pages.find((p) => p.url() === "about:blank") ||
           current ||
+          tabs.find((p) => failed.has(p)) ||
           (await context.newPage());
         signal?.throwIfAborted();
+        failed.add(page);
         const response = await page
           .goto(url.href, { waitUntil: "domcontentloaded", timeout: 25000 })
           .catch(() => {
             throw Error("目录未能加载，可在网页加载完成后读取当前页");
           });
         if (response?.status() === 429) {
-          failed.add(page);
           recordLimit(response);
           await remember(url.href, next, true);
           checkLimit();
         }
-        failed.delete(page);
         if (response?.status() === 401) {
+          failed.delete(page);
           await requestLogin(search ? url.href : last, restoreFrom);
           return login;
         }
@@ -1382,6 +1385,7 @@ export function createWebCatalog(
           throw Error(
             "Circle.ms 返回 HTTP " + response.status() + "，请在目录窗口查看",
           );
+        failed.delete(page);
       }
       signal?.throwIfAborted();
       if (action === "open") {
