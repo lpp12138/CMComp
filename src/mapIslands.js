@@ -1,5 +1,5 @@
 import { available } from "./layout.js";
-import { desks, visibleTables } from "./venueData.js";
+import { desks } from "./venueData.js";
 
 // Printed coordinates are rounded, even within one uninterrupted row.
 const tolerance = 0.03;
@@ -68,29 +68,28 @@ function islandBoxes(hidden) {
 
 export function islandView(day, floor, marked, radius = 1) {
   const codes = new Set();
-  for (const [code, rows] of marked) {
-    const p = desks.get(code);
-    if (!p || p.floor !== floor || p.cell.corporate || !available(p.cell, day))
+  const cells = grid(floor).filter(({ desk }) => available(desk.cell, day));
+  for (const [index, { desk: p }] of cells.entries()) {
+    if (p.cell.corporate) {
+      codes.add(p.code);
       continue;
-    if (!rows.some((b) => !b.catalog || b.marked || b.hasItems || b.team))
+    }
+    const rows = marked.get(p.code);
+    if (!rows?.some((b) => !b.catalog || b.marked || b.hasItems || b.team))
       continue;
-    codes.add(code);
+    codes.add(p.code);
     if (!radius) continue;
+    // Scan the x-sorted grid in both directions, including diagonal neighbors.
     const reach = (radius + tolerance) * p.w;
-    const area = { x: p.x - reach, y: p.y - reach, w: 2 * reach, h: 2 * reach };
-    for (const q of visibleTables(floor, area, day)) {
-      if (
-        q.group === p.group &&
-        Math.max(Math.abs(q.x - p.x), Math.abs(q.y - p.y)) <= reach
-      )
-        codes.add(q.code);
+    for (const step of [-1, 1]) {
+      for (let i = index + step; cells[i]; i += step) {
+        const q = cells[i].desk;
+        if (Math.abs(q.x - p.x) > reach) break;
+        if (q.group === p.group && Math.abs(q.y - p.y) <= reach)
+          codes.add(q.code);
+      }
     }
   }
-  const hidden = new Set();
-  for (const entry of grid(floor)) {
-    const p = entry.desk;
-    if (p.cell.corporate) codes.add(p.code);
-    else if (!codes.has(p.code) && available(p.cell, day)) hidden.add(entry);
-  }
+  const hidden = new Set(cells.filter(({ desk }) => !codes.has(desk.code)));
   return { codes, boxes: islandBoxes(hidden) };
 }
