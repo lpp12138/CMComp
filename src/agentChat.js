@@ -93,6 +93,10 @@ export function chatTools({
           },
         };
       }
+      if (name === "search_circles" || name === "recommend_circles")
+        description =
+          "仅查询用户自己的品书库或队伍清单，不用于查找新社团或核对参展。" +
+          description;
       if (name === "web_catalog" && searchOfficial)
         description =
           "按 query 从 Circle.ms 官网搜索一屏社团，可用 day 限定日期。优先查网页线索中实际参展的社团原名或作者名，不要把多个关键词拼在一起。结果自动缓存，选用返回的 card 编号即可展示卡片，无需 apply。省略 query 和 day 时读取当前网页。";
@@ -193,12 +197,11 @@ export async function runAgentTurn({
     checks = new Map();
   function checkRow(row) {
     const live = catalogRows.get(row.id);
-    const saved = current().t.booths.find((b) => b.id === row.id);
     const check = compareCircle(
-      { ...saved, ...row, ...live },
+      live || row,
       webLeads,
       initial.t.event,
-      live ? "circle" : linked(saved) ? "cache" : null,
+      live ? "circle" : null,
     );
     checks.set(row.id, check);
     return { ...row, crossCheck: check };
@@ -209,6 +212,8 @@ export async function runAgentTurn({
     retryLookup = false;
   let remainingCalls = 6,
     catalogCalls = 0;
+  const discovery = () =>
+    analyzeStars || webQueries.size > 0 || catalogCalls > 0;
   let fresh = analyzeStars,
     starredOnly = false;
   function reference(row) {
@@ -233,18 +238,16 @@ export async function runAgentTurn({
   });
   async function resolveRecommendations(answer) {
     if (!/^\s*(?:[-*•]|\d+[.)、．])/mu.test(answer)) return [];
-    const pool = new Map(
-      current()
-        .t.booths.filter(linked)
-        .map((b) => [b.id, b]),
-    );
-    for (const [id, row] of catalogRows)
-      pool.set(id, { ...pool.get(id), ...row });
     const match = () =>
-      recommendedBooths(answer, webLeads, [...pool.values()], initial.t.event);
+      recommendedBooths(
+        answer,
+        webLeads,
+        [...catalogRows.values()],
+        initial.t.event,
+      );
     let items = match();
     // Only follow up if the model already chose the official directory.
-    // Reuse its remaining allowance, never retry a failed or repeated query.
+    // One targeted follow-up within the six-call budget, after successful reads only.
     const candidate = items.find(
       (item) =>
         !item.row &&
@@ -255,7 +258,7 @@ export async function runAgentTurn({
       candidate &&
       !starredOnly &&
       catalogTerms.size &&
-      catalogCalls < 2 &&
+      catalogCalls === catalogTerms.size &&
       remainingCalls &&
       current().capabilities?.catalog
     ) {
@@ -274,7 +277,6 @@ export async function runAgentTurn({
           for (const row of result.results || []) {
             if (!row.id || !row.name) continue;
             catalogRows.set(row.id, row);
-            pool.set(row.id, row);
           }
           items = match();
         } catch {
@@ -287,8 +289,11 @@ export async function runAgentTurn({
   }
   async function finish(content) {
     const { answer, selection } = parseReply(content);
-    const sources =
-      selection?.length || (!groups.length && !webQueries.size)
+    // Once discovery starts, only live Circle rows can back a booth card.
+    // Prior cards remain usable for direct follow-ups about a known booth.
+    const sources = discovery()
+      ? groups.filter((group) => group.official)
+      : selection?.length || !groups.length
         ? [...previous, ...groups]
         : groups;
     let cards = finalCards(sources, answer, fresh, selection, checks);
@@ -327,6 +332,11 @@ export async function runAgentTurn({
     if (cards) {
       for (const match of cards.matches) {
         if (checks.has(match.id)) match.evidence = checks.get(match.id);
+        const live = catalogRows.get(match.id);
+        if (live) {
+          const { name, author, day, hall, space } = live;
+          match.directory = { name, author, day, hall, space };
+        }
       }
       report(cards);
     }
@@ -453,10 +463,8 @@ export async function runAgentTurn({
       analyzeStars && initial.capabilities?.webSearch && !webQueries.size;
     const available = offered.filter(({ function: { name } }) => {
       if (webFirst) return name === "web_search";
-      if (
-        retryLookup &&
-        !["search_circles", "web_catalog", "get_circle"].includes(name)
-      )
+      if (retryLookup && name !== "web_catalog") return false;
+      if (discovery() && ["search_circles", "recommend_circles"].includes(name))
         return false;
       if (name === "web_search") return !webFailed && webQueries.size < 2;
       if (name === "web_catalog") return catalogCalls < 2;
@@ -545,6 +553,14 @@ export async function runAgentTurn({
         )
           fresh = true;
         if (name === "web_search" && args.marked === true) starredOnly = true;
+        if (
+          discovery() &&
+          (["search_circles", "recommend_circles"].includes(name) ||
+            (name === "get_circle" && !catalogRows.has(args.id)))
+        )
+          throw Error(
+            "请用当届 Circle.ms 官网目录核对，无法连接时仅列网页候选。",
+          );
         const id = args.id || args.boothId;
         const booth = id ? ctx.t.booths.find((b) => b.id === id) : null;
         if (id && !booth) throw Error("没有找到该摊位");
@@ -661,7 +677,7 @@ export async function runAgentTurn({
               webLeads.push({ ...lead, source: offset + lead.source });
             // The model may issue directory and web calls in either order.
             const existing = new Map();
-            for (const group of [...previous, ...groups])
+            for (const group of groups.filter((g) => g.official))
               for (const row of group.matches) existing.set(row.id, row);
             const crossChecks = [...existing.values()].map((row) => {
               const { card, crossCheck } = checkRow(row);
@@ -669,7 +685,9 @@ export async function runAgentTurn({
             });
             result = { ...result, results, crossChecks };
           }
-          if (name === "web_catalog" && result.results)
+          if (name === "web_catalog" && result.results) {
+            for (const row of result.results)
+              if (row.id && row.name) catalogRows.set(row.id, row);
             result = {
               ...result,
               results: result.results
@@ -679,6 +697,7 @@ export async function runAgentTurn({
                 .slice(0, 10)
                 .map(catalogEntry),
             };
+          }
           if (
             search &&
             webLeads.length &&
@@ -719,7 +738,7 @@ export async function runAgentTurn({
           onSearchFailure();
           result = {
             error:
-              "联网搜索不可用。使用可用的目录或本地清单核对，说明查询范围，勿编造网页资料。",
+              "联网搜索不可用。仅用当届官网目录核对，不用本地清单补齐，说明查询范围。",
           };
         } else result = { error: error.message };
       }
@@ -733,13 +752,14 @@ export async function runAgentTurn({
             ? (result.results || []).filter((r) => r.id && r.name)
             : [];
       if (matches.length) {
-        if (name === "web_catalog") {
-          for (const row of matches) catalogRows.set(row.id, row);
-        }
         const rows = matches.map((row) =>
           reference(webLeads.length ? checkRow(row) : row),
         );
-        groups.push({ matches: rows, catalogQuery });
+        groups.push({
+          matches: rows,
+          catalogQuery,
+          official: name === "web_catalog",
+        });
         result = name === "get_circle" ? rows[0] : { ...result, results: rows };
       }
       messages.push({

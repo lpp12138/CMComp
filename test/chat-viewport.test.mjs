@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { settleChatScreen } from "../src/feed.js";
+import { settleChatScreen, chatScreenRows } from "../src/feed.js";
 
 const url = "https://webcatalog.circle.ms/circle/list?keyword=flowers";
 const empty = { url, status: "empty", rows: [], visibleIds: [] };
@@ -48,18 +48,14 @@ test("watch stops at a changed URL, ignores unrelated cuts and keeps original ro
   assert.equal(await switched, empty);
 });
 
-test("painted or cached cards need no watch, empty results stop after a bounded wait", async (t) => {
+test("painted cards need no watch, empty results stop after a bounded wait", async (t) => {
   t.mock.timers.enable({ apis: ["setTimeout"] });
-  for (const frame of [
-    ready,
-    { ...ready, rows: [] },
-    { ...empty, status: "login" },
-  ]) {
+  for (const frame of [ready, { ...empty, status: "login" }]) {
     assert.equal(await settleChatScreen(frame, assert.fail, signal), frame);
   }
   let calls = 0;
   const result = settleChatScreen(
-    empty,
+    { ...ready, rows: [] },
     async () => {
       calls++;
       return empty;
@@ -93,4 +89,52 @@ test("cancellation, authentication and throttling stop polling", async (t) => {
   );
   t.mock.timers.tick(300);
   await assert.rejects(limited, /429/);
+});
+
+test("chat only returns visible fresh records, using personal data for actions and flags", () => {
+  const saved = {
+    webId: "1",
+    id: "personal",
+    name: "Old",
+    day: 2,
+    hall: "西1",
+    space: "X01",
+    author: "Stale",
+    marked: true,
+    menuUrl: "private",
+  };
+  const booths = [
+    saved,
+    { ...saved, webId: "2", id: "stale" },
+    { ...saved, webId: "3", id: "offscreen" },
+  ];
+  const fresh = { webId: "1", name: "Live", day: 1, space: "ム-３９Ａ" };
+  const screen = {
+    visibleIds: ["1", "2", "1", "4"],
+    rows: [fresh, { ...fresh, webId: "3" }, { ...fresh, webId: "4" }],
+  };
+  assert.deepEqual(chatScreenRows(screen, booths, 1), [
+    {
+      id: "personal",
+      webId: "1",
+      name: "Live",
+      day: 1,
+      hall: "东3",
+      space: "ム39a",
+      author: undefined,
+      marked: true,
+      hasMenu: true,
+    },
+  ]);
+  assert.deepEqual(chatScreenRows(screen, booths, 2), []);
+  assert.deepEqual(chatScreenRows({ ...screen, rows: [] }, booths), []);
+  assert.deepEqual(chatScreenRows({ ...screen, visibleIds: [] }, booths), []);
+  assert.deepEqual(
+    chatScreenRows({ ...screen, rows: [{ ...fresh, space: "" }] }, booths),
+    [],
+  );
+  assert.equal(
+    chatScreenRows({ rows: [{ ...fresh, author: "New" }] }, booths)[0].author,
+    "New",
+  );
 });

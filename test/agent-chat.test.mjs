@@ -1014,3 +1014,108 @@ test("web-only recommendations resolve the consignment host using the remaining 
     { name: "Unknown Circle", url: "https://example.org/unknown" },
   ]);
 });
+
+test("personal search excludes transient directory and map rows", async () => {
+  const ctx = workspace();
+  ctx.t.booths.push({
+    ...booth,
+    id: "passive",
+    name: "Cached",
+    marked: false,
+    catalog: true,
+    webId: "1",
+  });
+  const { results } = await action(ctx, [
+    call("search_circles", {}),
+    call("recommend_circles", {}),
+  ]);
+  for (const result of results)
+    assert.deepEqual(
+      result.results.map((b) => b.id),
+      ["circle"],
+    );
+});
+
+test("old cards and identical cached names never validate web leads, even with an explicit reference", async (t) => {
+  const ctx = workspace({
+    capabilities: { catalog: true, webSearch: true },
+    modelSettings: () => ({ base: "https://ollama.com/v1", key: "fixture" }),
+    searchOfficial: async () => ({ results: [] }),
+  });
+  ctx.t.booths = [
+    { ...booth, webId: "123", catalog: true, marked: false, name: "Flower" },
+  ];
+  t.mock.method(globalThis, "fetch", async () =>
+    Response.json({
+      results: [
+        {
+          title: "C109 Flower",
+          snippet: "Day 1",
+          url: "https://example.org/flower",
+        },
+      ],
+    }),
+  );
+  const reports = [];
+  let step = 0;
+  await runAgentTurn({
+    question: "推荐社团",
+    history: [{ role: "assistant", cards: ctx.t.booths }],
+    signal: new AbortController().signal,
+    getContext: () => ctx,
+    report: (r) => reports.push(r),
+    complete: async ({ tools }) => {
+      if (++step === 1)
+        return { tool_calls: [call("web_search", { query: "flowers" })] };
+      assert.ok(
+        !tools.some((t) =>
+          ["search_circles", "recommend_circles"].includes(t.function.name),
+        ),
+      );
+      if (step === 2)
+        return { tool_calls: [call("web_catalog", { query: "Flower" })] };
+      return { content: "1. **Flower**（待核实）\n[[cards:1]]" };
+    },
+  });
+  assert.deepEqual(reports[0].matches, []);
+  assert.equal(reports[0].leads[0].name, "Flower");
+});
+
+test("fresh Circle card and cross-check ignore older same-ID creator data", async (t) => {
+  const ctx = workspace({
+    capabilities: { catalog: true, webSearch: true },
+    modelSettings: () => ({ base: "https://ollama.com/v1", key: "fixture" }),
+    searchOfficial: async () => ({
+      results: [
+        { id, webId: "1", name: "Bloom", day: 2, hall: "东3", space: "ム39b" },
+      ],
+    }),
+  });
+  ctx.t.booths = [{ ...booth, webId: "1", socialUrl: "https://x.com/oldname" }];
+  t.mock.method(globalThis, "fetch", async () =>
+    Response.json({
+      results: [
+        {
+          title: "C109",
+          snippet: "Art",
+          url: "https://x.com/oldname/status/321",
+        },
+      ],
+    }),
+  );
+  const replies = [
+    { tool_calls: [call("web_search", { query: "art" })] },
+    { tool_calls: [call("web_catalog", { query: "Bloom" })] },
+    { content: "Bloom [[cards:1]]" },
+  ];
+  let cards;
+  await runAgentTurn({
+    question: "推荐",
+    signal: new AbortController().signal,
+    getContext: () => ctx,
+    report: (r) => (cards = r),
+    complete: async () => replies.shift(),
+  });
+  assert.equal(cards.matches[0].directory.space, "ム39b");
+  assert.equal(cards.matches[0].evidence.status, "unmatched");
+});

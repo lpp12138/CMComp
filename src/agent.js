@@ -4,6 +4,7 @@ import { socialLinks } from "./social.js";
 import { browserRequest, probeExtension } from "./browserTools.js";
 import { desktop, mobile, modelProxy } from "./runtime.js";
 import { complete } from "../agent/model.js";
+import { listBooths } from "./library.js";
 import { searchCircles } from "./discovery.js";
 import { tools } from "../agent/tools.js";
 import genres from "./genres.json" with { type: "json" };
@@ -145,7 +146,8 @@ export async function applyMenus(rows, { api, viewGit, load, t }, signal) {
   if (viewGit) throw Error("合并地图只读，请返回个人版");
   const current = await api("team");
   if (current.id !== t.id) throw Error("当前清单已切换");
-  let count = 0, virtual;
+  let count = 0,
+    virtual;
   try {
     for (const row of rows) {
       signal?.throwIfAborted();
@@ -243,7 +245,12 @@ export async function dispatchTool(name, args = {}, ctx, signal) {
     const { limit, ...params } = args;
     const options =
       name === "recommend_circles" ? { ...params, preferred: true } : params;
-    const found = searchCircles(t.booths, t.items, options, preferences).filter(
+    const found = searchCircles(
+      listBooths(t, isLocal),
+      t.items,
+      options,
+      preferences,
+    ).filter(
       (b) =>
         (args.marked !== false || !b.marked) &&
         (args.hasMenu !== false || !(b.imageUrl || b.menuUrl)),

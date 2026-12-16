@@ -5,7 +5,12 @@ import { Search, ExternalLink } from "lucide-react";
 import { canExpand, findWords } from "./queryExpansion.js";
 import { agentRequest } from "./agent.js";
 import { personalApi } from "./personal.js";
-import { appendScreen, createScrollGate, settleChatScreen } from "./feed.js";
+import {
+  appendScreen,
+  createScrollGate,
+  settleChatScreen,
+  chatScreenRows,
+} from "./feed.js";
 import "./webcatalog.css";
 
 export function Countdown({ until }) {
@@ -162,7 +167,12 @@ export function useFeed(active, booths, load, options) {
     try {
       let result = await agentRequest(
         "webcatalog",
-        { action, query, day: selectedDay, known: known.current },
+        {
+          action,
+          query,
+          day: selectedDay,
+          known: chatSignal ? {} : known.current,
+        },
         ctrl.signal,
       );
       if (ctrl.signal.aborted) return;
@@ -172,7 +182,7 @@ export function useFeed(active, booths, load, options) {
           () =>
             agentRequest(
               "webcatalog",
-              { action: "watch", known: known.current },
+              { action: "watch", known: {} },
               ctrl.signal,
             ),
           ctrl.signal,
@@ -323,44 +333,12 @@ export function useFeed(active, booths, load, options) {
       .map((id) => byId.get(id))
       .filter(Boolean),
     async searchForChat(query, selectedDay = 0, signal) {
-      // Share the same official viewport and cache as the directory. Return
-      // only this screen, even if previous pages already exist locally.
       const result = await run("search", query, selectedDay, 0, signal);
       signal.throwIfAborted();
       if (!result) throw Error("已取消");
-      const ids = new Set(
-        result.visibleIds ?? result.rows.map((row) => row.webId),
-      );
       const state = await personalApi("team", "GET", undefined, event);
       signal.throwIfAborted();
-      const lookup = new Map(
-        state.booths.filter((b) => ids.has(b.webId)).map((b) => [b.webId, b]),
-      );
-      const results = [...ids]
-        .map((id) => lookup.get(id))
-        .filter((b) => b && (!selectedDay || b.day === selectedDay))
-        .map(
-          ({
-            id,
-            name,
-            day,
-            hall,
-            space,
-            author,
-            marked,
-            menuUrl,
-            imageUrl,
-          }) => ({
-            id,
-            name,
-            day,
-            hall,
-            space,
-            author,
-            marked,
-            hasMenu: !!(menuUrl || imageUrl),
-          }),
-        );
+      const results = chatScreenRows(result, state.booths, selectedDay);
       return {
         results,
         total: results.length,

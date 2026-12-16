@@ -18,6 +18,7 @@ import { runAgentTurn } from "./agentChat.js";
 import { chatCompletion } from "./model.js";
 import { purchasedQuantity } from "./shopping.js";
 import { Art } from "./Art.jsx";
+import { listBooths } from "./library.js";
 import { searchCircles } from "./discovery.js";
 import { useVisibleCuts } from "./useVisibleCuts.js";
 import "./agent-chat.css";
@@ -106,8 +107,10 @@ function BoothCards({ matches, index, onDetails, onMap, menu, batch = 3 }) {
   if (!rows.length) return null;
   return (
     <section className="ac-cards">
-      {rows.slice(0, limit).map(({ id, reasons, evidence }) => {
-        const b = index.get(id);
+      {rows.slice(0, limit).map(({ id, reasons, evidence, directory }) => {
+        const b = directory
+          ? { ...index.get(id), ...directory }
+          : index.get(id);
         const hint = reasons?.length
           ? reasons.map(reason).join(" · ")
           : b.author || b.genre;
@@ -174,7 +177,7 @@ function shortcutRows(i, ctx, index) {
   const { booths, items } = ctx.t;
   if (i === 0)
     return searchCircles(
-      booths,
+      listBooths(ctx.t, ctx.isLocal),
       items,
       { preferred: true },
       ctx.preferences,
