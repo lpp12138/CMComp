@@ -2,6 +2,25 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { settings, saveSettings } from "../src/agent.js";
 
+test("upgrading moves an implicitly persisted MCP key to the current tab", () => {
+  globalThis.localStorage = {
+    "cmcomp.agent": JSON.stringify({
+      base: "https://a.invalid",
+      key: "model",
+      remember: true,
+      bridgeKey: "legacy",
+      enabled: true,
+    }),
+  };
+  globalThis.sessionStorage = {};
+  assert.equal(settings().bridgeKey, "legacy");
+  assert.equal(JSON.parse(localStorage["cmcomp.agent"]).bridgeKey, undefined);
+  assert.equal(settings().bridgeKey, "legacy");
+  globalThis.sessionStorage = {};
+  assert.equal(settings().bridgeKey, undefined);
+  assert.equal(settings().key, "model");
+});
+
 test("model session keys stay with their provider across tabs and reloads", () => {
   globalThis.localStorage = {};
   const first = (globalThis.sessionStorage = {});
@@ -20,7 +39,12 @@ test("model and MCP keys have independent lifetimes", () => {
   for (const remember of [false, true])
     for (const rememberBridge of [false, true]) {
       globalThis.sessionStorage = {};
-      saveSettings({ remember, rememberBridge, key: "model", bridgeKey: "mcp" });
+      saveSettings({
+        remember,
+        rememberBridge,
+        key: "model",
+        bridgeKey: "mcp",
+      });
       assert.equal(settings().key, "model");
       assert.equal(settings().bridgeKey, "mcp");
       globalThis.sessionStorage = {};

@@ -21,6 +21,19 @@ export function settings() {
   try {
     const saved = JSON.parse(localStorage["cmcomp.agent"] || "{}");
     const tab = JSON.parse(sessionStorage["cmcomp.agent"] || "{}");
+    // Older builds persisted the bridge credential with the model key. Move
+    // it into this session unless the user separately opted into persistence.
+    if (saved.bridgeKey && !saved.rememberBridge) {
+      tab.bridgeSettings ??= {
+        bridgeKey: saved.bridgeKey,
+        enabled: !!saved.enabled,
+        writable: !!saved.writable,
+        rememberBridge: false,
+      };
+      sessionStorage["cmcomp.agent"] = JSON.stringify(tab);
+      delete saved.bridgeKey;
+      localStorage["cmcomp.agent"] = JSON.stringify(saved);
+    }
     // Old session keys have no endpoint binding. Never attach them to a
     // provider that might have been changed in another tab.
     return { ...saved, ...tab.modelSettings, ...tab.bridgeSettings };

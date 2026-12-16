@@ -326,7 +326,11 @@ export function LocalSettings({
                   value={value.base || ""}
                   placeholder="https://api.openai.com/v1 或本机接口"
                   onChange={(e) =>
-                    set({ base: e.target.value.trim(), key: "", searchMode: "auto" })
+                    set({
+                      base: e.target.value.trim(),
+                      key: undefined,
+                      searchMode: "auto",
+                    })
                   }
                 />
               </label>
