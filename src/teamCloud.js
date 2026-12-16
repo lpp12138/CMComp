@@ -60,10 +60,12 @@ export function cloudEdit(
           (b) =>
             b.id?.startsWith("team-") && boothKey(b) === boothKey(data.booth),
         ));
+    const baseline = new Map((data.previous || []).map((i) => [i.id, i]));
     let direct = table.items.filter(
       (i) =>
         i.boothId === old?.id &&
-        (i.id?.startsWith("team-") ||
+        ((data.previous && !baseline.has(i.id)) ||
+          i.id?.startsWith("team-") ||
           (connection.kind === "sheets" && /^row-\d+$/.test(i.id))),
     );
     const byId = new Map(table.items.map((i) => [i.id, i]));
@@ -86,11 +88,19 @@ export function cloudEdit(
     }
     if (!data.remove) {
       table.booths.push(data.booth);
-      const baseline = new Map((data.previous || []).map((i) => [i.id, i]));
+      // An order moved on the team board may still exist at another booth.
+      // Replace its old copy by ID while retaining its team-side location.
+      const incoming = new Set(data.items.map((i) => i.id));
+      table.items = table.items.filter((i) => !incoming.has(i.id));
       for (const i of data.items) {
         const prior = baseline.get(i.id);
         if (!prior) {
-          table.items.push(i);
+          const existing = byId.get(i.id);
+          table.items.push(
+            existing && existing.boothId !== old?.id
+              ? { ...i, boothId: existing.boothId }
+              : i,
+          );
           continue;
         }
         if (!byId.has(i.id)) continue;
@@ -119,7 +129,7 @@ export function cloudEdit(
       }
       table.items.push(
         ...direct
-          .filter((i) => !data.items.some((row) => row.id === i.id))
+          .filter((i) => !incoming.has(i.id))
           .map((i) => ({ ...i, boothId: data.booth.id })),
       );
     }
