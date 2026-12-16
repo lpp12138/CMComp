@@ -1,0 +1,55 @@
+.recent-searches {
+  position: fixed;
+  z-index: 60;
+  overflow: auto;
+  overscroll-behavior: contain;
+  border-radius: 12px;
+  border: 1px solid var(--line);
+  background: white;
+  box-shadow: 0 8px 28px #15215a22;
+  padding: 4px;
+}
+:root[data-theme="dark"] .recent-searches {
+  background: #202536;
+  color: #edf0ff;
+}
+.recent-searches :is(header, div) {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+.recent-searches header {
+  padding-left: 10px;
+  font-size: 13px;
+  color: var(--gray);
+  border-bottom: 1px solid var(--line);
+}
+.recent-searches header button {
+  margin-left: auto;
+  color: var(--blue);
+}
+.recent-searches button {
+  background: transparent;
+  border: none;
+  min-height: 42px;
+  min-width: 42px;
+  padding: 6px 10px;
+  justify-content: center;
+}
+.recent-searches button:is(:hover, :focus-visible) {
+  background: color-mix(in srgb, var(--blue) 10%, transparent);
+}
+.recent-searches .recent-pick {
+  flex: 1;
+  min-width: 0;
+  justify-content: space-between;
+}
+.recent-searches .recent-pick span {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.recent-searches small {
+  color: var(--gray);
+  white-space: nowrap;
+}

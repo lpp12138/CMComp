@@ -1,3 +1,4 @@
+import { SearchHistory, saveSearch } from "./SearchHistory.jsx";
 import { directoryHall } from "./discovery.js";
 import { tr, locale } from "./i18n.js";
 import React, { useId, useState } from "react";
@@ -20,6 +21,11 @@ export default function Discovery({
   onPreferences,
 }) {
   const [expanded, setExpanded] = useState(false);
+  const typed = React.useRef(false);
+  function remember() {
+    if (typed.current) saveSearch(filter.query, filter.day);
+    typed.current = false;
+  }
   const settingsId = useId();
   const colors = preferences.colors || [];
   const marks = booths.filter((b) => b.marked).length;
@@ -45,8 +51,16 @@ export default function Discovery({
             aria-label="搜索社团、作者、题材、简介、摊位号或物品"
             placeholder="社团、作者、题材、摊位号或物品"
             value={filter.query || ""}
-            onChange={(e) => edit({ query: e.target.value })}
+            onChange={(e) => {
+              typed.current = true;
+              edit({ query: e.target.value });
+            }}
+            onBlur={remember}
+            onKeyDown={(e) => {
+              if (e.key === "Enter" && !e.nativeEvent.isComposing) remember();
+            }}
           />
+          <SearchHistory onPick={(query, day) => edit({ query, day })} />
         </div>
         <QuickFilters booths={booths} filter={filter} onChange={onChange} />
         <div className="discovery-rank">

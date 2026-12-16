@@ -377,3 +377,27 @@
   font-size: 16px;
   text-overflow: ellipsis;
 }
+
+.placement-summary {
+  display: grid;
+  gap: 6px;
+  margin: 8px 0;
+  color: var(--gray);
+  font-size: 13px;
+}
+.placement-summary > div {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+.placement-summary button {
+  min-height: 36px;
+  padding: 6px 10px;
+  font-size: inherit;
+  color: var(--blue);
+}
+.placement-summary .placement-hidden {
+  color: inherit;
+  font-weight: 600;
+}

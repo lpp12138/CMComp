@@ -367,3 +367,134 @@ test("booth queries search official placements, keep weekday and side, then retu
   await cards.first().waitFor({ state: "detached" });
   assert.equal(calls.length, 6);
 });
+
+test("K36a diagnoses hidden results and failed reads, reuses verified days and focuses the exact map side", async (t) => {
+  const app = await directoryApp(t);
+  if (!app) return;
+  const page = await app.browser.newPage({
+    locale: "zh-CN",
+    serviceWorkers: "block",
+    viewport: { width: 375, height: 780 },
+    hasTouch: true,
+  });
+  page.setDefaultTimeout(7500);
+  const calls = [],
+    errors = [];
+  page.on("pageerror", (e) => errors.push(e.message));
+  let fail = true;
+  await page.route("**/api/agent/webcatalog", (route) => {
+    const { lookup, day, block, spaces } = route.request().postDataJSON();
+    if (!lookup)
+      return route.fulfill({
+        json: {
+          status: "ready",
+          url: "https://webcatalog.circle.ms/circle/list",
+          rows: [],
+          visibleIds: [],
+        },
+      });
+    calls.push([day, block, spaces[0]]);
+    if (fail) return route.fulfill({ json: { status: "unavailable" } });
+    const rows =
+      day === 1
+        ? []
+        : ["a", "b"].map((side, i) => ({
+            name: "Example " + day + side,
+            webId: String(day * 1000 + i),
+            day,
+            space: spaces[0] + side,
+          }));
+    return route.fulfill({ json: { status: "ready", rows } });
+  });
+  await page.goto(app.base);
+  await page.locator("nav .more-pages").tap();
+  await page
+    .getByRole("button", { name: "社团列表", exact: true })
+    .first()
+    .tap();
+  await page.getByRole("button", { name: "官网目录", exact: true }).tap();
+  const input = page.locator(".wc-inline input");
+  await input.fill("火 东 K36a");
+  await page.locator(".wc-inline .primary").tap();
+  const summary = page.locator(".placement-summary");
+  await summary.getByText("重试").waitFor();
+  assert.deepEqual(calls, [[1, "K", "K36"]]);
+  assert.doesNotMatch(await summary.innerText(), /官网未找到/);
+  fail = false;
+  await summary.getByText("重试").tap();
+  await page.locator(".placement-days button").last().waitFor();
+  await page.locator(".placement-days button").first().tap();
+  assert.deepEqual(
+    calls.map((a) => a[0]),
+    [1, 1, 2, 3],
+  );
+  await page.locator(".cg-name").filter({ hasText: "Example 2a" }).waitFor();
+  assert.equal(await page.locator(".cg-name").count(), 1);
+  await page.locator(".discovery-filters button").first().tap();
+  await summary.getByText("显示全部匹配").tap();
+  assert.equal(await page.locator(".cg-name").count(), 1);
+  assert.equal(calls.length, 4);
+  await summary.locator("button").filter({ hasText: "K36a" }).tap();
+  await page
+    .locator(".cv-info b")
+    .filter({ hasText: "K36a" })
+    .first()
+    .waitFor();
+  assert.match(await page.locator(".days .active").innerText(), /Day 2/);
+  await page.locator(".cv-find input").tap();
+  await page.locator(".recent-pick").filter({ hasText: "火 东 K36a" }).tap();
+  await page.locator(".days .active").filter({ hasText: "Day 1" }).waitFor();
+  await page
+    .locator(".cv-info b")
+    .filter({ hasText: "K36a" })
+    .first()
+    .waitFor();
+  assert.deepEqual(errors, []);
+});
+
+test("a late catalog resume cannot overwrite a new address or its selected day", async (t) => {
+  const app = await directoryApp(t);
+  if (!app) return;
+  const page = await app.browser.newPage({
+    locale: "zh-CN",
+    serviceWorkers: "block",
+  });
+  page.setDefaultTimeout(6500);
+  const resumed = Promise.withResolvers(),
+    release = Promise.withResolvers();
+  const calls = [];
+  await page.route("**/api/agent/webcatalog", async (route) => {
+    const { action, day, lookup } = route.request().postDataJSON();
+    if (action === "resume") {
+      resumed.resolve();
+      await release.promise;
+    }
+    if (lookup) calls.push(day);
+    return route
+      .fulfill({
+        json: {
+          status: "ready",
+          url: "https://webcatalog.circle.ms/circle/list?day=3&keyword=old",
+          rows: lookup
+            ? [{ day, webId: String(day + 7000), name: "Test", space: "K36a" }]
+            : [],
+          visibleIds: [],
+        },
+      })
+      .catch(() => {});
+  });
+  await page.goto(app.base);
+  await page
+    .getByRole("button", { name: "社团列表", exact: true })
+    .first()
+    .click();
+  await page.getByRole("button", { name: "官网目录", exact: true }).click();
+  await resumed.promise;
+  const input = page.locator(".wc-inline input");
+  await input.fill("东 K36a");
+  release.resolve();
+  await page.locator(".wc-inline .primary").click();
+  await page.locator(".cg-open").nth(2).waitFor();
+  assert.equal(await input.inputValue(), "东 K36a");
+  assert.deepEqual(calls, [1, 2, 3]);
+});

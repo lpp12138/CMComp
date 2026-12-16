@@ -1,6 +1,11 @@
 import { genreLayer, genreColor } from "./venueGenres.js";
 import { boothQuery } from "./discovery.js";
-import { boothTargets } from "./boothSearch.js";
+import { SearchHistory, saveSearch } from "./SearchHistory.jsx";
+import {
+  boothTargets,
+  boothAlternatives,
+  queryForTarget,
+} from "./boothSearch.js";
 import { deskSlots, sidePoint } from "./deskSlots.js";
 import { createCutQueue } from "./circleSync.js";
 import { needsCut, needsLargerCut } from "./mapCuts";
@@ -619,12 +624,21 @@ function Atlas({
       pendingSearch.current = null;
       if (pending.day === day) {
         input(pending.term);
-        locateAddress(pending.targets);
+        locateAddress(pending.targets, pending.similar);
         return;
       }
     }
     if (!focus) return;
     if (!detail) return say("本届配置图尚未公布");
+    if (focus.placement) {
+      const query = queryForTarget(focus.placement);
+      input(query);
+      locateAddress(
+        [focus.placement],
+        boothAlternatives(boothQuery(query), day),
+      );
+      return;
+    }
     const p = boothPoint(focus);
     if (p) jump({ ...p, side: locate(focus)?.side });
     else say("该摊位在当天的配置图上没有匹配位置");
@@ -955,29 +969,40 @@ function Atlas({
     layers.todo,
     queued,
   ]);
-  function locateAddress(targets, index = 0) {
+  function locateAddress(targets, similar, index = 0) {
     const { code, side } = targets[index];
     const point = sidePoint(desks.get(code), side);
-    jump({ ...point, alternatives: targets });
+    jump({ ...point, alternatives: targets, similar });
   }
   function search(e) {
     e.preventDefault();
+    e.currentTarget.querySelector("input").blur();
+    saveSearch(term, day);
+    find(term, day);
+  }
+  function find(term, selectedDay) {
     const q = normalize(term).toLowerCase();
     if (!q) return;
-    e.currentTarget.querySelector("input").blur();
+    input(term);
+    say("");
     const address = detail && boothQuery(term, event);
     if (address) {
-      const date = address.day || day;
+      const date = address.day || selectedDay || day;
       const targets = boothTargets(address, date);
+      const similar = boothAlternatives(address, date);
       if (!targets.length) {
         pick(null);
-        say("该摊位在当天的配置图上没有匹配位置");
+        say(
+          address.day === -1
+            ? "日期与本届日程不符"
+            : "该摊位在当天的配置图上没有匹配位置",
+        );
         return;
       }
       if (date !== day && onDay && !placing) {
-        pendingSearch.current = { day: date, term, targets };
+        pendingSearch.current = { day: date, term, targets, similar };
         onDay(date);
-      } else if (date === day) locateAddress(targets);
+      } else if (date === day) locateAddress(targets, similar);
       else say("该摊位在当天的配置图上没有匹配位置");
       return;
     }
@@ -993,6 +1018,27 @@ function Atlas({
     if (p) jump(p);
     else say(detail ? "未找到摊位或设施" : "本届配置图尚未公布");
   }
+  function choose(t) {
+    const query = queryForTarget(t);
+    saveSearch(query, t.day);
+    find(query, t.day);
+  }
+  function suggestions(list, other = false) {
+    return list?.length > 0 ? (
+      <div className="cv-choices cv-similar">
+        <span>{tr(other ? "其他日期的摊位" : "相似区块")}</span>
+        {list.map((t) => (
+          <button key={t.day + t.code} type="button" onClick={() => choose(t)}>
+            {other && "Day " + t.day + " · "}
+            {tr(t.hall)} {t.code}
+            {t.side}
+          </button>
+        ))}
+      </div>
+    ) : null;
+  }
+  const missing =
+    message === "该摊位在当天的配置图上没有匹配位置" && boothQuery(term, event);
   function inspect(booth) {
     onSelect(booth.id);
   }
@@ -1308,6 +1354,7 @@ function Atlas({
                 say("");
               }}
             />
+            <SearchHistory onPick={find} />
             <button title="查找桌号">
               <Search />
             </button>
@@ -1478,10 +1525,22 @@ function Atlas({
           </button>
         )}
         {message && !blocking && (
-          <button className="cv-message" onClick={() => say("")}>
-            {tr(message)}
-            <X />
-          </button>
+          <div className="cv-message" role="status">
+            <button className="flat" onClick={() => say("")}>
+              {tr(message)} <X size={14} />
+            </button>
+            {missing && !placing && (
+              <>
+                {suggestions(
+                  boothTargets(missing, 0).filter(
+                    (t) => t.day !== (missing.day || day),
+                  ),
+                  true,
+                )}
+                {suggestions(boothAlternatives(missing, missing.day || day))}
+              </>
+            )}
+          </div>
         )}
         {!custom && !panel && !target && (
           <>
@@ -1574,7 +1633,9 @@ function Atlas({
                     type="button"
                     key={code}
                     aria-pressed={target.code === code}
-                    onClick={() => locateAddress(target.alternatives, i)}
+                    onClick={() =>
+                      locateAddress(target.alternatives, target.similar, i)
+                    }
                   >
                     {tr(hall)} {code}
                     {side}
@@ -1582,6 +1643,7 @@ function Atlas({
                 ))}
               </div>
             )}
+            {suggestions(target.similar)}
             {matches.map((b) => (
               <div
                 className="cv-circle"

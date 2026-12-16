@@ -92,7 +92,7 @@ import "./field.css";
 import { Circles } from "./Circles.jsx";
 import { LocalSettings } from "./LocalSettings.jsx";
 import { canExpand, findWords } from "./queryExpansion.js";
-import { matchesDirectory, searchCircles } from "./discovery.js";
+import { boothQuery, matchesDirectory, searchCircles } from "./discovery.js";
 import MenusScan from "./MenusScan.jsx";
 import { connectBridge } from "./bridge.js";
 import {
@@ -884,7 +884,7 @@ function App() {
     date(v.day);
     go(0);
     reset();
-    select(v.id);
+    select(v.id || "");
     focusBooth({ ...v });
     open("");
     requestAnimationFrame(() =>
@@ -1732,7 +1732,9 @@ function App() {
                           feed.searchDirectory(feed.keyword.trim(), n);
                           return;
                         }
-                        criteriaChange({ ...criteria, day: n });
+                        const query =
+                          boothQuery(criteria.query)?.query || criteria.query;
+                        criteriaChange({ ...criteria, query, day: n });
                         return;
                       }
                       date(n);

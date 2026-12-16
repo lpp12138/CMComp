@@ -1020,3 +1020,17 @@ button.cv-pin {
   color: white;
   background: var(--blue);
 }
+.atlas .cv-similar {
+  align-items: center;
+  font-size: 12px;
+  margin-block: 3px;
+}
+.atlas .cv-similar button {
+  flex: 0 1 auto;
+  padding: 5px 9px;
+}
+.atlas .cv-message:has(.cv-choices) {
+  max-height: 55%;
+  overflow-y: auto;
+  border-radius: 12px;
+}

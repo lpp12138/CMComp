@@ -1,3 +1,5 @@
+import PlacementSummary from "./PlacementSummary.jsx";
+import { boothQuery } from "./discovery.js";
 import { tr } from "./i18n.js";
 import { activeEvent, eventKey, dayNumbers } from "./events.js";
 import React, { useState, useLayoutEffect, useRef } from "react";
@@ -118,6 +120,10 @@ function Directory({
     ? URL.parse(feed.url)?.searchParams.get("keyword") || ""
     : filter.query;
   const day = online ? feed.day : filter.day;
+  const address =
+    activeEvent() === "C109" &&
+    (!online || feed.placement) &&
+    boothQuery(applied);
   const chips = [
     ["query", applied?.trim()],
     ["day", day ? "Day " + day : ""],
@@ -142,6 +148,7 @@ function Directory({
       change(filter.order ? { order: filter.order } : {});
     } else if (!remote(key)) {
       const next = { ...filter };
+      if (key === "day" && address?.query) next.query = address.query;
       delete next[key];
       change(next);
     }
@@ -248,7 +255,11 @@ function Directory({
           booths={booths}
           filter={filter}
           onChange={(next) => {
-            if (next.query !== filter.query) onQuery(next.query);
+            if (next.query !== filter.query) {
+              onQuery(next.query);
+              const explicit = boothQuery(next.query)?.day;
+              if (explicit > 0) next = { ...next, day: explicit };
+            }
             change(next);
           }}
           preferences={prefs}
@@ -302,15 +313,37 @@ function Directory({
           ))}
         </div>
       )}
-      {online && !loading && !results.length && feed.rows.length > 0 && (
-        <p className="wc-status">
-          {tr(
-            more
-              ? "已加载的社团中没有匹配项，可继续加载或移除条件。"
-              : "没有匹配的社团，试试移除条件。",
-          )}
-        </p>
+      {address && (
+        <PlacementSummary
+          {...{
+            address,
+            query: applied,
+            day,
+            online,
+            feed,
+            filter,
+            booths,
+            results,
+            loading,
+            onLocate,
+            change,
+            onQuery,
+          }}
+        />
       )}
+      {!address &&
+        online &&
+        !loading &&
+        !results.length &&
+        feed.rows.length > 0 && (
+          <p className="wc-status">
+            {tr(
+              more
+                ? "已加载的社团中没有匹配项，可继续加载或移除条件。"
+                : "没有匹配的社团，试试移除条件。",
+            )}
+          </p>
+        )}
       {size !== "list" ? (
         <CatalogGrid
           rows={shown}
@@ -411,7 +444,7 @@ function Directory({
           ""
         )}
       </div>
-      {!online && !results.length && (
+      {!address && !online && !results.length && (
         <div className="empty">
           <h3>{booths.length ? "本地没有匹配的社团" : "当前清单还没有社团"}</h3>
           <p>

@@ -4,7 +4,9 @@ import React, { useState, useRef, useEffect } from "react";
 import { Search, ExternalLink } from "lucide-react";
 import { canExpand, findWords } from "./queryExpansion.js";
 import { boothQuery } from "./discovery.js";
-import { boothTargets, boothRows } from "./boothSearch.js";
+import { lookupBooth } from "./lookupBooth.js";
+import { SearchHistory, saveSearch } from "./SearchHistory.jsx";
+import { boothTargets } from "./boothSearch.js";
 import { agentRequest } from "./agent.js";
 import { personalApi } from "./personal.js";
 import {
@@ -34,6 +36,9 @@ export function useFeed(active, booths, load, options) {
   active = !!active && event === "C109";
   const frameKey = eventKey("cmcomp.lastScreen");
   const pendingSearch = useRef(null);
+  // The official viewport can finish restoring after the user has started
+  // typing. Only an explicit submission may replace a draft.
+  const editing = useRef(false);
 
   const [until, setUntil] = useState(0);
   const [frame, setFrame] = useState(() => {
@@ -127,69 +132,62 @@ export function useFeed(active, booths, load, options) {
   useEffect(() => stopExpansion(), [options]);
   // Block lookups use the independent map panel. Keep its results separate
   // from the last keyword screen, which Circle continues to expose to watch.
-  async function lookup(targets, query, selectedDay, signal) {
+  async function lookup(booth, query, selectedDay, signal) {
     const url = new URL("https://webcatalog.circle.ms/circle/list");
     url.searchParams.set("keyword", query);
     if (selectedDay) url.searchParams.set("day", selectedDay);
     const ids = new Set();
+    const otherDays = {};
     const publish = (pending) =>
       setFrame({
         placement: true,
         pending,
         url: url.href,
         ids: [...ids],
+        otherDays: { ...otherDays },
         more: false,
       });
-    publish(targets.length > 0);
+    publish(true);
     setKeyword(query);
     window.scrollTo(0, 0);
-    for (const [index, target] of targets.entries()) {
-      const { day, block, code, hall } = target;
-      say(`Day ${day} · ${tr(hall)} ${code} · ${index + 1}/${targets.length}`);
-      const request = { action: "mapCuts", day, block, spaces: [code] };
-      const result = await agentRequest(
-        "webcatalog",
-        { ...request, tiles: true },
-        signal,
-      );
-      signal.throwIfAborted();
-      if (!["ready", "empty"].includes(result.status)) {
-        say(result.message || "无法读取官网，请确认目录已加载");
-        return;
-      }
-      let rows = boothRows(result.rows || [], target);
-      if (
-        result.rows?.some((r) => r.mapPreview) &&
-        [...(target.side || "ab")].some(
-          (side) =>
-            !rows.some(
-              (row) => row.space.endsWith("ab") || row.space.endsWith(side),
-            ),
-        )
-      ) {
-        const full = await agentRequest("webcatalog", request, signal);
-        signal.throwIfAborted();
-        if (!["ready", "empty"].includes(full.status)) {
-          say(full.message || "无法读取官网，请确认目录已加载");
-          return;
-        }
-        if (full.status === "ready") {
-          const merged = new Map(rows.map((row) => [row.webId, row]));
-          for (const row of boothRows(full.rows || [], target))
-            merged.set(row.webId, row);
-          rows = [...merged.values()];
-        }
-      }
-      if (rows.length) {
+    async function read(targets, other = false) {
+      for (const [index, target] of targets.entries()) {
+        const { day, code, hall, side } = target;
+        say(
+          [
+            other && tr("正在查找其他日期"),
+            "Day " + day,
+            tr(hall) + " " + code + (side || ""),
+            index + 1 + "/" + targets.length,
+          ]
+            .filter(Boolean)
+            .join(" · "),
+        );
+        const rows = await lookupBooth(target, agentRequest, signal);
+        if (!rows.length) continue;
         await personalApi("webcatalog", "POST", { rows }, event);
         signal.throwIfAborted();
         await last.current.load();
         signal.throwIfAborted();
-        for (const row of rows) ids.add(row.webId);
+        if (other)
+          otherDays[day] = [
+            ...new Set([
+              ...(otherDays[day] || []),
+              ...rows.map((row) => row.webId),
+            ]),
+          ];
+        else for (const row of rows) ids.add(row.webId);
+        publish(true);
       }
-      publish(index + 1 < targets.length);
     }
-    say(ids.size ? "" : "没有匹配的摊位");
+    await read(boothTargets(booth, selectedDay));
+    if (selectedDay && !ids.size && booth.day !== -1)
+      await read(
+        boothTargets(booth, 0).filter((t) => t.day !== selectedDay),
+        true,
+      );
+    publish(false);
+    say("");
   }
   async function run(
     action,
@@ -215,7 +213,8 @@ export function useFeed(active, booths, load, options) {
       return;
     }
     if (
-      (last.current.placement && ["watch", "resume"].includes(action)) ||
+      ((last.current.placement || editing.current) &&
+        ["watch", "resume"].includes(action)) ||
       (!chatSignal && !last.current.active) ||
       (action === "watch" &&
         (request.current || retry.current || document.hidden))
@@ -232,7 +231,9 @@ export function useFeed(active, booths, load, options) {
     const ctrl = new AbortController();
     const cancel = () => ctrl.abort();
     chatSignal?.addEventListener("abort", cancel, { once: true });
+    if (action === "search" && !chatSignal) editing.current = false;
     ctrl.action = action;
+    ctrl.backgroundChat = !!chatSignal;
     request.current = ctrl;
     if (action !== "watch") {
       working(true);
@@ -245,10 +246,8 @@ export function useFeed(active, booths, load, options) {
           selectedDay = booth.day;
           query = booth.query;
         }
-        const targets = boothTargets(booth, selectedDay);
-        if (targets) {
-          ctrl.placement = true;
-          return await lookup(targets, query, selectedDay, ctrl.signal);
+        if (booth) {
+          return await lookup(booth, query, selectedDay, ctrl.signal);
         }
       }
       let result = await agentRequest(
@@ -304,7 +303,11 @@ export function useFeed(active, booths, load, options) {
           series.current.url !== result.url
         )
           stopExpansion();
-        if (!batch && (action === "search" || result.url !== frame.url))
+        if (
+          !editing.current &&
+          !batch &&
+          (action === "search" || result.url !== frame.url)
+        )
           setKeyword(URL.parse(result.url)?.searchParams.get("keyword") || "");
       }
       if (batch && series.current === batch) {
@@ -436,13 +439,44 @@ export function useFeed(active, booths, load, options) {
           : tr("当前屏幕没有社团"),
       };
     },
+    placement: frame.placement,
+    interrupted: frame.pending && !busy && !until,
+    otherDays: Object.keys(frame.otherDays || {}).map(Number),
+    selectOtherDay(date) {
+      editing.current = false;
+      const url = new URL(frame.url);
+      url.searchParams.set("day", date);
+      const query = url.searchParams.get("keyword");
+      saveSearch(query, date);
+      setKeyword(query);
+      setFrame({
+        placement: true,
+        url: url.href,
+        ids: frame.otherDays[date],
+        more: false,
+      });
+      say("");
+    },
     keyword,
     day,
     setKeyword(value) {
-      if (request.current?.placement) {
+      editing.current = true;
+      if (
+        request.current &&
+        !request.current.backgroundChat &&
+        ["resume", "search", "watch", "next"].includes(request.current.action)
+      ) {
         request.current.abort();
         request.current = null;
         working(false);
+        setPaging(false);
+        say("");
+      }
+      if (retry.current) {
+        clearTimeout(retry.current);
+        retry.current = null;
+        setUntil(0);
+        setPaging(false);
         say("");
       }
       stopExpansion();
@@ -452,12 +486,7 @@ export function useFeed(active, booths, load, options) {
     busy,
     paging,
     message: tr(
-      message ||
-        (frame.pending && !busy
-          ? "查找未完成，请重新搜索"
-          : frame.placement && !frame.ids.length && !busy
-            ? "没有匹配的摊位"
-            : ""),
+      message || (frame.pending && !busy ? "查找未完成，请重新搜索" : ""),
     ),
     until,
     url: frame.initialUrl || frame.url,
@@ -569,6 +598,7 @@ export default function WebCatalog({ feed }) {
       className="wc-inline"
       onSubmit={(e) => {
         e.preventDefault();
+        saveSearch(feed.keyword.trim(), feed.day);
         feed.searchDirectory(feed.keyword.trim());
       }}
     >
@@ -578,6 +608,12 @@ export default function WebCatalog({ feed }) {
         placeholder="社团、作者、作品或摊位（东 i 29）"
         value={feed.keyword}
         onChange={(e) => feed.setKeyword(e.target.value)}
+      />
+      <SearchHistory
+        onPick={(query, day) => {
+          feed.setKeyword(query);
+          feed.searchDirectory(query, day);
+        }}
       />
       <button disabled={feed.busy} className="primary">
         <Search size={16} />
