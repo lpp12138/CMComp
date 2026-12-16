@@ -1221,3 +1221,55 @@ test("scan approval presents the actual proposed changes before any writes", asy
   assert.equal(changes[0].imageUrl, "https://example.org/book.jpg");
   assert.match(results[0].error, /拒绝/);
 });
+
+test("card references keep mixed web leads, none suppresses lead recovery", async (t) => {
+  t.mock.method(globalThis, "fetch", async () =>
+    Response.json({
+      results: [
+        { title: "Garden Club C109", url: "https://example.org/known" },
+        { title: "Winter Circle C109", url: "https://example.org/lead" },
+      ],
+    }),
+  );
+  for (const selection of ["1", "none"]) {
+    const reports = [];
+    const calls = [];
+    const ctx = workspace({
+      capabilities: { catalog: true, webSearch: true },
+      modelSettings: () => ({ base: "https://ollama.com/v1", key: "fixture" }),
+      searchOfficial: async (name) => {
+        calls.push(name);
+        return { results: [{ id: "known", name: "Garden Club" }] };
+      },
+    });
+    const replies = [
+      { tool_calls: [call("web_search", { query: "clubs" })] },
+      { tool_calls: [call("web_catalog", { query: "Garden Club" })] },
+      {
+        content:
+          "1. **Garden Club**\n2. **Winter Circle**\n[[cards:" +
+          selection +
+          "]]",
+      },
+    ];
+    await runAgentTurn({
+      question: "社团",
+      getContext: () => ctx,
+      signal: new AbortController().signal,
+      report: (row) => reports.push(row),
+      complete: async () => replies.shift(),
+    });
+    assert.deepEqual(calls, ["Garden Club"]);
+    if (selection === "none") assert.deepEqual(reports, []);
+    else {
+      assert.deepEqual(
+        reports[0].matches.map((row) => row.id),
+        ["known"],
+      );
+      assert.deepEqual(
+        reports[0].leads.map((row) => row.name),
+        ["Winter Circle"],
+      );
+    }
+  }
+});
