@@ -225,6 +225,8 @@ function shortcutRows(i, ctx, index) {
   return booths.filter((b) => pending.has(b.id));
 }
 export function AgentChat({
+  mini,
+  setMini,
   options,
   ctx,
   onDetails,
@@ -252,7 +254,20 @@ export function AgentChat({
   const [phase, setPhase] = useState("思考中…");
   const [searchFailed, setSearchFailed] = useState(false);
   const [review, setReview] = useState(null);
-  const [mini, setMini] = useState(false);
+  // An outside tap should not cancel a running request or discard a draft.
+  useEffect(() => {
+    if (mini || review) return;
+    function collapse(e) {
+      if (
+        !panel.current?.contains(e.target) &&
+        !e.target.closest?.("dialog") &&
+        !document.querySelector("dialog[open]")
+      )
+        setMini(true);
+    }
+    document.addEventListener("click", collapse, true);
+    return () => document.removeEventListener("click", collapse, true);
+  }, [mini, review, setMini]);
   useVisibleCuts(canLoadCuts && !mini, ctx.t.booths, ctx.load, panel);
   const cards = {
     index,

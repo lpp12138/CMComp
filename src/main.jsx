@@ -332,6 +332,10 @@ function App() {
     busy || modal === "发布我的表格" || modal === "GitHub 队伍",
   );
   const [chat, openChat] = useState(false);
+  const setMini = React.useCallback(
+    (mini) => openChat(mini ? "mini" : true),
+    [],
+  );
   const [connected, online] = useState(navigator.onLine);
   const [extension, detected] = useState(false);
   useEffect(() => {
@@ -1590,6 +1594,8 @@ function App() {
       {!chat && page !== 4 && <ChatLauncher onOpen={() => openChat(true)} />}
       {chat && (
         <AgentChat
+          mini={chat === "mini"}
+          setMini={setMini}
           key={String(t.id) + ":" + String(viewGit) + ":" + String(t.me?.id)}
           options={options}
           ctx={ctx}

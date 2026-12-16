@@ -206,6 +206,14 @@ test("empty chat searches Circle by day, then saves and revokes automatic starre
   await page.getByPlaceholder("本机免密服务可留空").fill("");
   await button("保存并打开品书助手").click();
   await page.getByText("当前接口未启用联网搜索", { exact: true }).waitFor();
+  await page.setViewportSize({ width: 1280, height: 820 });
+  const draft = page.getByLabel("向品书助手提问");
+  await draft.fill("unsent draft");
+  await page.locator(".bar .brand").click();
+  await page.locator(".ac-mini").click();
+  assert.equal(await draft.inputValue(), "unsent draft");
+  await draft.fill("");
+  await page.setViewportSize({ width: 390, height: 865 });
   await button("在 Circle 搜索第二天的蔚蓝档案社团").click();
   await page.getByText("OK2 " + circle, { exact: true }).waitFor();
   await phase.waitFor({ state: "detached" });
