@@ -520,6 +520,10 @@ export async function runAgentTurn({
       role: "assistant",
       content: null,
       tool_calls: calls,
+      // DeepSeek requires its reasoning on subsequent tool calls in this turn.
+      ...(response.reasoning_content !== undefined
+        ? { reasoning_content: response.reasoning_content }
+        : {}),
     });
     const images = [];
     const priorSearches = webQueries.size;

@@ -1,3 +1,4 @@
+import { chinaProvider } from "./chinaSearch.js";
 import { expansionPolicy } from "./expansion.js";
 const local = new Set(["127.0.0.1", "localhost", "[::1]"]);
 export function modelBase(base) {
@@ -50,14 +51,109 @@ export function interactiveGrok(url, model) {
     /^grok-4\.[567](?:-latest)?$/i.test(model)
   );
 }
+const labels = {
+  default: "模型默认",
+  none: "关闭思考",
+  low: "低强度",
+  medium: "中强度",
+  high: "高强度",
+  max: "最高强度",
+};
+
+// Report only levels representable by this provider's Chat Completions API.
+// Never transfer a previous model's unsupported effort to the next model.
+export function reasoningPolicy({
+  base,
+  model = "",
+  reasoningEffort = "auto",
+} = {}) {
+  const url = URL.parse(base);
+  const host = url?.origin;
+  const router = host === "https://openrouter.ai";
+  const provider = chinaProvider(host);
+  const name = model.trim().replace(/^(?:openai|x-ai|deepseek|google)\//i, "");
+  const graded = ["low", "medium", "high"];
+  const full = ["none", ...graded];
+  let levels = [];
+  let encode = (effort) =>
+    router ? { reasoning: { effort } } : { reasoning_effort: effort };
+  if (url && /^grok-4\.[567](?:-latest)?$/i.test(name)) levels = graded;
+  else if (url && /^grok-4\.3(?:-latest)?$/i.test(name))
+    levels = ["none", "low", "medium"];
+  else if (
+    url &&
+    /^gpt-5\.[1245](?:-mini|-nano)?(?:-\d{4}-\d{2}-\d{2})?$/i.test(name)
+  )
+    levels = full;
+  else if (
+    url &&
+    /^(?:gpt-5(?:-mini|-nano)?|o[13](?:-mini)?|o4-mini)(?:-\d{4}-\d{2}-\d{2})?$/i.test(
+      name,
+    )
+  )
+    levels = graded;
+  else if (
+    (router || host === "https://generativelanguage.googleapis.com") &&
+    /^gemini-3(?:\.\d+)?-(?:flash|pro)/i.test(name)
+  )
+    levels = ["low", "high"];
+  else if (
+    (router || host === "https://api.deepseek.com") &&
+    /^deepseek-(?:v4|flash|pro)/i.test(name)
+  ) {
+    levels = ["none", "low", "high"];
+    if (!router) {
+      levels.push("max");
+      encode = (effort) =>
+        effort === "none"
+          ? { thinking: { type: "disabled" } }
+          : { thinking: { type: "enabled" }, reasoning_effort: effort };
+    }
+  } else if (provider === "glm" && /^glm-(?:4\.[567]|5)/i.test(name)) {
+    levels = ["none"];
+    encode = () => ({ thinking: { type: "disabled" } });
+  } else if (
+    provider === "qwen" &&
+    /^qwen(?:3|4|-(?:plus|turbo|flash))/i.test(name) &&
+    !/thinking|instruct/i.test(name)
+  ) {
+    levels = ["none"];
+    encode = () => ({ enable_thinking: false });
+  }
+  const supported = ["auto", "default", ...levels];
+  const effort =
+    reasoningEffort === "auto"
+      ? url && interactiveGrok(url, model)
+        ? "low"
+        : "default"
+      : reasoningEffort;
+  if (!supported.includes(effort))
+    return { supported, label: "当前模型不支持此强度", params: {} };
+  return {
+    supported,
+    label: labels[effort],
+    params: effort === "default" ? {} : encode(effort),
+  };
+}
+
 export async function complete(
-  { base, key, model, messages, tools, expandEffort },
+  { base, key, model, messages, tools, expandEffort, reasoningEffort },
   signal,
 ) {
   if (!model?.trim()) throw Error("请填写模型名称");
   const url = chatURL(base);
   const grok = interactiveGrok(url, model);
-  const timeout = AbortSignal.timeout(grok ? 90000 : 60000);
+  const policy =
+    expandEffort !== undefined
+      ? expansionPolicy({ base, model, expandEffort })
+      : reasoningPolicy({ base, model, reasoningEffort });
+  const timeout = AbortSignal.timeout(
+    expandEffort === undefined && ["high", "max"].includes(reasoningEffort)
+      ? 120000
+      : grok
+        ? 90000
+        : 60000,
+  );
   const response = await fetch(url, {
     signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
     method: "POST",
@@ -70,11 +166,7 @@ export async function complete(
     },
     body: JSON.stringify({
       model,
-      ...(expandEffort !== undefined
-        ? expansionPolicy({ base, model, expandEffort }).params
-        : grok
-          ? { reasoning_effort: "low" }
-          : {}),
+      ...policy.params,
       messages,
       ...(tools?.length ? { tools } : {}),
       stream: false,
@@ -88,6 +180,19 @@ export async function complete(
           : "无法连接模型，请核对接口和服务状态",
     );
   });
+  if (
+    [400, 422].includes(response.status) &&
+    expandEffort === undefined &&
+    Object.keys(policy.params).length
+  ) {
+    const error = await response.json().catch(() => null);
+    if (
+      /reasoning|thinking/i.test(
+        [error?.error?.param, error?.error?.message, error?.message].join(" "),
+      )
+    )
+      throw Error("当前接口不支持此思考强度，请改用模型默认");
+  }
   if (!response.ok)
     throw Error(
       "模型接口 HTTP " +
@@ -115,6 +220,11 @@ export async function complete(
       role: "assistant",
       content: text || null,
       ...(message.tool_calls?.length ? { tool_calls: message.tool_calls } : {}),
+      ...(url.hostname === "api.deepseek.com" &&
+      message.tool_calls?.length &&
+      typeof message.reasoning_content === "string"
+        ? { reasoning_content: message.reasoning_content }
+        : {}),
     },
   };
 }
