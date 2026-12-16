@@ -48,16 +48,23 @@ done
 tail "$HOME/Library/Logs/CMComp-$1.log"
 exit 1
 )
-if [[ -z "${TEAM_SERVER:-}" ]]; then
-  install_cmcomp_service team 4318
-elif [[ ! "$TEAM_SERVER" =~ ^http://(127\.0\.0\.1|localhost):4318/?$ ]]; then
-  label=local.cmcomp.team
-  domain="gui/$(id -u)"
-  config="$HOME/Library/LaunchAgents/$label.plist"
-  if [[ -f "$config" ]] && [[ "$(plutil -extract WorkingDirectory raw "$config")" == "$PWD" ]]; then
-    if launchctl print "$domain/$label" >/dev/null 2>&1; then launchctl bootout "$domain/$label"; fi
-    rm -f "$config"
+label=local.cmcomp.team
+domain="gui/$(id -u)"
+config="$HOME/Library/LaunchAgents/$label.plist"
+owns_team() {
+  [[ -f "$config" ]] && [[ "$(plutil -extract WorkingDirectory raw "$config")" == "$PWD" ]]
+}
+if [[ -z "${TEAM_SERVER:-}" || "$TEAM_SERVER" =~ ^http://(127\.0\.0\.1|localhost):4318/?$ ]]; then
+  # An explicitly selected local API may already be running outside launchd.
+  if [[ -n "${TEAM_SERVER:-}" ]] && ! owns_team &&
+    curl -fs --max-time 3 "${TEAM_SERVER%/}/api/config" | grep -q '"teamServer"'; then
+    echo "CMComp team $TEAM_SERVER"
+  else
+    install_cmcomp_service team 4318
   fi
+elif owns_team; then
+  if launchctl print "$domain/$label" >/dev/null 2>&1; then launchctl bootout "$domain/$label"; fi
+  rm -f "$config"
 fi
 install_cmcomp_service web 4317
 mac/build.sh
