@@ -1,4 +1,4 @@
-import { exactMenu } from "../agent/assess.js";
+import { exactMenu, conflictingMenu } from "../agent/assess.js";
 import { statusLink } from "../agent/xMenus.js";
 import { socialLinks } from "./social.js";
 import { profile } from "./browserScan.js";
@@ -47,8 +47,11 @@ async function discover(booths, event, options, signal, request, byName) {
   const token = (type, h) =>
     JSON.stringify([new URL(base).origin, provider, model, event, type, h]);
   prune(cache);
+  const linkKeys = new Map(
+    linked.map((b) => [b.id, token("post", statusLink(b.menuUrl).id)]),
+  );
   const refresh = linked
-    .filter((b) => !cache.has(token("x", xHandle(b))))
+    .filter((b) => !cache.has(linkKeys.get(b.id)))
     .slice(0, 5);
   if (refresh.length) {
     const posts = await request(
@@ -65,14 +68,18 @@ async function discover(booths, event, options, signal, request, byName) {
           statusLink(p.menuUrl)?.id === statusLink(b.menuUrl).id,
       );
       if (post?.images.length)
-        cache.set(token("x", handle), {
+        cache.set(linkKeys.get(b.id), {
           posts: [post],
           until: Date.now() + 360 * 60000,
         });
     }
   }
   const next = handles
-    .filter((h) => !cache.has(token("x", h)))
+    .filter(
+      (h) =>
+        !cache.has(token("x", h)) &&
+        rows.some((r) => r.handle === h && !cache.has(linkKeys.get(r.id))),
+    )
     .slice(0, provider === "xai" ? 5 : 2);
   const circle = next.length
     ? undefined
@@ -103,15 +110,34 @@ async function discover(booths, event, options, signal, request, byName) {
       });
     }
   }
-  const ready = rows.filter((b) => b.handle && cache.has(token("x", b.handle)));
+  const ready = rows.filter(
+    (b) =>
+      b.handle &&
+      (cache.has(linkKeys.get(b.id)) || cache.has(token("x", b.handle))),
+  );
   const results = assessXBatch(
     ready,
     event,
-    handles.flatMap((h) => cache.get(token("x", h))?.posts || []),
+    [
+      ...new Set(
+        ready.map(
+          (b) =>
+            cache.get(linkKeys.get(b.id)) || cache.get(token("x", b.handle)),
+        ),
+      ),
+    ].flatMap((entry) => entry.posts),
   );
   const byId = new Map(results.map((r) => [r.id, r]));
   return rows.map(({ id, handle, name }) => {
-    if (byId.has(id)) return byId.get(id);
+    if (byId.has(id)) {
+      const result = byId.get(id);
+      const linkedPost = cache.get(linkKeys.get(id))?.posts[0];
+      if (linkedPost)
+        result.candidates = result.candidates.filter(
+          (p) => p.menuUrl === linkedPost.menuUrl,
+        );
+      return result;
+    }
     const entry = !handle && name && cache.get(token("name", name));
     if (!entry)
       return {
@@ -191,6 +217,18 @@ export async function scanMenusAI(
   const roster = new Map(booths.map((b) => [b.id, b]));
   // An explicit event, menu, author, circle and desk outrank a second
   // language-model guess. Never infer an image URL from an excerpt.
+  rows = rows.map((row) => ({
+    ...row,
+    candidates: row.candidates.map((post) =>
+      conflictingMenu(post, roster.get(row.id) || {})
+        ? {
+            ...post,
+            confident: false,
+            reason: "参展日期或摊位不符，请手动核对",
+          }
+        : post,
+    ),
+  }));
   const handles = booths.map(xHandle);
   const direct = new Set();
   if (mode !== "name")
@@ -227,10 +265,15 @@ export async function scanMenusAI(
       event,
       b?.name,
       b?.space,
+      b?.day,
+      b?.hall,
+      b?.author,
       row.id,
       row.candidates.map((c) => [
         c.menuUrl,
         c.text,
+        c.date,
+        c.handle,
         c.verified,
         c.confident,
         c.reason,

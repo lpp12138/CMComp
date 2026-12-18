@@ -244,7 +244,15 @@ export async function writeCloud(connection, action) {
 
 export function shareAction(b, personal, remove = false) {
   const source = b.id;
-  if (remove) return { event: personal.event, source, remove: true };
+  if (remove)
+    return {
+      event: personal.event,
+      source,
+      remove: true,
+      previous: personal.items
+        .filter((i) => i.boothId === source)
+        .map(itemFields),
+    };
   const selected = { ...personal, booths: [b] };
   const { booths, items } = makeTable(selected, new Set([rowKey(b)]));
   return { event: personal.event, source, booth: booths[0], items };

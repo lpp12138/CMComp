@@ -9,7 +9,7 @@ import { socialLinks } from "./social.js";
 function spaceKey({ day, space, name }) {
   return [
     day,
-    space.replace(/[ab]+$/i, ""),
+    space.replace(/ab?$/i, "").replace(/b$/i, "b"),
     (name ?? "").normalize("NFKC").replace(/\s/g, ""),
   ].join("/");
 }
@@ -153,7 +153,7 @@ export async function fetchBoothSocial({
       signal,
     );
     signal?.throwIfAborted();
-    if (result.status !== "ready") return false;
+    if (result.status !== "ready") return null;
     const row = result.rows?.find((candidate) => {
       if (candidate.day !== day || String(candidate.webId) !== String(webId))
         return false;
@@ -189,6 +189,10 @@ export async function fetchBoothSocial({
   profileReads.set(key, entry);
   try {
     const changed = await entry.task;
+    if (changed === null) {
+      if (profileReads.get(key) === entry) profileReads.delete(key);
+      return false;
+    }
     // Briefly coalesce double taps even if the official card has no profiles.
     entry.task = false;
     entry.signal = undefined;

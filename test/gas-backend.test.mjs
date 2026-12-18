@@ -210,7 +210,10 @@ function setup() {
         prompt(title, message, buttons) {
           assert.equal(state.held, false);
           assert.equal(buttons, "OK_CANCEL");
-          assert.match(message, /管理部署|昵称|デプロイ|배포 관리|Manage deployments/);
+          assert.match(
+            message,
+            /管理部署|昵称|デプロイ|배포 관리|Manage deployments/,
+          );
           state.prompts++;
           const answer = state.answers.shift();
           return {
@@ -626,3 +629,70 @@ test("editing only R3 inherits the booth phase and survives a read/write cycle",
     assert.equal(written.members[0].rows[0][17], note);
   }
 });
+
+import "fake-indexeddb/auto";
+import { storage, newAction } from "../src/teamBoard.js";
+import { sheetQueue } from "../src/sheetQueue.js";
+for (const mode of ["reorder", "quantity", "unchanged"])
+  test("offline Sheets replay " + mode, async (t) => {
+    const { ctx, state, get, send } = setup();
+    ctx.CMCompSetup();
+    const sha = send().members[0].sha;
+    const rows = encodeRows(demand("Demo"), "alice");
+    if (mode === "reorder") for (const r of rows) r[15] = "";
+    assert.equal(send({ action: "write", expected: sha, rows }).ok, true);
+    let offline = false;
+    t.mock.method(globalThis, "fetch", async (url, init) => {
+      if (offline) return new Response("", { status: 502 });
+      return new Response(ctx.doPost({ postData: { contents: init.body } }));
+    });
+    const join = () =>
+      gasSession({ url: deployment, key: state.props.key, id: "alice" });
+    const initial = await join(),
+      store = storage(["repro", mode]);
+    let msg;
+    const queue = (initial) =>
+      sheetQueue({
+        initial,
+        store,
+        active: () => true,
+        receive: () => {},
+        report: (m) => (msg = m),
+        pending: () => {},
+      });
+    const q = queue(initial),
+      target = initial.team.items[0];
+    offline = true;
+    await q.send(
+      newAction(
+        "items/" + target.id,
+        mode === "quantity" ? "PATCH" : "DELETE",
+        mode === "quantity" ? { quantity: 3 } : {},
+      ),
+    );
+    await q.resume();
+    assert.equal((await store.list()).length, 1);
+    const sheet = get("CM·alice");
+    if (mode === "reorder") {
+      const range = sheet.getRange(2, 1, 2, 26);
+      range.setValues(range.getValues().reverse());
+    }
+    if (mode === "quantity") sheet.getRange(2, 7).setValues([[8]]);
+    offline = false;
+    const next = await join();
+    await queue(next).resume();
+    const after = (await join()).team.items.map((i) => [i.name, i.quantity]);
+
+    if (mode === "unchanged") assert.equal(after.length, 1);
+    else {
+      assert.equal(after.length, 2);
+      assert.match(msg, /变更/);
+      const conflicts = await store.list(true);
+      assert.equal(conflicts.length, 1);
+      assert.equal(conflicts[0].original.name, target.name);
+      await queue(next).dismiss(conflicts[0].id);
+      assert.equal((await store.list(true)).length, 0);
+    }
+    if (mode === "quantity") assert.equal(after[0][1], 8);
+    else assert.ok(after.some(([name]) => name === "新刊2"));
+  });

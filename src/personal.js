@@ -770,7 +770,16 @@ function decodeBackup(data) {
   const state = structuredClone(data.workspace);
   state.booths = state.booths.map((b) => validBooth(b));
   const dates = dayNumbers(state.event || "C109");
-  const ids = new Set(state.booths.map((b) => b.id));
+  function uniqueIds(rows) {
+    const ids = new Set();
+    for (const { id } of rows) {
+      requireValue(typeof id === "string" && id.trim() && !ids.has(id), "备份中的编号无效或重复");
+      ids.add(id);
+    }
+    return ids;
+  }
+  const ids = uniqueIds(state.booths);
+  uniqueIds(state.items);
   requireValue(
     state.booths.every((b) => dates.includes(b.day)),
     "请选择参展日期",

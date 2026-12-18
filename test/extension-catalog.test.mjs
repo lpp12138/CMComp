@@ -567,3 +567,29 @@ ${Array.from({ length: images }, (_, i) => `<img class="circle-image native-cut-
     await context.close();
   }
 });
+
+test("explicit extension profile survives viewport refresh", async () => {
+  const calls = [];
+  const { run } = worker({
+    async newPage() {
+      let url;
+      return {
+        url: () => url,
+        goto: async (u) => {
+          url = u;
+          calls.push(u);
+        },
+        evaluate: async () => ({ status: "ready", cards: [] }),
+      };
+    },
+  });
+  const base = { action: "mapCuts", day: 1, block: "ケ", spaces: ["ケ54"] };
+  const results = await Promise.all([
+    run(base),
+    run({ ...base, profileId: "941" }),
+    run(base),
+  ]);
+
+  assert.equal(results[1].status, "ready");
+  assert.ok(calls.some(url => url.endsWith("/circle/941")));
+});

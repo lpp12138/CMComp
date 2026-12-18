@@ -53,7 +53,9 @@ export function assessMenus({ booths, event }, results, profile) {
           ? "x-login"
           : "unsupported";
     const posts = candidates.map((p) =>
-      assess(p, edition, ref[0], accounts.get(ref.join("/")) > 1),
+      conflictingMenu(p, b)
+        ? { ...p, confident: false, reason: "参展日期或摊位不符，请手动核对" }
+        : assess(p, edition, ref[0], accounts.get(ref.join("/")) > 1),
     );
     // An earlier publication should not win over a correction, teaser or new version.
     const current = posts.filter((p) => p.reason !== "未确认当前届次");
@@ -71,21 +73,60 @@ export function assessMenus({ booths, event }, results, profile) {
   });
 }
 
+const compact = (s) => (s || "").normalize("NFKC").replace(/[\sー‐‑–−-]/gu, "");
+const desk = (b) =>
+  compact(b.space).match(/([A-Za-zぁ-んァ-ヶ])0*(\d{1,3})(ab|a|b)?$/u);
+
+export function conflictingMenu(post, booth) {
+  const text = (post.text || "")
+    .normalize("NFKC")
+    .replace(/https?:\/\/\S+/g, " ")
+    .replace(editions, " ");
+  for (const [, day] of text.matchAll(/(?:第?([123一二三])日目|初日)/gu)) {
+    const n = day ? Number(day) || " 一二三".indexOf(day) : 1;
+    if (booth.day && n !== Number(booth.day)) return true;
+  }
+  const hall = compact(booth.hall)
+    .replace(/東/g, "东")
+    .match(/([东西南])(\d+)?/u);
+  for (const [, wing, number] of text
+    .replace(/東/g, "东")
+    .matchAll(/([东西南])\s*(\d+)?(?=ホール|館|馆|\s|[A-Za-zァ-ヶ「」]|$)/gu)) {
+    if (hall && (hall[1] !== wing || (number && hall[2] && number !== hall[2])))
+      return true;
+  }
+  const target = desk(booth);
+  if (!target) return false;
+  const [, block, num, side] = target;
+  for (const [, letter, no, suffix] of text.matchAll(
+    /(?<![A-Za-z])([A-Za-zぁ-んァ-ヶ])[\sー‐‑–−-]*0*(\d{1,2})(ab|a|b)?(?![0-9a-z])/gu,
+  )) {
+    if (letter === block && Number(no) !== Number(num)) return true;
+    if (
+      Number(no) === Number(num) &&
+      (letter.toLowerCase() === block.toLowerCase() || suffix) &&
+      (letter !== block || (side && suffix && !suffix.includes(side)))
+    )
+      return true;
+  }
+  return false;
+}
+
 // A bracketed booth code and the common "クｰ53ab" notation identify
 // the same desk. Keep the numeric boundary (ク5 must not match ク53).
 export function exactMenu(post, booth, event) {
   const edition = /^C(\d{2,3})$/i.exec(event)?.[1];
-  const compact = (s) =>
-    (s || "")
-      .normalize("NFKC")
-      .toLowerCase()
-      .replace(/[\sー‐‑–−-]/gu, "");
-  const name = compact(booth.name);
-  const space = compact(booth.space).match(
-    /([a-zぁ-んァ-ヶ])0*(\d{1,3})(ab|a|b)?$/u,
-  );
+  const name = compact(booth.name).toLowerCase();
+  const space = desk(booth);
   const text = compact(post.text.replace(/https?:\/\/\S+/g, " "));
-  if (!edition || !name || !space || !text.includes(name)) return false;
+  if (
+    !edition ||
+    !name ||
+    !space ||
+    !text.toLowerCase().includes(name) ||
+    conflictingMenu(post, booth)
+  )
+    return false;
   const [, block, num, side] = space;
   const suffix =
     side === "a" ? "a(?:b)?" : side === "b" ? "a?b" : side || "(?:ab|a|b)?";

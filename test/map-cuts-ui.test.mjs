@@ -115,7 +115,9 @@ test("C109 map fetches unstarred cuts only after zoom, supports retry and distin
   assert.equal(await page.locator("#map-list").isVisible(), true);
   await fillSearch(input, "ケ54");
   await input.press("Enter");
+  await page.locator("button:has(sup)").filter({ hasText: "图层" }).click();
   await page.getByRole("button", { name: "重试", exact: true }).click();
+  await page.getByLabel("关闭图层").click();
   await page.waitForFunction(
     () =>
       [...document.querySelectorAll(".atlas-photo img")].filter(

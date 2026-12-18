@@ -130,6 +130,14 @@ test("personal map exports the selected floor or view and remembers island detai
     await studio.getByText("导出", { exact: true }).click();
     return readFile(await (await wait).path());
   }
+  await page.getByLabel("导出范围").selectOption("e123");
+  const aspect = studio.getByLabel("页面比例");
+  await aspect.selectOption("wide");
+  const landscape = await save("png");
+  await aspect.selectOption("tall");
+  await aspect.selectOption("wide");
+  assert.ok(landscape.equals(await save("png")));
+  await aspect.selectOption("auto");
   for (const area of ["floor1", "e123", "view"]) {
     await page.getByLabel("导出范围").selectOption(area);
     const bytes = await save("png");

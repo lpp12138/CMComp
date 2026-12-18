@@ -100,14 +100,17 @@ export function combined(repo, login, records, teamId, event = "C109") {
     const id = boothKey(b),
       current = latest.get(id);
     if (!Object.hasOwn(progressLabels, b.progress)) return;
-    const score = JSON.stringify([
-      b.progressAt || "",
-      b.progress === "pending" ? 0 : 1,
-      owner,
-    ]);
-    if (!current || score > current.score)
+    const parsed = Date.parse(b.progressAt);
+    const score = Number.isFinite(parsed) ? parsed : -Infinity;
+    const tie = JSON.stringify([b.progress === "pending" ? 0 : 1, owner]);
+    if (
+      !current ||
+      score > current.score ||
+      (score === current.score && tie > current.tie)
+    )
       latest.set(id, {
         score,
+        tie,
         progress: b.progress,
         progressBy:
           b.progressAt || b.progress !== "pending" ? b.progressBy || owner : "",
@@ -184,7 +187,7 @@ export function combined(repo, login, records, teamId, event = "C109") {
   for (const b of booths) {
     const selected = latest.get(b.id);
     if (selected) {
-      const { score, ...progress } = selected;
+      const { score, tie, ...progress } = selected;
       Object.assign(b, progress);
     }
   }

@@ -380,10 +380,12 @@ function api(db, method, path, token, data, batchLocations) {
     if (!Array.isArray(data.rows) || !data.rows.length) fail(400, '请至少填写一个摊位')
     const locations = new Map(query('SELECT * FROM booths WHERE teamId=?').all(teamId)
       .filter(b => b.space).map(b => [locationKey(b), publicBooth(b)]))
+    let added = 0
     const booths = data.rows.map((row, index) => {
       try {
         if (!row?.name) fail(400, '请填写摊位名')
         const booth = api(db, 'POST', '/api/booths', token, row, locations)
+        if (!booth.space || !locations.has(locationKey(booth))) added++
         if (booth.space) locations.set(locationKey(booth), booth)
         return booth
       } catch (error) {
@@ -391,7 +393,7 @@ function api(db, method, path, token, data, batchLocations) {
         throw error
       }
     })
-    return { booths }
+    return { booths, added }
   }
 
   if (method === 'POST' && path === '/api/items/batch') {

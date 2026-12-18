@@ -4,6 +4,7 @@ import { fileURLToPath } from "node:url";
 const native = (mode) => mode === "mobile" || mode === "windows";
 export default ({ mode }) => ({
   build: {
+    copyPublicDir: false,
     rolldownOptions: {
       output: {
         codeSplitting: {
@@ -50,6 +51,29 @@ export default ({ mode }) => ({
   },
   plugins: [
     languagePlugin,
+    {
+      name: "public-app-assets",
+      apply: "build",
+      generateBundle() {
+        // Only ship application assets. Older installs may have private catalog images.
+        for (const fileName of [
+          "icon-180.png",
+          "icon-192.png",
+          "icon-512.png",
+          "logo.svg",
+          "maskable-512.png",
+          "sw.js",
+        ]) {
+          this.emitFile({
+            type: "asset",
+            fileName,
+            source: readFileSync(
+              new URL("./public/" + fileName, import.meta.url),
+            ),
+          });
+        }
+      },
+    },
     {
       // These are browser-only builds, so React Server Component boundaries
       // in Lucide's icon modules don't apply.

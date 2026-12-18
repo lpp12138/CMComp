@@ -306,6 +306,7 @@ export function PrintMap({
       area,
       rect,
       base: rect,
+      originalRect: rect,
       floor,
       layers: floor === 4 ? { ...layers, companies: true } : layers,
     });
@@ -328,6 +329,7 @@ export function PrintMap({
         {
           ...page,
           id: nextId(),
+          originalRect: zoom ? undefined : page.originalRect,
           rect: zoom
             ? {
                 x: rect.x + rect.w / 4,
@@ -348,6 +350,7 @@ export function PrintMap({
         id: nextId(),
         rect,
         base: rect,
+        originalRect: rect,
       })),
     });
   }
@@ -598,8 +601,8 @@ export function PrintMap({
               grid={single}
               startPage={active + 1}
               disabled={busy}
-              onChange={(rect) => patch({ rect }, "rect")}
-              onReset={() => patch({ rect: page.base })}
+              onChange={(rect) => patch({ rect, originalRect: rect }, "rect")}
+              onReset={() => patch({ rect: page.base, originalRect: page.base })}
               onBooth={onBooth}
               onBackground={() => selectNote(null)}
             >
@@ -795,11 +798,12 @@ export function PrintMap({
                 }
                 onChange={(e) =>
                   patch({
+                    originalRect: e.target.value === "auto" ? page.base : page.originalRect || rect,
                     rect:
                       e.target.value === "auto"
                         ? page.base
                         : resizePage(
-                            rect,
+                            page.originalRect || rect,
                             e.target.value === "wide" ? 297 / 210 : 210 / 297,
                           ),
                   })

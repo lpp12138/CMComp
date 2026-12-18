@@ -604,3 +604,26 @@ test("corporate tab reads the signed-in viewport, preserves personal stars and c
   assert.equal(await grid.getByText("Example 12").count(), 0);
   assert.deepEqual(errors, []);
 });
+
+test("team import reports stored count", async (t) => {
+  const { member, base, token, snapshot } = await setup(t);
+  const host = await member(1280);
+  await host.addInitScript((key) => {
+    localStorage["cmcomp.mode"] = "team";
+    localStorage["cmcomp.token"] = key;
+  }, token);
+  await host.goto(base);
+  await host.locator('button[title="批量导入"]').click();
+  await host
+    .locator('textarea[name="raw"]')
+    .fill("Alpha,1,东1,カ-23a\nBeta,1,东1,カ-23a");
+  await host.locator("dialog button[type=submit]").click();
+  const toast = host.getByText(/已导入.*个摊位/).first();
+  await toast.waitFor();
+  const booths = (await snapshot()).booths;
+  assert.equal(booths.length, 1);
+  assert.match(
+    await toast.innerText(),
+    new RegExp("已导入 *" + booths.length + " *个摊位"),
+  );
+});

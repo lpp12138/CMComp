@@ -1,9 +1,14 @@
-import { readSnapshot, saveSnapshot, forgetSnapshot } from "./githubCache.js";
+import {
+  migrateSnapshot,
+  readSnapshot,
+  saveSnapshot,
+  forgetSnapshot,
+} from "./githubCache.js";
 function namespace(repo, branch, event) {
   if (!/^C\d+$/.test(event)) throw Error("请选择活动");
   return {
     folder: "cmcomp/" + event + "/members",
-    cacheKey: event === "C109" ? branch : branch + "@" + event,
+    cacheKey: [branch, event],
     teamId: "github:" + JSON.stringify([repo, branch, event]),
   };
 }
@@ -96,14 +101,22 @@ export async function offlineGithub({ repo, branch, secret, event = "C109" }) {
   repo = repo.trim().toLowerCase();
   branch = branch?.trim() || "cmcomp-data";
   const { folder, cacheKey, teamId } = namespace(repo, branch, event);
-  const saved = await readSnapshot(repo, cacheKey);
-  if (!saved) throw Error("本机尚无此仓库和分支的离线表格，请先联网拉取一次");
+  const legacy = event === "C109" ? branch : branch + "@" + event;
+  const current = await readSnapshot(repo, cacheKey);
+  const saved =
+    current === undefined ? await readSnapshot(repo, legacy) : current;
+  // Empty legacy snapshots have no authenticated file to prove their scope.
+  if (!saved || (!current && !saved.files.length))
+    throw Error("本机尚无此仓库和分支的离线表格，请先联网拉取一次");
   const cipher = await tableCipher(secret, repo, branch);
   const records = [];
   for (const { login, sha, content } of saved.files) {
     const table = await cipher.open(folder + "/" + login + suffix, content);
     records.push({ login, sha, table });
   }
+  // Verify branch and event via authenticated decryption before adopting a legacy key.
+  if (!current && records.length)
+    await migrateSnapshot(repo, legacy, cacheKey, saved);
   return {
     login: saved.login,
     event,

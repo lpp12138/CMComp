@@ -26,7 +26,7 @@ function searchUrl(query, day) {
 export async function mobileCatalog(input, signal, plugin, reader) {
   const { action, query, day, known } = input;
   const map = action === "mapCuts";
-  const sequence = map ? ++viewport : 0;
+  const sequence = map && !input.profileId ? ++viewport : 0;
   const slot =
     action === "companies"
       ? "companies"
@@ -39,7 +39,7 @@ export async function mobileCatalog(input, signal, plugin, reader) {
   async function run() {
     check();
     reader ??= (await import("virtual:mobile-reader")).default;
-    if (map && sequence !== viewport) return idle;
+    if (sequence && sequence !== viewport) return idle;
     async function page(body, url, show = false) {
       check();
       const { result } = await plugin.run({
@@ -82,7 +82,7 @@ export async function mobileCatalog(input, signal, plugin, reader) {
       if (mapReady && input.tiles && !input.query && !input.force) {
         const tiles = await page({ action: "tiles", target });
         if (tiles.status === "ready") return tiles;
-        if (sequence !== viewport) return idle;
+        if (sequence && sequence !== viewport) return idle;
       }
       mapReady = false;
       const result = await page({ action, target }, target.url);

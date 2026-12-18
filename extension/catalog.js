@@ -333,7 +333,7 @@
       throw Error("请选择网页操作");
     // Chrome messages already in flight cannot be cancelled by the sender.
     // Discard superseded viewport reads before they can create more tabs.
-    const viewport = input.action === "mapCuts" ? ++mapSequence : null;
+    const viewport = input.action === "mapCuts" && !input.profileId ? ++mapSequence : null;
     while (busy) {
       if (input.action === "watch") throw Error("正在读取网页，请稍后再试");
       await busy.promise;
@@ -441,7 +441,7 @@
             checkLimit();
             if (tiles?.status === "ready") return tiles;
           }
-          if (viewport !== mapSequence) return idle;
+          if (viewport && viewport !== mapSequence) return idle;
         }
         // The extension was explicitly connected in this CMComp tab. Try
         // the regular Chrome session without activating any login window.

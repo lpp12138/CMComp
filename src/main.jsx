@@ -1,3 +1,4 @@
+import { boothKey } from "./tables.js";
 import { teamInvitation } from "./teamEndpoint.js";
 import { boothHall, hallForSave } from "./boothHall.js";
 import { LinkPreview } from "./LinkPreview.jsx";
@@ -1556,18 +1557,20 @@ function App() {
           rows.push(row);
           known.add(identity(row));
         }
+        let count = 0;
         if (rows.length) {
-          await api("booths/batch", "POST", { rows });
+          const result = await api("booths/batch", "POST", { rows });
+          count = result.added ?? new Set(result.booths.map(b => b.id)).size;
           await load();
         }
         reset();
-        notify("已导入 " + rows.length + " 个摊位，重复项已跳过");
+        notify("已导入 " + count + " 个摊位，重复项已跳过");
       }
       open("");
     });
   }
   function identity(v) {
-    return JSON.stringify([v.name, v.day, v.hall, v.space]);
+    return isLocal ? JSON.stringify([v.name, v.day, v.hall, v.space]) : boothKey(v);
   }
   function purchase(i) {
     const member = t.members.find((m) => m.id === i.requesterId)?.name;
@@ -2091,13 +2094,13 @@ function App() {
                 {tr(sharingList.status)}
               </p>
             )}
-            {sharingList.conflicts.map(({ id, conflict, data, path }) => (
+            {sharingList.conflicts.map(({ id, conflict, data, path, original, method }) => (
               <details key={id} className="sync-note">
                 <summary>
                   {tr(conflict)}{" · "}未同步的更改已保留在本机
                 </summary>
                 <pre style={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>
-                  {path + "\n" + JSON.stringify(data, null, 2)}
+                  {method + " " + path + "\n" + JSON.stringify(original ? { original, data } : data, null, 2)}
                 </pre>
                 <button type="button" onClick={() => run(async () => {
                   if (confirm("已核对这项更改，删除本机记录？"))

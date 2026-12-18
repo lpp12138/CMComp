@@ -110,6 +110,10 @@ export function useTeamList({
       store,
       active: () => active.current?.store === store,
       receive: received,
+      conflicts: (rows) => {
+        if (active.current?.store === store)
+          setUnresolved(rows.length ? { store, rows } : null);
+      },
       report,
       pending: (value) => setSheetWorking(value ? store : null),
     });
@@ -217,6 +221,16 @@ export function useTeamList({
     // A combined save and share must include the just-committed products.
     const latest = personal.booths.find((v) => v.id === b.id) || b;
     const payload = shareAction(latest, personal, remove);
+    if (remove && !cloud) delete payload.previous;
+    if (remove && cloud) {
+      const pending = (await store.list()).findLast(
+        (a) => a.path === "share" && a.data.source === b.id,
+      );
+      const saved = pending
+        ? pending.data
+        : JSON.parse((await store.read("follow:" + b.id)) || "null");
+      if (saved?.items) payload.previous = saved.items;
+    }
     const result = await send(newAction("share", "POST", payload));
     if (board) await board.get();
     return result?.queued
@@ -361,7 +375,7 @@ export function useTeamList({
     api,
     forgetServer: board?.forget,
     conflicts: unresolved && unresolved.store === store ? unresolved.rows : [],
-    dismissConflict: board?.dismiss,
+    dismissConflict: sheets?.dismiss || board?.dismiss,
     target,
     shared,
     sharedBooths,
