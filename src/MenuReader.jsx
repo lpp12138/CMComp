@@ -1,3 +1,4 @@
+import { afterRead, readable } from "./menuQueue.js";
 import { publicLink } from "./circle.js";
 import { usePreview } from "./ImagePreview.jsx";
 import { useMenuImage, cacheMenuImage } from "./menuCache.js";
@@ -261,7 +262,7 @@ function Reader({ booths, storageKey, ...props }) {
   const zoomIndex =
     viewId == null
       ? -1
-      : stories.findIndex((b) => b.id === viewId && b.imageUrl);
+      : stories.findIndex((b) => b.id === viewId && readable(b));
   useEffect(() => {
     if (zoomIndex < 0) setViewId(null);
   }, [zoomIndex]);
@@ -329,8 +330,12 @@ function Reader({ booths, storageKey, ...props }) {
     const next = new Set(seen);
     if (next.has(id)) next.delete(id);
     else next.add(id);
-    if (unread && id === stories[index]?.id)
-      setCursor((stories[index + 1] || stories[index - 1])?.id ?? id);
+    if (unread && next.has(id)) {
+      const successor = afterRead(stories, id);
+      // An old scroll offset may belong to a previous visit to the successor.
+      store(storageKey + ".anchor", null);
+      setCursor(successor);
+    }
     setSeen(next);
     store(storageKey + ".seen", [...next]);
   }

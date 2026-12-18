@@ -31,6 +31,7 @@ function Directory({
   online,
   feed,
   onFavorite,
+  onManual,
   booths,
   results,
   items,
@@ -267,7 +268,7 @@ function Directory({
           <option value="space">日期和摊位</option>
           <option value="name">社团名</option>
         </select>
-        {(chips.length > 0 || (online && feed.keyword)) && (
+        {(online || results.length > 0) && (chips.length > 0 || (online && feed.keyword)) && (
           <button
             type="button"
             disabled={loading && !!remote()}
@@ -436,14 +437,24 @@ function Directory({
           ""
         )}
       </div>
-      {!address && !online && !results.length && (
+      {!online && !results.length && (
         <div className="empty">
-          <h3>{booths.length ? "本地没有匹配的社团" : "当前清单还没有社团"}</h3>
-          <p>
-            {booths.length
-              ? "试试社团名、作者、题材或摊位号。"
-              : "导入收藏或摊位表后，可在这里跨日查找。"}
-          </p>
+          {!address && (
+            <>
+              <h3>{booths.length ? "本地没有匹配的社团" : "当前清单还没有社团"}</h3>
+              <p>
+                {booths.length
+                  ? "试试社团名、作者、题材或摊位号。"
+                  : "导入收藏或摊位表后，可在这里跨日查找。"}
+              </p>
+            </>
+          )}
+          {!!chips.length && (
+            <button type="button" onClick={() => remove()}>清除筛选</button>
+          )}
+          {onManual && (
+            <button type="button" onClick={onManual}>添加摊位</button>
+          )}
         </div>
       )}
     </section>

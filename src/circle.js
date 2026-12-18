@@ -1,3 +1,4 @@
+import { publicLink } from "./menuQueue.js";
 import Papa from "papaparse";
 import { resolveSpace } from "./layout.js";
 export const directory = "https://webcatalog.circle.ms/";
@@ -101,8 +102,7 @@ export function writeFavorites(booths) {
   );
 }
 
-export const publicLink = (s) =>
-  typeof s === "string" && /^https?:\/\//i.test(s) && URL.canParse(s);
+export { publicLink };
 
 export function shareFields({
   name,

@@ -1,3 +1,5 @@
+import { teamInvitation } from "./teamEndpoint.js";
+import { boothHall, hallForSave } from "./boothHall.js";
 import { LinkPreview } from "./LinkPreview.jsx";
 import { ImagePreview, usePreview } from "./ImagePreview.jsx";
 import { cacheMenuImage, useMenuImage } from "./menuCache.js";
@@ -204,6 +206,101 @@ function Field({ label, name, type = "text", value, ...props }) {
       {tr(label)}
       <input name={name} type={type} defaultValue={value} {...props} />
     </label>
+  );
+}
+function JoinFields({ repair }) {
+  const [value, change] = useState(invite || "");
+  const [server, configure] = useState(
+    (invite && new URLSearchParams(location.search).get("server")) ||
+    teamRoot() || (staticBuild ? "" : location.origin),
+  );
+  let target, problem;
+  try {
+    target = teamInvitation(value).server;
+  } catch (error) {
+    problem = error.message;
+  }
+  return (
+    <>
+      <label>
+        {tr("邀请链接或邀请码")}
+        <input name="code" value={value} onChange={(e) => change(e.target.value)} />
+      </label>
+      {problem && <small role="alert">{tr(problem)}</small>}
+      <Field name="nickname" label="你的昵称" />
+      {target ? (
+        <small style={{ overflowWrap: "anywhere" }}>{tr("队伍服务器")} · {target}</small>
+      ) : (
+        <details open={repair}>
+          <summary style={{ overflowWrap: "anywhere" }}>
+            {tr("进阶设置")} · {tr("队伍服务器")} {server}
+          </summary>
+          <label>
+            {tr("队伍服务器")}
+            <input name="server" type="url" value={server}
+              onChange={(e) => configure(e.target.value)} />
+          </label>
+        </details>
+      )}
+    </>
+  );
+}
+
+function BoothLocation({ event, day, editing, prefill }) {
+  const initialHall = editing?.hall || prefill?.hall ||
+    (c109(event) ? "" : events[event]?.halls[0] || "");
+  const initialSpace = editing?.space ||
+    (prefill ? prefill.code + (prefill.side || "") : "");
+  const [{ mapped, conflict }, setHint] = useState(() =>
+    boothHall(event, { hall: initialHall, space: initialSpace, day: editing?.day || day }),
+  );
+  function update(e) {
+    const { hall, day, space } = e.target.form.elements;
+    setHint(boothHall(event, { hall: hall.value, day: day.value, space: space.value }));
+  }
+  return (
+    <>
+      <div className="fields" onChange={update}>
+        <label>
+          日期
+          <select name="day" defaultValue={editing?.day || day}>
+            {dayNumbers(event).map((n) => (
+              <option key={n} value={n}>
+                Day {n}
+              </option>
+            ))}
+          </select>
+        </label>
+        <label>
+          展馆
+          <input
+            name="hall"
+            list="halls"
+            required={!mapped}
+            placeholder={mapped}
+            defaultValue={initialHall}
+          />
+          <datalist id="halls">
+            {(events[event]?.halls || []).map((h) => (
+              <option key={h}>{h}</option>
+            ))}
+          </datalist>
+        </label>
+        <Field
+          name="space"
+          label="摊位号"
+          required
+          value={initialSpace}
+          placeholder="カ23a"
+        />
+      </div>
+      {mapped && (
+        <small role="status">
+          {tr("地图展馆")} · {mapped}
+          {conflict && " · " + tr("所选展馆与地图不符，请核对展馆或摊位号。")}
+        </small>
+      )}
+    </>
   );
 }
 function Link({ url, children }) {
@@ -1300,6 +1397,13 @@ function App() {
           (!data.code.trim() || !data.nickname.trim())
         )
           throw Error("请输入邀请码和昵称");
+        if (modal === "加入队伍") {
+          const parsed = teamInvitation(data.code);
+          if (parsed.server && data.resume) throw Error("恢复身份前请清空邀请链接。");
+          data.code = parsed.code;
+          data.server = parsed.server || data.server;
+          if (!data.server?.trim()) throw Error("请粘贴邀请链接，或在进阶设置填写服务器网址。");
+        }
         const root = normalizeServer(data.server);
         delete data.server;
         const r = data.resume
@@ -1353,6 +1457,9 @@ function App() {
         if (isLocal && linked(existing)) delete data.marked;
         else data.marked = !!data.marked;
         data.day = +data.day;
+        const hall = hallForSave(t.event, data, (message) => confirm(message));
+        if (hall == null) return;
+        data.hall = hall;
         if (
           !existing ||
           existing.hall !== data.hall ||
@@ -1360,10 +1467,6 @@ function App() {
           existing.day !== data.day
         )
           Object.assign(data, { x: null, y: null });
-        if (c109(t.event)) {
-          const point = resolveSpace(data.space, data.day);
-          if (point) data.hall = point.hall;
-        }
         if (modal === "编辑摊位" && !existing) throw Error("该摊位已被移除");
         const result = await writeWorkspace(
           existing ? "booths/" + b.id : "booths",
@@ -2060,6 +2163,7 @@ function App() {
             ) : page === 3 ? (
               <Circles
                 scope={t.id}
+                onManual={isLocal ? () => need("添加摊位") : null}
                 onConnect={
                   isLocal && c109(t.event) && connected && !canBrowse
                     ? () => open("Circle.ms")
@@ -2433,7 +2537,13 @@ function App() {
                     </div>
                   )}
                   {!list.length &&
-                    (isLocal && !t.booths.length ? (
+                    (isLocal && (query || stars || hallFilter || quick || color) ? (
+                      <div className="empty">
+                        <p>{tr("没有符合条件的摊位")}</p>
+                        <button onClick={reset}>清除筛选</button>
+                        <button onClick={() => need("添加摊位")}>添加摊位</button>
+                      </div>
+                    ) : isLocal && !t.booths.length ? (
                       <div className="empty start">
                         <BookOpen />
                         <h3>开始本届计划</h3>
@@ -2912,20 +3022,15 @@ function App() {
             )}
             {["创建队伍", "加入队伍"].includes(modal) && (
               <>
-                <Field
-                  label="队伍服务器"
-                  name="server"
-                  type="url"
-                  value={
-                    (invite &&
-                      new URLSearchParams(location.search).get("server")) ||
-                    teamRoot() ||
-                    (staticBuild ? "" : location.origin)
-                  }
-                  required
-                />
                 {modal === "创建队伍" ? (
                   <>
+                    <Field
+                      label="队伍服务器"
+                      name="server"
+                      type="url"
+                      value={teamRoot() || (staticBuild ? "" : location.origin)}
+                      required
+                    />
                     <Field
                       name="name"
                       label="队伍名称"
@@ -2934,15 +3039,11 @@ function App() {
                     />
                     <input type="hidden" name="event" value={activeEvent()} />
                     <small>{activeEvent()}</small>
+                    <Field name="nickname" label="你的昵称" required />
                   </>
                 ) : (
-                  <Field name="code" label="邀请码" value={invite || ""} />
+                  <JoinFields repair={offline === "https"} />
                 )}
-                <Field
-                  name="nickname"
-                  label="你的昵称"
-                  required={modal === "创建队伍"}
-                />
                 {modal === "加入队伍" && (
                   <details>
                     <summary>已有成员身份？跨设备恢复</summary>
@@ -3058,47 +3159,12 @@ function App() {
                   value={editing?.name || prefill?.name}
                   required
                 />
-                <div className="fields">
-                  <label>
-                    日期
-                    <select name="day" defaultValue={editing?.day || day}>
-                      {dayNumbers(t.event).map((n) => (
-                        <option key={n} value={n}>
-                          Day {n}
-                        </option>
-                      ))}
-                    </select>
-                  </label>
-                  <label>
-                    展馆
-                    <input
-                      name="hall"
-                      list="halls"
-                      required
-                      defaultValue={
-                        editing?.hall ||
-                        prefill?.hall ||
-                        events[t.event]?.halls[0] ||
-                        ""
-                      }
-                    />
-                    <datalist id="halls">
-                      {(events[t.event]?.halls || []).map((h) => (
-                        <option key={h}>{h}</option>
-                      ))}
-                    </datalist>
-                  </label>
-                  <Field
-                    name="space"
-                    label="摊位号"
-                    required
-                    value={
-                      editing?.space ||
-                      (prefill ? prefill.code + (prefill.side || "") : "")
-                    }
-                    placeholder="カ23a"
-                  />
-                </div>
+                <BoothLocation
+                  event={t.event}
+                  day={day}
+                  editing={editing}
+                  prefill={prefill}
+                />
                 <Field
                   name="socialUrl"
                   type="url"

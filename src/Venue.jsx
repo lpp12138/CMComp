@@ -1384,6 +1384,7 @@ function Atlas({
             >
               <Layers size={17} />
               <span>图层</span>
+              {cutState && cutState !== "loading" && <sup>•</sup>}
             </button>
           </div>
         )}
@@ -1414,7 +1415,47 @@ function Atlas({
             toggle={(id) => patchLayers({ [id]: !layers[id] })}
             reset={() => saveLayers(initialLayers)}
             close={() => show("")}
-          />
+          >
+            {cutState && cutState !== "loading" && (
+              <div className="cut-status" role="status">
+                {cutState === "updateExtension" ? (
+                  <button type="button" onClick={onConnect}>
+                    请更新扩展
+                  </button>
+                ) : cutState === "paused" ? (
+                  "后台读图已暂停"
+                ) : cutState === "offline" ? (
+                  "离线中"
+                ) : ["idle", "login", "unavailable"].includes(cutState) ? (
+                  <button type="button" onClick={onConnect}>
+                    连接 Circle.ms
+                  </button>
+                ) : (
+                  <span title={cutState === "partial" ? "" : tr(cutState)}>
+                    {cutState === "partial" ? "部分摊位暂无图片" : "摊位图加载失败"}
+                  </span>
+                )}
+                {cutState !== "offline" && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      retryOnce.current = true;
+                      retryCuts((n) => n + 1);
+                    }}
+                  >
+                    重试
+                  </button>
+                )}
+                <button
+                  aria-label="关闭"
+                  type="button"
+                  onClick={() => setCutState("")}
+                >
+                  <X size={14} />
+                </button>
+              </div>
+            )}
+          </LayerPanel>
         )}
         {panel === "route" && (
           <WalkPanel
@@ -1458,50 +1499,10 @@ function Atlas({
             <Maximize />
           </button>
         </div>
-        {cutState && !blocking && !message && !panel && (
+        {cutState === "loading" && !blocking && !message && !panel && (
           <div className="atlas-load" role="status">
-            {cutState === "loading" ? (
-              <>
-                <span className="cut-spinner" />
-                正在加载摊位图…
-              </>
-            ) : cutState === "updateExtension" ? (
-              <button type="button" onClick={onConnect}>
-                请更新扩展
-              </button>
-            ) : cutState === "paused" ? (
-              "后台读图已暂停"
-            ) : cutState === "offline" ? (
-              "离线中"
-            ) : ["idle", "login", "unavailable"].includes(cutState) ? (
-              <button type="button" onClick={onConnect}>
-                连接 Circle.ms
-              </button>
-            ) : (
-              <span title={cutState === "partial" ? "" : tr(cutState)}>
-                {cutState === "partial" ? "部分摊位暂无图片" : "摊位图加载失败"}
-              </span>
-            )}
-            {!["loading", "offline"].includes(cutState) && (
-              <button
-                type="button"
-                onClick={() => {
-                  retryOnce.current = true;
-                  retryCuts((n) => n + 1);
-                }}
-              >
-                重试
-              </button>
-            )}
-            {cutState !== "loading" && (
-              <button
-                aria-label="关闭"
-                type="button"
-                onClick={() => setCutState("")}
-              >
-                <X size={14} />
-              </button>
-            )}
+            <span className="cut-spinner" />
+            正在加载摊位图…
           </div>
         )}
         {blocking && (

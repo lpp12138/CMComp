@@ -14,6 +14,7 @@ import { tr } from "./i18n.js";
 import "./overview.css";
 
 export function LayerPanel({
+  children,
   value,
   apply,
   toggle,
@@ -30,6 +31,7 @@ export function LayerPanel({
           <X />
         </button>
       </div>
+      {children}
       {setRadius && (
         <div className="map-density">
           <label>

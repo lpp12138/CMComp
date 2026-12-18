@@ -15,3 +15,16 @@ export function teamEndpoint(root) {
     });
   return url.origin + url.pathname.replace(/\/+$/, "");
 }
+
+// A pasted invitation supplies the same fields as the app's ?join= link.
+// Never navigate to the pasted page or use its origin as an implicit API.
+export function teamInvitation(value) {
+  const text = value.trim();
+  if (!text.includes("://")) return { code: text };
+  const url = URL.parse(text);
+  const code = url?.searchParams.get("join")?.trim();
+  if (!code || !["https:", "http:"].includes(url.protocol))
+    throw Error("邀请码无效，请向队友确认");
+  const server = url.searchParams.get("server");
+  return { code, server: server ? teamEndpoint(server) : undefined };
+}

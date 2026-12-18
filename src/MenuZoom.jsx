@@ -1,3 +1,4 @@
+import { neighbor } from "./menuQueue.js";
 import { flushSync } from "react-dom";
 import { tr } from "./i18n.js";
 import { useMenuImage } from "./menuCache.js";
@@ -46,13 +47,10 @@ export function MenuZoom({
   const poster = b.cut ? b.imageUrl : menu;
   const [failed, fail] = useState(null);
   const generic = label !== "品书原图";
-  const next = (direction) => {
-    for (let i = index + direction; stories[i]; i += direction)
-      if (stories[i].imageUrl) return i;
-  };
-  const prev = next(-1),
-    after = next(1);
+  const prev = neighbor(stories, index, -1, generic),
+    after = neighbor(stories, index, 1, generic);
   function change(value, x, y, dx = 0, dy = 0) {
+    if (!b.imageUrl) return;
     const el = pane.current;
     const rect = el.getBoundingClientRect();
     x = x == null ? el.clientWidth / 2 : x - rect.left;
@@ -75,10 +73,12 @@ export function MenuZoom({
   useEffect(() => {
     tap.current = null;
     fingers.current.clear();
-    level.current = 1;
-    zoom(1);
+    if (generic) {
+      level.current = 1;
+      zoom(1);
+    }
     pane.current.scrollTo(0, 0);
-  }, [b.id, b.imageUrl]);
+  }, [b.id, b.imageUrl, generic]);
   useEffect(() => {
     const el = pane.current;
     function wheel(e) {
@@ -87,8 +87,9 @@ export function MenuZoom({
     }
     el.addEventListener("wheel", wheel, { passive: false });
     return () => el.removeEventListener("wheel", wheel);
-  }, []);
+  }, [b.imageUrl]);
   function onBackground(e) {
+    if (e.target.closest("a")) return false;
     return pane.current.contains(e.target)
       ? outsidePhoto(pane.current, e)
       : e.target === dialog.current ||
@@ -188,17 +189,24 @@ export function MenuZoom({
         </button>
         <button
           type="button"
+          disabled={!b.imageUrl}
           aria-label="缩小"
           onClick={() => change(scale / 1.5)}
         >
           <Minus />
         </button>
-        <button type="button" aria-label="适合窗口" onClick={() => change(1)}>
+        <button
+          type="button"
+          disabled={!b.imageUrl}
+          aria-label="适合窗口"
+          onClick={() => change(1)}
+        >
           <Maximize2 />
           {Math.round(scale * 100)}%
         </button>
         <button
           type="button"
+          disabled={!b.imageUrl}
           aria-label="放大"
           onClick={() => change(scale * 1.5)}
         >
@@ -217,7 +225,7 @@ export function MenuZoom({
         ref={pane}
         onDoubleClick={(e) => change(scale > 1 ? 1 : 2.5, e.clientX, e.clientY)}
         onPointerDown={(e) => {
-          if (e.button !== 0) return;
+          if (!b.imageUrl || e.button !== 0) return;
           const el = pane.current;
           const box = el.getBoundingClientRect();
           if (
@@ -233,7 +241,18 @@ export function MenuZoom({
         onPointerMove={drag}
         onLostPointerCapture={(e) => fingers.current.delete(e.pointerId)}
       >
-        {failed && failed === poster ? (
+        {!b.imageUrl ? (
+          <div className="mr-zoom-error">
+            <a
+              href={b.menuUrl}
+              target="_blank"
+              rel="noreferrer"
+              style={{ color: "inherit", display: "inline-block", padding: "1rem" }}
+            >
+              {tr("品书原帖")} ↗
+            </a>
+          </div>
+        ) : failed && failed === poster ? (
           <div className="mr-zoom-error" role="status">
             {tr("图片无法加载")}
           </div>

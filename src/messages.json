@@ -1,4 +1,11 @@
 {
+  "邀请链接或邀请码": ["Invitation link or code","招待リンクまたは招待コード","邀請連結或邀請碼","초대 링크 또는 초대 코드"],
+  "进阶设置": ["Advanced settings","詳細設定","進階設定","고급 설정"],
+  "恢复身份前请清空邀请链接。": ["Clear the invitation link before restoring your identity.","本人情報の復元前に招待リンクを消してください。","恢復身分前請清空邀請連結。","계정을 복구하기 전에 초대 링크를 지우세요."],
+  "请粘贴邀请链接，或在进阶设置填写服务器网址。": ["Paste an invitation link or enter the server URL in Advanced settings.","招待リンクを貼り付けるか、詳細設定でサーバーのURLを入力してください。","請貼上邀請連結，或在進階設定填寫伺服器網址。","초대 링크를 붙여넣거나 고급 설정에서 서버 주소를 입력하세요."],
+  "地图展馆": ["Hall on map","配置図のホール","地圖展館","지도상 전시장"],
+  "所选展馆与地图不符，请核对展馆或摊位号。": ["The selected hall differs from the map. Check the hall or booth number.","選択したホールが配置図と異なります。ホールまたはスペース番号を確認してください。","所選展館與地圖不符，請核對展館或攤位號。","선택한 전시장이 지도와 다릅니다. 전시장 또는 부스 번호를 확인하세요."],
+  "按地图展馆保存？取消可返回修改。": ["Save with the hall shown on the map? Cancel to edit.","配置図のホールで保存しますか？キャンセルすると修正できます。","按地圖展館儲存？取消可返回修改。","지도에 표시된 전시장으로 저장할까요? 취소하면 수정할 수 있습니다."],
   "刷新": ["Refresh","更新","重新整理","새로고침"],
   "未读取到官网企业摊": ["No corporate booths found on Circle.ms","公式サイトの企業ブースを読み込めませんでした","未讀取到官網企業攤位","공식 사이트의 기업 부스를 읽지 못했습니다"],
   "请更新 CMComp 扩展至 1.3.3 或更高版本": ["Update the CMComp extension to version 1.3.3 or later","CMComp 拡張機能を 1.3.3 以降に更新してください","請更新 CMComp 擴充功能至 1.3.3 或更新版本","CMComp 확장 프로그램을 1.3.3 이상으로 업데이트하세요"],
