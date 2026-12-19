@@ -258,11 +258,29 @@ export function readCards({
   const remaining =
     container.scrollHeight - container.scrollTop - container.clientHeight;
   const paged = pageStart != null;
+  // Circle puts an intersection trigger after the page wrapper while
+  // more results exist, and a spinner there during a fetch. Only a known
+  // wrapper with neither sibling confirms the end, even at exactly 100.
+  const exhausted = () => {
+    const pages = document
+      .querySelector(selector)
+      ?.closest?.(".page-content > div > #p1")?.parentElement;
+    return !!pages && !pages.nextElementSibling;
+  };
   if (paged && scroll) {
-    // A previous scroll may already have triggered the site's next batch.
-    if (document.querySelectorAll(selector).length <= pageStart)
-      container.scrollBy({ top: remaining, behavior: "instant" });
-    return true;
+    // All bridges execute this same wait in the page. A queued next can
+    // race the removal of the trigger, including during the wait.
+    return (async () => {
+      const deadline = Date.now() + 8000;
+      if (document.querySelectorAll(selector).length <= pageStart && !exhausted())
+        container.scrollBy({ top: remaining, behavior: "instant" });
+      while (Date.now() < deadline) {
+        const count = document.querySelectorAll(selector).length;
+        if (count > pageStart || (count === pageStart && exhausted())) break;
+        await new Promise((resolve) => setTimeout(resolve, 90));
+      }
+      return true;
+    })();
   }
   if (scroll) {
     const before = container.scrollTop;
@@ -281,6 +299,7 @@ export function readCards({
   const cards = [];
   const seen = new Set();
   const nodes = document.querySelectorAll(selector);
+  const ended = paged && exhausted();
   const candidates = paged
     ? Array.prototype.slice.call(nodes, pageStart, pageStart + limit)
     : nodes;
@@ -333,8 +352,10 @@ export function readCards({
     total,
     visibleIds,
     atStart: paged ? pageStart === 0 : container.scrollTop <= 1,
+    exhausted: ended && pageStart === nodes.length,
     more: paged
-      ? candidates.length === limit
+      ? nodes.length > pageStart + limit ||
+        (candidates.length === limit && !ended)
       : !!first && (remaining > 1 || loading),
     login:
       !first &&
@@ -1546,22 +1567,12 @@ export function createWebCatalog(
         opts.pageStart = offset;
         if (action === "watch") opts.focusId = input.focusId;
         if (action === "next" && offset) {
-          await page.evaluate(readCards, {
-            selector,
-            pageStart: offset,
-            scroll: true,
-          });
           await waitForDirectoryRead(
-            page
-              .waitForFunction(
-                ({ selector, offset }) =>
-                  document.querySelectorAll(selector).length > offset,
-                { selector, offset },
-                { timeout: 8000 },
-              )
-              .catch((error) => {
-                if (error.name !== "TimeoutError") throw error;
-              }),
+            page.evaluate(readCards, {
+              selector,
+              pageStart: offset,
+              scroll: true,
+            }),
             signal,
           );
           signal?.throwIfAborted();
@@ -1601,11 +1612,11 @@ export function createWebCatalog(
         return login;
       }
       if (paged) {
-        if (offset && !snapshot.total)
+        if (offset && !snapshot.total && !snapshot.exhausted)
           throw Error("官网暂未返回下一页，请稍后重试");
         result.pageSize = directorySize;
       }
-      if (snapshot.total) blankLists.delete(page);
+      if (snapshot.total || snapshot.exhausted) blankLists.delete(page);
       else if (listURL(page.url())) blankLists.set(page, page.url());
       result.atStart = !!snapshot.atStart;
       signal?.throwIfAborted();
@@ -1617,7 +1628,7 @@ export function createWebCatalog(
         needsManual = false;
         mapLoginRequired = false;
       }
-      result.status = snapshot.total ? "ready" : "empty";
+      result.status = snapshot.total || snapshot.exhausted ? "ready" : "empty";
       result.message =
         result.status === "empty"
           ? "当前屏幕没有社团"

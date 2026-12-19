@@ -216,26 +216,8 @@
     if (paged) {
       if (action === "next" && offset) {
         checkLimit();
-        await runIn(tab, readCards, {
-          selector,
-          pageStart: offset,
-          scroll: true,
-        });
-        check();
         await reading(
-          runIn(
-            tab,
-            async ({ selector, offset }) => {
-              const deadline = Date.now() + 8000;
-              while (
-                document.querySelectorAll(selector).length <= offset &&
-                Date.now() < deadline
-              )
-                await new Promise((resolve) => setTimeout(resolve, 90));
-              return true;
-            },
-            { selector, offset },
-          ),
+          runIn(tab, readCards, { selector, pageStart: offset, scroll: true }),
         );
         checkLimit();
       }
@@ -288,20 +270,20 @@
     }
     if (listing(tab) && tab.url !== saved.lastList)
       await chrome.storage.session.set({ lastList: tab.url });
-    if (paged && offset && !frame.total)
+    if (paged && offset && !frame.total && !frame.exhausted)
       throw Error("官网暂未返回下一页，请稍后重试");
     if (saved.mapLoginRequired && frame.total)
       await chrome.storage.session.set({ mapLoginRequired: false });
     const rows = frame.cards.map(parseCard).filter(Boolean);
     return {
-      status: frame.total ? "ready" : "empty",
+      status: frame.total || frame.exhausted ? "ready" : "empty",
       url: tab.url,
       rows,
       ...(paged ? { pageSize: directorySize } : {}),
       more: !!frame.more,
       atStart: !!frame.atStart,
       visibleIds: frame.visibleIds,
-      message: !frame.total
+      message: !frame.total && !frame.exhausted
         ? "当前屏幕没有社团"
         : rows.length
           ? "已读取 " + rows.length + " 个社团"
@@ -431,7 +413,7 @@
     const listRead =
       input.directory &&
       ["resume", "search", "watch", "next"].includes(input.action);
-    if (listRead && input.action === "search") {
+    if (input.action === "search") {
       directorySequence++;
       if (busy?.listRead) {
         busy.superseded = true;

@@ -9,6 +9,7 @@ import {
   readCards,
   catalogPanel,
 } from "../agent/webcatalog.mjs";
+import { advanceDirectory } from "../src/feed.js";
 import { reader } from "../scripts/mobile-reader.mjs";
 import { mobileCatalog } from "../src/mobileCatalog.js";
 import { windowsSession } from "../src/windowsSession.js";
@@ -16,18 +17,28 @@ import { browserRequest } from "../src/browserTools.js";
 import { createGateway } from "../agent/gateway.mjs";
 
 const url = "https://webcatalog.circle.ms/circle/list?day=1&view=web";
-function directory() {
-  let count = 100;
+function directory(total = 203) {
+  let count = Math.min(100, total);
+  // Circle renders a sibling trigger while it can append, then removes it.
+  const wrapper = {
+    get nextElementSibling() {
+      return count < total ? { tagName: "DIV" } : null;
+    },
+  };
   const list = {
     scrollTop: 0,
     scrollHeight: 10000,
     clientHeight: 500,
     scrollBy() {
-      count = Math.min(203, count + 100);
+      count = Math.min(total, count + 100);
     },
     querySelectorAll: () => [],
   };
-  const cards = Array.from({ length: 203 }, (_, i) => ({
+  const cards = Array.from({ length: total }, (_, i) => ({
+    closest: (selector) =>
+      selector === ".page-content > div > #p1"
+        ? { parentElement: wrapper }
+        : null,
     getAttribute: () => String(i + 1),
     parentElement: list,
     getBoundingClientRect: () => ({
@@ -116,48 +127,62 @@ function extension(scope, inject, tab = { id: 1, url, status: "complete" }) {
 }
 
 for (const platform of ["native", "extension"]) {
-  test(
-    platform +
-      " reads whole batches without advancing on watch or moving favorites",
-    async () => {
-      const scope = directory();
-      const run =
-        platform === "extension"
-          ? extension(scope)
-          : (input) =>
-              runInNewContext(
-                "(async()=>{" + reader.script + "\nreturn read(input)})()",
-                { ...scope, input },
-              );
-      const input = { directory: true, directoryUrl: url, day: 1 };
-      const ids = [];
-      for (const offset of [0, 100, 200]) {
-        const frame = await run({
-          ...input,
-          action: offset ? "next" : "resume",
-          offset,
-        });
-        assert.equal(frame.pageSize, 100);
-        assert.equal(frame.more, offset < 200);
-        assert.equal(frame.rows.length, offset === 200 ? 3 : 100);
-        ids.push(...frame.visibleIds);
-        assert.equal(
-          frame.rows.find((row) => row.favoriteColor)?.webId,
-          offset === 100 ? "190" : undefined,
+  for (const total of [100, 200, 203])
+    test(
+      platform +
+        " reads " +
+        total +
+        " ordered entries and stops on the last batch",
+      { timeout: 1800 },
+      async () => {
+        const scope = directory(total);
+        const run =
+          platform === "extension"
+            ? extension(scope)
+            : (input) =>
+                runInNewContext(
+                  "(async()=>{" + reader.script + "\nreturn read(input)})()",
+                  { ...scope, input },
+                );
+        const input = { directory: true, directoryUrl: url, day: 1 };
+        const ids = [];
+        for (let offset = 0; offset < total; offset += 100) {
+          const frame = await run({
+            ...input,
+            action: offset ? "next" : "resume",
+            offset,
+          });
+          assert.equal(frame.pageSize, 100);
+          assert.equal(frame.more, offset + 100 < total);
+          assert.equal(frame.rows.length, Math.min(100, total - offset));
+          ids.push(...frame.visibleIds);
+          assert.equal(
+            frame.rows.find((row) => row.favoriteColor)?.webId,
+            offset === 100 ? "190" : undefined,
+          );
+          const known = Object.fromEntries(
+            frame.rows.map((row) => [row.webId, row.revision]),
+          );
+          const watched = await run({
+            ...input,
+            action: "watch",
+            offset,
+            known,
+          });
+          assert.deepEqual([...watched.visibleIds], [...frame.visibleIds]);
+          assert.equal(watched.rows.length, 0);
+          assert.equal(watched.more, frame.more);
+        }
+        const stale = await run({ ...input, action: "next", offset: total });
+        assert.equal(stale.status, "ready");
+        assert.equal(stale.more, false);
+        assert.equal(stale.visibleIds.length, 0);
+        assert.deepEqual(
+          ids,
+          Array.from({ length: total }, (_, i) => String(i + 1)),
         );
-        const known = Object.fromEntries(
-          frame.rows.map((row) => [row.webId, row.revision]),
-        );
-        const watched = await run({ ...input, action: "watch", offset, known });
-        assert.deepEqual([...watched.visibleIds], [...frame.visibleIds]);
-        assert.equal(watched.rows.length, 0);
-      }
-      assert.deepEqual(
-        ids,
-        Array.from({ length: 203 }, (_, i) => String(i + 1)),
-      );
-    },
-  );
+      },
+    );
 }
 
 test(
@@ -183,6 +208,85 @@ test(
     await first;
   },
 );
+
+test(
+  "a pending append can finish with no new rows and must not reset the feed",
+  { timeout: 1500 },
+  async () => {
+    const scope = directory(200);
+    const wrapper = scope.document
+      .querySelector("[data-webcatalog-wcid]")
+      .closest(".page-content > div > #p1").parentElement;
+    scope.document.scrollingElement.scrollBy = () => {
+      Object.defineProperty(wrapper, "nextElementSibling", {
+        configurable: true,
+        value: { className: "load" },
+      });
+      setTimeout(
+        () =>
+          Object.defineProperty(wrapper, "nextElementSibling", { value: null }),
+        40,
+      );
+    };
+    const run = extension(scope);
+    const input = { directory: true, directoryUrl: url, day: 1 };
+    const first = advanceDirectory(
+      { ids: [] },
+      await run({ ...input, action: "resume" }),
+    );
+    assert.equal(first.more, true);
+    const end = advanceDirectory(
+      first,
+      await run({ ...input, action: "next", offset: 100 }),
+    );
+    assert.equal(end.more, false);
+    assert.deepEqual(end.ids, first.ids);
+    assert.deepEqual(end.order.ends, [100]);
+    const watch = await run({ ...input, action: "watch", offset: 0 });
+    assert.equal(watch.more, false);
+  },
+);
+
+test(
+  "a keyword search bypasses a pending extension append",
+  { timeout: 1500 },
+  async () => {
+    const pending = Promise.withResolvers();
+    const started = Promise.withResolvers();
+    const run = extension(directory(200), (func, options) => {
+      if (func.name === "readCards" && options.scroll) {
+        started.resolve();
+        return pending.promise;
+      }
+    });
+    const input = { directory: true, directoryUrl: url, day: 1 };
+    await run({ ...input, action: "resume" });
+    const next = assert.rejects(
+      run({ ...input, action: "next", offset: 100 }),
+      /已切换/,
+    );
+    await started.promise;
+    try {
+      const result = await run({ action: "search", query: "C109" });
+      assert.equal(new URL(result.url).searchParams.get("keyword"), "C109");
+      await next;
+    } finally {
+      pending.resolve(true);
+    }
+  },
+);
+
+test("a mounted later batch stays reachable after the official trigger disappears", () => {
+  const scope = directory(200);
+  scope.document.scrollingElement.scrollBy();
+  const read = (pageStart) =>
+    runInNewContext("(" + readCards.toString() + ")(arg)", {
+      ...scope,
+      arg: { selector: "[data-webcatalog-wcid]", pageStart, limit: 100 },
+    });
+  assert.equal(read(0).more, true);
+  assert.equal(read(100).more, false);
+});
 
 test(
   "Windows and Capacitor cancel only the old pending list request",

@@ -15,9 +15,13 @@ enum ReaderTests {
         let page = WKWebView(frame: NSRect(x: 0, y: 0, width: 1440, height: 1000), configuration: config)
         page.loadHTMLString("""
           <title>fixture</title>
-          <div id="list" style="overflow:auto; height:700px"></div>
+          <div class="page-content" style="overflow:auto; height:700px">
+            <div><div id="p1"></div></div>
+            <div id="trigger"></div>
+          </div>
           <script>
-          const list = document.getElementById("list");
+          const list = document.querySelector(".page-content");
+          const trigger = document.getElementById("trigger");
           let count = 0;
           function append(n) {
             for(let i=0;i<n;i++) {
@@ -26,13 +30,18 @@ enum ReaderTests {
               card.dataset.webcatalogWcid = String(++count);
               card.innerHTML = '<div class="circle-placement">2日目 東「ア」01a</div>' +
                  '<div class="circle-name">Circle ' + count + '</div>';
-              list.appendChild(card);
+              document.getElementById("p1").appendChild(card);
             }
           }
           append(100);
           list.addEventListener("scroll", () => {
-            if (list.scrollTop + list.clientHeight >= list.scrollHeight - 1 && count < 203)
-              setTimeout(() => append(count === 100 ? 100 : 3), 120);
+            if (list.scrollTop + list.clientHeight >= list.scrollHeight - 1 && count < 203 && trigger.isConnected) {
+              trigger.className = "load";
+              setTimeout(() => {
+                append(count === 100 ? 100 : 3);
+                trigger.remove();
+              }, 120);
+            }
           });
           </script>
           """, baseURL: nil)
@@ -65,6 +74,16 @@ enum ReaderTests {
         let known = Dictionary(uniqueKeysWithValues: rows.map { ($0["webId"] as! String, $0["revision"] as! String) })
         precondition((read("watch", 0, known)["rows"] as! [Any]).isEmpty)
         let second = read("next", 100)
+        precondition(first["more"] as? Bool == true && second["more"] as? Bool == false)
+        let stale = read("next", 200)
+        precondition(stale["more"] as? Bool == false && (stale["visibleIds"] as! [String]).isEmpty)
+        var restored = false
+        page.evaluateJavaScript("list.appendChild(trigger); true") { _, error in
+            precondition(error == nil)
+            restored = true
+        }
+        wait { restored }
+        precondition(read("watch", 100)["more"] as? Bool == true)
         let last = read("next", 200)
         let ids = [first,second,last].flatMap { $0["visibleIds"] as! [String] }
         precondition(ids == (1...203).map { String($0) })

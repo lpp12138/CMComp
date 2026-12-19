@@ -116,13 +116,7 @@ async function read(input) {
     }
     if (paged) {
       if (action === "next" && offset) {
-        readCards({ selector, pageStart: offset, scroll: true });
-        const deadline = Date.now() + 8000;
-        while (
-          document.querySelectorAll(selector).length <= offset &&
-          Date.now() < deadline
-        )
-          await wait(90);
+        await readCards({ selector, pageStart: offset, scroll: true });
       }
       await directoryPaint({ selector, offset, size: directorySize });
     } else if (action === "next") {
@@ -143,12 +137,12 @@ async function read(input) {
     targetIds,
   });
   if (frame.login) return login;
-  if (paged && offset && !frame.total)
+  if (paged && offset && !frame.total && !frame.exhausted)
     return { error: "官网暂未返回下一页，请稍后重试" };
   const rows = frame.cards.map(parseCard).filter(Boolean);
   if (panel) return { ...info, rows };
   return {
-    status: frame.total ? "ready" : "empty",
+    status: frame.total || frame.exhausted ? "ready" : "empty",
     rows,
     url: location.href,
     ...(paged ? { pageSize: directorySize } : {}),

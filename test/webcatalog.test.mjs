@@ -650,6 +650,12 @@ test("private directory reads every label in a batch, leaves lazy images alone a
     },
   };
   let appends = 0;
+  scope.setTimeout = (resume) => {
+    assert.equal(list.scrollTop, list.scrollHeight - list.clientHeight);
+    appends++;
+    cards.push(card(100), card(101));
+    resume();
+  };
   const page = {
     url: () => url,
     locator: () => ({ first: () => ({ async waitFor() {} }) }),
@@ -657,16 +663,8 @@ test("private directory reads every label in a batch, leaves lazy images alone a
     async evaluate(fn, arg) {
       if (fn !== readCards) return true;
       return structuredClone(
-        runInNewContext("(" + fn.toString() + ")(arg)", { ...scope, arg }),
+        await runInNewContext("(" + fn.toString() + ")(arg)", { ...scope, arg }),
       );
-    },
-    async waitForFunction(fn, arg) {
-      const check = () =>
-        runInNewContext("(" + fn.toString() + ")(arg)", { ...scope, arg });
-      assert.equal(check(), false);
-      appends++;
-      cards.push(card(100), card(101));
-      assert.equal(check(), true);
     },
   };
   const { run } = createWebCatalog(async () => ({
