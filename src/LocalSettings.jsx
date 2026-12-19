@@ -451,15 +451,17 @@ export function LocalSettings({
                 <WandSparkles />
                 内置技能
               </h3>
-              <button
-                onClick={() => {
-                  store();
-                  onExplore();
-                }}
-              >
-                按标记偏好筛选社团
-                <ChevronRight />
-              </button>
+              {onExplore && (
+                <button
+                  onClick={() => {
+                    store();
+                    onExplore();
+                  }}
+                >
+                  按标记偏好筛选社团
+                  <ChevronRight />
+                </button>
+              )}
               {onScan && (
                 <button
                   onClick={() => {
@@ -491,8 +493,8 @@ export function LocalSettings({
               {!mobile && (
                 <>
                   <small>
-                    已登录的 Chrome 可通过扩展读取社团原帖和配图。
-                    {desktop
+                    {!globalThis.cmcompNativeLinks && "已登录的 Chrome 可通过扩展读取社团原帖和配图。"}
+                    {globalThis.cmcompNativeLinks
                       ? "使用「连接 X 网页」时，专用窗口会在登录成功后自动关闭。"
                       : "在本站点击扩展图标，开启 X 和 Circle.ms 网页连接。"}
                   </small>

@@ -1,3 +1,4 @@
+import { mockCatalogExtension } from "./catalog-extension-fixture.mjs";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { once } from "node:events";
@@ -56,6 +57,7 @@ test("empty chat searches Circle by day, then saves and revokes automatic starre
     searches = [];
   const query = "ブルアカ";
   const circle = "Snow Garden";
+  await mockCatalogExtension(page);
   await page.route("**/api/agent/webcatalog", async (route) => {
     if (!searches.length)
       await phase.filter({ hasText: "正在核对 Circle.ms…" }).waitFor();

@@ -234,3 +234,33 @@ button.preview-image {
   background: var(--blue);
   color: white;
 }
+.cg-grid .cg-placeholder {
+  border-color: var(--line);
+  pointer-events: none;
+}
+.cg-placeholder::after {
+  content: "";
+  display: block;
+  height: calc(2 * var(--cg-line));
+  background:
+    linear-gradient(var(--line) 0 0) 8px 25% / 72% 8px no-repeat,
+    linear-gradient(var(--line) 0 0) 8px 75% / 50% 8px no-repeat;
+}
+.cg-images.cg-loading,
+.cg-images img.cg-loading {
+  background: linear-gradient(110deg, #e9ecf5 28%, #f7f8fd 45%, #e9ecf5 62%);
+  background-size: 240% 100%;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .cg-loading {
+    animation: cg-loading 1.6s linear infinite;
+  }
+}
+@keyframes cg-loading {
+  from {
+    background-position: 100% 0;
+  }
+  to {
+    background-position: 0 0;
+  }
+}

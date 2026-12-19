@@ -5,7 +5,7 @@ import { listModels } from "../agent/modelList.js";
 import { searchWeb, supportsWebSearch } from "../agent/webSearch.js";
 import { missingCompanies } from "./companies.js";
 import { socialLinks } from "./social.js";
-import { browserRequest, probeExtension } from "./browserTools.js";
+import { browserRequest } from "./browserTools.js";
 import { desktop, mobile, modelProxy } from "./runtime.js";
 import { complete } from "../agent/model.js";
 import { listBooths } from "./library.js";
@@ -64,9 +64,19 @@ export function saveSettings(value) {
   sessionStorage["cmcomp.agent"] = JSON.stringify(tab);
 }
 export async function agentRequest(route, body, signal) {
+  if (
+    globalThis.cmcompNativeLinks &&
+    ["webcatalog", "scan", "x", "menus"].includes(route)
+  ) {
+    const { macRequest } = await import("./macSession.js");
+    return macRequest(route, body, signal);
+  }
   if (mobile && route === "webcatalog") {
     const { runCatalog } = await import("virtual:native-session");
-    return runCatalog(body, signal);
+    return runCatalog(
+      body.action === "read" ? { ...body, action: "resume" } : body,
+      signal,
+    );
   }
   if (route === "menus" && !modelProxy) return menuSearch(body, signal);
   if (route === "models" && !modelProxy) return listModels(body, signal);
@@ -74,8 +84,7 @@ export async function agentRequest(route, body, signal) {
   if (route === "chat" && !modelProxy) return complete(body, signal);
   if (
     !desktop ||
-    (["scan", "webcatalog", "x"].includes(route) &&
-      (await probeExtension(signal)))
+    (typeof window !== "undefined" && ["scan", "webcatalog", "x"].includes(route))
   ) {
     return browserRequest(route, body, signal);
   }

@@ -208,7 +208,7 @@ async function fromSite(request, sender) {
   const enabled =
     (await chrome.storage.session.get(key))[key] === new URL(sender.url).origin;
   if (request.action === "status")
-    return { enabled, canConnect: true, reusableMap: true, companies: true };
+    return { enabled, canConnect: true, reusableMap: true, companies: true, directoryPages: true };
   if (request.action === "connect")
     return enabled ? { enabled } : askToConnect(sender, request.language);
   if (request.action === "disconnect") {

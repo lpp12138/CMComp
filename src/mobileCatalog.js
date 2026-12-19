@@ -42,12 +42,30 @@ export async function mobileCatalog(input, signal, plugin, reader) {
     if (sequence && sequence !== viewport) return idle;
     async function page(body, url, show = false) {
       check();
-      const { result } = await plugin.run({
-        slot,
-        ...(url ? { url } : {}),
-        show,
-        input: body,
-      });
+      // Only interrupt list reads. Never abandon an edit or its readback.
+      const requestId =
+        signal &&
+        slot === "list" &&
+        plugin.cancel &&
+        !loginVisible &&
+        action !== "open"
+          ? crypto.randomUUID()
+          : null;
+      const cancel = () =>
+        Promise.resolve(plugin.cancel({ slot, requestId })).catch(() => {});
+      let result;
+      if (requestId) signal.addEventListener("abort", cancel, { once: true });
+      try {
+        ({ result } = await plugin.run({
+          slot,
+          ...(requestId ? { requestId } : {}),
+          ...(url ? { url } : {}),
+          show,
+          input: body,
+        }));
+      } finally {
+        if (requestId) signal.removeEventListener("abort", cancel);
+      }
       check();
       if (result?.error) throw Error(result.error);
       if (result?.status === "limited")
@@ -129,22 +147,53 @@ export async function mobileCatalog(input, signal, plugin, reader) {
       return idle;
     // Chat searches share the directory. Never navigate away from an
     // unfinished sign-in or present a login sheet for a background task.
-    if (loginVisible && ["search", "next"].includes(action))
+    if (loginVisible && ["search", "next"].includes(action)) {
+      // Remember explicit directory choices while the sign-in page owns
+      // the native view. A background chat search must not replace them.
+      if (action === "search" && input.directory)
+        lastList = searchUrl(query, day);
       return { ...idle, status: "login", message: login };
+    }
     const search = action === "search";
+    const request = { action, known };
+    if (input.directory) {
+      const { directoryUrl, offset, focusId } = input;
+      Object.assign(request, {
+        directory: true,
+        directoryUrl,
+        offset,
+        focusId,
+      });
+      const saved = URL.parse(directoryUrl);
+      if (
+        action === "resume" &&
+        !loginVisible &&
+        saved?.origin === origin &&
+        saved.pathname === "/circle/list"
+      )
+        lastList = saved.href;
+    }
     if (search) lastList = searchUrl(query, day);
     const show = action === "resume" || action === "open";
     if (action === "open") lastList = list;
     let result = await page(
-      { action, known },
+      request,
       search || action === "open" ? lastList : undefined,
       show,
     );
     if (result.status === "idle" && action === "resume")
-      result = await page({ action, known }, lastList, true);
-    if (result.status === "redirect" && (loginVisible || show)) {
-      lastList = list;
-      result = await page({ action: "resume", known }, list, show);
+      result = await page(request, lastList, true);
+    const wrongList =
+      loginVisible &&
+      input.directory &&
+      result.status === "ready" &&
+      result.url !== lastList;
+    if (wrongList || (result.status === "redirect" && (loginVisible || show))) {
+      result = await page(
+        { ...request, action: "resume", offset: 0, focusId: undefined },
+        lastList,
+        show,
+      );
     }
     if (result.status === "redirect")
       return { ...idle, status: "login", message: "请连接 Circle.ms 后重试" };

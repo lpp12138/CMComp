@@ -3,6 +3,7 @@ set -eu
 cd "$(dirname "$0")"
 temp=$(mktemp -d)
 trap 'rm -rf "$temp"' EXIT
-swiftc -swift-version 5 Bridge.swift LinkWindow.swift BridgeTests.swift -o "$temp/BridgeTests"
-"$temp/BridgeTests" "$@"
+node ../scripts/mac-reader.mjs "$temp"
+swiftc -swift-version 5 Bridge.swift Session.swift LinkReader.swift ReaderTests.swift DirectoryTests.swift BridgeTests.swift -o "$temp/BridgeTests"
+"$temp/BridgeTests" "$@" "$temp"
 plutil -lint Info.plist

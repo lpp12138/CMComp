@@ -7,6 +7,8 @@ import {
   mapRequest,
   mapTiles,
   parseCard,
+  directoryPaint,
+  directorySize,
   readCards,
   catalogPanel,
 } from "../agent/webcatalog.mjs";
@@ -39,6 +41,8 @@ await writeFile(
     mapRequest.toString(),
     mapTiles.toString(),
     parseCard.toString(),
+    directoryPaint.toString(),
+    "const directorySize = " + directorySize + ";",
     readCards.toString(),
     readCompanies.toString(),
     catalogPanel.toString(),

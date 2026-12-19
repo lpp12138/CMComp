@@ -34,10 +34,13 @@ function locationLabel(b, placement) {
 function Cut({ src, name, menu = false }) {
   const ref = useRef(null);
   const poster = useMenuImage(menu ? src : undefined, ref);
+  const [loaded, setLoaded] = useState(false);
   const [failed, fail] = useState(false);
   return src && !failed ? (
     <img
       ref={ref}
+      className={loaded ? undefined : "cg-loading"}
+      onLoad={() => setLoaded(true)}
       src={menu ? poster : src}
       alt=""
       loading="lazy"
@@ -88,13 +91,26 @@ export default function CatalogGrid({
   size = "large",
   prCount = 3,
   placement = false,
+  edge,
+  pendingAt = -1,
 }) {
   const enlarge = usePreview();
   const purchases = new Set(items.map((i) => i.boothId));
+  const placeholders =
+    pendingAt >= 0 &&
+    Array.from({ length: 8 }, (_, n) => (
+      <div
+        key={"pending-" + n}
+        className="cg-card cg-placeholder"
+        aria-hidden="true"
+      >
+        <span className="cg-images cg-loading" />
+      </div>
+    ));
   return (
     <div className={"cg-wrap cg-" + size + (placement ? " cg-placement" : "")}>
       <div className="cg-grid">
-        {rows.map((b) => {
+        {rows.map((b, index) => {
           const space = locationLabel(b, placement);
           const menu = !b.thumbnailUrl && !!b.imageUrl;
           const images = [
@@ -105,8 +121,11 @@ export default function CatalogGrid({
           const color = b.marked && swatches[b.color];
           return (
             <Fragment key={b.id}>
+              {pendingAt === index && placeholders}
               <article
                 data-cut-id={b.id}
+                data-web-id={b.webId}
+                data-feed-edge={b.id === edge || undefined}
                 className={"cg-card" + (double ? " cg-double" : "")}
                 style={color ? { "--cg-color": color } : undefined}
               >
@@ -196,6 +215,7 @@ export default function CatalogGrid({
             </Fragment>
           );
         })}
+        {pendingAt === rows.length && placeholders}
       </div>
     </div>
   );

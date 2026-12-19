@@ -1,5 +1,4 @@
 import Capacitor
-import SafariServices
 import UIKit
 import WebKit
 
@@ -15,9 +14,29 @@ final class CircleSession: CAPPlugin, CAPBridgedPlugin {
     let identifier = "CircleSession"
     let jsName = "CircleSession"
     let pluginMethods: [CAPPluginMethod] = [
+        CAPPluginMethod(name: "cancel", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "run", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "openSocial", returnType: CAPPluginReturnPromise)
     ]
+
+    override func shouldOverrideLoad(_ action: WKNavigationAction) -> NSNumber? {
+        guard action.targetFrame?.isMainFrame != false, let url = action.request.url,
+              let bridge, let host = bridge.viewController else { return nil }
+        let local = bridge.config.localURL
+        if url.scheme == local.scheme && url.host == local.host && url.port == local.port { return nil }
+        DispatchQueue.main.async {
+            guard webLink(url), host.presentedViewController == nil else { return }
+            host.present(LinkReader.panel(url), animated: true)
+        }
+        return true
+    }
+
+    @objc func cancel(_ call: CAPPluginCall) {
+        DispatchQueue.main.async {
+            if let id = call.getString("requestId") { self.pages["list"]?.interrupt(id) }
+            call.resolve()
+        }
+    }
 
     @objc func openSocial(_ call: CAPPluginCall) {
         DispatchQueue.main.async {
@@ -28,14 +47,11 @@ final class CircleSession: CAPPlugin, CAPBridgedPlugin {
                   let host = bridge.viewController,
                   host.presentedViewController == nil,
                   let url = call.getString("url").flatMap(URL.init(string:)),
-                  let scheme = url.scheme?.lowercased(),
-                  ["http", "https"].contains(scheme), url.host != nil else {
+                  webLink(url) else {
                 call.reject("Cannot open link")
                 return
             }
-            // Keep the app's current dialog and the two catalog sessions in place.
-            let browser = SFSafariViewController(url: url)
-            browser.dismissButtonStyle = .close
+            let browser = LinkReader.panel(url)
             host.present(browser, animated: true) { call.resolve() }
         }
     }
@@ -67,8 +83,8 @@ final class CircleSession: CAPPlugin, CAPBridgedPlugin {
                 call.resolve(["result": ["status": "idle"]])
                 return
             }
-            let page = self.pages[slot] ?? CatalogPage(host: host) { [weak self] in
-                self?.pages.removeValue(forKey: slot)
+            let page = self.pages[slot] ?? CatalogPage(host: host) { [weak session = self] in
+                session?.pages.removeValue(forKey: slot)
             }
             self.pages[slot] = page
             page.run(call, url: url, script: script, input: input)
@@ -202,6 +218,17 @@ private final class CatalogPage: NSObject, WKNavigationDelegate, WKUIDelegate {
         park()
     }
 
+    func interrupt(_ id: String) {
+        guard sheet == nil, pending?.getString("requestId") == id else { return }
+        if web.isLoading { cancel() }
+        else { finish(["status": "idle"]) }
+    }
+
+    func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction,
+                 decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
+        decisionHandler(action.targetFrame?.isMainFrame == false || webLink(action.request.url) ? .allow : .cancel)
+    }
+
     @objc private func cancel() {
         close()
         finish(["status": "idle"])
@@ -249,6 +276,54 @@ private final class CatalogPage: NSObject, WKNavigationDelegate, WKUIDelegate {
            let scheme = navigationAction.request.url?.scheme?.lowercased(), ["http", "https"].contains(scheme) {
             webView.load(navigationAction.request)
         }
+        return nil
+    }
+}
+
+private func webLink(_ url: URL?) -> Bool {
+    guard let url, let scheme = url.scheme?.lowercased(), url.user == nil, url.host != nil else { return false }
+    return scheme == "http" || scheme == "https"
+}
+
+@MainActor
+private final class LinkReader: UIViewController, WKNavigationDelegate, WKUIDelegate {
+    private let web = WKWebView(frame: .zero)
+
+    static func panel(_ url: URL) -> UINavigationController {
+        let reader = LinkReader()
+        reader.loadViewIfNeeded()
+        reader.title = url.host
+        reader.web.load(URLRequest(url: url))
+        return UINavigationController(rootViewController: reader)
+    }
+
+    override func loadView() {
+        view = web
+        web.navigationDelegate = self
+        web.uiDelegate = self
+        web.allowsBackForwardNavigationGestures = true
+        navigationItem.leftBarButtonItem = UIBarButtonItem(barButtonSystemItem: .close, target: self, action: #selector(close))
+        navigationItem.rightBarButtonItems = [
+            UIBarButtonItem(barButtonSystemItem: .refresh, target: web, action: #selector(WKWebView.reload)),
+            UIBarButtonItem(image: UIImage(systemName: "chevron.right"), style: .plain, target: web, action: #selector(WKWebView.goForward)),
+            UIBarButtonItem(image: UIImage(systemName: "chevron.left"), style: .plain, target: web, action: #selector(WKWebView.goBack))
+        ]
+    }
+
+    @objc private func close() { dismiss(animated: true) }
+
+    func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
+        title = webView.url?.host
+    }
+
+    func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction,
+                 decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
+        decisionHandler(action.targetFrame?.isMainFrame == false || webLink(action.request.url) ? .allow : .cancel)
+    }
+
+    func webView(_ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration,
+                 for action: WKNavigationAction, windowFeatures: WKWindowFeatures) -> WKWebView? {
+        if action.targetFrame == nil, webLink(action.request.url) { webView.load(action.request) }
         return nil
     }
 }

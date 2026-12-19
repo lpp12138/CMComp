@@ -464,6 +464,7 @@ function mutate(state, path, method, data, images, deleted) {
         added++;
         continue;
       }
+      if (b.catalogRevision) old.catalogRevision = b.catalogRevision;
       let changed = false;
       if (data.manualCatalog && !old.manualCatalog) {
         old.manualCatalog = true;
@@ -857,6 +858,7 @@ export async function personalApi(
       day,
       space,
       webId,
+      revision,
       mapPreview,
       genre,
       images,
@@ -886,6 +888,7 @@ export async function personalApi(
         day: +day,
         ...(genre ? { genre: boothGenre({ genre }) } : {}),
         webId,
+        ...(revision ? { catalogRevision: revision } : {}),
         thumbnailUrl,
         secondThumbnailUrl,
         ...(favoriteColor != null ? { favoriteColor } : {}),

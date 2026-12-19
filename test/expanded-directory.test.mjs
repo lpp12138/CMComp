@@ -1,3 +1,4 @@
+import { mockCatalogExtension } from "./catalog-extension-fixture.mjs";
 import { fillSearch } from "./search-input.mjs";
 import assert from "node:assert/strict";
 import test from "node:test";
@@ -12,11 +13,12 @@ async function directoryApp(t) {
   if (!existsSync(new URL("../dist/index.html", import.meta.url)))
     return t.skip("Run npm run build first");
   const { chromium } = await import("playwright-core").catch(() => ({}));
-  let browser;
+  let browser, selectedChannel;
   if (chromium)
     for (const channel of [undefined, "chrome", "msedge"]) {
       try {
         browser = await chromium.launch({ channel, headless: true });
+        selectedChannel = channel;
         break;
       } catch {}
     }
@@ -35,7 +37,17 @@ async function directoryApp(t) {
   app.listen(0, "127.0.0.1");
   await once(app, "listening");
   const base = "http://127.0.0.1:" + app.address().port;
-  return { base, browser };
+  return {
+    base,
+    browser,
+    persistent: () =>
+      chromium.launchPersistentContext(join(dir, "profile"), {
+        channel: selectedChannel,
+        headless: true,
+        locale: "zh-CN",
+        serviceWorkers: "block",
+      }),
+  };
 }
 
 test("manual Circle search tries the original before a Japanese alias, preserves input and respects the expansion toggle", async (t) => {
@@ -65,6 +77,7 @@ test("manual Circle search tries the original before a Japanese alias, preserves
       visibleIds: [],
       more: false,
     };
+    await mockCatalogExtension(page);
     await page.route("**/api/agent/webcatalog", (route) => {
       const { action, query, day } = route.request().postDataJSON();
       if (action === "search") {
@@ -154,20 +167,17 @@ test("manual Circle search tries the original before a Japanese alias, preserves
     assert.equal(await input.inputValue(), original);
     if (enabled) {
       await input.fill(circle);
-      await page
-        .locator(".cg-name")
-        .filter({ hasText: circle })
-        .first()
-        .waitFor();
+      await page.locator(".wc-status").filter({ hasText: "当前屏幕没有社团" }).waitFor();
+      assert.equal(await page.locator(".cg-name").count(), 0);
       assert.equal(asks.length, 1);
-      assert.equal(calls.length, 2);
+      assert.deepEqual(calls, [[original, 2], [alias, 2], [circle, 2]]);
     }
     assert.deepEqual(errors, []);
     await page.close();
   }
 });
 
-test("one directory filters loaded rows, clears conditions and previews local matches in four languages", async (t) => {
+test("online directory preserves only official rows and order across four languages", async (t) => {
   const app = await directoryApp(t);
   if (!app) return;
   const { base, browser } = app;
@@ -199,10 +209,15 @@ test("one directory filters loaded rows, clears conditions and previews local ma
     }));
     let url = "https://webcatalog.circle.ms/circle/list?day=2&keyword=books";
     let more = true;
+    let visible = rows;
+    await mockCatalogExtension(page);
     await page.route("**/api/agent/webcatalog", (r) => {
       const { action, query, day } = r.request().postDataJSON();
       if (action === "search") {
         calls.push([query, day]);
+        visible = query === "Moon"
+          ? [rows[calls.at(-2)?.[0] === "Moon" ? 2 : 1]]
+          : rows;
         url =
           "https://webcatalog.circle.ms/circle/list?day=" +
           day +
@@ -216,9 +231,9 @@ test("one directory filters loaded rows, clears conditions and previews local ma
       return r.fulfill({
         json: {
           status: "ready",
-          rows,
+          rows: visible,
           url,
-          visibleIds: rows.map((b) => b.webId),
+          visibleIds: visible.map((b) => b.webId),
           more,
         },
       });
@@ -249,36 +264,29 @@ test("one directory filters loaded rows, clears conditions and previews local ma
     await page.locator("nav .more-pages").click();
     await button(entry).click();
     assert.equal(await button(online).count(), 0);
-    await summary.filter({ hasText: /3\s*\/\s*3/ }).waitFor();
-    await quick.locator("button").first().click();
-    await quick.locator("button").last().click();
-    const hall = await quick
-      .locator("select")
-      .first()
-      .locator("option")
-      .nth(1)
-      .getAttribute("value");
-    await quick.locator("select").first().selectOption(hall);
-    await summary.filter({ hasText: /1\s*\/\s*3/ }).waitFor();
-    assert.equal(await page.locator(".cg-name").first().innerText(), "Moon");
+    const names = page.locator(".cg-name");
+    const all = async () => {
+      await names.nth(2).waitFor();
+      assert.deepEqual(await names.allTextContents(), ["Moon", "Cloud", "Star"]);
+      assert.equal(await quick.count(), 0);
+      assert.equal(await page.locator(".dir-summary select").count(), 0);
+    };
+    await all();
     await fits();
     assert.deepEqual(calls, []);
-    await quick.locator("select").last().selectOption("3");
-    await summary.filter({ hasText: /0\s*\/\s*3/ }).waitFor();
     await page.locator(".wc-end button").click();
     await page.locator(".wc-end button").waitFor({ state: "detached" });
     assert.deepEqual(calls, ["next"]);
-    await quick.locator("select").last().selectOption("0");
+    await all();
     await fillSearch(page.locator(".wc-inline input"), "draft", {
       touch: true,
     });
     await chips.filter({ hasText: "Day 2" }).click();
     await chips.filter({ hasText: "draft" }).waitFor();
     await page.locator(".dir-summary button").click();
-    // Clear removes the chips and exposes all cached rows immediately. Wait
-    // for the remote reset and workspace reload before typing the next draft.
-    await page.locator(".wc-inline button.primary:enabled").waitFor();
-    await summary.filter({ hasText: /3\s*\/\s*3/ }).waitFor();
+    // Wait for the remote reset before typing the next draft.
+    await page.locator(".wc-inline button.primary[aria-busy=false]").waitFor();
+    await all();
     await page.locator(".dir-chips").waitFor({ state: "detached" });
     assert.deepEqual(calls, ["next", ["draft", 0], ["", 0]]);
     assert.equal(
@@ -286,11 +294,17 @@ test("one directory filters loaded rows, clears conditions and previews local ma
       0,
     );
     await fillSearch(page.locator(".wc-inline input"), "Moon", { touch: true });
-    await summary.filter({ hasText: /1\s*\/\s*3/ }).waitFor();
+    await names.filter({ hasText: "Cloud" }).waitFor();
+    assert.deepEqual(await names.allTextContents(), ["Cloud"]);
+    assert.deepEqual(calls.at(-1), ["Moon", 0]);
+    await page.locator(".wc-inline .primary").click();
+    await names.filter({ hasText: "Star" }).waitFor();
+    assert.deepEqual(await names.allTextContents(), ["Star"]);
     await fits();
-    await quick.locator("button").first().click();
     await page.context().setOffline(true);
     await page.locator(".discovery-search input").waitFor();
+    await quick.locator("button").first().click();
+    await page.locator(".dir-summary select").selectOption("name");
     assert.equal(
       await page.locator(".discovery-search input").inputValue(),
       "Moon",
@@ -304,7 +318,7 @@ test("one directory filters loaded rows, clears conditions and previews local ma
     await page.locator(".wc-inline input").waitFor();
     assert.equal(await page.locator(".wc-inline input").inputValue(), "Moon");
     await chips.filter({ hasText: "Moon" }).click();
-    await summary.filter({ hasText: /3\s*\/\s*3/ }).waitFor();
+    await all();
     assert.deepEqual(errors, []);
     await page.close();
   }
@@ -322,6 +336,7 @@ test("booth queries search official placements, keep weekday and side, then retu
   const button = (name) =>
     page.getByRole("button", { name, exact: true }).first();
   const calls = [];
+  await mockCatalogExtension(page);
   await page.route("**/api/agent/webcatalog", (route) => {
     const { action, day, block, spaces, query } = route
       .request()
@@ -354,7 +369,7 @@ test("booth queries search official placements, keep weekday and side, then retu
   const submit = async (q) => {
     await input.fill(q);
     await page.locator(".wc-inline .primary").click();
-    await page.locator(".wc-inline .primary:enabled").waitFor();
+    await page.locator(".wc-inline .primary[aria-busy=false]").waitFor();
   };
   await submit("火 东 i29");
   const cards = page.locator(".cg-open .cg-space");
@@ -365,18 +380,17 @@ test("booth queries search official placements, keep weekday and side, then retu
   ]);
   assert.match(await page.locator(".days .active").innerText(), /Day 1/);
   assert.equal(await input.inputValue(), "东 i29");
-  await page.locator(".discovery-filters button").first().click();
-  await page.locator(".placement-hidden").waitFor();
+  assert.equal(await page.locator(".discovery-filters,.placement-hidden").count(), 0);
   await submit("東イ29b");
-  await cards.first().filter({ hasText: "29b" }).waitFor();
+  await cards.nth(1).filter({ hasText: "29b" }).waitFor();
   assert.deepEqual(await cards.allTextContents(), [
-    "1日目 東1「イ」29b",
     "1日目 東1「イ」29a",
+    "1日目 東1「イ」29b",
     "1日目 東1「イ」30a",
   ]);
   await page.locator(".days button").filter({ hasText: "全部" }).click();
   await cards.nth(5).waitFor();
-  assert.equal(await cards.nth(3).textContent(), "2日目 東1「イ」29b");
+  assert.equal(await cards.nth(3).textContent(), "2日目 東1「イ」29a");
   assert.equal(calls.length, 5);
   await submit("水曜日 東イ29a");
   await cards.first().filter({ hasText: "2日目 東1「イ」29a" }).waitFor();
@@ -386,7 +400,7 @@ test("booth queries search official placements, keep weekday and side, then retu
   assert.equal(calls.length, 6);
 });
 
-test("K36a diagnoses hidden results and failed reads, reuses verified days and focuses the exact map side", async (t) => {
+test("K36a retries failed reads, reuses verified days and focuses the exact map side", async (t) => {
   const app = await directoryApp(t);
   if (!app) return;
   const page = await app.browser.newPage({
@@ -400,6 +414,7 @@ test("K36a diagnoses hidden results and failed reads, reuses verified days and f
     errors = [];
   page.on("pageerror", (e) => errors.push(e.message));
   let fail = true;
+  await mockCatalogExtension(page);
   await page.route("**/api/agent/webcatalog", (route) => {
     const { lookup, day, block, spaces } = route.request().postDataJSON();
     if (!lookup)
@@ -447,8 +462,7 @@ test("K36a diagnoses hidden results and failed reads, reuses verified days and f
   );
   await page.locator(".cg-name").filter({ hasText: "Example 2a" }).waitFor();
   assert.equal(await page.locator(".cg-name").count(), 2);
-  await page.locator(".discovery-filters button").first().tap();
-  await summary.getByText("显示全部匹配").tap();
+  assert.equal(await page.locator(".discovery-filters,.placement-hidden").count(), 0);
   assert.equal(await page.locator(".cg-name").count(), 2);
   assert.equal(calls.length, 4);
   await page.locator(".cg-card .cg-locate").first().tap();
@@ -480,6 +494,7 @@ test("a late catalog resume cannot overwrite a new address or its selected day",
   const resumed = Promise.withResolvers(),
     release = Promise.withResolvers();
   const calls = [];
+  await mockCatalogExtension(page);
   await page.route("**/api/agent/webcatalog", async (route) => {
     const { action, day, lookup } = route.request().postDataJSON();
     if (action === "resume") {
@@ -525,6 +540,7 @@ test("se 11ab displays split circles as separate cards, joint circles once and u
   });
   page.setDefaultTimeout(6000);
   const calls = [];
+  await mockCatalogExtension(page);
   await page.route("**/api/agent/webcatalog", (route) => {
     const { lookup, day, block, tiles } = route.request().postDataJSON();
     if (!lookup)
@@ -537,6 +553,8 @@ test("se 11ab displays split circles as separate cards, joint circles once and u
         },
       });
     calls.push([day, block, tiles]);
+    if (calls.length === 1)
+      return route.fulfill({ json: { status: "unavailable" } });
     const sides = day === 3 && block === "セ" ? ["ab"] : ["a", "b"];
     const rows = sides.map((s, i) => ({
       day,
@@ -555,10 +573,14 @@ test("se 11ab displays split circles as separate cards, joint circles once and u
     .first()
     .click();
   await page.locator(".wc-inline input").fill("se 11ab");
-  await page.locator(".wc-inline .primary").click();
+  await page.getByRole("button", { name: "重试", exact: true }).waitFor();
+  assert.equal(calls.length, 6);
+  assert.equal(await page.locator(".cg-open").count(), 10);
+  await page.getByRole("button", { name: "重试", exact: true }).click();
   const cards = page.locator(".cg-card");
   await cards.nth(11).waitFor();
-  assert.equal(calls.length, 6);
+  await page.locator(".wc-inline .primary[aria-busy=false]").waitFor();
+  assert.equal(calls.length, 12);
   assert.ok(calls.every(([, , tiles]) => tiles === true));
   assert.equal(await page.locator(".cg-double").count(), 1);
   assert.equal(await page.locator(".placement-summary").count(), 0);
@@ -580,4 +602,406 @@ test("se 11ab displays split circles as separate cards, joint circles once and u
     .first()
     .waitFor();
   assert.match(await page.locator(".days .active").innerText(), /Day 2/);
+});
+
+test("uncached circles load at the live edge, after typing and after clearing a search", async (t) => {
+  const app = await directoryApp(t);
+  if (!app) return;
+  const page = await app.browser.newPage({
+    locale: "zh-CN",
+    viewport: { width: 1024, height: 780 },
+  });
+  page.setDefaultTimeout(5500);
+  const first = Promise.withResolvers();
+  const image = Promise.withResolvers();
+  const calls = [];
+  const row = (n) => ({
+    webId: String(80000 + n),
+    day: 1,
+    space: "ア" + String(n).padStart(2, "0") + "a",
+    name: "Circle " + n,
+  });
+  const initial = Array.from({ length: 48 }, (_, i) => row(i + 1));
+  initial[9].favoriteColor = 2;
+  let screen;
+  await page.route("**/cut-delay.svg", async (r) => {
+    await image.promise;
+    await r.fulfill({
+      contentType: "image/svg+xml",
+      body: '<svg xmlns="http://www.w3.org/2000/svg" width="60" height="90"/>',
+    });
+  });
+  await mockCatalogExtension(page);
+  await page.route("**/api/agent/webcatalog", async (r) => {
+    const { action, query } = r.request().postDataJSON();
+    if (action === "watch") return r.fulfill({ json: screen });
+    if (action === "mapCuts")
+      return r.fulfill({ json: { status: "ready", rows: [] } });
+    calls.push(query ?? action);
+    const rows =
+      action === "resume"
+        ? initial
+        : [row(action === "next" ? 49 : query ? 50 : 51)];
+    if (action === "resume") {
+      await first.promise;
+      rows[0].thumbnailUrl = "https://example.org/cut-delay.svg";
+    }
+    screen = {
+      status: "ready",
+      url: "https://webcatalog.circle.ms/circle/list?keyword=" + (query || ""),
+      rows,
+      visibleIds: (action === "resume"
+        ? rows.slice(0, 2)
+        : action === "next"
+          ? [...initial.slice(2), ...rows]
+          : rows
+      ).map((b) => b.webId),
+      more: action === "resume",
+    };
+    await r.fulfill({ json: screen });
+  });
+  await page.goto(app.base);
+  await page
+    .getByRole("button", { name: "社团列表", exact: true })
+    .first()
+    .click();
+  await page.locator(".cg-placeholder").first().waitFor();
+  first.resolve();
+  const cut = page.locator('.cg-images img[src$="/cut-delay.svg"]');
+  await cut.waitFor();
+  assert.match(await cut.getAttribute("class"), /cg-loading/);
+  image.resolve();
+  await page.locator("img.cg-loading").waitFor({ state: "detached" });
+  assert.equal(await page.locator(".cg-placeholder").count(), 0);
+  const names = page.locator(".cg-name");
+  assert.deepEqual(await names.allTextContents(), ["Circle 1", "Circle 2"]);
+  assert.deepEqual(calls, ["resume"]);
+  await page.mouse.wheel(0, 120);
+  const hit = (n) =>
+    page
+      .getByText("Circle " + n, { exact: true })
+      .first()
+      .waitFor();
+  await hit(40);
+  await page.mouse.wheel(0, 5000);
+  await hit(49);
+  assert.deepEqual(await names.allTextContents(), [
+    ...initial.map((b) => b.name),
+    "Circle 49",
+  ]);
+  const input = page.locator(".wc-inline input");
+  await input.fill("first");
+  await input.fill("second");
+  await hit(50);
+  await input.fill("");
+  await hit(51);
+  assert.deepEqual(await names.allTextContents(), ["Circle 51"]);
+  assert.deepEqual(calls, ["resume", "next", "second", ""]);
+});
+
+test("cold reopen replays each official screen on demand while resume is pending", async (t) => {
+  const app = await directoryApp(t);
+  if (!app) return;
+  const resume = Promise.withResolvers();
+  const release = Promise.withResolvers();
+  const rows = [1, 2, 3, 4, 5, 6].map((n) => ({
+    webId: String(n),
+    name: "Cached " + n,
+    day: 1,
+    space: "ア0" + n + "a",
+    revision: "v" + n,
+    favoriteColor: n >= 4 ? 2 : 0,
+  }));
+  const screens = [
+    ["2", "1"],
+    ["1", "4", "3"],
+    ["3", "5"],
+  ];
+  const open = async (cold) => {
+    const context = await app.persistent();
+    let index = 0;
+    const page = await context.newPage();
+    page.setDefaultTimeout(5000);
+    await mockCatalogExtension(page);
+    await page.route("**/api/agent/webcatalog", async (route) => {
+      const { action, known } = route.request().postDataJSON();
+      if (action === "next") index++;
+      if (cold && action === "resume") {
+        resume.resolve(known);
+        await release.promise;
+      }
+      await route.fulfill({
+        json: {
+          status: "ready",
+          url: "https://webcatalog.circle.ms/circle/list",
+          atStart: index === 0,
+          visibleIds: screens[index],
+          rows: cold
+            ? index === 1
+              ? [{ ...rows[3], revision: "changed", favoriteColor: 0 }]
+              : []
+            : rows,
+          more: index < screens.length - 1,
+        },
+      });
+    });
+    await page.goto(app.base);
+    await page
+      .getByRole("button", { name: "社团列表", exact: true })
+      .first()
+      .click();
+    return page;
+  };
+  for (const cold of [false, true]) {
+    const page = await open(cold);
+    try {
+      const names = page.locator(".cg-name");
+      if (cold) {
+        const known = await resume.promise;
+        assert.equal(known["2"], "v2");
+        assert.equal(known["4"], "v4");
+        assert.equal(await page.locator(".cg-placeholder").count(), 0);
+      }
+      const expected = new Set();
+      for (const [i, ids] of screens.entries()) {
+        if (i && cold) await page.mouse.wheel(0, 900);
+        else if (i) await page.locator(".wc-end button").click();
+        for (const id of ids) expected.add("Cached " + id);
+        await names.nth(expected.size - 1).waitFor();
+        assert.deepEqual(await names.allTextContents(), [...expected]);
+      }
+      if (cold) {
+        const heart = page
+          .locator(".cg-card")
+          .filter({ hasText: "Cached 4" })
+          .locator("[aria-pressed]")
+          .first();
+        assert.equal(await heart.getAttribute("aria-pressed"), "true");
+        release.resolve();
+        await page
+          .locator(".cg-card")
+          .filter({ hasText: "Cached 4" })
+          .locator('[aria-pressed="false"]')
+          .waitFor();
+        await page.locator(".wc-end button").waitFor({ state: "detached" });
+        assert.deepEqual(await names.allTextContents(), [...expected]);
+        assert.equal(await heart.getAttribute("aria-pressed"), "false");
+      }
+    } finally {
+      if (cold) release.resolve();
+      await page.context().close();
+    }
+  }
+});
+
+test("date switches isolate cached screens and survive a blank official viewport", async (t) => {
+  const app = await directoryApp(t);
+  if (!app) return;
+  const page = await app.browser.newPage({
+    locale: "zh-CN",
+    serviceWorkers: "block",
+  });
+  page.setDefaultTimeout(6500);
+  const row = (day, n) => ({
+    webId: String(day * 100 + n),
+    name: "D" + day + "-" + n,
+    space: "ア0" + n + "a",
+    day,
+    favoriteColor: n === 3 ? 1 : 0,
+  });
+  const first = (day) => ({
+    status: "ready",
+    url: "https://webcatalog.circle.ms/circle/list?day=" + day + "&view=web",
+    rows: [row(day, 1), row(day, 2), row(day, 3)],
+    visibleIds: [row(day, 1).webId],
+    atStart: true,
+    more: true,
+  });
+  let current = first(1);
+  const second = Promise.withResolvers();
+  const back = Promise.withResolvers();
+  let blank = false;
+  await mockCatalogExtension(page);
+  await page.route("**/api/agent/webcatalog", async (route) => {
+    const { action, day } = route.request().postDataJSON();
+    if (action === "next") {
+      current = {
+        ...current,
+        atStart: false,
+        visibleIds: ["101", "102"],
+        more: false,
+      };
+    }
+    if (action === "search") {
+      await (day === 2 ? second : back).promise;
+      current = first(day);
+      blank = true;
+    }
+    const result = blank
+      ? {
+          ...current,
+          status: "empty",
+          message: "当前屏幕没有社团",
+          rows: [],
+          visibleIds: [],
+          more: false,
+        }
+      : current;
+    await route.fulfill({ json: result });
+  });
+  const names = page.locator(".cg-name");
+  const dayButton = (day) =>
+    page.locator(".days button").filter({ hasText: "Day " + day });
+  const ready = () =>
+    page.locator(".wc-inline button.primary[aria-busy=false]").waitFor();
+  await page.goto(app.base);
+  await page
+    .getByRole("button", { name: "社团列表", exact: true })
+    .first()
+    .click();
+  await names.first().waitFor();
+  await page.locator(".wc-end button").click();
+  await names.nth(1).waitFor();
+  assert.deepEqual(await names.allTextContents(), ["D1-1", "D1-2"]);
+  await dayButton(2).click();
+  try {
+    assert.deepEqual(await names.allTextContents(), []);
+    assert.match(
+      await page.locator(".days button.active").innerText(),
+      /Day 2/,
+    );
+  } finally {
+    second.resolve();
+  }
+  await ready();
+  assert.equal(await page.getByText("当前屏幕没有社团").count(), 0);
+  await page.locator(".wc-status button").filter({ hasText: "重试" }).waitFor();
+  await page.reload();
+  await page
+    .getByRole("button", { name: "社团列表", exact: true })
+    .first()
+    .click();
+  await page.locator(".wc-status button").filter({ hasText: "重试" }).waitFor();
+  assert.match(await page.locator(".days button.active").innerText(), /Day 2/);
+  assert.deepEqual(await names.allTextContents(), []);
+  blank = false;
+  await names.first().waitFor();
+  assert.deepEqual(await names.allTextContents(), ["D2-1"]);
+  await dayButton(1).click();
+  try {
+    assert.deepEqual(await names.allTextContents(), ["D1-1"]);
+    assert.equal(await page.locator(".cg-placeholder").count(), 0);
+    await page.locator(".wc-end button").click();
+    assert.deepEqual(await names.allTextContents(), ["D1-1", "D1-2"]);
+  } finally {
+    back.resolve();
+  }
+  await ready();
+  assert.deepEqual(await names.allTextContents(), ["D1-1", "D1-2"]);
+  assert.equal(await page.getByText("当前屏幕没有社团").count(), 0);
+  await page
+    .locator(".wc-status")
+    .filter({ hasText: "正在显示缓存" })
+    .waitFor();
+  blank = false;
+  await page
+    .locator(".wc-status")
+    .filter({ hasText: "正在显示缓存" })
+    .waitFor({ state: "detached" });
+  await page.locator(".wc-end button").waitFor({ state: "detached" });
+  assert.deepEqual(await names.allTextContents(), ["D1-1", "D1-2"]);
+});
+
+test("slow resume, search and pagination never lock navigation or displace newer results", async (t) => {
+  const app = await directoryApp(t);
+  if (!app) return;
+  const page = await app.browser.newPage({
+    locale: "zh-CN",
+    serviceWorkers: "block",
+  });
+  page.setDefaultTimeout(4500);
+  const calls = [];
+  const release = Promise.withResolvers();
+  const resume = Promise.withResolvers(),
+    next = Promise.withResolvers(),
+    search = Promise.withResolvers();
+  await mockCatalogExtension(page);
+  await page.route("**/api/agent/webcatalog", async (route) => {
+    const { action, query, day } = route.request().postDataJSON();
+    if (action === "watch")
+      return route.fulfill({ json: { status: "idle", rows: [] } });
+    calls.push([action, query, day]);
+    const stall =
+      action === "resume"
+        ? resume
+        : action === "next"
+          ? next
+          : day === 2
+            ? search
+            : null;
+    if (stall) {
+      stall.resolve();
+      await release.promise;
+    }
+    const selected = day || 1;
+    const url = new URL("https://webcatalog.circle.ms/circle/list");
+    if (day) url.searchParams.set("day", day);
+    if (query) url.searchParams.set("keyword", query);
+    const id = String(100 + calls.length + (stall ? 200 : 0));
+    await route
+      .fulfill({
+        json: {
+          status: "ready",
+          url: url.href,
+          rows: [
+            {
+              webId: id,
+              name: stall ? "Obsolete" : query || "Day" + day,
+              day: selected,
+              space: "ア01a",
+            },
+          ],
+          visibleIds: [id],
+          more: !!day,
+          atStart: action !== "next",
+        },
+      })
+      .catch(() => {});
+  });
+  try {
+    await page.goto(app.base);
+    await page
+      .getByRole("button", { name: "社团列表", exact: true })
+      .first()
+      .click();
+    const day = (n) =>
+      page.locator(".days button").filter({ hasText: "Day " + n });
+    const submit = page.locator(".wc-inline .primary");
+    const names = page.locator(".cg-name");
+    await resume.promise;
+    assert.equal(await day(2).isEnabled(), true);
+    assert.equal(await submit.isEnabled(), true);
+    await day(2).click();
+    await search.promise;
+    assert.equal(await day(3).isEnabled(), true);
+    await day(3).click();
+    await names.filter({ hasText: "Day3" }).waitFor();
+    await page.locator(".wc-end button").click();
+    await next.promise;
+    assert.equal(await submit.isEnabled(), true);
+    assert.equal(await page.locator(".dir-summary button").isEnabled(), true);
+    await page.locator(".dir-chips button").click();
+    await names.filter({ hasText: "Day0" }).waitFor();
+    release.resolve();
+    await page.locator(".wc-inline input").fill("Final");
+    await submit.click();
+    await names.filter({ hasText: "Final" }).waitFor();
+    assert.deepEqual(await names.allTextContents(), ["Final"]);
+    assert.deepEqual(
+      calls.map((c) => c[0]),
+      ["resume", "search", "search", "next", "search", "search"],
+    );
+  } finally {
+    release.resolve();
+  }
 });

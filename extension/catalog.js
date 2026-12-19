@@ -75,11 +75,12 @@
       throw Error("无法读取官网，请确认目录已加载");
     return frame.result;
   }
-  async function loaded(id) {
+  async function loaded(id, check) {
     const end = Date.now() + 20000;
     let tab;
     while (Date.now() < end) {
       checkLimit();
+      check?.();
       tab = await chrome.tabs.get(id);
       if (tab.status === "complete" && !tab.pendingUrl) return tab;
       await wait(75);
@@ -113,21 +114,37 @@
     await chrome.tabs.update(tab.id, { active: true });
     await chrome.windows.update(tab.windowId, { focused: true });
   }
-  async function catalog({ action, query, known, day }, saved) {
+  async function catalog(input, saved, task) {
+    const { action, query, known, day, directory, directoryUrl } = input;
+    const restore =
+      directory && action === "resume" && listing({ url: directoryUrl });
+    const check = () => {
+      if (task.superseded) throw Error("已切换社团列表");
+    };
+    // Only race read-only work. Finish tab creation and persistence in order.
+    const reading = (work) =>
+      Promise.race([work, task.stop.promise.then(check)]);
     const search = action === "search";
     const url = search
       ? searchUrl(query, day)
-      : listing({ url: saved.lastList })
-        ? saved.lastList
-        : list;
+      : restore
+        ? directoryUrl
+        : listing({ url: saved.lastList })
+          ? saved.lastList
+          : list;
     let tab = Number.isInteger(saved.catalogTab)
       ? await chrome.tabs.get(saved.catalogTab).catch(() => null)
       : null;
     // Never replace a user's unrelated official tab. Reuse this extension's
     // list across searches and worker shutdowns, or attach to an exact URL.
-    if (tab?.url && !official(tab)) tab = null;
+    const signingIn =
+      tab &&
+      saved.ownedTab === tab.id &&
+      (!tab.url || URL.parse(tab.url)?.origin === "https://auth2.circle.ms");
+    if (tab?.url && !official(tab) && !signingIn) tab = null;
+    if (directory && tab && saved.ownedTab !== tab.id) tab = null;
     const passive = action === "watch" || action === "next";
-    if (!tab && !passive) {
+    if (!tab && !passive && !directory) {
       const tabs = (await chrome.tabs.query({ url: origin + "/*" })).filter(
         (t) => t.id !== saved.mapReader?.id,
       );
@@ -151,8 +168,12 @@
         ownedTab: tab.id,
         lastList: url,
       });
-      tab = await loaded(tab.id);
-    } else if (search && tab.url !== url && official(tab)) {
+      tab = await loaded(tab.id, check);
+    } else if (
+      (search || restore) &&
+      (tab.url !== url || tab.pendingUrl) &&
+      official(tab)
+    ) {
       checkLimit();
       tab =
         saved.ownedTab === tab.id && listing(tab)
@@ -163,10 +184,11 @@
         ownedTab: tab.id,
         lastList: url,
       });
-      tab = await loaded(tab.id);
+      tab = await loaded(tab.id, check);
     } else if (saved.catalogTab !== tab.id) {
       await chrome.storage.session.set({ catalogTab: tab.id });
     }
+    check();
     const login = {
       ...idle,
       status: "login",
@@ -174,14 +196,53 @@
       message: "请在 Circle.ms 标签页登录，登录后自动同步",
     };
     if (action === "open" || !official(tab)) {
+      if (saved.ownedTab === tab.id || !official(tab)) {
+        await chrome.storage.session.set({ loginTab: tab.id, lastList: url });
+      }
       if (action === "open" || search || action === "resume") await bring(tab);
       if (official(tab)) login.message = "已打开 Circle.ms 目录窗口";
       return login;
     }
-    if (search || action === "resume") await ready(tab);
-    if (listing(tab) && tab.url !== saved.lastList)
-      await chrome.storage.session.set({ lastList: tab.url });
-    if (action === "next") {
+    if (search || action === "resume") await reading(ready(tab));
+    check();
+    const paged = directory && listing(tab);
+    const offset =
+      paged &&
+      tab.url === directoryUrl &&
+      Number.isSafeInteger(input.offset) &&
+      input.offset >= 0
+        ? input.offset
+        : 0;
+    if (paged) {
+      if (action === "next" && offset) {
+        checkLimit();
+        await runIn(tab, readCards, {
+          selector,
+          pageStart: offset,
+          scroll: true,
+        });
+        check();
+        await reading(
+          runIn(
+            tab,
+            async ({ selector, offset }) => {
+              const deadline = Date.now() + 8000;
+              while (
+                document.querySelectorAll(selector).length <= offset &&
+                Date.now() < deadline
+              )
+                await new Promise((resolve) => setTimeout(resolve, 90));
+              return true;
+            },
+            { selector, offset },
+          ),
+        );
+        checkLimit();
+      }
+      await reading(
+        runIn(tab, directoryPaint, { selector, offset, size: directorySize }),
+      );
+    } else if (action === "next") {
       checkLimit();
       await runIn(tab, readCards, { selector, scroll: true });
       for (const delay of [20, 30, 40, 60, 80, 100, 120]) {
@@ -192,13 +253,43 @@
     }
     const frame = await runIn(tab, readCards, {
       selector,
-      limit: 60,
+      limit: paged ? directorySize : 60,
+      pageStart: paged ? offset : undefined,
+      focusId: paged && action === "watch" ? input.focusId : undefined,
       known: known || {},
     });
+    check();
     if (!frame.total && frame.login) {
+      await chrome.storage.session.set({ loginTab: tab.id, lastList: url });
       if (action === "resume") await bring(tab);
       return login;
     }
+    if (saved.loginTab === tab.id && frame.total) {
+      await chrome.storage.session.set({ loginTab: null });
+      if (
+        directory &&
+        action === "watch" &&
+        saved.ownedTab === tab.id &&
+        tab.url !== url
+      ) {
+        check();
+        return catalog(
+          {
+            ...input,
+            action: "resume",
+            directoryUrl: url,
+            offset: 0,
+            focusId: undefined,
+          },
+          { ...saved, loginTab: null },
+          task,
+        );
+      }
+    }
+    if (listing(tab) && tab.url !== saved.lastList)
+      await chrome.storage.session.set({ lastList: tab.url });
+    if (paged && offset && !frame.total)
+      throw Error("官网暂未返回下一页，请稍后重试");
     if (saved.mapLoginRequired && frame.total)
       await chrome.storage.session.set({ mapLoginRequired: false });
     const rows = frame.cards.map(parseCard).filter(Boolean);
@@ -206,6 +297,7 @@
       status: frame.total ? "ready" : "empty",
       url: tab.url,
       rows,
+      ...(paged ? { pageSize: directorySize } : {}),
       more: !!frame.more,
       atStart: !!frame.atStart,
       visibleIds: frame.visibleIds,
@@ -314,7 +406,8 @@
     await chrome.storage.session.set({ mapReader: { id: tab.id, url } });
     return tab;
   }
-  let mapSequence = 0;
+  let mapSequence = 0,
+    directorySequence = 0;
   globalThis.cmcompCatalog = async (input, checkGrant) => {
     if (
       ![
@@ -333,17 +426,35 @@
       throw Error("请选择网页操作");
     // Chrome messages already in flight cannot be cancelled by the sender.
     // Discard superseded viewport reads before they can create more tabs.
-    const viewport = input.action === "mapCuts" && !input.profileId ? ++mapSequence : null;
+    const viewport =
+      input.action === "mapCuts" && !input.profileId ? ++mapSequence : null;
+    const listRead =
+      input.directory &&
+      ["resume", "search", "watch", "next"].includes(input.action);
+    if (listRead && input.action === "search") {
+      directorySequence++;
+      if (busy?.listRead) {
+        busy.superseded = true;
+        busy.stop.resolve();
+      }
+    }
+    const sequence = directorySequence;
     while (busy) {
       if (input.action === "watch") throw Error("正在读取网页，请稍后再试");
       await busy.promise;
+      if (listRead && sequence !== directorySequence) return idle;
       if (viewport && viewport !== mapSequence) return idle;
     }
     checkGrant?.();
-    busy = Promise.withResolvers();
+    busy = {
+      ...Promise.withResolvers(),
+      listRead,
+      stop: Promise.withResolvers(),
+    };
     try {
       const saved = await chrome.storage.session.get([
         "catalogTab",
+        "loginTab",
         "ownedTab",
         "lastList",
         "limitedUntil",
@@ -488,7 +599,7 @@
       }
       return input.action === "favorite"
         ? await favorite(input, checkGrant)
-        : await catalog(input, saved);
+        : await catalog(input, saved, busy);
     } finally {
       busy.resolve();
       busy = null;

@@ -29,6 +29,7 @@ function Directory({
   positionKey,
   onConnect,
   online,
+  cachedDirectory,
   feed,
   onFavorite,
   onManual,
@@ -58,19 +59,28 @@ function Directory({
   const [prCount, setPr] = useState(() =>
     Number(localStorage["cmcomp.pr"] ?? 3),
   );
-  const more = (online && feed.more) || count < results.length;
+  const rendered = (online || cachedDirectory) && feed.pageSize ? results.length : count;
+  const shown = results.slice(0, rendered);
+  const nextPage = online ? feed.more : cachedDirectory && feed.cachedNext;
+  const more = nextPage || rendered < results.length;
+  const edge = nextPage && rendered >= results.length
+    ? results.at(-1)?.id
+    : null;
   function next(lead) {
-    if (
-      online &&
-      feed.more &&
-      (feed.officialCount <= count || results.length <= count)
-    )
-      feed.next(lead);
-    if (count < results.length || (online && feed.more)) show((n) => n + 40);
+    if (rendered < results.length) show((n) => n + 40);
+    else if (nextPage) feed.next(lead);
   }
-  const loading = online && (feed.busy || feed.paging || !!feed.until);
-  const end = useEndScroll(more, loading, next, positionKey);
-  const shown = results.slice(0, count);
+  const loading =
+    online &&
+    rendered >= results.length &&
+    !feed.cachedNext &&
+    (feed.busy || feed.paging || !!feed.until);
+  const end = useEndScroll(
+    more,
+    loading || (online && feed.waiting),
+    next,
+    positionKey,
+  );
   const filterKey = eventKey("cmcomp.browser.filter." + scope);
   const restored = useRef(false);
   useLayoutEffect(() => {
@@ -214,7 +224,6 @@ function Directory({
             <button
               type="button"
               key={word}
-              disabled={feed.busy || !!feed.until}
               onClick={() => {
                 feed.setKeyword(word);
                 feed.run("search", word, feed.day);
@@ -234,48 +243,61 @@ function Directory({
       {online && (feed.until || feed.message) && (
         <div className="wc-status" role="status">
           {feed.until ? <Countdown until={feed.until} /> : feed.message}
+          {feed.retryList && (
+            <button type="button" onClick={() => feed.searchDirectory("", feed.day)}>
+              {tr("重试")}
+            </button>
+          )}
         </div>
       )}
-      <Discovery
-        hideSearch={online}
-        booths={booths}
-        filter={filter}
-        onChange={(next) => {
-          if (next.query !== filter.query) {
-            onQuery(next.query);
-            const explicit = boothQuery(next.query)?.day;
-            if (explicit > 0) next = { ...next, day: explicit };
-          }
-          change(next);
-        }}
-        preferences={prefs}
-        onPreferences={setPrefs}
-      />
+      {!online && (
+        <Discovery
+          booths={booths}
+          filter={filter}
+          onChange={(next) => {
+            if (next.query !== filter.query) {
+              onQuery(next.query);
+              const explicit = boothQuery(next.query)?.day;
+              if (explicit > 0) next = { ...next, day: explicit };
+            }
+            change(next);
+          }}
+          preferences={prefs}
+          onPreferences={setPrefs}
+        />
+      )}
       <div className="dir-summary">
-        <strong role="status" aria-live="polite">
-          {tr("已匹配")} {results.length}{" "}
-          <small>
-            {" "}
-            / {booths.length} {tr("已加载社团")}
-          </small>
-        </strong>
-        <select
-          aria-label="社团排序"
-          value={filter.order || ""}
-          onChange={(e) => change({ ...filter, order: e.target.value })}
-        >
-          <option value="">相关度</option>
-          <option value="space">日期和摊位</option>
-          <option value="name">社团名</option>
-        </select>
+        {online ? (
+          <strong role="status" aria-live="polite">
+            {tr("已加载社团")} {results.length}
+          </strong>
+        ) : (
+          <>
+            <strong role="status" aria-live="polite">
+              {tr("已匹配")} {results.length}{" "}
+              <small>
+                {" "}
+                / {booths.length} {tr("已加载社团")}
+              </small>
+            </strong>
+            <select
+              aria-label="社团排序"
+              value={filter.order || ""}
+              onChange={(e) => change({ ...filter, order: e.target.value })}
+            >
+              <option value="">相关度</option>
+              <option value="space">日期和摊位</option>
+              <option value="name">社团名</option>
+            </select>
+          </>
+        )}
         {(online || results.length > 0) && (chips.length > 0 || (online && feed.keyword)) && (
           <button
             type="button"
-            disabled={loading && !!remote()}
             className="flat"
             onClick={() => remove()}
           >
-            清除筛选
+            {tr(online ? "清空" : "清除筛选")}
           </button>
         )}
       </div>
@@ -285,7 +307,6 @@ function Directory({
             <button
               key={key}
               type="button"
-              disabled={loading && remote(key)}
               onClick={() => remove(key)}
               aria-label={tr("移除条件") + " " + label}
             >
@@ -316,29 +337,27 @@ function Directory({
       {online &&
         !loading &&
         !results.length &&
-        !feed.rows.length &&
         !feed.message &&
+        !feed.waiting &&
         !address && (
           <p className="wc-status" role="status">
-            {tr("本地没有匹配的社团")}
-          </p>
-        )}
-      {!address &&
-        online &&
-        !loading &&
-        !results.length &&
-        feed.rows.length > 0 && (
-          <p className="wc-status">
-            {tr(
-              more
-                ? "已加载的社团中没有匹配项，可继续加载或移除条件。"
-                : "没有匹配的社团，试试移除条件。",
-            )}
+            {tr("当前屏幕没有社团")}
           </p>
         )}
       {size !== "list" ? (
         <CatalogGrid
           rows={shown}
+          edge={edge}
+          pendingAt={
+            online &&
+            !applied &&
+            (feed.paging ? loading && !feed.catchingUp : !results.length) &&
+            (feed.busy || feed.waiting)
+              ? feed.paging
+                ? results.length
+                : 0
+              : -1
+          }
           placement={!!address}
           items={items}
           onOpen={onOpen}
@@ -353,7 +372,13 @@ function Directory({
       ) : (
         <div className="dir-rows">
           {shown.map((b) => (
-            <article key={b.id} data-cut-id={b.id} className="dir-row">
+            <article
+              key={b.id}
+              data-cut-id={b.id}
+              data-web-id={b.webId}
+              data-feed-edge={b.id === edge || undefined}
+              className="dir-row"
+            >
               <button className="dir-main flat" onClick={() => onOpen(b)}>
                 <Art b={b} />
                 <div className="dir-copy">
@@ -431,7 +456,7 @@ function Directory({
                 ? tr("加载下一屏")
                 : "继续向下滑动加载"}
           </button>
-        ) : results.length > 0 ? (
+        ) : results.length > 0 && !(online && feed.preview) ? (
           "已到底"
         ) : (
           ""

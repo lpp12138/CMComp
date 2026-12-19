@@ -36,6 +36,7 @@ import { displayCompany, sameCompany, missingCompanies } from "./companies.js";
 import { GoogleTeam, takeGasInvite } from "./GasTeam.jsx";
 import {
   desktop,
+  nativeCatalog,
   mobile,
   inviteBase,
   basePath,
@@ -101,7 +102,7 @@ import "./field.css";
 import { Circles } from "./Circles.jsx";
 import { LocalSettings } from "./LocalSettings.jsx";
 import { canExpand, findWords } from "./queryExpansion.js";
-import { boothQuery, mergedDirectory, searchCircles } from "./discovery.js";
+import { boothQuery, searchCircles } from "./discovery.js";
 import MenusScan from "./MenusScan.jsx";
 import { connectBridge } from "./bridge.js";
 import {
@@ -457,11 +458,11 @@ function App() {
     [],
   );
   const [connected, online] = useState(navigator.onLine);
-  const [extension, detected] = useState(false);
+  const [extension, detected] = useState(null);
   useEffect(() => {
     function refresh() {
       online(navigator.onLine);
-      if (!desktop && !mobile) probeExtension().then(detected);
+      if (!nativeCatalog) probeExtension().then(detected);
     }
     refresh();
     window.addEventListener("online", refresh);
@@ -479,7 +480,7 @@ function App() {
     activeEvent() === "C109" &&
     isLocal &&
     connected &&
-    (mobile || desktop || extension);
+    (nativeCatalog || !!extension);
   function gitUpdated(next, message) {
     setGit(next);
     gitMode(true);
@@ -589,7 +590,7 @@ function App() {
   const viewport = React.useCallback(
     ({ day, codes, signal, force, retry, upgrades }) => {
       if (!connected) return { status: "offline" };
-      if (!mobile && !desktop && !extension) return { status: "unavailable" };
+      if (!nativeCatalog && !extension) return { status: "unavailable" };
       const read = upgrades ? upgradeMapCuts : fetchMapCuts;
       return read({
         upgrades,
@@ -793,44 +794,22 @@ function App() {
     options,
     () => criteriaChange({}),
   );
-  const directoryFilter = React.useMemo(() => {
-    if (!canBrowse) return criteria;
-    // The official viewport supplies its own keyword and date.
-    const { query, day, ...filters } = criteria;
-    return filters;
-  }, [canBrowse, criteria]);
-  const directory = React.useMemo(
-    () =>
-      canBrowse && page === 3
-        ? mergedDirectory(
-            feed.rows,
-            t.booths,
-            t.items,
-            feed.keyword.trim(),
-            feed.day,
-            directoryFilter,
-            prefs,
-            feed.aliases,
-          )
-        : null,
-    [
-      canBrowse,
-      page,
-      feed.rows,
-      t.booths,
-      t.items,
-      feed.keyword,
-      feed.day,
-      directoryFilter,
-      prefs,
-      feed.aliases,
-    ],
-  );
-  const circles =
-    directory?.matches ??
-    (page === 3
+  // Only the local list applies personal filters and sorting.
+  const directoryFilter = canBrowse ? {} : criteria;
+  // Browser grants end when the tab closes. Keep a saved directory usable
+  // before reconnecting, while explicit local filters still search all records.
+  const cachedDirectory =
+    !canBrowse && !nativeCatalog && isLocal && page === 3 &&
+    activeEvent() === "C109" && !!feed.pageSize && !feed.keyword &&
+    feed.rows.length > 0 &&
+    Object.entries(criteria).every(([key, value]) =>
+      !value || (key === "day" && value === feed.day),
+    );
+  const circles = canBrowse || cachedDirectory
+    ? feed.rows
+    : page === 3 && (nativeCatalog || extension !== null || !connected)
       ? searchCircles(t.booths, t.items, criteria, prefs, aliases)
-      : []);
+      : [];
   if (directoryFilter.order === "space")
     circles.sort(
       (a, b) =>
@@ -1889,7 +1868,7 @@ function App() {
             status={bridgeStatus}
             onBack={() => go(returnPage)}
             onScan={viewGit ? null : () => open("从社交媒体寻找品书")}
-            onExplore={() => {
+            onExplore={canBrowse ? null : () => {
               feed.setKeyword("");
               criteriaChange({ preferred: true });
               go(3);
@@ -1920,9 +1899,6 @@ function App() {
                 ).map((n) => (
                   <button
                     key={n}
-                    disabled={
-                      page === 3 && canBrowse && (feed.busy || !!feed.until)
-                    }
                     className={
                       page !== 5 &&
                       (page === 3
@@ -2173,11 +2149,8 @@ function App() {
                     : null
                 }
                 online={canBrowse}
-                feed={{
-                  ...feed,
-                  rows: directory?.rows ?? [],
-                  officialCount: feed.rows.length,
-                }}
+                cachedDirectory={cachedDirectory}
+                feed={feed}
                 onFavorite={isLocal ? favorite : null}
                 booths={t.booths}
                 results={circles}

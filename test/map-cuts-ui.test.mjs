@@ -1,3 +1,4 @@
+import { mockCatalogExtension } from "./catalog-extension-fixture.mjs";
 import { fillSearch } from "./search-input.mjs";
 import assert from "node:assert/strict";
 import test from "node:test";
@@ -59,6 +60,7 @@ test("C109 map fetches unstarred cuts only after zoom, supports retry and distin
     favoriteColor: 0,
     images: Array(n).fill(img),
   });
+  await mockCatalogExtension(page);
   await page.route("**/api/agent/webcatalog", (route) => {
     const body = route.request().postDataJSON();
     if (body.action !== "mapCuts")

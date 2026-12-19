@@ -226,3 +226,23 @@ export function extensionScript() {
     }catch(err){return {error:err.code||"blocked"}}
   })()`;
 }
+
+// Fixed script bundled in the native app, never supplied by the caller.
+export function macSocialScript() {
+  return `
+    const messages=${JSON.stringify(messages)};
+    const wait=ms=>new Promise(resolve=>setTimeout(resolve,ms));
+    ${failure}
+    ${screen}
+    ${readX}
+    ${readStatus}
+    if(location.origin!=="https://x.com") return {error:"x-login"};
+    const page={evaluate:async(fn,arg)=>fn(arg)};
+    try {
+      if(input.handle) return {feed:await readX(page,input.handle)};
+      if(input.status) return {post:await readStatus(page,input.status,new AbortController().signal) || null};
+      const connected=!!document.querySelector('a[href="/home"],[data-testid="AppTabBar_Home_Link"],[data-testid="SideNav_AccountSwitcher_Button"]');
+      return {connected,open:!connected,stage:connected?"ready":"login"};
+    } catch(err){return {error:err.code||"blocked"}}
+  `;
+}

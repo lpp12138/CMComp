@@ -1,6 +1,7 @@
 // A static build must never post model keys to a nonexistent Pages endpoint.
 // Both native shells use an in-app catalog and local assets.
 export const mobile = ["mobile", "windows"].includes(import.meta.env?.MODE);
+export const nativeCatalog = mobile || !!globalThis.cmcompNativeLinks;
 export const pages = mobile || import.meta.env?.MODE === "pages";
 export const desktop =
   !pages &&

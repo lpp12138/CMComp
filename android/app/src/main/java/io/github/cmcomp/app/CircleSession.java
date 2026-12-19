@@ -9,6 +9,9 @@ import android.view.View;
 import android.view.ViewGroup;
 import android.view.Window;
 import android.view.WindowManager;
+import android.webkit.RenderProcessGoneDetail;
+import android.webkit.WebMessage;
+import android.webkit.WebMessagePort;
 import android.webkit.WebResourceError;
 import android.webkit.WebResourceRequest;
 import android.webkit.WebResourceResponse;
@@ -19,14 +22,11 @@ import com.getcapacitor.Plugin;
 import com.getcapacitor.PluginCall;
 import com.getcapacitor.PluginMethod;
 import com.getcapacitor.annotation.CapacitorPlugin;
+import java.io.BufferedReader;
+import java.io.IOException;
+import java.io.InputStreamReader;
 import java.util.HashMap;
 import java.util.Map;
-import android.webkit.RenderProcessGoneDetail;
-import android.webkit.WebMessage;
-import android.webkit.WebMessagePort;
-import java.io.IOException;
-import java.io.BufferedReader;
-import java.io.InputStreamReader;
 import org.json.JSONException;
 import org.json.JSONObject;
 
@@ -38,6 +38,7 @@ public class CircleSession extends Plugin {
     private final Map<String, Reader> readers = new HashMap<>();
     private boolean destroyed;
     private String readerSource;
+    private SocialBrowser social;
 
     @Override
     public void load() {
@@ -50,7 +51,6 @@ public class CircleSession extends Plugin {
             android.util.Log.e("CMComp", "Missing catalog reader", error);
         }
     }
-    private SocialBrowser browser;
 
     private boolean localPage() {
         String url = getBridge().getWebView().getUrl();
@@ -65,20 +65,52 @@ public class CircleSession extends Plugin {
     public void openSocial(PluginCall call) {
         ui.post(() -> {
             Uri url = Uri.parse(call.getString("url", ""));
-            if (destroyed || getActivity() == null || getActivity().isFinishing() || !localPage() || browser != null
-                    || !SocialBrowser.isWebLink(url)) {
+            if (destroyed || getActivity() == null || getActivity().isFinishing() || getActivity().isDestroyed()
+                    || social != null || !localPage() || !SocialBrowser.isWebLink(url)) {
                 call.reject("Cannot open link");
                 return;
             }
-            browser = new SocialBrowser(getActivity(), url);
-            browser.setOnDismissListener(dialog -> browser = null);
-            browser.show();
-            call.resolve();
+            try {
+                showSocial(url);
+                call.resolve();
+            } catch (RuntimeException error) {
+                call.reject("Cannot open link", error);
+            }
         });
+    }
+
+    void showSocial(Uri url) {
+        if (!SocialBrowser.isWebLink(url)) throw new IllegalArgumentException("Invalid web link");
+        SocialBrowser dialog = new SocialBrowser(getActivity(), url);
+        dialog.setOnDismissListener(ignored -> social = null);
+        dialog.show();
+        social = dialog;
     }
 
     private static JSObject status(String value) {
         return new JSObject().put("status", value);
+    }
+
+    @Override
+    public Boolean shouldOverrideLoad(Uri url) {
+        Uri local = Uri.parse(getBridge().getLocalUrl());
+        if (local.getScheme().equals(url.getScheme()) && local.getAuthority().equals(url.getAuthority())) return null;
+        if (!destroyed && social == null && SocialBrowser.isWebLink(url) && localPage()) showSocial(url);
+        return true;
+    }
+
+    @PluginMethod
+    public void cancel(PluginCall call) {
+        ui.post(() -> {
+            String id = call.getString("requestId");
+            Reader reader = readers.get("list");
+            if (!destroyed && localPage() && id != null && reader != null && reader.login == null
+                    && reader.pending != null && id.equals(reader.pending.getString("requestId"))) {
+                if (reader.loading) reader.cancel();
+                else reader.finish(status("idle"));
+            }
+            call.resolve();
+        });
     }
 
     @PluginMethod
@@ -109,7 +141,7 @@ public class CircleSession extends Plugin {
     protected void handleOnDestroy() {
         ui.post(() -> {
             destroyed = true;
-            if (browser != null) browser.dismiss();
+            if (social != null) social.dismiss();
             for (Reader reader : readers.values()) reader.close();
             readers.clear();
             ui.removeCallbacksAndMessages(null);

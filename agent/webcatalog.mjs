@@ -7,62 +7,12 @@ import { readCompanies } from "./companyReader.mjs";
 const origin = "https://webcatalog.circle.ms";
 const selector = "[data-webcatalog-wcid]";
 const limit = 60;
+// Circle's Web Catalog view appends up to 100 directory entries per search.
+// The DOM already contains the names before lazy images enter the viewport.
+export const directorySize = 100;
 
-// The WebCatalog filter takes a printed block letter (case sensitive),
-// not the localized hall label. Sort 1 orders by table; sort 2 ranks hits.
-export function mapRequest({
-  day,
-  block,
-  spaces,
-  query,
-  tiles,
-  profileId,
-  lookup,
-}) {
-  if (![1, 2, 3].includes(day) || !Array.isArray(spaces)) return null;
-  const desks = new Set(),
-    tileSpaces = new Set();
-  for (const space of spaces) {
-    const match = String(space)
-      .normalize("NFKC")
-      .match(/^([ァ-ヺぁ-ゖA-Za-z])(\d{1,2})(?:ab|a|b)?$/iu);
-    if (!match) continue;
-    block ||= match[1];
-    if (tiles) tileSpaces.add(match[1] + match[2].padStart(2, "0"));
-    if (match[1] === block) desks.add(block + match[2].padStart(2, "0"));
-  }
-  if (!desks.size) return null;
-  if (profileId != null) {
-    if (!/^\d+$/.test(profileId)) return null;
-    return {
-      day,
-      block,
-      spaces: [...desks],
-      profileId: String(profileId),
-      url: "https://webcatalog.circle.ms/circle/" + profileId,
-    };
-  }
-  const url = new URL("https://webcatalog.circle.ms/circle/list");
-  url.searchParams.set("day", day);
-  url.searchParams.set("view", "web");
-  // Circle's block filter compares full-width Latin letters literally.
-  url.searchParams.set(
-    "block",
-    block.replace(/[a-z]/gi, (c) =>
-      String.fromCharCode(c.charCodeAt(0) + 0xfee0),
-    ),
-  );
-  url.searchParams.set("sort", "1");
-  if (query?.trim()) url.searchParams.set("keyword", query.trim());
-  return {
-    url: url.href,
-    day,
-    block,
-    spaces: [...desks],
-    ...(lookup ? { lookup: true } : {}),
-    ...(tiles ? { tileSpaces: [...tileSpaces] } : {}),
-  };
-}
+import { mapRequest } from "../src/catalogRequest.js";
+export { mapRequest };
 
 // Executed on WebCatalog (also serialized for the extension). The map uses
 // a printed catalog index and a separate WCID -> grid rectangle index.
@@ -244,14 +194,45 @@ export function parseCard({
   }
 }
 
-// Runs inside the official page. Use only painted cards and already-loaded cuts.
-// Newly scrolled cards have priority when the list grows past one batch.
+// A short final batch and a batch still being mounted can initially look
+// identical. Check the list across paints, without waiting for lazy artwork.
+export async function directoryPaint({ selector, offset, size }) {
+  let previous = "";
+  for (let paint = 0; paint < 12; paint++) {
+    const cards = Array.prototype.slice.call(
+      document.querySelectorAll(selector),
+      offset,
+      offset + size,
+    );
+    if (!cards.length) return true;
+    const complete = cards.every(
+      (card) =>
+        card.querySelector(".circle-name")?.textContent?.trim() &&
+        card.querySelector(".circle-placement")?.textContent?.trim(),
+    );
+    const ids = cards
+      .map((card) => card.getAttribute("data-webcatalog-wcid"))
+      .join(",");
+    if (complete && (cards.length === size || ids === previous)) return true;
+    previous = complete ? ids : "";
+    await new Promise((resolve) => {
+      if (document.hidden) setTimeout(resolve, 50);
+      else requestAnimationFrame(() => resolve());
+    });
+  }
+  throw Error("官网社团列表尚未加载完成，请稍后重试");
+}
+
+// Use the mounted directory batch or the requested viewport. Only export
+// images the site has already loaded.
 export function readCards({
   selector,
   limit,
   known,
   scroll,
   probe,
+  pageStart,
+  focusId,
   targetIds,
 }) {
   const first = document.querySelector(selector);
@@ -276,6 +257,13 @@ export function readCards({
     x1 = Math.min(bounds.right, innerWidth);
   const remaining =
     container.scrollHeight - container.scrollTop - container.clientHeight;
+  const paged = pageStart != null;
+  if (paged && scroll) {
+    // A previous scroll may already have triggered the site's next batch.
+    if (document.querySelectorAll(selector).length <= pageStart)
+      container.scrollBy({ top: remaining, behavior: "instant" });
+    return true;
+  }
   if (scroll) {
     const before = container.scrollTop;
     if (first && remaining > 1)
@@ -292,21 +280,33 @@ export function readCards({
   let total = 0;
   const cards = [];
   const seen = new Set();
-  for (const card of document.querySelectorAll(selector)) {
+  const nodes = document.querySelectorAll(selector);
+  const candidates = paged
+    ? Array.prototype.slice.call(nodes, pageStart, pageStart + limit)
+    : nodes;
+  for (const card of candidates) {
     const webId = card.getAttribute("data-webcatalog-wcid");
     const { width, height, top, bottom, left, right } =
       card.getBoundingClientRect();
-    if (!width || !height || !webId || seen.has(webId)) continue;
+    if ((!paged && (!width || !height)) || !webId || seen.has(webId)) continue;
     if (
       targets
         ? !targets.has(webId)
-        : bottom <= y0 || top >= y1 || right <= x0 || left >= x1
+        : !paged && (bottom <= y0 || top >= y1 || right <= x0 || left >= x1)
     )
       continue;
     seen.add(webId);
     total++;
     visibleIds.push(webId);
     cards.push({ card, webId });
+  }
+  if (paged && focusId) {
+    const target = cards.find(({ webId }) => webId === focusId);
+    if (target) {
+      const rect = target.card.getBoundingClientRect();
+      if (rect.bottom <= y0 || rect.top >= y1)
+        target.card.scrollIntoView({ block: "center", behavior: "instant" });
+    }
   }
   // The official list may briefly reach its end before adding a new page.
   // Probe readiness without encoding the same cuts on every check.
@@ -332,8 +332,10 @@ export function readCards({
   return {
     total,
     visibleIds,
-    atStart: container.scrollTop <= 1,
-    more: !!first && (remaining > 1 || loading),
+    atStart: paged ? pageStart === 0 : container.scrollTop <= 1,
+    more: paged
+      ? candidates.length === limit
+      : !!first && (remaining > 1 || loading),
     login:
       !first &&
       !!document.querySelector(
@@ -839,6 +841,23 @@ export async function launch({
   );
 }
 
+// Playwright's readiness waits do not take AbortSignal. They only observe
+// the page, so a newer directory action can safely proceed without them.
+async function waitForDirectoryRead(promise, signal) {
+  if (!signal) return promise;
+  let cancel;
+  const aborted = new Promise((_, reject) => {
+    cancel = () => reject(signal.reason);
+    if (signal.aborted) cancel();
+    else signal.addEventListener("abort", cancel, { once: true });
+  });
+  try {
+    return await Promise.race([promise, aborted]);
+  } finally {
+    signal.removeEventListener("abort", cancel);
+  }
+}
+
 function official(page) {
   return URL.parse(page.url())?.origin === origin;
 }
@@ -985,6 +1004,9 @@ export function createWebCatalog(
     schedule();
   }
   const failed = new WeakSet();
+  // A blank day list can recover while the SPA paints. Keep watching it,
+  // but let an explicit retry navigate again if it never populated.
+  const blankLists = new WeakMap();
   function recordLimit(response) {
     if (response.status() !== 429) return;
     limited = true;
@@ -1414,20 +1436,36 @@ export function createWebCatalog(
       if (!page && (action === "watch" || action === "next")) return idle;
       if (!page && action === "resume") url.href = last;
       if (!page && action === "read") action = "open";
-      if (!page) {
+      if (
+        !page ||
+        (search && !query?.trim() && blankLists.get(page) === url.href)
+      ) {
         checkLimit();
-        page =
+        page ??=
           pages.find((p) => p.url() === "about:blank") ||
           current ||
           tabs.find((p) => failed.has(p)) ||
           (await context.newPage());
         signal?.throwIfAborted();
         failed.add(page);
-        const response = await page
-          .goto(url.href, { waitUntil: "domcontentloaded", timeout: 25000 })
-          .catch(() => {
-            throw Error("目录未能加载，可在网页加载完成后读取当前页");
+        // Interrupt only a private, still-navigating list tab. Never close
+        // a visible browser, a login window or a completed viewport.
+        const cancelNavigation = () => page.close().catch(() => {});
+        const cancellable = background && (search || action === "resume");
+        if (cancellable)
+          signal?.addEventListener("abort", cancelNavigation, { once: true });
+        let response;
+        try {
+          response = await page.goto(url.href, {
+            waitUntil: "domcontentloaded",
+            timeout: 25000,
           });
+        } catch {
+          signal?.throwIfAborted();
+          throw Error("目录未能加载，可在网页加载完成后读取当前页");
+        } finally {
+          if (cancellable) signal?.removeEventListener("abort", cancelNavigation);
+        }
         if (response?.status() === 429) {
           recordLimit(response);
           await remember(url.href, next, true);
@@ -1464,15 +1502,22 @@ export function createWebCatalog(
       }
       const result = { ...idle, url: page.url() };
       if (search || action === "resume") {
-        await page
-          .locator(
-            selector +
-              ',input[type="password"],a[href*="auth2.circle.ms/Account/Login" i]',
-          )
-          .first()
-          .waitFor({ state: "visible", timeout: 8000 })
-          .catch(() => {});
-        await page.waitForLoadState("load", { timeout: 2500 }).catch(() => {});
+        await waitForDirectoryRead(
+          page
+            .locator(
+              selector +
+                ',input[type="password"],a[href*="auth2.circle.ms/Account/Login" i]',
+            )
+            .first()
+            .waitFor({ state: "visible", timeout: 8000 })
+            .catch(() => {}),
+          signal,
+        );
+        if (!(background && input.directory === true && listURL(page.url())))
+          await waitForDirectoryRead(
+            page.waitForLoadState("load", { timeout: 2500 }).catch(() => {}),
+            signal,
+          );
       }
       signal?.throwIfAborted();
       if (!official(page)) {
@@ -1481,8 +1526,55 @@ export function createWebCatalog(
       }
 
       await remember(page.url());
+      // Only the private directory reader owns its scroll position. Keep
+      // visible windows, chat, and map lookups on their viewport contract.
+      const paged =
+        background &&
+        input.directory === true &&
+        !!listURL(page.url()) &&
+        ["resume", "search", "next", "watch"].includes(action);
+      const offset =
+        paged &&
+        input.directoryUrl === page.url() &&
+        Number.isSafeInteger(input.offset) &&
+        input.offset >= 0
+          ? input.offset
+          : 0;
       const opts = { selector, limit, known };
-      if (action === "next") {
+      if (paged) {
+        opts.limit = directorySize;
+        opts.pageStart = offset;
+        if (action === "watch") opts.focusId = input.focusId;
+        if (action === "next" && offset) {
+          await page.evaluate(readCards, {
+            selector,
+            pageStart: offset,
+            scroll: true,
+          });
+          await waitForDirectoryRead(
+            page
+              .waitForFunction(
+                ({ selector, offset }) =>
+                  document.querySelectorAll(selector).length > offset,
+                { selector, offset },
+                { timeout: 8000 },
+              )
+              .catch((error) => {
+                if (error.name !== "TimeoutError") throw error;
+              }),
+            signal,
+          );
+          signal?.throwIfAborted();
+        }
+        await waitForDirectoryRead(
+          page.evaluate(directoryPaint, {
+            selector,
+            offset,
+            size: directorySize,
+          }),
+          signal,
+        );
+      } else if (action === "next") {
         await page.evaluate(readCards, { selector, scroll: true });
         // Return immediately for a fully painted screen. Keep waiting bounded
         // even when some images fail. Only the original action can scroll.
@@ -1508,6 +1600,13 @@ export function createWebCatalog(
         await requestLogin(search ? url.href : last, restoreFrom);
         return login;
       }
+      if (paged) {
+        if (offset && !snapshot.total)
+          throw Error("官网暂未返回下一页，请稍后重试");
+        result.pageSize = directorySize;
+      }
+      if (snapshot.total) blankLists.delete(page);
+      else if (listURL(page.url())) blankLists.set(page, page.url());
       result.atStart = !!snapshot.atStart;
       signal?.throwIfAborted();
       result.rows = snapshot.cards.map(parseCard).filter(Boolean);

@@ -13,9 +13,11 @@ A **circle** is a creator or group exhibiting at the event. A **circle cut** is 
 ## Find your first circle
 
 1. Check **Settings → Event and display**. Official catalog access and booth locations currently focus on C109.
-2. Return to Personal view. In the Windows installer version or full local desktop version, choose **Circle.ms → Log in to Circle.ms**. Use the dedicated window to sign in. It closes automatically after sign-in.
+2. Return to Personal view. In the Windows, Mac, iOS or Android app, choose **Circle.ms → Log in to Circle.ms**. Use the dedicated window to sign in. It closes automatically after sign-in.
 3. Open **Circles**, choose a day, enter a circle name, creator or title and tap **Search**. Scroll to load more. Switch between **Large image**, **Small image** and **Detailed list**. Image cards also let you hide extra promotional art.
-4. As you type, the app searches saved circles, booth numbers, notes and requested items. Tap **Search** to see official results first, followed by local matches. Each record appears once. To narrow results by taste, try **Settings → Built-in skills → Filter circles by tag preferences**.
+4. Online, the list shows booths in the order returned by Circle.ms. Offline, you can search saved circles, booth numbers, notes and requested items, or filter by favorites, hall or preferences.
+
+**Directory cache.** The apps and connected web clients save each batch in Circle.ms order. Reopening shows the first batch for the selected day. Scroll to reveal the remaining cached batches. Favorites stay in their original positions. Local and hosted web clients use the extension in the current browser.
 
 **Standalone iPhone and Android apps (preview).** Choose **Circle.ms → Log in to Circle.ms** and sign in through the official site on your device. The window closes when the app detects the catalog. Choose **Refresh from Circle** in Menus or search in **Circles**. Zoom into individual booths to load pictures in view. You can skip desktop pairing and extensions, and your team server doesn't need your password.
 
@@ -23,7 +25,7 @@ A **circle** is a creator or group exhibiting at the event. A **circle cut** is 
 
 **Chrome and Edge on desktop.** Connect using the extension.
 
-1. Download and extract [CMComp-X.zip](https://github.com/lpp12138/CMComp/releases/latest/download/CMComp-X.zip). Upgrade an existing extension to 1.3.1 or later.
+1. Download and extract [CMComp-X.zip](https://github.com/lpp12138/CMComp/releases/latest/download/CMComp-X.zip). Upgrade an existing extension to 1.3.4 or later.
 2. In the browser profile you use for CMComp, open extension management, turn on Developer mode and select **Load unpacked**. Choose the CMComp-X folder containing manifest.json. To update, replace the contents of the existing folder and reload the extension.
 3. Reopen CMComp, choose **Circle.ms → Connect to Circle.ms** and approve in the extension window. If prompted, sign in on the official site and return to CMComp. The connection is specific to this window. Choose **Disconnect extension** or close the window to end it.
 

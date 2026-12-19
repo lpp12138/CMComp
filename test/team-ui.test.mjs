@@ -1,3 +1,4 @@
+import { mockCatalogExtension } from "./catalog-extension-fixture.mjs";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { once } from "node:events";
@@ -109,6 +110,7 @@ test("手机邀请入队、跨成员推送、离线重连、同步个人需求�
   await click(host, "队伍列表");
   await visible(host, "第一项");
   const guest = await member(390);
+  await mockCatalogExtension(guest);
   await guest.route("**/api/agent/webcatalog", (route) =>
     route.fulfill({ json: { status: "empty", rows: [] } }),
   );
@@ -563,6 +565,7 @@ test("corporate tab reads the signed-in viewport, preserves personal stars and c
   const page = await member(390);
   const requests = [];
   let login = false;
+  await mockCatalogExtension(page);
   await page.route("**/api/agent/webcatalog", async (route) => {
     const body = route.request().postDataJSON();
     if (body.action !== "companies")

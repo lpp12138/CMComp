@@ -47,6 +47,11 @@ internal sealed class CatalogWindow : Form
         };
         core.NavigationStarting += (_, e) =>
         {
+            if (!Uri.TryCreate(e.Uri, UriKind.Absolute, out var target) || target.Scheme is not ("https" or "http"))
+            {
+                e.Cancel = true;
+                return;
+            }
             navigation = e.NavigationId;
             loading = true;
             // A login redirect may interrupt a watch. Never replay an edit.
@@ -104,6 +109,13 @@ internal sealed class CatalogWindow : Form
         catch (Exception ex) { task.TrySetException(ex); }
     }
 
+    public void Cancel(string id)
+    {
+        if (Visible || request?.id != id) return;
+        Status("idle");
+        if (loading) Close();
+    }
+
     public async Task<JsonElement> Read(Call call)
     {
         if (pending != null) throw new InvalidOperationException("正在读取网页，请稍后再试");
@@ -112,8 +124,9 @@ internal sealed class CatalogWindow : Form
         pending = new(TaskCreationOptions.RunContinuationsAsynchronously);
         try
         {
-            if (view.CoreWebView2 == null) await Initialize().WaitAsync(timeout.Token);
             request = call;
+            if (view.CoreWebView2 == null) await Initialize().WaitAsync(timeout.Token);
+            if (pending.Task.IsCompleted) return await pending.Task;
             if (call.url != null)
             {
                 navigation = null;

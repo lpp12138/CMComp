@@ -4,9 +4,12 @@ import { mobileCatalog } from "./mobileCatalog.js";
 // delayed response from one view must never complete the other's request.
 export function windowsSession(webview, timeout = 70000) {
   return {
+    async cancel({ slot, requestId }) {
+      webview.postMessage({ slot, id: requestId, input: { action: "cancel" } });
+    },
     async run(request) {
       if (!webview) throw Error("请连接 Circle.ms 后重试");
-      const id = crypto.randomUUID();
+      const id = request.requestId ?? crypto.randomUUID();
       return new Promise((resolve, reject) => {
         const timer = setTimeout(() => {
           cleanup();

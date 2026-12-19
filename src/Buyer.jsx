@@ -3,7 +3,7 @@ import { dayNumbers } from "./events.js";
 import React, { useState } from "react";
 import { writeFavorites, favorites, readFavorites } from "./circle.js";
 import { connectExtension, disconnectExtension } from "./browserTools.js";
-import { desktop, mobile } from "./runtime.js";
+import { nativeCatalog, mobile } from "./runtime.js";
 import { agentRequest } from "./agent.js";
 import { personalApi } from "./personal.js";
 import { refreshCircle } from "./circleSync.js";
@@ -191,7 +191,7 @@ export function CirclePanel({ t, run, done, initial, onSearch, extension }) {
                 "在本机登录 Circle.ms，登录成功后窗口自动关闭。收藏、颜色和备注会同步到官网。",
               )}
             </p>
-          ) : desktop ? (
+          ) : nativeCatalog ? (
             <p>
               本机桌面版通过官网窗口直接同步收藏、颜色和备注。取消收藏的范围沿用官网设置。CSV
               仅用于可选备份和历史数据导入。
@@ -211,7 +211,7 @@ export function CirclePanel({ t, run, done, initial, onSearch, extension }) {
                   waitForLogin(false);
                   report("正在检查目录登录状态…");
                   try {
-                    if (!desktop && !mobile) await connectExtension(language);
+                    if (!nativeCatalog) await connectExtension(language);
                     const result = await agentRequest("webcatalog", {
                       action: "resume",
                     });
@@ -227,12 +227,12 @@ export function CirclePanel({ t, run, done, initial, onSearch, extension }) {
                 })
               }
             >
-              {mobile || desktop || extension
+              {nativeCatalog || extension
                 ? "登录 Circle.ms"
                 : "连接 Circle.ms"}{" "}
               <ExternalLink />
             </button>
-            {!mobile && !desktop && extension && (
+            {!nativeCatalog && extension && (
               <button
                 type="button"
                 onClick={() =>
@@ -250,7 +250,7 @@ export function CirclePanel({ t, run, done, initial, onSearch, extension }) {
               官方收藏 <ExternalLink />
             </a>
           </div>
-          {!mobile && !desktop && (
+          {!nativeCatalog && (
             <a
               target="_blank"
               rel="noreferrer"
@@ -260,7 +260,7 @@ export function CirclePanel({ t, run, done, initial, onSearch, extension }) {
             </a>
           )}
           {connection && <small role="status">{tr(connection)}</small>}
-          {onSearch && (mobile || desktop || extension) && (
+          {onSearch && (nativeCatalog || extension) && (
             <div className="search">
               <input
                 type="search"

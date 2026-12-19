@@ -9,6 +9,8 @@ import {
   mapRequest,
   mapTiles,
   parseCard,
+  directoryPaint,
+  directorySize,
   readCards,
   catalogPanel,
 } from "../agent/webcatalog.mjs";
@@ -63,6 +65,17 @@ async function read(input) {
     }
   }
   let panel;
+  const paged =
+    input.directory === true &&
+    ["resume", "watch", "next", "search"].includes(action) &&
+    /^\/circle\/list\/?$/i.test(location.pathname);
+  const offset =
+    paged &&
+    location.href === input.directoryUrl &&
+    Number.isSafeInteger(input.offset) &&
+    input.offset >= 0
+      ? input.offset
+      : 0;
   if (action === "refreshFavorites" || action === "mapCuts") {
     panel = await catalogPanel({ ...target, action });
     if (target?.profileId) return panel;
@@ -101,7 +114,18 @@ async function read(input) {
         return { error: "未在官网确认目标社团，请确认登录状态及摊位信息" };
       return editor({ id, patch });
     }
-    if (action === "next") {
+    if (paged) {
+      if (action === "next" && offset) {
+        readCards({ selector, pageStart: offset, scroll: true });
+        const deadline = Date.now() + 8000;
+        while (
+          document.querySelectorAll(selector).length <= offset &&
+          Date.now() < deadline
+        )
+          await wait(90);
+      }
+      await directoryPaint({ selector, offset, size: directorySize });
+    } else if (action === "next") {
       readCards({ selector, scroll: true });
       for (const delay of [20, 30, 40, 60, 80, 100, 120]) {
         await wait(delay);
@@ -113,16 +137,21 @@ async function read(input) {
   const frame = readCards({
     selector,
     known,
-    limit: targetIds?.length ?? 60,
+    limit: paged ? directorySize : (targetIds?.length ?? 60),
+    pageStart: paged ? offset : undefined,
+    focusId: action === "watch" ? input.focusId : undefined,
     targetIds,
   });
   if (frame.login) return login;
+  if (paged && offset && !frame.total)
+    return { error: "官网暂未返回下一页，请稍后重试" };
   const rows = frame.cards.map(parseCard).filter(Boolean);
   if (panel) return { ...info, rows };
   return {
     status: frame.total ? "ready" : "empty",
     rows,
     url: location.href,
+    ...(paged ? { pageSize: directorySize } : {}),
     more: frame.more,
     atStart: frame.atStart,
     visibleIds: frame.visibleIds,
@@ -134,6 +163,8 @@ export const reader = {
   script: [
     "const URL = (" + urlMethods.toString() + ")(globalThis.URL);",
     parseCard,
+    directoryPaint,
+    "const directorySize = " + directorySize + ";",
     readCards,
     readCompanies,
     mapTiles,

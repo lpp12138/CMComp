@@ -26,7 +26,8 @@ final class SocialBrowser extends AppCompatDialog {
     }
 
     static boolean isWebLink(Uri url) {
-        return url.getHost() != null && ("https".equalsIgnoreCase(url.getScheme())
+        return url.getHost() != null && !url.getHost().isEmpty() && url.getUserInfo() == null
+            && ("https".equalsIgnoreCase(url.getScheme())
             || "http".equalsIgnoreCase(url.getScheme()));
     }
 
@@ -47,6 +48,8 @@ final class SocialBrowser extends AppCompatDialog {
         content.addView(progress, LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT);
 
         page = new WebView(context);
+        page.getSettings().setAllowFileAccess(false);
+        page.getSettings().setAllowContentAccess(false);
         page.getSettings().setJavaScriptEnabled(true);
         page.getSettings().setDomStorageEnabled(true);
         page.getSettings().setBuiltInZoomControls(true);
@@ -59,7 +62,7 @@ final class SocialBrowser extends AppCompatDialog {
 
             @Override
             public void doUpdateVisitedHistory(WebView view, String currentUrl, boolean reload) {
-                bar.setTitle(Uri.parse(currentUrl).getHost());
+                if (currentUrl != null) bar.setTitle(Uri.parse(currentUrl).getHost());
             }
         });
         page.setWebChromeClient(new WebChromeClient() {
