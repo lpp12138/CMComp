@@ -1,5 +1,7 @@
 import { isPrintMark } from "./printMarks.js";
-import { paintPurchases } from "./purchaseLabels.js";
+import { overviewMarks } from "./overviewMarks.js";
+import { markColor, markInk } from "./markColor.js";
+import { paintCards, placeCards, paintPurchases } from "./purchaseLabels.js";
 import { purchaseAnchors } from "./purchaseAnchors.js";
 import { draw } from "./draw.js";
 import { paintBooths } from "./exportBooths.js";
@@ -14,58 +16,6 @@ export function exportFrame(rect, floor, edge) {
       h: Math.max(1, Math.round(rect.h * k)),
     },
   };
-}
-
-// A floor-sized export can reduce a desk to four pixels. Protect neighboring
-// marks before placing optional labels in the space above or below each one.
-function overviewMarks(c, { tables, marked, camera, size, layers }) {
-  const { x, y, k } = camera;
-  const marks = [];
-  c.setTransform(1, 0, 0, 1, 0, 0);
-  c.lineWidth = 3;
-  c.strokeStyle = "#34277f";
-  for (const p of tables) {
-    if (p.cell.corporate || p.w * k >= 48) continue;
-    const rows = marked.get(p.code);
-    if (!rows?.some(isPrintMark)) continue;
-    const left = (p.x - x) * k + size.w / 2,
-      top = (p.y - y) * k + size.h / 2;
-    const r = (p.w * k) / 2 + 2;
-    c.strokeRect(left - r, top - r, 2 * r, 2 * r);
-    marks.push({ left, top, r, code: p.code });
-  }
-  if (!layers.numbers) return;
-  c.font = "bold 22px system-ui";
-  c.textAlign = "center";
-  c.textBaseline = "middle";
-  const used = [];
-  for (const { left, top, r, code } of marks) {
-    const w = c.measureText(code).width + 14;
-    if (left < w / 2 || left > size.w - w / 2) continue;
-    for (const y of [top - r - 18, top + r + 18]) {
-      if (y < 16 || y > size.h - 16) continue;
-      if (
-        used.some(
-          (p) =>
-            Math.abs(p.left - left) < (p.w + w) / 2 && Math.abs(p.y - y) < 32,
-        ) ||
-        marks.some(
-          (p) =>
-            Math.abs(p.left - left) < w / 2 + p.r &&
-            Math.abs(p.top - y) < 16 + p.r,
-        )
-      )
-        continue;
-      used.push({ left, y, w });
-      c.fillStyle = "#34277f";
-      c.beginPath();
-      c.roundRect(left - w / 2, y - 15, w, 30, 5);
-      c.fill();
-      c.fillStyle = "white";
-      c.fillText(code, left, y);
-      break;
-    }
-  }
 }
 
 function captions(c, { size, camera, enabled, pointName, layers, tr, paper }) {
@@ -91,7 +41,7 @@ function captions(c, { size, camera, enabled, pointName, layers, tr, paper }) {
     c.beginPath();
     c.roundRect(left - w / 2, top - 13, w, 26, 6);
     c.fill();
-    c.fillStyle = "white";
+    c.fillStyle = markInk(ink);
     c.fillText(text, left, top);
   }
   if (paper) {
@@ -108,7 +58,7 @@ function captions(c, { size, camera, enabled, pointName, layers, tr, paper }) {
           .join(" ") || "●",
         (b.x - x) * k + size.w / 2,
         (b.y / paper.ratio - y) * k + size.h / 2,
-        "#5146ba",
+        markColor(b, layers),
         b,
       );
     }
@@ -148,7 +98,7 @@ function captions(c, { size, camera, enabled, pointName, layers, tr, paper }) {
 
 // Keep the requested long edge. Only shrink the drawing if the shorter
 // edge has too little room for an additional strip of labels.
-function labelMargin(canvas, unplaced) {
+function labelMargin(canvas, unplaced, cards) {
   const { width, height } = canvas;
   const wide = width >= height;
   const edge = Math.max(width, height);
@@ -175,11 +125,37 @@ function labelMargin(canvas, unplaced) {
     halfW: a.halfW * scale,
     halfH: a.halfH * scale,
   }));
-  const retry = paintPurchases(output, anchors, { extended: true, gutter });
+  const extra = [];
+  const retry = paintPurchases(output, anchors, {
+    extended: true,
+    gutter,
+    cards: extra,
+    large: true,
+  });
   if (!retry.placed) {
     output.width = 0;
     return { output: canvas, retry };
   }
+  for (const card of cards) {
+    for (const key of [
+      "x",
+      "y",
+      "left",
+      "top",
+      "bw",
+      "bh",
+      "halfW",
+      "halfH",
+      "pitch",
+      "font",
+    ])
+      card[key] *= scale;
+    card.x += left;
+    card.left += left;
+    card.y += top;
+    card.top += top;
+  }
+  cards.push(...extra);
   canvas.width = 0;
   return {
     output,
@@ -192,15 +168,16 @@ export async function renderMap(
   options,
   rect,
   edge,
-  { preview = false, interactive = false } = {},
+  { preview = false, interactive = false, editable = false, positions } = {},
 ) {
-  const { day, floor, islands, detail, paper } = options;
+  const { day, floor, islands, detail, paper, clip } = options;
   const { camera, size } = exportFrame(rect, floor, edge);
   const canvas = document.createElement("canvas");
   canvas.width = size.w;
   canvas.height = size.h;
   const c = canvas.getContext("2d");
-  let missing = 0,
+  let tags,
+    missing = 0,
     tables = [];
   if (paper) {
     await paper.image.decode();
@@ -213,8 +190,10 @@ export async function renderMap(
     );
   } else {
     tables = detail
-      ? visibleTables(floor, rect, day).filter(
-          (t) => !islands || islands.codes.has(t.code),
+      ? visibleTables(floor, clip || rect, day).filter(
+          (t) =>
+            (!options.hall || t.group === options.hall) &&
+            (!islands || islands.codes.has(t.code)),
         )
       : [];
     // At close zoom, scale glyphs and strokes with the output resolution.
@@ -229,38 +208,67 @@ export async function renderMap(
       pixelRatio,
       deferRoute: true,
     };
+    // Use the spare paper for callouts without including adjacent halls.
+    c.save();
+    if (clip) {
+      c.beginPath();
+      c.rect(
+        (clip.x - rect.x) * camera.k,
+        (clip.y - rect.y) * camera.k,
+        clip.w * camera.k,
+        clip.h * camera.k,
+      );
+      c.clip();
+    }
     const paintRoute = draw(canvas, data);
     missing = await paintBooths(canvas, data);
-    c.save();
-    overviewMarks(c, { ...data, camera, size });
-    c.restore();
     paintRoute();
+    c.restore();
+    tags = overviewMarks(c, { ...data, camera, size });
   }
-  const tags = captions(c, { ...options, camera, size });
+  const enabled = clip
+    ? options.enabled.filter(
+        (p) =>
+          p.x >= clip.x &&
+          p.x <= clip.x + clip.w &&
+          p.y >= clip.y &&
+          p.y <= clip.y + clip.h,
+      )
+    : options.enabled;
+  tags = captions(c, { ...options, enabled, camera, size }) || tags;
   c.globalCompositeOperation = "destination-over";
-  c.fillStyle = "#f5f8fc";
+  c.fillStyle = clip ? "white" : "#f5f8fc";
   c.fillRect(0, 0, size.w, size.h);
   const anchors = options.layers.purchases
     ? purchaseAnchors({ ...options, camera, size, tables })
     : [];
-  const unplaced = [];
+  const unplaced = [],
+    cards = [];
   const labels = anchors.length
-    ? paintPurchases(canvas, anchors, { unplaced })
+    ? paintPurchases(canvas, anchors, {
+        unplaced,
+        cards,
+        large: true,
+        fixed: !!clip,
+      })
     : { placed: 0, omitted: 0 };
   let image = canvas,
     transform = { left: 0, top: 0, scaleX: 1, scaleY: 1 };
-  if (unplaced.length) {
+  // A fixed hall must always retain the same scale with or without labels.
+  if (!clip && unplaced.length) {
     const {
       output,
       retry,
       transform: adjusted,
-    } = labelMargin(canvas, unplaced);
+    } = labelMargin(canvas, unplaced, cards);
     if (adjusted) transform = adjusted;
     image = output;
     labels.placed += retry.placed;
     labels.omitted = retry.omitted;
   }
   const { width: w, height: h } = image;
+  if (cards.length && !editable)
+    paintCards(image.getContext("2d"), placeCards(cards, positions, w, h));
   const marks = interactive
     ? purchaseAnchors({
         ...options,
@@ -277,6 +285,7 @@ export async function renderMap(
   if (preview)
     return {
       canvas: image,
+      cards,
       w,
       h,
       marks,

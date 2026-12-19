@@ -1,3 +1,4 @@
+import { marginMM, paperBox } from "./printPaper.js";
 // Map and shopping previews have opaque backgrounds. Compress RGB strips to
 // avoid retaining several full RGBA buffers while processing 4096px images.
 async function compressRgb(bitmap) {
@@ -36,12 +37,12 @@ async function compressRgb(bitmap) {
   }
 }
 
-export async function mapPdf(pages) {
+export async function mapPdf(pages, paper = "A4") {
   if (!pages.length) throw new RangeError("No pages to export");
-  const { PDFDocument, PageSizes, drawImage, degrees } =
-    await import("pdf-lib");
+  const { PDFDocument, drawImage, degrees } = await import("pdf-lib");
   const pdf = await PDFDocument.create();
-  const margin = (8 * 72) / 25.4;
+  const points = (mm) => Math.round(((mm * 72) / 25.4) * 100) / 100;
+  const margin = points(marginMM);
   for (const png of pages) {
     const native =
       typeof document !== "undefined" &&
@@ -51,8 +52,9 @@ export async function mapPdf(pages) {
       ? await createImageBitmap(png)
       : await pdf.embedPng(await png.arrayBuffer());
     const { width, height } = image;
-    const [short, long] = PageSizes.A4;
-    const [w, h] = width > height ? [long, short] : [short, long];
+    const box = paperBox(paper, width > height);
+    const w = points(box.width),
+      h = points(box.height);
     const scale = Math.min((w - 2 * margin) / width, (h - 2 * margin) / height);
     const page = pdf.addPage([w, h]);
     const fit = {

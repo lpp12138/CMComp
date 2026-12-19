@@ -161,3 +161,77 @@
     bottom: 0;
   }
 }
+.print-add {
+  display: flex;
+  flex: none;
+  margin: 8px 8px 0;
+  border: 1px solid #bec9ed;
+  border-radius: 9px;
+  color: var(--blue);
+  background: #eef2ff;
+  overflow: hidden;
+}
+.print-add button,
+.print-add label:not(.check) {
+  border: 0;
+  margin: 0;
+  border-radius: 0;
+  color: inherit;
+  background: transparent;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+}
+.print-map .print-add button {
+  padding: 4px;
+  flex: 1;
+  gap: 4px;
+  line-height: 1.2;
+}
+.print-add label:not(.check) {
+  position: relative;
+  display: flex;
+  flex: 0 0 30px;
+  border-left: 1px solid #c7d3fa;
+}
+.print-add select {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  opacity: 0;
+  cursor: pointer;
+}
+.print-add :is(button, label):hover,
+.print-add label:focus-within {
+  background: #dfe7ff;
+}
+.print-add:focus-within {
+  outline: 2px solid var(--blue);
+}
+.print-thumb-image {
+  container-type: size;
+}
+.print-thumb-image .print-paper {
+  outline: 1px solid #c4cede;
+}
+.print-map .print-add button {
+  white-space: normal;
+  min-width: 0;
+}
+
+@media (max-width: 1000px) {
+  .print-add {
+    flex-direction: column;
+    margin: 6px 0 6px 5px;
+    width: 72px;
+  }
+  .print-add label:not(.check) {
+    border-left: none;
+    border-top: 1px solid #c7d3fa;
+  }
+  .print-map .print-add button {
+    flex-direction: column;
+    font-size: 11px;
+  }
+}

@@ -27,10 +27,10 @@ export function previewBooth(pages, u, v) {
   const { camera, size, tables, marked, layers, tags } = page;
   const x = ((u - page.left) * size.w) / page.width,
     y = ((v - page.top) * size.h) / page.height;
-  if (tags)
-    return tags.find(
-      (t) => Math.abs(x - t.x) <= t.w / 2 && Math.abs(y - t.y) <= 13,
-    )?.booth;
+  const tag = tags?.find(
+    (t) => Math.abs(x - t.x) <= t.w / 2 && Math.abs(y - t.y) <= (t.h ?? 26) / 2,
+  );
+  if (tag) return tag.booth;
   return deskHit(
     tables,
     marked,

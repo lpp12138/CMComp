@@ -1,3 +1,4 @@
+import { markColor } from "./markColor.js";
 import { isPrintMark } from "./printMarks.js";
 import { deskSlots } from "./deskSlots.js";
 // Keep separate a/b shopping lists even though they share a desk code.
@@ -31,6 +32,7 @@ export function purchaseAnchors({
     if (interactive) {
       const name = (b.corporate ? layers.companyNames : layers.names) && b.name;
       anchors.push({
+        color: markColor(b, layers),
         x,
         y,
         title:
@@ -44,6 +46,8 @@ export function purchaseAnchors({
       return;
     }
     anchors.push({
+      id: b.id,
+      color: markColor(b, layers),
       x,
       y,
       halfW: (w * camera.k) / 2,

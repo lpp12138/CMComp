@@ -106,6 +106,7 @@ function viewer({ pages, title, labels }) {
       for (const item of page.marks) {
         const pin = document.createElement("button");
         pin.mark = item;
+        if (item.color) pin.style.backgroundColor = item.color;
         pin.title = item.title;
         pin.setAttribute("aria-label", item.title);
         pin.style.left = item.x * 100 + "%";

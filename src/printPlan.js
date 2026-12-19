@@ -1,3 +1,4 @@
+import { printStyles } from "./printPaper.js";
 import { paintNotes } from "./printNotes.js";
 import { renderMap, exportFrame } from "./mapExport.js";
 import { mapPdf } from "./mapPdf.js";
@@ -60,6 +61,7 @@ export async function exportPlan(sheets, format, context, report, signal) {
       page.kind === "map"
         ? await renderMap(page.source.options, page.rect, page.edge, {
             preview: true,
+            positions: page.positions,
             interactive: format === "html",
           })
         : null;
@@ -80,8 +82,12 @@ export async function exportPlan(sheets, format, context, report, signal) {
   signal.throwIfAborted();
   let blob,
     ext = format;
-  if (format === "print") await printPages(pages, signal);
-  else if (format === "pdf") blob = await mapPdf(pages.map((p) => p.blob));
+  if (format === "print") await printPages(pages, signal, context.paper);
+  else if (format === "pdf")
+    blob = await mapPdf(
+      pages.map((p) => p.blob),
+      context.paper,
+    );
   else if (format === "html") blob = await printHtml(pages, context);
   else if (total === 1) blob = pages[0].blob;
   else {
@@ -101,16 +107,15 @@ export async function exportPlan(sheets, format, context, report, signal) {
   return { blob, ext, omitted, missing };
 }
 
-// Print all pages in a single job, preserving mixed A4 orientations.
-async function printPages(pages, signal) {
+// Print all pages in a single job, preserving mixed orientations.
+async function printPages(pages, signal, paper) {
   const frame = document.createElement("iframe");
   frame.style.cssText =
     "position:fixed;left:-10000px;width:1px;height:1px;border:none";
   document.body.append(frame);
   const doc = frame.contentDocument;
   const style = doc.createElement("style");
-  style.textContent =
-    "@page wide{size:A4 landscape;margin:8mm}@page tall{size:A4 portrait;margin:8mm}body{margin:0}img{display:block;object-fit:contain;break-after:page}img:last-child{break-after:auto}.wide{page:wide;width:281mm;height:193.9mm}.tall{page:tall;width:194mm;height:280.9mm}";
+  style.textContent = printStyles(paper);
   doc.head.append(style);
   const urls = [];
   function cleanup() {

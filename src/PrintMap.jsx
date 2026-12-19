@@ -1,3 +1,4 @@
+import { paperSizes, paperBox, paperStyle } from "./printPaper.js";
 import React, {
   useEffect,
   useMemo,
@@ -31,11 +32,12 @@ import { NoteControls, PrintNotes } from "./PrintNotes.jsx";
 import { createNote, paintNotes } from "./printNotes.js";
 import {
   areasFor,
+  fixedArea,
   history,
   newPage,
   nextId,
   pageSource,
-  resizePage,
+  orientPage,
 } from "./printDocument.js";
 import { exportPlan, paperCanvas, pageRects, fitPage } from "./printPlan.js";
 import { renderMap } from "./mapExport.js";
@@ -83,7 +85,20 @@ function useSource(page, ctx) {
     page;
   return useMemo(
     () => pageSource(page, ctx),
-    [ctx, kind, day, filter, layers, radius, floor, edge, part, pictures],
+    [
+      ctx,
+      kind,
+      day,
+      filter,
+      layers,
+      radius,
+      floor,
+      edge,
+      part,
+      pictures,
+      page.area,
+      page.base,
+    ],
   );
 }
 function LocalImage({ url, day, loaded }) {
@@ -104,7 +119,16 @@ function LocalImage({ url, day, loaded }) {
   }, [url, day, loaded]);
   return null;
 }
-function StaticPage({ source, page, index, count, children, clear, enlarged }) {
+function StaticPage({
+  paper,
+  source,
+  page,
+  index,
+  count,
+  children,
+  clear,
+  enlarged,
+}) {
   const ref = useRef(null);
   useEffect(() => {
     let stale = false;
@@ -124,13 +148,15 @@ function StaticPage({ source, page, index, count, children, clear, enlarged }) {
       className="print-preview static-page"
       data-enlarged={enlarged || undefined}
     >
-      <div
-        className="print-surface"
-        onPointerDown={clear}
-        style={{ "--aspect": page.rect.w / page.rect.h }}
-      >
-        <div ref={ref} />
-        {children}
+      <div className="print-paper" style={paperStyle(paper, page.rect)}>
+        <div
+          className="print-surface"
+          onPointerDown={clear}
+          style={{ "--aspect": page.rect.w / page.rect.h }}
+        >
+          <div ref={ref} />
+          {children}
+        </div>
       </div>
     </div>
   );
@@ -151,6 +177,7 @@ function ThumbnailJob({ page, index, count, ctx, queue, store }) {
             ? fitPage(
                 await renderMap(source.options, page.rect, page.edge, {
                   preview: true,
+                  positions: page.positions,
                 }),
                 page,
               )
@@ -241,13 +268,15 @@ export function PrintMap({
         ? draft.current.present
         : { pages: [newPage(day, "map", views[day].view)], active: 0 },
   }));
-  const { pages, active } = state.present;
+  const { pages, active, paper = "A4" } = state.present;
   const page = pages[active];
   const { layers, radius, floor, rect, kind, notes } = page;
   const map = kind === "map",
     list = kind === "list",
     detail = c109(event);
+  const box = paperBox(paper, rect.w > rect.h);
   const areas = views[page.day];
+  const locked = map && fixedArea(page.area);
   const source = useSource(page, ctx);
   const cuts = usePrintCuts({
     options: source.options,
@@ -300,16 +329,24 @@ export function PrintMap({
     );
   }
   function choose(area, d = page.day) {
+    if (area === "custom") return patch({ area });
     const { rect, floor } = views[d][area];
-    patch({
+    const next = {
       day: d,
+      positions: undefined,
       area,
+      orientation: "auto",
       rect,
       base: rect,
       originalRect: rect,
       floor,
       layers: floor === 4 ? { ...layers, companies: true } : layers,
-    });
+    };
+    patch(
+      fixedArea(area)
+        ? orientPage(next, rect.w > rect.h ? "wide" : "tall", paper)
+        : next,
+    );
   }
   function add(kind) {
     const p = newPage(page.day, kind, areas.view);
@@ -323,12 +360,21 @@ export function PrintMap({
       })),
     });
   }
+  function insertPage(type) {
+    if (type === "zoom") return duplicate(true);
+    if (type !== "same") return add(type);
+    const next = { ...page, id: nextId(), name: "", notes: [] };
+    if (list && source.part + 1 < source.count) next.part = source.part + 1;
+    act("insert", { pages: [next] });
+  }
   function duplicate(zoom) {
     act("insert", {
       pages: [
         {
           ...page,
           id: nextId(),
+          area: zoom ? "custom" : page.area,
+          positions: zoom ? undefined : page.positions,
           originalRect: zoom ? undefined : page.originalRect,
           rect: zoom
             ? {
@@ -349,7 +395,10 @@ export function PrintMap({
         ...page,
         id: nextId(),
         rect,
+        area: "custom",
+        positions: undefined,
         base: rect,
+        orientation: "auto",
         originalRect: rect,
       })),
     });
@@ -363,7 +412,9 @@ export function PrintMap({
           p.day +
           " · " +
           (p.kind === "map"
-            ? views[p.day][p.area]?.title
+            ? p.area === "custom"
+              ? tr("自定义范围")
+              : views[p.day][p.area]?.title
             : tr(p.pictures ? "图文购买表" : "文字购买表") +
               " " +
               (p.part + 1)))
@@ -400,6 +451,7 @@ export function PrintMap({
       }
       const context = {
         event,
+        paper,
         day: chosen.every((p) => p.day === page.day) ? page.day : null,
         tr,
         language,
@@ -501,6 +553,21 @@ export function PrintMap({
             <Redo2 />
           </button>
         </fieldset>
+        <label className="print-paper-choice">
+          纸张大小
+          <select
+            aria-label="纸张大小"
+            value={paper}
+            disabled={busy}
+            onChange={(e) => act("paper", { paper: e.target.value })}
+          >
+            {Object.keys(paperSizes).map((name) => (
+              <option key={name} value={name}>
+                {name}
+              </option>
+            ))}
+          </select>
+        </label>
         <div className="print-save">
           <select
             aria-label="导出页"
@@ -517,7 +584,7 @@ export function PrintMap({
             value={format}
             onChange={(e) => setFormat(e.target.value)}
           >
-            <option value="pdf">PDF · A4</option>
+            <option value="pdf">PDF</option>
             <option value="png">
               {chosen.length === 1 ? "PNG" : "PNG · ZIP"}
             </option>
@@ -555,6 +622,8 @@ export function PrintMap({
         </small>
       )}
       <PrintRail
+        paper={paper}
+        insert={insertPage}
         pages={pages.map((p) => ({
           ...p,
           title: title(p),
@@ -577,12 +646,9 @@ export function PrintMap({
             value={page.name}
             onChange={(e) => patch({ name: e.target.value }, "name")}
           />
-          {map && (
-            <button disabled={busy} onClick={() => duplicate(true)}>
-              <ZoomIn />
-              添加放大页
-            </button>
-          )}
+          <small className="print-dimensions">
+            {paper} · {box.width} × {box.height} mm
+          </small>
           {list && source.list && (
             <button aria-pressed={enlarged} onClick={() => enlarge(!enlarged)}>
               <ZoomIn />
@@ -595,14 +661,26 @@ export function PrintMap({
             <p>本地底图</p>
           ) : (
             <PrintPreview
+              paper={paper}
               key={page.id}
               options={source.options}
               rect={rect}
               grid={single}
+              locked={locked}
+              positions={page.positions}
+              onMoveCards={(positions) => patch({ positions })}
               startPage={active + 1}
               disabled={busy}
               onChange={(rect) => patch({ rect, originalRect: rect }, "rect")}
-              onReset={() => patch({ rect: page.base, originalRect: page.base })}
+              onReset={() =>
+                patch(
+                  orientPage(
+                    { ...page, originalRect: page.base },
+                    page.orientation || "auto",
+                    paper,
+                  ),
+                )
+              }
               onBooth={onBooth}
               onBackground={() => selectNote(null)}
             >
@@ -617,6 +695,7 @@ export function PrintMap({
           </p>
         ) : (
           <StaticPage
+            paper={paper}
             key={page.id}
             enlarged={list && enlarged}
             page={page}
@@ -628,7 +707,14 @@ export function PrintMap({
             <PrintNotes {...noteProps} />
           </StaticPage>
         )}
-        {map && <small>拖动或缩放地图，点击摊位编辑详情。</small>}
+        {map && (
+          <small>
+            {locked
+              ? tr("取景已锁定，点击摊位编辑详情。")
+              : tr("拖动或缩放地图，点击摊位编辑详情。")}
+            {layers.purchases && tr("拖动购买标注调整位置。")}
+          </small>
+        )}
         {map && cuts.state && !["idle", "done"].includes(cuts.state) && (
           <small role="status">
             {cuts.state === "loading" ? (
@@ -737,8 +823,17 @@ export function PrintMap({
                       {v.title}
                     </option>
                   ))}
+                  <option value="custom">自定义范围</option>
                 </select>
               </label>
+              {layers.purchases && page.positions && (
+                <button
+                  disabled={busy}
+                  onClick={() => patch({ positions: undefined })}
+                >
+                  重置购买标注
+                </button>
+              )}
               <label>
                 图片长边
                 <select
@@ -789,29 +884,16 @@ export function PrintMap({
               页面比例
               <select
                 aria-label="页面比例"
-                value={
-                  Math.abs(rect.w / rect.h - 297 / 210) < 0.001
-                    ? "wide"
-                    : Math.abs(rect.w / rect.h - 210 / 297) < 0.001
-                      ? "tall"
-                      : "auto"
-                }
-                onChange={(e) =>
-                  patch({
-                    originalRect: e.target.value === "auto" ? page.base : page.originalRect || rect,
-                    rect:
-                      e.target.value === "auto"
-                        ? page.base
-                        : resizePage(
-                            page.originalRect || rect,
-                            e.target.value === "wide" ? 297 / 210 : 210 / 297,
-                          ),
-                  })
-                }
+                value={page.orientation || "auto"}
+                onChange={(e) => patch(orientPage(page, e.target.value, paper))}
               >
                 <option value="auto">原始范围</option>
-                <option value="wide">A4 横向</option>
-                <option value="tall">A4 纵向</option>
+                <option value="wide">
+                  {paper} · {tr("横向")}
+                </option>
+                <option value="tall">
+                  {paper} · {tr("纵向")}
+                </option>
               </select>
             </label>
           )}
