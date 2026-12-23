@@ -107,7 +107,7 @@ async function releaseTab(id) {
   grants.delete(id);
   if (Object.keys(state).some((k) => k !== key && k.startsWith("pages:")))
     return;
-  for (const name of ["mapReader", "companyReader"]) {
+  for (const name of ["mapReader", "companyReader", "chatReader"]) {
     const reader = state[name];
     if (!reader) continue;
     const tab = await chrome.tabs.get(reader.id).catch(() => null);
@@ -208,7 +208,7 @@ async function fromSite(request, sender) {
   const enabled =
     (await chrome.storage.session.get(key))[key] === new URL(sender.url).origin;
   if (request.action === "status")
-    return { enabled, canConnect: true, reusableMap: true, companies: true, directoryPages: true };
+    return { enabled, canConnect: true, reusableMap: true, companies: true, directoryPages: true, chatReader: true };
   if (request.action === "connect")
     return enabled ? { enabled } : askToConnect(sender, request.language);
   if (request.action === "disconnect") {

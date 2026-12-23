@@ -279,7 +279,9 @@ export async function dispatchTool(name, args = {}, ctx, signal) {
     const query = args.query?.trim();
     const { rows, message } = await agentRequest(
       "webcatalog",
-      { action: query || args.day ? "search" : "read", query, day: args.day },
+      query || args.day
+        ? { action: "search", query, day: args.day, chat: true }
+        : { action: "read" },
       signal,
     );
     signal?.throwIfAborted();

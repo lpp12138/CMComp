@@ -9,6 +9,7 @@ export function mockCatalogExtension(page) {
         return {
           enabled: true,
           directoryPages: true,
+          chatReader: true,
           reusableMap: true,
           companies: true,
         };

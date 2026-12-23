@@ -965,7 +965,7 @@ export function createWebCatalog(
   let mapLoginRequired = false;
   // Keep at most one private headless page while panning within a block.
   // The foreground catalog must never adopt it as its own result list.
-  let companyPage;
+  let companyPage, chatPage;
   let warmMap;
   async function takeMap(url) {
     if (!warmMap) return;
@@ -1067,6 +1067,7 @@ export function createWebCatalog(
         });
         browser.once("close", () => {
           if (context === browser) {
+            chatPage = null;
             companyPage = null;
             context = null;
             stopMonitor();
@@ -1081,6 +1082,7 @@ export function createWebCatalog(
   }
   async function close() {
     stopMonitor();
+    chatPage = null;
     companyPage = null;
     await takeMap();
     const current = context || (await pending?.catch(() => null));
@@ -1144,11 +1146,12 @@ export function createWebCatalog(
     const target = action === "mapCuts" ? mapRequest(input) : null;
     if (action === "mapCuts" && !target) return idle;
     while (busy) {
-      if (action === "watch") throw Error("正在读取网页，请稍后再试");
+      if (action === "watch" && !input.chat) throw Error("正在读取网页，请稍后再试");
       await busy.promise;
       signal?.throwIfAborted();
     }
     const search = action === "search";
+    const chat = input.chat === true && (search || action === "watch");
 
     const url = new URL(search ? "/circle/list" : "/", origin);
     if (search && query?.trim()) {
@@ -1179,7 +1182,7 @@ export function createWebCatalog(
       };
       if (restoreFrom && context !== restoreFrom) return idle;
       if (monitor?.required && !restoreFrom) {
-        if (search) await remember(url.href);
+        if (search && !chat) await remember(url.href);
         if (action === "favorite") throw Error(login.message);
         if (action === "open") await context.pages().at(-1)?.bringToFront();
         return login;
@@ -1431,10 +1434,14 @@ export function createWebCatalog(
         checkLimit();
         return result;
       }
-      const tabs = context
-        .pages()
-        .filter((page) => page !== warmMap?.page && page !== companyPage);
-      // A failed tab may be reused for navigation, never for reading results.
+      if (chat && (!chatPage || chatPage.isClosed())) {
+        if (!search) return idle;
+        checkLimit();
+        chatPage = await context.newPage();
+      }
+      const tabs = chat ? [chatPage] : context.pages().filter(
+        (page) => page !== warmMap?.page && page !== companyPage && page !== chatPage,
+      );
       const pages = tabs.filter((page) => !failed.has(page));
       const active = await Promise.all(
         pages.map(async (page) => {
@@ -1464,7 +1471,7 @@ export function createWebCatalog(
         checkLimit();
         page ??=
           pages.find((p) => p.url() === "about:blank") ||
-          current ||
+          (chat ? chatPage : current) ||
           tabs.find((p) => failed.has(p)) ||
           (await context.newPage());
         signal?.throwIfAborted();
@@ -1489,12 +1496,12 @@ export function createWebCatalog(
         }
         if (response?.status() === 429) {
           recordLimit(response);
-          await remember(url.href, next, true);
+          await remember(chat ? last : url.href, next, true);
           checkLimit();
         }
         if (response?.status() === 401) {
           failed.delete(page);
-          await requestLogin(search ? url.href : last, restoreFrom);
+          if (!chat) await requestLogin(search ? url.href : last, restoreFrom);
           return login;
         }
         if (response && !response.ok())
@@ -1518,7 +1525,7 @@ export function createWebCatalog(
         };
       }
       if (!official(page)) {
-        await requestLogin(search ? url.href : last, restoreFrom);
+        if (!chat) await requestLogin(search ? url.href : last, restoreFrom);
         return login;
       }
       const result = { ...idle, url: page.url() };
@@ -1542,11 +1549,11 @@ export function createWebCatalog(
       }
       signal?.throwIfAborted();
       if (!official(page)) {
-        await requestLogin(search ? url.href : last, restoreFrom);
+        if (!chat) await requestLogin(search ? url.href : last, restoreFrom);
         return login;
       }
 
-      await remember(page.url());
+      if (!chat) await remember(page.url());
       // Only the private directory reader owns its scroll position. Keep
       // visible windows, chat, and map lookups on their viewport contract.
       const paged =
@@ -1599,7 +1606,7 @@ export function createWebCatalog(
         if (!official(page)) return idle;
       }
       if (limited && action !== "watch" && action !== "read") {
-        await remember(page.url(), next, true);
+        await remember(chat ? last : page.url(), next, true);
         checkLimit();
       }
       const snapshot = await page.evaluate(readCards, opts);
@@ -1608,7 +1615,7 @@ export function createWebCatalog(
         ((search || action === "resume" || !snapshot.total) &&
           (await loginState(page)) === "login")
       ) {
-        await requestLogin(search ? url.href : last, restoreFrom);
+        if (!chat) await requestLogin(search ? url.href : last, restoreFrom);
         return login;
       }
       if (paged) {

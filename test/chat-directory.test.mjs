@@ -59,9 +59,20 @@ test("empty chat searches Circle by day, then saves and revokes automatic starre
   const circle = "Snow Garden";
   await mockCatalogExtension(page);
   await page.route("**/api/agent/webcatalog", async (route) => {
+    const body = route.request().postDataJSON();
+    if (body.directory) {
+      return route.fulfill({
+        json: {
+          status: "ready",
+          url: "https://webcatalog.circle.ms/circle/list?day=1&keyword=Personal",
+          visibleIds: ["8801"],
+          rows: [{ webId: "8801", name: "Personal", day: 1, space: "ア01a", images: [img, img] }],
+          more: false,
+        },
+      });
+    }
     if (!searches.length)
       await phase.filter({ hasText: "正在核对 Circle.ms…" }).waitFor();
-    const body = route.request().postDataJSON();
     // Opening a card reads its public profile independently of model searches.
     if (body.action === "mapCuts" && body.profileId) {
       return route.fulfill({
@@ -232,6 +243,14 @@ test("empty chat searches Circle by day, then saves and revokes automatic starre
   assert.equal(await draft.inputValue(), "unsent draft");
   await draft.fill("");
   await page.setViewportSize({ width: 390, height: 865 });
+  await button("收起助手").click();
+  await page.locator("nav .more-pages").click();
+  await button("社团列表").click();
+  const userInput = page.locator(".wc-inline input");
+  await page.waitForFunction(() => document.querySelector(".wc-inline input")?.value === "Personal");
+  const userScreen = () => page.evaluate(() => sessionStorage["cmcomp.lastScreen"]);
+  const beforeSearch = await userScreen();
+  await page.locator(".ac-mini").click();
   await button("在 Circle 搜索第二天的蔚蓝档案社团").click();
   await page.getByText("OK2 " + circle, { exact: true }).waitFor();
   await phase.waitFor({ state: "detached" });
@@ -240,7 +259,11 @@ test("empty chat searches Circle by day, then saves and revokes automatic starre
     /HIDDEN|INTERMEDIATE|读取官网目录/,
   );
   assert.equal(await page.locator(".ac-result").count(), 1);
-  assert.equal(searches.length, 1);
+  assert.equal(searches.length, 1, JSON.stringify(searches));
+  assert.equal(searches[0].chat, true);
+  assert.equal(await userInput.inputValue(), "Personal");
+  assert.equal(await userScreen(), beforeSearch);
+  assert.match(await page.locator(".days button.active").innerText(), /Day 1/);
   assert.deepEqual(
     [searches[0].action, searches[0].query, searches[0].day],
     ["search", query, 2],

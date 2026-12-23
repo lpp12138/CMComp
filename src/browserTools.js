@@ -44,6 +44,8 @@ export async function browserRequest(route, body, signal) {
       !(await request({ action: "status" }, signal)).reusableMap
     )
       return { status: "updateExtension" };
+    if (body.chat && !(await request({ action: "status" }, signal)).chatReader)
+      throw Error("请更新 CMComp 扩展后再使用助手查询官网目录");
     if (
       body.directory &&
       !(await request({ action: "status" }, signal)).directoryPages

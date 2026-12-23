@@ -146,7 +146,7 @@
     const passive = action === "watch" || action === "next";
     if (!tab && !passive && !directory) {
       const tabs = (await chrome.tabs.query({ url: origin + "/*" })).filter(
-        (t) => t.id !== saved.mapReader?.id,
+        (t) => t.id !== saved.mapReader?.id && t.id !== saved.chatReader?.id,
       );
       tab = tabs.find((t) => t.url === url) || (!search && tabs.find(listing));
     }
@@ -274,6 +274,9 @@
       throw Error("官网暂未返回下一页，请稍后重试");
     if (saved.mapLoginRequired && frame.total)
       await chrome.storage.session.set({ mapLoginRequired: false });
+    return screen(tab, frame, paged);
+  }
+  function screen(tab, frame, paged) {
     const rows = frame.cards.map(parseCard).filter(Boolean);
     return {
       status: frame.total || frame.exhausted ? "ready" : "empty",
@@ -413,7 +416,7 @@
     const listRead =
       input.directory &&
       ["resume", "search", "watch", "next"].includes(input.action);
-    if (input.action === "search") {
+    if (input.action === "search" && !input.chat) {
       directorySequence++;
       if (busy?.listRead) {
         busy.superseded = true;
@@ -422,7 +425,7 @@
     }
     const sequence = directorySequence;
     while (busy) {
-      if (input.action === "watch") throw Error("正在读取网页，请稍后再试");
+      if (input.action === "watch" && !input.chat) throw Error("正在读取网页，请稍后再试");
       await busy.promise;
       if (listRead && sequence !== directorySequence) return idle;
       if (viewport && viewport !== mapSequence) return idle;
@@ -443,9 +446,33 @@
         "mapLoginRequired",
         "mapReader",
         "companyReader",
+        "chatReader",
       ]);
       until = Math.max(until, saved.limitedUntil || 0);
       if (!["open", "read", "watch"].includes(input.action)) checkLimit();
+      if (input.chat && ["search", "watch"].includes(input.action)) {
+        const url = searchUrl(input.query, input.day);
+        const previous = saved.chatReader;
+        let tab = previous && await chrome.tabs.get(previous.id).catch(() => null);
+        // Leave a reader alone once the user takes it over.
+        if (tab?.active || tab?.pendingUrl ||
+            !globalThis.sameReaderURL(tab?.url, previous?.url)) tab = null;
+        if (input.action === "watch") {
+          if (!tab || !globalThis.sameReaderURL(tab.url, url)) return idle;
+        } else {
+          tab = tab
+            ? await chrome.tabs.update(tab.id, { url })
+            : await chrome.tabs.create({ url, active: false });
+          await chrome.storage.session.set({ chatReader: { id: tab.id, url } });
+          tab = await loaded(tab.id);
+          if (listing(tab)) await ready(tab);
+        }
+        const login = { ...idle, status: "login", message: "请连接 Circle.ms 后重试" };
+        if (!listing(tab)) return login;
+        const frame = await runIn(tab, readCards, { selector, limit: 60, known: {} });
+        checkLimit();
+        return frame.login ? login : screen(tab, frame, false);
+      }
       if (input.action === "companies") {
         const url = origin + "/booth/list";
         const previous = saved.companyReader;

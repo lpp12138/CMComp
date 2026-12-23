@@ -114,7 +114,7 @@ test("mobile app reads synthetic Circle pages, retains scroll and verifies favor
   assert.equal((await run("resume")).status, "login");
   assert.equal(calls.at(-1).show, true);
   const count = calls.length;
-  assert.equal((await run("search", { query: "chat" })).status, "login");
+  assert.equal((await run("search", { query: "chat", chat: true })).status, "login");
   assert.equal(calls.length, count);
   await pages.list.setContent("<!doctype html><body></body>");
   assert.equal((await run("watch")).status, "login");
@@ -128,6 +128,12 @@ test("mobile app reads synthetic Circle pages, retains scroll and verifies favor
   assert.equal((await run("next")).rows.at(-1).name, "More");
   const scroll = await pages.list.evaluate(() => scrollY);
   assert.ok(scroll > 0);
+  const answer = await run("search", { chat: true, query: "assistant" });
+  assert.equal(calls.at(-1).slot, "chat");
+  assert.equal(calls.at(-1).show, false);
+  assert.equal((await run("watch", { chat: true })).url, answer.url);
+  assert.equal((await run("watch")).url, result.url);
+  assert.equal(await pages.list.evaluate(() => scrollY), scroll);
   const map = await run("mapCuts", { spaces: ["え17a"], day: 2 });
   assert.deepEqual(
     map.rows.map((r) => r.webId),

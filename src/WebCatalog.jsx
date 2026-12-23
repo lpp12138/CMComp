@@ -160,7 +160,7 @@ export function useFeed(active, booths, load, options, clearFilters) {
       showExpansion(status);
       setAliases(words.slice(0, 2));
     });
-    return run("search", query, selectedDay, 0, null, batch);
+    return run("search", query, selectedDay, 0, batch);
   }
   // Circle has a single live viewport. Exhaust each keyword before changing
   // the remote page, retaining previous hits and the reader's scroll position.
@@ -185,7 +185,7 @@ export function useFeed(active, booths, load, options, clearFilters) {
       }
       batch.ready = false;
       batch.prefix = [...new Set([...(frame.prefix || []), ...displayedIds])];
-      run("search", aliases[batch.index++], batch.day, 0, null, batch);
+      run("search", aliases[batch.index++], batch.day, 0, batch);
     }
     timer = setTimeout(advance, 100);
     document.addEventListener("visibilitychange", advance);
@@ -273,17 +273,14 @@ export function useFeed(active, booths, load, options, clearFilters) {
     query,
     selectedDay = day,
     lead = 0,
-    chatSignal,
     batch,
   ) {
-    chatSignal?.throwIfAborted();
     if (batch?.ctrl.signal.aborted) return;
-    if (action === "search" && !chatSignal) cancelDraft();
+    if (action === "search") cancelDraft();
     if (action === "search" && !batch) stopExpansion();
     // Opening the browser from the account panel happens before React
     // switches pages. Keep that explicit search for the next active render.
     if (
-      !chatSignal &&
       action === "search" &&
       !last.current.active &&
       event === "C109"
@@ -295,7 +292,7 @@ export function useFeed(active, booths, load, options, clearFilters) {
     if (
       ((last.current.placement || editing.current) &&
         ["watch", "resume"].includes(action)) ||
-      (!chatSignal && !last.current.active) ||
+      !last.current.active ||
       (action === "watch" &&
         (request.current || retry.current || document.hidden))
     )
@@ -309,8 +306,7 @@ export function useFeed(active, booths, load, options, clearFilters) {
       // scroll events must never interrupt a search or advance twice.
       if (
         request.current.action !== "watch" &&
-        action !== "search" &&
-        !chatSignal
+        action !== "search"
       )
         return;
       request.current.abort();
@@ -320,19 +316,16 @@ export function useFeed(active, booths, load, options, clearFilters) {
     setUntil(0);
     retry.current = null;
     const ctrl = new AbortController();
-    const cancel = () => ctrl.abort();
-    chatSignal?.addEventListener("abort", cancel, { once: true });
-    if (action === "search" && !chatSignal) editing.current = false;
+    if (action === "search") editing.current = false;
     ctrl.action = action;
-    ctrl.backgroundChat = !!chatSignal;
     request.current = ctrl;
     const switching =
-      action === "search" && !query?.trim() && !chatSignal && !batch;
+      action === "search" && !query?.trim() && !batch;
     const target = switching
       ? browsePreview(readOrders(orderKey), selectedDay)
       : null;
     if (target) setFrame(target);
-    if (action === "search" && !chatSignal && !batch?.prefix)
+    if (action === "search" && !batch?.prefix)
       window.scrollTo(0, 0);
     if (action !== "watch") {
       setBlankList(false);
@@ -348,7 +341,7 @@ export function useFeed(active, booths, load, options, clearFilters) {
       );
     }
     try {
-      if (action === "search" && !chatSignal && !batch) {
+      if (action === "search" && !batch) {
         const booth = boothQuery(query);
         if (booth?.day > 0) {
           selectedDay = booth.day;
@@ -366,32 +359,15 @@ export function useFeed(active, booths, load, options, clearFilters) {
           action,
           query,
           day: selectedDay,
-          known: chatSignal ? {} : knownRevisions(offset),
-          ...(!chatSignal && {
-            directory: true,
-            directoryUrl: frame.url,
-            offset,
-            focusId,
-          }),
+          known: knownRevisions(offset),
+          directory: true,
+          directoryUrl: frame.url,
+          offset,
+          focusId,
         },
         ctrl.signal,
       );
       if (ctrl.signal.aborted) return;
-      if (chatSignal && action === "search") {
-        result = await settleChatScreen(
-          result,
-          () =>
-            agentRequest(
-              "webcatalog",
-              { action: "watch", known: {} },
-              ctrl.signal,
-            ),
-          ctrl.signal,
-        );
-      }
-      if (chatSignal && !["ready", "empty"].includes(result.status)) {
-        throw Error(result.message || "请连接 Circle.ms 后重试");
-      }
       if (
         action === "open" ||
         result.status === "login" ||
@@ -495,10 +471,6 @@ export function useFeed(active, booths, load, options, clearFilters) {
       );
       return result;
     } catch (err) {
-      if (chatSignal) {
-        if (!ctrl.signal.aborted) say(err.message);
-        throw err;
-      }
       if (ctrl.signal.aborted) return;
       const wait = err.message.match(/请在 (\d+) 秒后/);
       if (wait && ["search", "resume", "next"].includes(action)) {
@@ -522,14 +494,13 @@ export function useFeed(active, booths, load, options, clearFilters) {
               say("");
               return;
             }
-            run(action, query, selectedDay, lead, undefined, batch);
+            run(action, query, selectedDay, lead, batch);
           },
           1000 * Number(wait[1]) + 200,
         );
       } else if (action !== "watch" || !err.message.includes("正在读取"))
         say(err.message);
     } finally {
-      chatSignal?.removeEventListener("abort", cancel);
       if (request.current === ctrl) {
         request.current = null;
         if (!retry.current) setPaging(false);
@@ -614,9 +585,34 @@ export function useFeed(active, booths, load, options, clearFilters) {
     searchDirectory,
     rows: current ? officialRows : emptyRows,
     async searchForChat(query, selectedDay = 0, signal) {
-      const result = await run("search", query, selectedDay, 0, signal);
+      // Chat owns its viewport and cancellation. Only share the booth cache
+      // so a result card can open details without navigating the directory.
       signal.throwIfAborted();
-      if (!result) throw Error("已取消");
+      const read = (action) =>
+        agentRequest(
+          "webcatalog",
+          { action, query, day: selectedDay, chat: true, known: {} },
+          signal,
+        );
+      const result = await settleChatScreen(
+        await read("search"),
+        () => read("watch"),
+        signal,
+      );
+      signal.throwIfAborted();
+      if (!["ready", "empty"].includes(result.status))
+        throw Error(result.message || "请连接 Circle.ms 后重试");
+      if (result.rows.length) {
+        await personalApi(
+          "webcatalog",
+          "POST",
+          { rows: result.rows, directory: true },
+          event,
+        );
+        signal.throwIfAborted();
+        await last.current.load();
+        signal.throwIfAborted();
+      }
       const state = await personalApi("team", "GET", undefined, event);
       signal.throwIfAborted();
       const results = chatScreenRows(result, state.booths, selectedDay);
@@ -665,7 +661,6 @@ export function useFeed(active, booths, load, options, clearFilters) {
       say("");
       if (
         request.current &&
-        !request.current.backgroundChat &&
         ["resume", "search", "watch", "next"].includes(request.current.action)
       ) {
         request.current.abort();

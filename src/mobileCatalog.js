@@ -27,8 +27,10 @@ export async function mobileCatalog(input, signal, plugin, reader) {
   const { action, query, day, known } = input;
   const map = action === "mapCuts";
   const sequence = map && !input.profileId ? ++viewport : 0;
-  const slot =
-    action === "companies"
+  const chat = input.chat && ["search", "watch"].includes(action);
+  const slot = chat
+    ? "chat"
+    : action === "companies"
       ? "companies"
       : map || ["favorite", "refreshFavorites"].includes(action)
         ? "work"
@@ -145,8 +147,13 @@ export async function mobileCatalog(input, signal, plugin, reader) {
     }
     if (!["open", "resume", "search", "next", "watch"].includes(action))
       return idle;
-    // Chat searches share the directory. Never navigate away from an
-    // unfinished sign-in or present a login sheet for a background task.
+    const search = action === "search";
+    const request = { action, known };
+    if (chat) {
+      if (loginVisible) return { ...idle, status: "login", message: login };
+      return page(request, search ? searchUrl(query, day) : undefined);
+    }
+    // Keep the login sheet open until sign-in completes.
     if (loginVisible && ["search", "next"].includes(action)) {
       // Remember explicit directory choices while the sign-in page owns
       // the native view. A background chat search must not replace them.
@@ -154,8 +161,6 @@ export async function mobileCatalog(input, signal, plugin, reader) {
         lastList = searchUrl(query, day);
       return { ...idle, status: "login", message: login };
     }
-    const search = action === "search";
-    const request = { action, known };
     if (input.directory) {
       const { directoryUrl, offset, focusId } = input;
       Object.assign(request, {

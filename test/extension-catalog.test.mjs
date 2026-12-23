@@ -329,6 +329,12 @@ test("both readers collect favorite CSV and social data in a temporary tab witho
     assert.equal(map.rows[0].space, "ア16ab");
     assert.equal(context.pages().length, extension ? 2 : 1);
     assert.equal(context.pages()[0].url(), start.url);
+    const chat = { action: "search", query: "assistant", day: 1, chat: true };
+    const answer = await run(chat);
+    assert.equal(new URL(answer.url).searchParams.get("keyword"), chat.query);
+    assert.equal((await run({ ...chat, action: "watch" })).url, answer.url);
+    assert.equal((await run({ action: "watch" })).url, start.url);
+    assert.equal(context.pages()[0].url(), start.url);
     await context.close();
   }
 });
