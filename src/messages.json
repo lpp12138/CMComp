@@ -873,7 +873,7 @@
   "已购": ["Purchased","購入済み","已購","구매 수량"],
   "已购买": ["Purchased","購入済み","已購買","구매 완료"],
   "已购数量应在需求数量以内": ["Quantity bought cannot exceed quantity requested","購入数は希望数以内にしてください","已購數量應在需求數量以內","구매 수량은 요청 수량을 초과할 수 없습니다"],
-  "已达到本轮工具调用次数上限，请缩小范围继续提问": ["Tool call limit reached. Narrow your question to continue.","ツール呼び出しの上限に達しました。範囲を絞って質問してください","已達到本輪工具呼叫次數上限，請縮小範圍繼續提問","이번 도구 호출 한도에 도달했습니다. 범위를 좁혀 다시 질문하세요."],
+  "模型未能整理查询结果，已停止继续调用工具。": ["The model could not summarize the results. Further tool calls have stopped.","検索結果をまとめられなかったため、ツールの呼び出しを停止しました。","模型未能整理查詢結果，已停止繼續呼叫工具。","모델이 검색 결과를 요약하지 못해 도구 호출을 중단했습니다."],
   "已连接 Chrome 扩展，将使用普通窗口中的 X 账号": ["Chrome extension connected. Using the X account in your regular window.","Chrome 拡張機能に接続しました。通常ウィンドウの X アカウントを使います","已連線 Chrome 擴充套件，將使用普通視窗中的 X 賬號","Chrome 확장 프로그램에 연결했습니다. 일반 창의 X 계정을 사용합니다."],
   "已连接 Circle.ms，目录将在后台读取。": ["Circle.ms connected. The catalog will load in the background.","Circle.ms に接続しました。バックグラウンドでカタログを読み込みます。","已連線 Circle.ms，目錄將在後臺讀取。","Circle.ms에 연결했습니다. 백그라운드에서 카탈로그를 불러옵니다."],
   "已连接 X，登录窗口已关闭，采集将在后台进行": ["X connected. Sign-in window closed. Collection will run in the background.","X に接続してログイン画面を閉じました。バックグラウンドで収集します","已連線 X，登入視窗已關閉，採集將在後臺進行","X에 연결하여 로그인 창을 닫았습니다. 백그라운드에서 수집합니다."],

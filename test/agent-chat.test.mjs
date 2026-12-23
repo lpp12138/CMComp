@@ -495,6 +495,138 @@ test("a burst of tool calls is bounded and only the final unstarred choices appe
     [["Beta", "Alpha", "Gamma"]],
   );
 });
+test("Day 1 recommendations can check a second directory name and recover a tool-only final reply", async (t) => {
+  t.mock.method(globalThis, "fetch", async () =>
+    Response.json({
+      results: [
+        {
+          title: "C109 Snow Garden",
+          snippet: "笑笑教授",
+          url: "https://example.org/book",
+        },
+      ],
+    }),
+  );
+  const lookups = [],
+    reports = [];
+  const ctx = workspace({
+    capabilities: { webSearch: true, catalog: true },
+    modelSettings: () => ({ base: "https://ollama.com/v1", key: "fixture" }),
+    searchOfficial: async (query, day) => {
+      lookups.push([query, day]);
+      return {
+        results: query === "Snow Garden" ? [{ ...booth, name: query }] : [],
+      };
+    },
+  });
+  const question = "帮我在Day1推荐一点笑笑教授的本子";
+  let turn = 0;
+  const answer = await runAgentTurn({
+    question,
+    getContext: () => ctx,
+    signal: new AbortController().signal,
+    report: (r) => reports.push(r),
+    complete: async ({ messages, tools }) => {
+      turn++;
+      if (turn <= 2)
+        return {
+          tool_calls: [
+            call("web_search", {
+              query: turn === 1 ? "C109 笑笑教授" : "笑笑教授",
+            }),
+          ],
+        };
+      if (turn === 3)
+        return {
+          tool_calls: [call("web_catalog", { query: "笑笑教授", day: 1 })],
+        };
+      if (turn === 4) {
+        assert.deepEqual(
+          tools.map((t) => t.function.name),
+          ["web_catalog"],
+        );
+        return {
+          reasoning_content: "private reasoning",
+          tool_calls: [call("web_catalog", { query: "Snow Garden", day: 1 })],
+        };
+      }
+      assert.deepEqual(tools, []);
+      if (turn === 5)
+        return { tool_calls: [call("set_mark", { id, marked: false })] };
+      assert.equal(turn, 6);
+      assert.ok(messages.every((m) => !m.tool_calls && m.role !== "tool"));
+      const text = JSON.stringify(messages);
+      assert.ok(text.includes(question) && text.includes("Snow Garden"));
+      assert.doesNotMatch(text, /private reasoning|set_mark/);
+      return { content: "Snow Garden，具体新刊待核实。[[cards:1]]" };
+    },
+  });
+  assert.equal(answer, "Snow Garden，具体新刊待核实。");
+  assert.deepEqual(lookups, [
+    ["笑笑教授", 1],
+    ["Snow Garden", 1],
+  ]);
+  assert.deepEqual(
+    reports.map((r) => r.matches.map((m) => m.id)),
+    [[id]],
+  );
+});
+
+test("six calls end in a bounded summary even if the model keeps requesting tools", async () => {
+  let turn = 0;
+  const ctx = workspace();
+  const answer = await runAgentTurn({
+    question: "查找",
+    getContext: () => ctx,
+    signal: new AbortController().signal,
+    complete: async ({ tools }) => {
+      assert.ok(++turn <= 3);
+      if (turn > 1) assert.deepEqual(tools, []);
+      return {
+        tool_calls: Array.from({ length: 7 }, () => call("search_circles", {})),
+      };
+    },
+  });
+  assert.equal(turn, 3);
+  assert.equal(answer, tr("模型未能整理查询结果，已停止继续调用工具。"));
+});
+
+test("summary retry retains permitted images and rechecks permission before resending", async () => {
+  for (const revoke of [true, false]) {
+    const ctx = workspace({ capabilities: { starredCuts: true } });
+    ctx.t.booths = [{ ...booth, thumbnailUrl: "data:image/png;base64,QQ==" }];
+    let turns = 0;
+    const answer = runAgentTurn({
+      question: "分析星标",
+      analyzeStars: true,
+      getContext: () => ctx,
+      signal: new AbortController().signal,
+      complete: async ({ messages, tools }) => {
+        turns++;
+        if (turns === 2 && revoke) ctx.capabilities.starredCuts = false;
+        if (turns === 3) {
+          assert.deepEqual(tools, []);
+          assert.equal(
+            messages.at(-1).content.filter((p) => p.type === "image_url")
+              .length,
+            1,
+          );
+          return { content: "ok" };
+        }
+        return {
+          tool_calls: Array.from({ length: 6 }, () =>
+            call("search_circles", {}),
+          ),
+        };
+      },
+    });
+    if (revoke) {
+      await assert.rejects(answer, /权限已变更/);
+      assert.equal(turns, 2);
+    } else assert.equal(await answer, "ok");
+  }
+});
+
 test("forces a final response after three tool rounds and bounds long text", async () => {
   const ctx = workspace();
   let requests = 0;
