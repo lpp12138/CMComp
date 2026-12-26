@@ -268,16 +268,40 @@ test("3,000 mixed official cards keep a bounded DOM, actions and reading positio
     JSON.stringify(rect),
   );
   // Explicit bookmarks are independent of automatic per-filter progress.
+  const prompts = [];
+  page.on("dialog", async (d) => {
+    prompts.push(d.type());
+    await d.dismiss();
+  });
   const add = page.getByRole("button", { name: "添加书签", exact: true });
-  const jump = page.getByRole("button", { name: "跳转书签", exact: true });
-  await page.evaluate(() => scrollTo(0, document.documentElement.scrollHeight * .46));
+  const jump = page.locator(".db-tools button").last();
+  await page.evaluate(() =>
+    scrollTo(0, document.documentElement.scrollHeight * 0.46),
+  );
   await settle();
-  const marked = (await visible()).first;
-  await add.click();
+  const arrow = page.locator(".db-arrow");
+  const xy = await arrow.boundingBox();
+  assert.ok(xy && xy.x < 45);
+  await page.mouse.move(xy.x + 16, xy.y + 18);
+  await page.mouse.down();
+  await page.mouse.move(xy.x + 16, 480, { steps: 8 });
+  await page.locator(".db-guide").waitFor();
+  const rowTop = (await page.locator(".db-guide").boundingBox()).y;
+  const marked = await page.evaluate(
+    (top) =>
+      [...document.querySelectorAll("article[data-web-id]")].find(
+        (c) => Math.abs(c.getBoundingClientRect().top - top) < 2,
+      )?.dataset.webId,
+    rowTop,
+  );
+  assert.ok(marked);
+  await page.mouse.up();
   await add.click();
   await jump.click();
   assert.equal(await page.locator(".db-jump").count(), 1);
-  assert.match(await page.locator(".db-jump").innerText(), new RegExp("Circle " + (Number(marked) - 10000) + "\n"));
+  const firstLabel = await page.locator(".db-jump").innerText();
+  assert.match(firstLabel, /第 \d+ 行/);
+  assert.doesNotMatch(firstLabel, /Circle|ア/);
   await page.keyboard.press("Escape");
   await date("Day 2");
   await count(600);
@@ -285,16 +309,76 @@ test("3,000 mixed official cards keep a bounded DOM, actions and reading positio
   await enter();
   await count(600);
   await jump.click();
+  assert.equal(await page.locator(".db-jump").count(),0);
+  await jump.click();
+  await add.click();
+  await jump.click();
+  assert.match(await page.locator(".db-jump").innerText(), /Day 2/);
+  await jump.click();
+  await date("全部");
+  await card(marked).waitFor();
+  await settle();
+  const back = page.locator(".db-tools .db-return");
+  await page.evaluate(() => scrollTo(0, 12471));
+  await settle();
+  const origin = await visible();
+  await jump.click();
   await page.locator(".db-jump").click();
   await card(marked).waitFor();
   await settle();
+  assert.equal(await page.locator(".db-panel, dialog[open]").count(), 0);
   const landed = await card(marked).boundingBox();
   assert.ok(landed && landed.y >= -1 && landed.y < 200, JSON.stringify(landed));
-  assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth),390);
+  assert.equal(
+    await page.evaluate(() => document.documentElement.scrollWidth),
+    390,
+  );
+  await back.click();
+  await back.waitFor({ state: "hidden" });
+  await settle();
+  const returned = await visible();
+  assert.equal(returned.first, origin.first);
+  assert.ok(
+    Math.abs(returned.y - origin.y) <= 2,
+    JSON.stringify({ origin, returned }),
+  );
+  await jump.click();
+  await page.locator(".db-jump").click();
+  await back.waitFor();
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await settle();
+  await jump.click();
+  await settle();
+  assert.notEqual(await page.locator(".db-jump").innerText(), firstLabel);
+  await page.locator(".db-jump.db-return").click();
+  await back.waitFor({ state: "hidden" });
+  await settle();
+  const restoredWide = await card(origin.first).boundingBox();
+  assert.ok(
+    restoredWide &&
+      restoredWide.y < 200 &&
+      restoredWide.y + restoredWide.height > 75,
+    JSON.stringify(restoredWide),
+  );
+  await page.locator(".db-jump").click();
+  await back.waitFor();
+  await settle();
+  const wide = await card(marked).boundingBox();
+  assert.ok(wide && wide.y >= 0 && wide.y < 200, JSON.stringify(wide));
+  assert.deepEqual(prompts, []);
+  assert.equal(await page.locator("dialog[open]").count(), 0);
+  assert.equal(await page.locator(".db-panel").count(), 1);
+  await page.locator(".db-title button").click();
+  assert.equal(await page.locator(".db-panel").count(), 0);
   await jump.click();
   await page.locator(".db-row button").last().click();
-  assert.equal(await page.locator(".db-jump").count(),0);
+  assert.equal(await page.locator(".db-jump").count(), 0);
   await page.keyboard.press("Escape");
+  await date("Day 2");
+  await count(600);
+  await jump.click();
+  assert.match(await page.locator(".db-jump").innerText(), /Day 2/);
+  assert.equal(await back.count(),0);
   // Returning to an existing range must not re-request every page.
   assert.deepEqual(reads, [600, 1200, 1800, 2400]);
   assert.deepEqual(errors, []);

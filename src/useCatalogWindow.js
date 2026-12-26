@@ -1,3 +1,4 @@
+import { gridLines } from "./directoryRows.js";
 import { useLayoutEffect, useMemo, useRef, useState } from "react";
 
 export function doubleDesk(row) {
@@ -138,6 +139,7 @@ export function useCatalogWindow(
     };
     if (positionRef)
       positionRef.current = {
+        bookmarkLines: top => gridLines(layout, top, pitch, gap),
         rect(index) {
           const line = layout.lines[index];
           if (line === undefined) return;

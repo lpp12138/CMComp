@@ -97,6 +97,12 @@ export default function VirtualDetails({
       else updateWindow();
     }
     positionRef.current = {
+      bookmarkLines(top) {
+        const line = i => i >= 0 && i < rows.length ? {
+          index:i, part:0, line:i+1, top:top+offsets[i], height:offsets[i+1]-offsets[i],
+        } : undefined;
+        return { at: y => line(rowAt(offsets, y-top)), locate: mark => line(mark.index) };
+      },
       rect(i) {
         if (i < 0 || i >= rows.length) return;
         return {

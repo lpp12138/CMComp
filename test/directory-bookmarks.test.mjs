@@ -57,6 +57,7 @@ test("bookmarks restore local filters, isolate workspaces and handle missing tar
   t.after(() => browser.close());
 
   const page = await browser.newPage({
+    hasTouch: true,
     locale: "zh-CN",
     viewport: { width: 320, height: 720 },
   });
@@ -78,15 +79,56 @@ test("bookmarks restore local filters, isolate workspaces and handle missing tar
   const add = page.locator(".db-tools button").first();
   const menu = page.locator(".db-tools button").last();
   const first = page.locator(".db-jump").first();
+  // Drag the arrow using actual Chromium touch input, then tap the
+  // nonmodal quick list. No confirmation, details dialog or favorite write.
+  const arrow = page.locator(".db-arrow");
+  await arrow.waitFor();
+  const start = await arrow.boundingBox();
+  const client = await page.context().newCDPSession(page);
+  const touch = (type, y) =>
+    client.send("Input.dispatchTouchEvent", {
+      type,
+      touchPoints: y == null ? [] : [{ x: start.x + 16, y }],
+    });
+  await touch("touchStart", start.y + 16);
+  await touch("touchMove", Math.min(610, start.y + 290));
+  await page.locator(".db-guide").waitFor();
+  await touch("touchEnd");
+  await menu.tap();
+  await first.waitFor();
+  assert.doesNotMatch(await first.innerText(), /Circle|西1|A[0-9]/);
+  const beforeTap = await page.evaluate(() => scrollY);
+  await first.tap();
+  assert.equal(await page.locator(".db-panel, dialog[open]").count(), 0);
+  await page.locator(".db-arrow").waitFor();
+  await page.locator(".db-tools .db-return").tap();
+  await page.locator(".db-tools .db-return").waitFor({ state: "hidden" });
+  assert.equal(await page.evaluate(() => scrollY), beforeTap);
+  await menu.tap();
+  await page.locator(".db-row button").last().tap();
+  await page.locator(".db-title button").tap();
+  await page.evaluate(() => scrollTo(0, 0));
+  await page.waitForFunction(() => window.scrollY === 0);
   await add.click();
   await page.locator(".wc-view select").first().selectOption("list");
   await page.evaluate(() => change({ day: 2 }));
   await page.locator('[data-cut-id="b1"]').waitFor();
+  await menu.click();
+  assert.equal(await page.locator(".db-jump").count(), 0);
+  await menu.click();
   await add.click();
   await menu.click();
-  assert.equal(await page.locator(".db-jump").count(), 2);
+  assert.equal(await page.locator(".db-jump").count(), 1);
   await page.locator(".db-jump").last().click();
-  await page.locator('[data-cut-id="b0"] .dir-main:focus').waitFor();
+  await page.locator(".db-tools .db-return").waitFor();
+  await page.evaluate(() => change({ day: 1 }));
+  await page.locator('[data-cut-id="b0"] .dir-main').waitFor();
+  assert.equal(await page.locator(".db-return").count(), 0);
+  await menu.click();
+  assert.match(await first.innerText(), /Day 1/);
+  await page.locator(".db-row button").last().click();
+  await page.evaluate(() => change({ day: 2 }));
+  await page.locator(".db-tools .db-return").waitFor();
   await page.evaluate(() => swap("two"));
   await menu.click();
   assert.equal(await page.locator(".db-jump").count(), 0);
@@ -97,7 +139,36 @@ test("bookmarks restore local filters, isolate workspaces and handle missing tar
   });
   await menu.click();
   await first.click();
-  await page.getByText(/当前列表中未找到书签社团/).waitFor();
+  await page.getByText(/当前列表尚未加载到书签位置/).waitFor();
+  // Older releases mixed dates under a single key. A deletion in the
+  // migrated list must never restore an older entry or erase another day.
+  await page.evaluate(() => {
+    const legacy = [0, 1, 2].map((day) => ({
+      id: "b" + day,
+      day,
+      name: "Private circle",
+      query: "",
+      filter: { day },
+      key: JSON.stringify(["legacy", "b" + day]),
+      location: "A32",
+    }));
+    localStorage.setItem(
+      "cmcomp.directory.bookmarks.old",
+      JSON.stringify(legacy),
+    );
+    swap("old");
+  });
+  await menu.click();
+  assert.equal(await page.locator(".db-jump").count(), 1);
+  assert.doesNotMatch(await first.innerText(), /Private|A32/);
+  await page.locator(".db-row button").last().click();
+  await page.evaluate(() => change({ day: 1 }));
+  await menu.click();
+  assert.match(await first.innerText(), /Day 1/);
+  await page.evaluate(() => change({ day: 2 }));
+  await menu.click();
+  assert.equal(await page.locator(".db-jump").count(), 0);
+  await page.evaluate(() => swap("one"));
   await page.evaluate(() => {
     Storage.prototype.setItem = () => {
       throw new DOMException("full", "QuotaExceededError");
@@ -106,5 +177,5 @@ test("bookmarks restore local filters, isolate workspaces and handle missing tar
   await add.click();
   await page.getByText(/无法保存书签/).waitFor();
   await menu.click();
-  assert.equal(await page.locator(".db-jump").count(), 2);
+  assert.equal(await page.locator(".db-jump").count(), 1);
 });

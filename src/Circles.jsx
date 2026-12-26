@@ -1,3 +1,4 @@
+import { directoryRows } from "./directoryRows.js";
 import DirectoryBookmarks from "./DirectoryBookmarks.jsx";
 import PlacementSummary from "./PlacementSummary.jsx";
 import { boothQuery } from "./discovery.js";
@@ -185,7 +186,7 @@ function anchorTop(rect, target) {
   return relative === 0 ? Math.ceil(top) : top - relative;
 }
 
-function useDirectoryPosition(key, results, paged, feed, jump, finishJump) {
+function useDirectoryPosition(key, results, paged, feed, jump, listDay, finishJump) {
   const root = useRef(null);
   const positionRef = useRef(null);
   const saved = React.useMemo(
@@ -392,19 +393,49 @@ function useDirectoryPosition(key, results, paged, feed, jump, finishJump) {
 
   useLayoutEffect(() => {
     if (jump) {
-      const found = results.find((b) =>
-        jump.webId ? String(b.webId) === jump.webId : String(b.id) === jump.id,
-      );
-      if (found) {
-        pending.current = { id: String(found.id), offset: 0, inset: 0, manual: true };
-        finishJump(true);
-      } else if (paged && jump.webId && feed.revealCached?.(jump.webId)) {
-        return;
-      } else if (!feed.busy && !feed.waiting && !feed.paging) {
-        pending.current = null;
+      if (jump.day !== listDay) {
         finishJump(false);
         return;
-      } else return;
+      }
+      pending.current = null;
+      lastCard.current = null;
+      if (jump.restoreTop != null) {
+        if (feed.busy || feed.waiting) return;
+        window.scrollTo({top:jump.restoreTop,behavior:"instant"});
+        lastY.current = window.scrollY;
+        finishJump(true);
+        return;
+      }
+      const index = results.findIndex(b => jump.webId
+        ? String(b.webId) === jump.webId
+        : String(b.id) === jump.id);
+      if (index < 0) {
+        if (paged && jump.webId && feed.revealCached?.(jump.webId)) return;
+        if (!feed.busy && !feed.waiting && !feed.paging) finishJump(false);
+        return;
+      }
+      if (!paged && index >= count) {
+        show(Math.ceil((index + 1) / 40) * 40);
+        return;
+      }
+      let frame, passes = 0;
+      const alignLine = () => {
+        const row = directoryRows(root.current, positionRef.current)?.locate({...jump,index});
+        if (row) {
+          const relative = jump.relative ?? 6;
+          const delta = row.top - directoryInset() -
+            (relative + row.height > 0 ? relative : 0);
+          if (Math.abs(delta) > 0.5)
+            window.scrollBy({ top: delta, behavior: "instant" });
+          lastY.current = window.scrollY;
+        }
+        // Recheck after the details virtualizer measures previously unseen
+        // rows, and after the grid computes columns at its actual width.
+        if (++passes < 4) frame = requestAnimationFrame(alignLine);
+        else finishJump(!!row);
+      };
+      alignLine();
+      return () => cancelAnimationFrame(frame);
     }
     // Empty responses temporarily shrink the document and reset scrollY.
     // Resume only within the current filter, using its last visible card.
@@ -477,10 +508,6 @@ function useDirectoryPosition(key, results, paged, feed, jump, finishJump) {
           shown,
           target,
         );
-        if (target.manual) {
-          const card = mountedCard(root.current, target.id);
-          card?.querySelector(".cg-open, .dir-main")?.focus({ preventScroll: true });
-        }
         pending.current = null;
       });
     });
@@ -538,6 +565,12 @@ function Directory({
 }) {
   const paged = (online || cachedDirectory) && feed.pageSize;
   const [jump, setJump] = useState(null);
+  // Use the selected list, never the day on a card from the all-days list.
+  const listDay = (online ? feed.day : filter.day) || 0;
+  const legacyKey = eventKey("cmcomp.directory.bookmarks." + scope);
+  const bookKey = legacyKey + (listDay ? ".day." + listDay : ".all");
+  const [origins, setOrigins] = useState({});
+  const back = origins[bookKey];
   const [missing, setMissing] = useState("");
   React.useEffect(() => {
     if (!missing) return;
@@ -545,27 +578,46 @@ function Directory({
     return () => clearTimeout(timer);
   }, [missing]);
   const { root, positionRef, count, show, shown, preserveLayout } =
-    useDirectoryPosition(positionKey, results, paged, feed, jump, (ok) => {
-      setMissing(ok ? "" : jump.name);
+    useDirectoryPosition(positionKey, results, paged, feed, jump, listDay, (ok) => {
+      setMissing(ok || jump.day !== listDay ? "" : "missing");
+      if (ok && jump.day === listDay) setOrigins(prev => ({...prev, [bookKey]:jump.returnPoint || null}));
       setJump(null);
     });
-  function capture() {
-    const anchor = visibleCard(root.current, positionRef.current, shown);
-    const row = anchor ? shown.find(b => String(b.id) === anchor.id) : shown[0];
-    if (!row) return;
+  function bookmarkContext() {
     const query = (online ? feed.applied ?? feed.keyword : filter.query)?.trim() || "";
-    const day = (online ? feed.day : filter.day) || 0;
-    const webId = row.webId != null ? String(row.webId) : undefined;
-    const id = String(row.id);
     return {
-      id, webId, key: JSON.stringify([positionKey, webId || id]),
-      name: row.name || row.space || id,
-      location: ["Day " + row.day, row.hall, row.space].filter(Boolean).join(" "),
-      query, day, filter: online ? { query, day } : { ...filter },
+      day: listDay,
+      query,
+      filter: online ? {query, day:listDay} : {...filter},
     };
   }
-  function jumpTo(mark) {
+  function capture({index, part, line}) {
+    const record = shown[index];
+    if (!record) return;
+    return {
+      ...bookmarkContext(),
+      index, part, line, context: positionKey,
+      id: String(record.id),
+      webId: record.webId == null ? undefined : String(record.webId),
+    };
+  }
+  function jumpTo(mark, returning = false) {
+    if (jump || mark.day !== listDay) return;
     setMissing("");
+    // Keep only the most recent origin, in memory. Selecting a different
+    // bookmark replaces it. Returning never creates a second back link.
+    let returnPoint;
+    if (!returning) {
+      const inset = directoryInset();
+      const row = directoryRows(root.current, positionRef.current)?.at(inset + 1);
+      const origin = row && capture(row);
+      returnPoint = {
+        destination: mark,
+        origin: origin && row.top <= inset + 1
+          ? { ...origin, relative: row.top - inset }
+          : { restoreTop: window.scrollY, ...bookmarkContext() },
+      };
+    }
     if (online) {
       if (feed.keyword !== mark.query || feed.applied !== mark.query || feed.day !== mark.day) {
         feed.setKeyword(mark.query);
@@ -575,7 +627,7 @@ function Directory({
       onQuery?.(mark.query);
       change(mark.filter);
     }
-    setJump(mark);
+    setJump({...mark,returnPoint});
   }
   const [size, resize] = useState(
     () => localStorage["cmcomp.cards"] || "large",
@@ -755,16 +807,26 @@ function Directory({
           )}
         </div>
         <DirectoryBookmarks
-          key={activeEvent() + scope}
-          storageKey={eventKey("cmcomp.directory.bookmarks." + scope)}
+          key={bookKey}
+          storageKey={bookKey}
+          legacyKey={legacyKey}
+          day={listDay}
+          root={root}
+          positionRef={positionRef}
+          inset={directoryInset}
+          context={positionKey}
+          rows={shown}
+          view={size + prCount}
           capture={capture}
           jump={jumpTo}
+          back={back}
+          jumping={!!jump}
           disabled={!shown.length || !!jump}
         />
       </div>
       {missing && (
         <div className="db-toast" role="status">
-          {tr("当前列表中未找到书签社团")} · {missing}
+          {tr("当前列表尚未加载到书签位置")}
         </div>
       )}
       {expansionStatus && (
