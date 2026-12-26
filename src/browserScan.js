@@ -145,7 +145,7 @@ export async function browserScan({ booths, event }, readX, signal) {
         signal?.throwIfAborted();
         const candidates = feed.filter((p) =>
           /品書|しながき|品がき|menu|頒布物|価格表|お品かき|ラインナップ/i.test(
-            p.text.normalize("NFKC"),
+            (p.text ?? "").normalize("NFKC"),
           ),
         );
         entry = { until: Date.now() + sixHours, candidates };

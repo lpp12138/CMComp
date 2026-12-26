@@ -313,8 +313,8 @@ test("web catalog previews without writes and applies only to a writable persona
   ctx.isLocal = false;
   await assert.rejects(run({}), /个人版/);
   assert.deepEqual(requests, [
-    { action: "search", query: "例", day: 3 },
-    { action: "search", day: 2 },
+    { action: "search", query: "例", day: 3, chat: true },
+    { action: "search", day: 2, chat: true },
     { action: "read" },
   ]);
 });

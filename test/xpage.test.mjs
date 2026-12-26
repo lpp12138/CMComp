@@ -48,6 +48,27 @@ test("X reader on an offline simulated timeline", async (t) => {
       assert.equal(feed[0].menuUrl, "https://x.com/example/status/1");
     },
   );
+  await t.test("a photo-only post does not block a menu on the same timeline", async () => {
+    const photo = (id) =>
+      `<a href="/Example/status/${id}/photo/1"><div data-testid="tweetPhoto"><img src="${image}"></div></a>`;
+    const noText = (id, extra) =>
+      tweet(id, extra).replace(/<div data-testid="tweetText">.*?<\/div>/, "");
+    await page.setContent(
+      home + noText(7, photo(7)) + noText(8, "") + tweet(9, photo(9)),
+    );
+    await page.evaluate(() => {
+      globalThis.cmcompTarget = "example";
+    });
+    const result = await page.evaluate(extensionScript());
+    assert.equal(result.error, undefined);
+    assert.deepEqual(result.feed.map((post) => post.menuUrl), [
+      "https://x.com/example/status/9",
+    ]);
+    const posts = await read();
+    assert.equal(posts.length, 2);
+    assert.equal(posts[0].text, "");
+    assert.deepEqual(posts[0].images, [image]);
+  });
   await t.test(
     "deduplicates across scroll, ignores ads, reposts and quoted content, caps at 30",
     async () => {

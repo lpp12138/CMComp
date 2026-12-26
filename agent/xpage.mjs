@@ -113,7 +113,6 @@ function screen(target) {
       for (const candidate of candidates) {
         const text = candidate?.trim();
         if (!text || text.length > 2048 || /\s|…|\.\.\./.test(text)) continue;
-    if (!text) continue;
         const url = URL.parse(
           /^https?:\/\//i.test(text) ? text : "https://" + text,
         );
@@ -197,8 +196,9 @@ function screen(target) {
       )
         images.add(url.href);
     }
+    if (!text && !images.size) continue;
     posts.push({
-      text,
+      text: text || "",
       date: time.dateTime,
       menuUrl: "https://x.com/" + handle + "/status/" + match[2],
       images: [...images],
