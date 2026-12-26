@@ -96,7 +96,7 @@
   overflow: auto;
   overscroll-behavior: contain;
 }
-.print-map .static-page[data-enlarged] .print-surface {
+.print-map .static-page[data-enlarged] .print-paper {
   width: max(100%, 827px);
   touch-action: pan-x pan-y;
 }
@@ -203,19 +203,6 @@
   main:has(.print-map) .top .actions {
     display: none;
   }
-  .print-toolbar fieldset button:nth-child(-n + 4) svg,
-  .print-save .primary svg {
-    display: none;
-  }
-  .print-toolbar fieldset {
-    flex-wrap: wrap;
-  }
-  .print-toolbar fieldset button {
-    flex: auto;
-  }
-  .print-toolbar fieldset button:nth-child(n + 5) {
-    padding-inline: 4px;
-  }
 }
 @media (max-width: 360px) {
   .print-map .print-save select {
@@ -229,5 +216,80 @@
   }
   .bar nav {
     gap: 5px;
+  }
+}
+.print-map .print-paper-choice:not(.check) {
+  display: flex;
+  align-items: center;
+  flex: 0 0 auto;
+  flex-direction: row;
+  gap: 8px;
+  font-size: 13px;
+  margin-left: auto;
+}
+.print-paper-choice select {
+  width: auto;
+}
+.print-toolbar .print-save {
+  margin-left: 4px;
+}
+.print-heading .print-dimensions {
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.print-map .static-page[data-enlarged] .print-surface {
+  touch-action: pan-x pan-y;
+}
+@media (max-width: 1000px) {
+  .print-toolbar .print-save {
+    margin: 0;
+    flex: 1 1 260px;
+  }
+  .print-map .print-paper-choice:not(.check) {
+    margin: 0;
+  }
+}
+@media (max-width: 540px) {
+  .print-heading {
+    flex-wrap: wrap;
+  }
+  .print-heading .print-dimensions {
+    order: 3;
+    flex-basis: 100%;
+    text-align: center;
+  }
+  .print-map .print-toolbar {
+    display: grid;
+    grid-template-columns: repeat(8, minmax(0, 1fr));
+    gap: 5px;
+  }
+  .print-toolbar fieldset {
+    display: contents;
+  }
+  .print-toolbar fieldset button:nth-child(-n + 4) svg,
+  .print-save .primary svg {
+    display: none;
+  }
+  .print-map .print-toolbar fieldset button {
+    padding: 4px 1px;
+    white-space: normal;
+    height: 100%;
+    line-height: 1.25;
+  }
+  .print-toolbar fieldset button:nth-child(-n + 4) {
+    grid-column: span 2;
+  }
+  .print-map .print-paper-choice:not(.check) {
+    grid-column: span 4;
+    font-size: 12px;
+    gap: 4px;
+  }
+  .print-toolbar .print-save {
+    grid-column: 1/-1;
+  }
+
+  .print-map .print-paper-choice select {
+    flex: 1;
+    min-width: 0;
   }
 }

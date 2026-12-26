@@ -1,0 +1,22 @@
+[
+  {"prompt": "帮我找 C109 第二天收藏色号4的品书，给我原帖，不要保存。", "name": "find_group_menus", "arguments": {"day": 2, "color": 4}},
+  {"prompt": "推荐第二天卖旅行記的2个新社团，别推荐我收藏过的。", "name": "discover_circles", "arguments": {"day": 2, "marked": false, "limit": 2, "query": "旅行記"}},
+  {"prompt": "只在我的个人库按已有偏好推荐第二天三个摊位。", "name": "recommend_circles", "arguments": {"day": 2, "limit": 3, "matchedOnly": true}},
+  {"prompt": "只查本地星标中已有品书的第二天社团，不要联网。", "name": "list_saved_menus", "arguments": {"day": 2, "marked": true}, "alternatives": [{"day": 2, "marked": true, "hasMenu": true}]},
+  {"prompt": "请核对 https://x.com/example/status/100 这条 X 原帖是否 C109 品书，不要保存。", "name": "verify_menu_post", "arguments": {"url": "https://x.com/example/status/100"}},
+  {"prompt": "请直接扫描 ID 为 demo1 的摊位品书候选，不要保存。", "name": "preview_menus", "arguments": {"ids": ["demo1"]}},
+  {"prompt": "帮我查一下当前届次以及我有多少星标。", "name": "get_context", "arguments": {}},
+  {"prompt": "只从本地已保存的星标中找色号2、有原帖但缺图的品书，把链接给我。", "name": "list_saved_menus", "arguments": {"marked": true, "color": 2, "hasMenu": true, "missing": true}},
+  {"prompt": "刚从目录查到 webId=102, day=2, space=ア02a。请补充该社团详情和社交链接。", "name": "get_catalog_profile", "arguments": {"webId": "102", "day": 2, "space": "ア02a"}},
+  {"prompt": "只在本地个人库查找社团白夜紙店的摊位号，别联网。", "name": "search_circles", "arguments": {"query": "白夜紙店"}},
+  {"prompt": "只在本届 Circle.ms 实时目录查第二天的白夜紙店展位号，不查别的，不入库。", "name": "search_catalog", "arguments": {"query": "白夜紙店", "day": 2}},
+  {"prompt": "只查第3天未收藏的美食社团，不要联网，从个人库里用 ‘料理’ 或 ‘グルメ’ 查。", "name": "search_circles", "arguments": {"query": "料理", "aliases": ["グルメ"], "day": 3, "marked": false}, "alternatives": [{"query": "グルメ", "aliases": ["料理"], "day": 3, "marked": false}]},
+  {"prompt": "请把 https://x.com/example/status/123 的第 2 张图读给我，提取价格。", "name": "read_menu_image", "arguments": {"url": "https://x.com/example/status/123", "index": 2}},
+  {"prompt": "看看第二天色号3缺图的星标有没有最新品书，只从社交主页查。", "name": "find_group_menus", "arguments": {"day": 2, "color": 3, "missing": true, "mode": "reader"}},
+  {"prompt": "逐个对照 demo2、demo4 本地已存的原帖、图片和社交链接，不做新搜索。", "name": "list_saved_menus", "arguments": {"ids": ["demo2", "demo4"]}},
+  {"prompt": "仅查实时目录，推荐第一天最多 3 家社团。社团简介或分类等必须明确出现 「旅日記」，排除「赤紙」以及已收藏。", "name": "discover_circles", "arguments": {"day": 1, "marked": false, "limit": 3, "query": "旅日記", "exclude": ["赤紙"], "requireTopic": true, "catalogOnly": true}},
+  {"prompt": "确认 demo1 这个摊位的原帖 https://x.com/example/status/100 和作者日期摊位一致吗？", "name": "verify_menu_post", "arguments": {"id": "demo1", "url": "https://x.com/example/status/100"}},
+  {"prompt": "只翻查色号2的本地星标中还没有任何品书也没有图的，列社交主页，不联网。", "name": "list_saved_menus", "arguments": {"marked": true, "color": 2, "hasMenu": false}, "alternatives": [{"marked": true, "color": 2, "hasMenu": false, "missing": true}]},
+  {"prompt": "只查个人库中还没买且优先前往的第二天星标社团。", "name": "search_circles", "arguments": {"day": 2, "marked": true, "priority": 1, "progress": "pending"}},
+  {"prompt": "按照已经设置的个人偏好词帮我建议公开搜索方向，先展示我填写的偏好和排除词，不要联网。", "name": "get_context", "arguments": {"includePreferences": true}}
+]

@@ -95,29 +95,48 @@ export function InlineNote({ b, save }) {
     [saving, lock] = useState(false),
     [error, fail] = useState(""),
     [previous, undo] = useState(null);
+  const note = b.note || "";
+  const conflict =
+    draft &&
+    draft.base !== note &&
+    draft.text !== draft.base &&
+    draft.text !== note;
+  function cancel() {
+    fail("");
+    change(null);
+  }
   async function submit(value) {
     if (saving || value == null) return;
     fail("");
-    if (value === (b.note || "")) return change(null);
+    if (value === note) return change(null);
     lock(true);
     try {
       await save(value);
-      undo(b.note || "");
+      undo({ before: note, after: value });
       change(null);
     } catch (e) {
       fail(e.message);
-      change(value);
+      change({ base: note, text: value });
     } finally {
       lock(false);
     }
   }
   return (
-    <div className="inline-note">
+    <div
+      className="inline-note"
+      onKeyDown={(e) => {
+        if (e.key !== "Escape" || !draft || saving) return;
+        e.preventDefault();
+        e.stopPropagation();
+        cancel();
+      }}
+    >
       {draft == null ? (
         <button
           type="button"
           className="flat"
-          onClick={() => change(b.note || "")}
+          disabled={saving}
+          onClick={() => change({ base: note, text: note })}
         >
           <Pencil size={14} />
           <span>{b.note || tr("添加采购备注")}</span>
@@ -127,35 +146,47 @@ export function InlineNote({ b, save }) {
           aria-label="采购备注"
           autoFocus
           rows={3}
-          value={draft}
+          value={draft.text}
           disabled={saving}
-          onChange={(e) => change(e.target.value)}
-          onBlur={() => submit(draft)}
+          onChange={(e) => change({ ...draft, text: e.target.value })}
+          onBlur={() => {
+            if (saving || conflict) return;
+            if (draft.text === draft.base) cancel();
+            else submit(draft.text);
+          }}
           onKeyDown={(e) => {
-            if (e.key === "Escape") {
+            if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) {
               e.preventDefault();
-              e.stopPropagation();
-              fail("");
-              change(null);
-            } else if (e.key === "Enter" && (e.ctrlKey || e.metaKey))
-              e.currentTarget.blur();
+              if (!conflict) e.currentTarget.blur();
+            }
           }}
         />
       )}
-      {previous != null && draft == null && (
+      {previous?.after === note && draft == null && (
         <button
           type="button"
           disabled={saving}
-          onClick={() => submit(previous)}
+          onClick={() => submit(previous.before)}
         >
           <Undo2 size={13} />
           撤销
         </button>
       )}
-      {error && (
+      {conflict && !saving && (
+        <span role="alert">
+          {tr("采购备注")} · {tr("已更新")} {note}
+          <button type="button" onClick={() => submit(draft.text)}>
+            {tr("保存")}
+          </button>
+          <button type="button" onClick={cancel}>
+            {tr("取消")}
+          </button>
+        </span>
+      )}
+      {error && !conflict && (
         <span role="alert">
           {tr(error)}{" "}
-          <button type="button" onClick={() => submit(draft)}>
+          <button type="button" onClick={() => submit(draft.text)}>
             重试
           </button>
         </span>
@@ -171,6 +202,7 @@ export function BoothOrder({ booth, rows }) {
     { booths: [booth], members: [], items: rows },
     booth.day,
   );
+  const showProgress = (p) => p.count > 0 || booth.progress === "bought";
   const left = products.reduce((sum, p) => sum + p.total - p.count, 0);
   const remaining = products.reduce(
     (sum, p) => sum + (p.total - p.count) * p.price,
@@ -182,7 +214,7 @@ export function BoothOrder({ booth, rows }) {
       <strong>
         {tr("整摊合计")} · {yen(total)}
       </strong>
-      {products.some((p) => p.count > 0) && (
+      {products.some(showProgress) && (
         <small>
           {left
             ? tr("待购 {n} 件 · {amount}")
@@ -199,7 +231,7 @@ export function BoothOrder({ booth, rows }) {
           </span>
           <span>
             {yen(p.price)} × <b>{p.total}</b>
-            {(p.count > 0 || booth.progress === "bought") && (
+            {showProgress(p) && (
               <small>
                 {tr("已购")} {p.count}/{p.total}
                 {p.count < p.total && (

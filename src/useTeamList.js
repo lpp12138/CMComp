@@ -36,6 +36,7 @@ export function useTeamList({
 }) {
   const [server, update] = useState(null),
     [status, report] = useState("");
+  const [unresolved, setUnresolved] = useState(null);
   const root = teamRoot();
   const auth = isLocal || viewGit ? serverToken : token;
   const cloud = !!(git && (isLocal || viewGit));
@@ -60,13 +61,17 @@ export function useTeamList({
       store && !cloud
         ? createServerBoard({
             store,
-            request: (path, method, data) =>
-              request(path, method, data, auth, root),
+            request: (path, method, data, confirmed) =>
+              request(path, method, data, auth, root, confirmed),
             report: (value) => {
               if (active.current?.store === store) report(value);
             },
             update: (value) => {
               if (active.current?.store === store) update({ store, value });
+            },
+            conflicts: (rows) => {
+              if (active.current?.store === store)
+                setUnresolved(rows.length ? { store, rows } : null);
             },
           })
         : null,
@@ -105,71 +110,21 @@ export function useTeamList({
       store,
       active: () => active.current?.store === store,
       receive: received,
+      conflicts: (rows) => {
+        if (active.current?.store === store)
+          setUnresolved(rows.length ? { store, rows } : null);
+      },
       report,
       pending: (value) => setSheetWorking(value ? store : null),
     });
   }, [store, cloud]);
-  async function syncCloud(action) {
-    const git = connection.current;
-    if (!git || git.client.offline || store !== active.current.store) return;
-    if (git.syncing) throw Error("正在同步队伍表格，请稍后重试");
-    const pending = action && (await enqueue(store, action));
-    const queue = await store.list();
-    let result;
-    for (const entry of queue) {
-      if (store !== active.current.store) return;
-      try {
-        const { updated, result: value } = await writeCloud(
-          connection.current,
-          entry,
-        );
-        await acknowledge(store, entry);
-        received(updated);
-        if (pending?.id === entry.id) result = value;
-      } catch (error) {
-        if (offlineError(error)) {
-          report("离线 · 共享表格更改待同步");
-          if (!action) return;
-          const current = connection.current;
-          const { result, table } = cloudEdit(
-            current,
-            action.path,
-            action.method,
-            action.data,
-            action.id,
-            action.time,
-          );
-          const projected = current.records.filter(
-            (r) => r.login !== current.client.login,
-          );
-          projected.push({
-            login: current.client.login,
-            sha:
-              current.records.find((r) => r.login === current.client.login)
-                ?.sha || null,
-            table,
-          });
-          received({
-            ...refreshed(current, projected),
-            auto: preserveTeamEdits(current, action),
-          });
-          return { ...result, queued: true };
-        }
-        if (rejected(error)) await store.remove("op:" + entry.id);
-        if (error.status === 409)
-          received(refreshed(connection.current, git.client.rows()));
-        report(error.message);
-        throw error;
-      }
-    }
-    if (!action && !queue.length) {
-      const rows = await git.client.read();
-      if (connection.current?.client === git.client)
-        received(refreshed(connection.current, rows));
-    }
-    report("");
-    return result;
-  }
+  const syncCloud = createCloudSync({
+    store,
+    active,
+    connection,
+    received,
+    report,
+  });
   const send = (action) =>
     sheets
       ? sheets.send(action)
@@ -212,6 +167,16 @@ export function useTeamList({
     // A combined save and share must include the just-committed products.
     const latest = personal.booths.find((v) => v.id === b.id) || b;
     const payload = shareAction(latest, personal, remove);
+    if (remove && !cloud) delete payload.previous;
+    if (remove && cloud) {
+      const pending = (await store.list()).findLast(
+        (a) => a.path === "share" && a.data.source === b.id,
+      );
+      const saved = pending
+        ? pending.data
+        : JSON.parse((await store.read("follow:" + b.id)) || "null");
+      if (saved?.items) payload.previous = saved.items;
+    }
     const result = await send(newAction("share", "POST", payload));
     if (board) await board.get();
     return result?.queued
@@ -249,7 +214,9 @@ export function useTeamList({
     const stop = board ? watchTeam(root, auth, run) : null;
     if (isLocal && board)
       board.get().catch((e) => {
-        if (active.current?.store === store && e.status === 401) update(null);
+        if (active.current?.store !== store) return;
+        if (e.status === 401) update(null);
+        if (e.code === "TEAM_HTTPS_REQUIRED") report(e.message);
       });
     if (sheets) sheets.resume();
     else if (cloud)
@@ -258,7 +225,9 @@ export function useTeamList({
         .then((rows) => {
           if (rows.length) run();
         })
-        .catch((e) => report(e.message));
+        .catch((e) => {
+          if (active.current?.store === store) report(e.message);
+        });
     const timer =
       cloud || isLocal ? setInterval(run, cloud ? 60000 : 45000) : null;
     window.addEventListener("online", run);
@@ -320,9 +289,14 @@ export function useTeamList({
       );
       const signature = JSON.stringify(payload);
       if (signature === saved) continue;
-      await send(
-        newAction("share", "POST", { ...payload, previous: prior.items }),
-      );
+      const action = newAction("share", "POST", {
+        ...payload,
+        previous: prior.items,
+      });
+      // The sheet queue checks this snapshot again after any in-flight
+      // rejection or dismissal, before accepting an automatic follow edit.
+      if (sheets) await sheets.send(action, saved);
+      else await send(action);
       changed = true;
     }
     if (changed && board) await board.get();
@@ -353,6 +327,8 @@ export function useTeamList({
   return {
     api,
     forgetServer: board?.forget,
+    conflicts: unresolved && unresolved.store === store ? unresolved.rows : [],
+    dismissConflict: sheets?.dismiss || board?.dismiss,
     target,
     shared,
     sharedBooths,
@@ -361,5 +337,102 @@ export function useTeamList({
     sheets,
     sheetWorking: !!store && sheetWorking === store,
     canProgress: !viewGit || !git?.client.offline,
+  };
+}
+
+export function createCloudSync({
+  store,
+  active,
+  connection,
+  received,
+  report,
+}) {
+  return async function syncCloud(action) {
+    const git = connection.current;
+    const isCurrent = () =>
+      active.current?.store === store &&
+      connection.current?.client === git.client;
+    if (!git || git.client.offline || !isCurrent()) return;
+    if (git.syncing) throw Error("正在同步队伍表格，请稍后重试");
+    let pending, queue;
+    try {
+      // Never append an edit under a new key to an unreadable outbox.
+      if (action && git.client.decryptQueue) {
+        await store.list();
+        if (!isCurrent()) return;
+      }
+      pending = action && (await enqueue(store, action));
+      queue = await store.list();
+    } catch (error) {
+      if (!isCurrent()) return;
+      if (error.code === "QUEUE_DECRYPTION") report(error.message);
+      throw error;
+    }
+    let result;
+    for (const entry of queue) {
+      if (!isCurrent()) return;
+      try {
+        const { updated, result: value } = await writeCloud(
+          connection.current,
+          entry,
+        );
+        await acknowledge(store, entry);
+        if (!isCurrent()) return;
+        received(updated);
+        if (pending?.id === entry.id) result = value;
+      } catch (error) {
+        // Settle the original team's queue even if the user switched teams.
+        // Never project an old edit or response onto the new connection.
+        const offline = offlineError(error);
+        if (!offline && rejected(error)) await store.remove("op:" + entry.id);
+        if (!isCurrent()) return;
+        if (offline) {
+          report("离线 · 共享表格更改待同步");
+          if (!action) return;
+          const current = connection.current;
+          const { result, table } = cloudEdit(
+            current,
+            action.path,
+            action.method,
+            action.data,
+            action.id,
+            action.time,
+          );
+          const projected = current.records.filter(
+            (r) => r.login !== current.client.login,
+          );
+          projected.push({
+            login: current.client.login,
+            sha:
+              current.records.find((r) => r.login === current.client.login)
+                ?.sha || null,
+            table,
+          });
+          received({
+            ...refreshed(current, projected),
+            auto: preserveTeamEdits(current, action),
+          });
+          return { ...result, queued: true };
+        }
+        if (error.status === 409)
+          received(refreshed(connection.current, git.client.rows()));
+        report(error.message);
+        throw error;
+      }
+    }
+    if (!isCurrent()) return;
+    if (!action && !queue.length) {
+      let rows;
+      try {
+        rows = await git.client.read();
+      } catch (error) {
+        if (!isCurrent()) return;
+        throw error;
+      }
+      if (!isCurrent()) return;
+      received(refreshed(connection.current, rows));
+    }
+    report("");
+    return result;
   };
 }

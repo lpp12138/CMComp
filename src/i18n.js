@@ -1,32 +1,65 @@
-import messages from "./messages.json" with { type: "json" };
+import { loaders, messages } from "./translationData.js";
 export const languageNames = {
   "zh-CN": "简体中文",
   "zh-TW": "繁體中文",
   ja: "日本語",
   en: "English",
+  ko: "한국어",
 };
-export function chooseLanguage(pref, system) {
+function browserLanguages() {
+  const browser = globalThis.navigator;
+  return browser?.languages?.length ? browser.languages : browser?.language;
+}
+export function chooseLanguage(pref, system = browserLanguages()) {
   if (Object.hasOwn(languageNames, pref)) return pref;
-  if (/^zh-(TW|HK|MO|Hant)/i.test(system)) return "zh-TW";
-  if (/^ja/i.test(system)) return "ja";
-  if (/^en/i.test(system)) return "en";
+  for (const tag of Array.isArray(system) ? system : [system]) {
+    if (typeof tag !== "string") continue;
+    const [base, variant] = tag.toLowerCase().split(/[-_]/);
+    if (base === "zh")
+      return ["tw", "hk", "mo", "hant"].includes(variant) ? "zh-TW" : "zh-CN";
+    if (Object.hasOwn(languageNames, base)) return base;
+  }
   return "zh-CN";
 }
 export let language, locale;
+const columns = { "zh-TW": 2, ja: 1, en: 0, ko: 3 };
 let col;
-export function syncLanguage() {
+const loaded = [];
+function preferenceFromStorage() {
   const stored = globalThis.localStorage?.["cmcomp.lang"];
-  const preference = Object.hasOwn(languageNames, stored) ? stored : "auto";
-  language = chooseLanguage(preference, globalThis.navigator?.language);
-  locale = language === "ja" ? "ja-JP" : language === "en" ? "en-US" : language;
-  col = { "zh-TW": 2, ja: 1, en: 0 }[language];
+  return Object.hasOwn(languageNames, stored) ? stored : "auto";
+}
+export async function prepareLanguage() {
+  const next = columns[chooseLanguage(preferenceFromStorage())];
+  if (!loaders[next] || loaded[next]) return;
+  try {
+    loaded[next] = (await loaders[next]()).default;
+  } catch (error) {
+    console.warn("Translation load failed", error);
+  }
+  // A new preference may have arrived while the chunk was loading.
+  if (next !== columns[chooseLanguage(preferenceFromStorage())])
+    await prepareLanguage();
+}
+export function syncLanguage() {
+  const preference = preferenceFromStorage();
+  language = chooseLanguage(preference);
+  if (loaders[columns[language]] && !loaded[columns[language]]) language = "zh-CN";
+  locale = { ja: "ja-JP", en: "en-US", ko: "ko-KR" }[language] ?? language;
+  col = columns[language];
   return { preference, language };
 }
 syncLanguage();
 export function tr(value) {
+  return translate(value, col);
+}
+export function translateFor(value, lang) {
+  return translate(value, columns[lang]);
+}
+function translate(value, col) {
   if (col == null || typeof value !== "string") return value;
   const key = value.trim();
-  const text = messages[key]?.[col];
+  const text = loaded[col]?.[key] ?? messages[key]?.[col];
   return text ? value.replace(key, () => text) : value;
 }
 export function localDate(date) {
@@ -38,6 +71,7 @@ export function localDate(date) {
 }
 
 export function wikiUrl(page = "Home", lang = language) {
-  const suffix = { "zh-TW": "-zh-Hant", ja: "-ja", en: "-en" }[lang] ?? "";
+  const suffix =
+    { "zh-TW": "-zh-Hant", ja: "-ja", en: "-en", ko: "-en" }[lang] ?? "";
   return "https://github.com/lpp12138/CMComp/wiki/" + page + suffix;
 }

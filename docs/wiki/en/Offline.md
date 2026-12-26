@@ -6,7 +6,7 @@ Export a personal backup before changing devices or browsers or clearing data.
 
 Opening the web version requires an internet connection.
 
-The iPhone, Android and Windows apps include venue maps. Save important menu images to Photos or a folder before leaving.
+The iPhone, Android and Windows apps include venue maps. While online, open **Settings → Cache → Offline pack**. Optionally select **Only starred**, then choose **Download missing images**. Repeat separately for personal and team lists. Resume interrupted downloads or select **Retry** for failures. Once complete, use **Refresh images** for updates. Packs are separate from the automatic cache. Some sites block downloads, so save important menus to Photos as well.
 
 ## 2. Test the installed app offline
 
@@ -24,6 +24,8 @@ Joining for the first time, browsing the official catalog, opening social posts 
 2. Find the dated `CMComp-personal-….json` file in Downloads and transfer it to the new device. Keep it private. It contains your list, notes and locally saved pictures. Export each event separately and consider adding its name to the filename.
 3. Select **the same event** on the new device. Back up any data already there. Open the same panel, choose **Restore from backup** and select the file. **Confirming replaces personal data for that event on the destination device.**
 4. After **Personal data restored** appears, check several booths' items and notes. Keep the old device's data until everything checks out.
+
+Your backup includes uploads and readable cached or downloaded pictures referenced by your personal list. Restored downloads go into the offline pack. Links without a local image still need an internet connection.
 
 Personal backups exclude model keys and team identities. Reconnect to a spreadsheet with the original link and nickname. Use your personal recovery code for a team server. See [Team shopping](Team.md).
 

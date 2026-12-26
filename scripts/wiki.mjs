@@ -15,7 +15,8 @@ import { languageNames, wikiUrl } from "../src/i18n.js";
 const root = fileURLToPath(new URL("../docs/wiki/", import.meta.url));
 const out = process.argv[2];
 const repo = "https://github.com/lpp12138/CMComp";
-const languages = Object.keys(languageNames);
+const folders = { "zh-CN": "", "zh-TW": "zh-Hant", en: "en", ja: "ja" };
+const languages = Object.keys(folders);
 const pages = [
   "Home",
   "Getting-Started",
@@ -38,7 +39,7 @@ const notices = {
   en: "This guide covers the public web app and release-11. Features marked as previews are not yet released.",
 };
 for (const lang of languages) {
-  const folder = { "zh-CN": "", "zh-TW": "zh-Hant", en: "en", ja: "ja" }[lang];
+  const folder = folders[lang];
   const dir = join(root, folder);
   if (readdirSync(dir).filter((f) => f.endsWith(".md")).length !== pages.length)
     throw Error("Page count mismatch in " + dir);

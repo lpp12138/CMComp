@@ -51,5 +51,8 @@ foreach ($language in 'ChineseSimplified', 'ChineseTraditional') {
     $defines += "/D$language=$file"
 }
 
+# Use the current Vite output, not stale files from a previous dotnet publish.
+Get-ChildItem "$output/windows/assets" -File -Name |
+    Set-Content "$output/bundles.txt" -Encoding UTF8
 & $compiler @defines "$PSScriptRoot/installer.iss"
 if ($LASTEXITCODE -ne 0) { throw "Inno Setup failed ($LASTEXITCODE)." }

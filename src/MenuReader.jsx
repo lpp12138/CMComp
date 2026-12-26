@@ -1,8 +1,20 @@
+import { afterRead, readable, readerIndex } from "./menuQueue.js";
+import { companyId, companyMapUrl } from "./companyArt.js";
+import { hasSeenMenu, loadMenuSeen, menuVersion } from "./menuSeen.js";
+import { locate } from "./layout.js";
 import { publicLink } from "./circle.js";
 import { usePreview } from "./ImagePreview.jsx";
 import { useMenuImage, cacheMenuImage } from "./menuCache.js";
 import { tr } from "./i18n.js";
-import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
+import React, {
+  memo,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import {
   Check,
   ChevronLeft,
@@ -13,7 +25,7 @@ import {
   BookOpen,
 } from "lucide-react";
 import { fetchVisibleCuts, missingVisibleCut } from "./useVisibleCuts.js";
-import { socialLinks } from "./social.js";
+import { socialDisplayLinks, socialLinks } from "./social.js";
 import { MenuZoom } from "./MenuZoom.jsx";
 import "./menu-reader.css";
 
@@ -33,15 +45,26 @@ function store(key, value) {
   }
 }
 
-function Picture({ src, alt, menu = false }) {
+function Picture({ src, alt, menu = false, side, recoveries, boothId }) {
   const ref = useRef(null);
-  const poster = useMenuImage(menu ? src : undefined, ref);
+  const poster = useMenuImage(src, ref, menu);
   const [broken, fail] = useState(null);
+  // A successful zoom load also repairs a failed inline copy, but only for
+  // the same booth and URL. Do not re-render other cards on every image load.
+  useLayoutEffect(() => {
+    if (!recoveries || broken !== src) return;
+    const pending = recoveries.current;
+    pending.set(boothId, (url) => {
+      if (url === src) fail(null);
+    });
+    return () => pending.delete(boothId);
+  }, [recoveries, boothId, src, broken]);
   if (broken === src) return <span>图片无法加载</span>;
   return (
     <img
       ref={ref}
-      src={menu ? poster : src}
+      src={poster}
+      data-side={side}
       alt={alt}
       loading="lazy"
       decoding="async"
@@ -51,11 +74,16 @@ function Picture({ src, alt, menu = false }) {
   );
 }
 
-export function SocialLinks({ b, includeMenu = false, includeCircle = false }) {
+export function SocialLinks({
+  b,
+  includeMenu = false,
+  includeCircle = false,
+  children,
+}) {
   const links = socialLinks(b);
   if (includeMenu && publicLink(b.menuUrl))
     links.unshift({ label: tr("品书原帖"), href: b.menuUrl });
-  if (includeCircle && !b.corporate) {
+  if (includeCircle && (!b.corporate || b.boothId)) {
     const href = b.webId
       ? "https://webcatalog.circle.ms/circle/" + encodeURIComponent(b.webId)
       : b.circleUrl;
@@ -69,18 +97,42 @@ export function SocialLinks({ b, includeMenu = false, includeCircle = false }) {
   if (!links.length) return null;
   return (
     <span className="mr-links">
-      {links.map(({ label, href }) => (
+      {socialDisplayLinks(links).map(({ label, href }) => (
         <a key={href} href={href} target="_blank" title={href} rel="noreferrer">
           {label}
           <ExternalLink size={13} />
         </a>
       ))}
+      {children}
     </span>
   );
 }
 
-function Story({
+export function CompanyMapLink({ b, showSpace = false }) {
+  const exact = companyId(b);
+  return (
+    <a
+      className={showSpace ? "mr-space" : undefined}
+      href={companyMapUrl(b)}
+      target="_blank"
+      rel="noreferrer"
+      title={tr(exact ? "地图定位" : "官方企业手册 ↗")}
+    >
+      <LocateFixed size={16} />
+      {showSpace &&
+        (b.hall || b.space) &&
+        [b.hall, b.space].filter(Boolean).join(" ")}
+      {(!showSpace || !exact || (!b.hall && !b.space)) &&
+        tr(exact ? "定位" : "场馆资料 ↗")}
+    </a>
+  );
+}
+
+const Story = memo(function Story({
+  position,
+  recoveries,
   booth: b,
+  current,
   onOpen,
   onAdd,
   onLocate,
@@ -95,19 +147,24 @@ function Story({
 }) {
   const preview = usePreview();
   const cuts = [b.thumbnailUrl, b.secondThumbnailUrl].filter(Boolean);
+  const hasMenuLink = publicLink(b.menuUrl);
 
   return (
-    <article className="mr-story" aria-label={b.name}>
+    <article className="mr-story" aria-label={b.name} aria-current={current}>
       <div className="mr-heading">
-        <button
-          type="button"
-          className="mr-space"
-          onClick={() => onLocate(b)}
-          title="地图定位"
-        >
-          <LocateFixed />
-          {b.hall} {b.space}
-        </button>
+        {b.corporate && !locate(b) ? (
+          <CompanyMapLink b={b} showSpace />
+        ) : (
+          <button
+            type="button"
+            className="mr-space"
+            onClick={() => onLocate(b)}
+            title="地图定位"
+          >
+            <LocateFixed />
+            {b.hall} {b.space}
+          </button>
+        )}
         <button type="button" className="mr-name" onClick={() => onOpen(b)}>
           {b.name}
         </button>
@@ -118,7 +175,7 @@ function Story({
             type="button"
             className="mr-seen"
             aria-pressed={seen}
-            onClick={toggle}
+            onClick={() => toggle(b.id)}
             title="切换已看状态（M）"
           >
             <Check />
@@ -131,12 +188,12 @@ function Story({
           type="button"
           className={b.imageUrl ? "mr-poster" : "mr-cuts"}
           onClick={(e) => {
-            if (b.imageUrl) enlarge();
+            if (b.imageUrl) enlarge(position);
             else if (cuts.length)
               preview(
                 b,
                 cuts,
-                Math.max(0, cuts.indexOf(e.target.getAttribute("src"))),
+                Number(e.target.dataset.side) || 0,
                 b.corporate ? "企业头图" : "社团头图",
               );
             else onOpen(b);
@@ -156,7 +213,13 @@ function Story({
           }
         >
           {b.imageUrl ? (
-            <Picture menu src={b.imageUrl} alt={b.name + " 品书"} />
+            <Picture
+              menu
+              src={b.imageUrl}
+              alt={b.name + " 品书"}
+              recoveries={recoveries}
+              boothId={b.id}
+            />
           ) : (
             <>
               {cuts.length > 0 && (
@@ -164,13 +227,14 @@ function Story({
                   {cuts.map((url, i) => (
                     <Picture
                       src={url}
+                      side={i}
                       key={i}
                       alt={b.name + " 社团图 " + (i + 1)}
                     />
                   ))}
                 </span>
               )}
-              <small>{b.menuUrl ? "可前往原帖查看品书" : "暂未收录品书"}</small>
+              <small>{hasMenuLink ? "可前往原帖查看品书" : "暂未收录品书"}</small>
             </>
           )}
         </button>
@@ -179,7 +243,7 @@ function Story({
           {b.note && <p className="mr-note">{b.note}</p>}
           {b.description && <p>{b.description}</p>}
           <div className="mr-links">
-            {publicLink(b.menuUrl) && (
+            {hasMenuLink && (
               <a href={b.menuUrl} target="_blank" rel="noreferrer">
                 品书原帖
                 <ExternalLink />
@@ -218,7 +282,7 @@ function Story({
       </div>
     </article>
   );
-}
+});
 
 export default function MenuReader({ booths, scope = "personal", ...props }) {
   if (!booths.length) return null;
@@ -233,11 +297,21 @@ export default function MenuReader({ booths, scope = "personal", ...props }) {
   );
 }
 
+function readingLine(pane) {
+  return Math.min(96, pane.clientHeight * 0.25);
+}
+
+// Keep the tracking line inside the same card, even if the new layout
+// shortens that card by more than the gap to the next row.
+function restoreOffset(pane, card, offset) {
+  const line = readingLine(pane);
+  return Math.max(0, Math.min(offset || 0, card.offsetHeight - line - 1));
+}
+
 function Reader({ booths, storageKey, ...props }) {
   const pane = useRef(null);
-  const [seen, setSeen] = useState(
-    () => new Set(saved(storageKey + ".seen", [])),
-  );
+  const recoveries = useRef(new Map());
+  const [seen, setSeen] = useState(() => loadMenuSeen(storageKey));
   const [unread, filter] = useState(
     () => !props.renderProgress && saved(storageKey + ".unread", false),
   );
@@ -248,27 +322,29 @@ function Reader({ booths, storageKey, ...props }) {
   const [cursor, setCursor] = useState(() =>
     saved(storageKey + ".cursor", null),
   );
-  const stories = unread ? booths.filter((b) => !seen.has(b.id)) : booths;
-  const index = Math.max(
-    0,
-    stories.findIndex((b) => b.id === cursor),
+  const stories = useMemo(
+    () => (unread ? booths.filter((b) => !hasSeenMenu(seen, b)) : booths),
+    [booths, unread, seen],
   );
-  const count = booths.reduce((n, b) => n + Number(seen.has(b.id)), 0);
-  const order = JSON.stringify(stories.map((b) => b.id));
+  const index = readerIndex(booths, stories, cursor);
+  const count = useMemo(
+    () => booths.reduce((n, b) => n + Number(hasSeenMenu(seen, b)), 0),
+    [booths, seen],
+  );
+  const order = useMemo(
+    () => JSON.stringify(stories.map((b) => b.id)),
+    [stories],
+  );
 
   // A live team update can reorder or remove the open booth. Never fall
   // back to another circle while someone is reading or adding an item.
   const zoomIndex =
     viewId == null
       ? -1
-      : stories.findIndex((b) => b.id === viewId && b.imageUrl);
+      : stories.findIndex((b) => b.id === viewId && readable(b));
   useEffect(() => {
     if (zoomIndex < 0) setViewId(null);
   }, [zoomIndex]);
-  function enlarge(i) {
-    jump(i);
-    setViewId(stories[i].id);
-  }
   const current = stories[index];
   const afterUpdate = useRef(null);
   afterUpdate.current = props.onUpdated;
@@ -319,40 +395,89 @@ function Reader({ booths, storageKey, ...props }) {
     }, 220);
     return () => clearTimeout(timer);
   }, [src1, src2]);
-  function jump(i) {
-    if (!stories[i]) return;
-    setCursor(stories[i].id);
-    const node = pane.current;
-    node.scrollTop = node.children[i].offsetTop;
-  }
-  function toggle(id) {
-    const next = new Set(seen);
-    if (next.has(id)) next.delete(id);
-    else next.add(id);
-    if (unread && id === stories[index]?.id)
-      setCursor((stories[index + 1] || stories[index - 1])?.id ?? id);
-    setSeen(next);
-    store(storageKey + ".seen", [...next]);
-  }
+  const jump = useCallback(
+    (i) => {
+      if (!stories[i]) return;
+      setCursor(stories[i].id);
+      const node = pane.current;
+      node.scrollTop = node.children[i].offsetTop;
+    },
+    [stories],
+  );
+  const enlarge = useCallback(
+    (i) => {
+      jump(i);
+      setViewId(stories[i].id);
+    },
+    [jump, stories],
+  );
+  const toggle = useCallback(
+    (id) => {
+      const booth = stories.find((b) => b.id === id);
+      if (!booth) return;
+      const next = new Map(seen);
+      if (hasSeenMenu(seen, booth)) next.delete(id);
+      else next.set(id, menuVersion(booth));
+      if (unread && next.has(id)) {
+        const successor = afterRead(stories, id);
+        // An old scroll offset may belong to a previous visit to the successor.
+        store(storageKey + ".anchor", null);
+        setCursor(successor);
+      }
+      setSeen(next);
+      store(storageKey + ".seen", [...next]);
+    },
+    [seen, unread, stories, storageKey],
+  );
 
   // Follow the existing desk across filter changes and periodic team refreshes.
   useLayoutEffect(() => {
     const anchor = saved(storageKey + ".anchor", null);
     jump(index);
     if (anchor?.id === stories[index]?.id && anchor?.id && anchor.offset > 0)
-      pane.current.scrollTop += Math.min(
+      pane.current.scrollTop += restoreOffset(
+        pane.current,
+        pane.current.children[index],
         anchor.offset,
-        pane.current.children[index].offsetHeight - 1,
       );
   }, [order]);
   useEffect(() => {
     if (cursor != null) store(storageKey + ".cursor", cursor);
   }, [storageKey, cursor]);
 
+  // Rotation can turn two columns into one. The old pixel position may
+  // then point at an unrelated booth, even before the resize callback.
+  const dimensions = useRef({});
+  useLayoutEffect(() => {
+    const node = pane.current;
+    function align() {
+      const { clientWidth: width, clientHeight: height } = node;
+      const last = dimensions.current;
+      if (last.width === width && last.height === height) return;
+      dimensions.current = { width, height };
+      if (last.width == null || !stories[index]) return;
+      const card = node.children[index];
+      const anchor = saved(storageKey + ".anchor", null);
+      const offset = anchor?.id === stories[index].id ? anchor.offset : 0;
+      node.scrollTop = card.offsetTop + restoreOffset(node, card, offset);
+    }
+    align();
+    if (!globalThis.ResizeObserver) return;
+    const observer = new ResizeObserver(align);
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, [index, stories, storageKey]);
+
   function track() {
     const node = pane.current;
     if (!stories.length) return;
-    const anchor = node.scrollTop + Math.min(96, node.clientHeight * 0.25);
+    if (
+      globalThis.ResizeObserver &&
+      (node.clientWidth !== dimensions.current.width ||
+        node.clientHeight !== dimensions.current.height)
+    )
+      return;
+    const anchor = node.scrollTop + readingLine(node);
     let first = 0,
       last = stories.length - 1;
     while (first < last) {
@@ -360,6 +485,11 @@ function Reader({ booths, storageKey, ...props }) {
       if (node.children[mid].offsetTop <= anchor) first = mid;
       else last = mid - 1;
     }
+    // Both cards share an offset. Keep an explicit selection within the row,
+    // and start at the left card when scrolling into a different row.
+    const top = node.children[first].offsetTop;
+    if (node.children[index].offsetTop === top) first = index;
+    else if (first && node.children[first - 1].offsetTop === top) first--;
     if (stories[first].id !== cursor) setCursor(stories[first].id);
     store(storageKey + ".anchor", {
       id: stories[first].id,
@@ -367,6 +497,25 @@ function Reader({ booths, storageKey, ...props }) {
     });
   }
   useEffect(() => {
+    function moveByKey(i) {
+      if (!stories[i]) return;
+      const focus = document.activeElement;
+      jump(i);
+      if (focus?.closest(".mr-story")?.parentElement !== pane.current) return;
+      const card = pane.current.children[i];
+      // Optional controls differ between booths. Never carry an action over
+      // by position, since the same slot may perform a different operation.
+      const action = [
+        ".mr-space",
+        ".mr-seen",
+        ".mr-poster, .mr-cuts",
+        ".mr-browse",
+        ".mr-actions > button:first-child",
+        ".mr-actions > .primary",
+      ].find((selector) => focus.matches(selector));
+      const target = action && card.querySelector(action);
+      (target || card.querySelector(".mr-name")).focus({ preventScroll: true });
+    }
     function handle(e) {
       if (
         !stories.length ||
@@ -385,11 +534,11 @@ function Reader({ booths, storageKey, ...props }) {
       switch (e.key.toLowerCase()) {
         case "arrowleft":
         case "k":
-          jump(index - 1);
+          moveByKey(index - 1);
           break;
         case "arrowright":
         case "j":
-          jump(index + 1);
+          moveByKey(index + 1);
           break;
         case "m":
           if (props.renderProgress) return;
@@ -465,9 +614,12 @@ function Reader({ booths, storageKey, ...props }) {
           <Story
             key={b.id}
             booth={b}
-            enlarge={() => enlarge(i)}
-            seen={seen.has(b.id)}
-            toggle={() => toggle(b.id)}
+            current={i === index}
+            position={i}
+            recoveries={recoveries}
+            enlarge={enlarge}
+            seen={hasSeenMenu(seen, b)}
+            toggle={toggle}
             {...props}
           />
         ))}
@@ -485,6 +637,7 @@ function Reader({ booths, storageKey, ...props }) {
           stories={stories}
           index={zoomIndex}
           move={enlarge}
+          onImageLoad={(b) => recoveries.current.get(b.id)?.(b.imageUrl)}
           onAdd={props.readOnly ? undefined : props.onAdd}
           close={() => setViewId(null)}
         />

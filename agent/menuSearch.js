@@ -1,31 +1,42 @@
+import { exploreSocial, socialResults } from "./socialMenus.js";
 import { searchWeb } from "./webSearch.js";
 import { searchXMenus, statusLink } from "./xMenus.js";
 import { assessMenus } from "./assess.js";
 
 // A model citation can locate the post, but only the original can confirm
 // who posted it, what was said and which images actually belong to it.
-export async function verifyPosts(posts, signal, readPost) {
+export async function verifyPosts(
+  posts,
+  signal,
+  readPost,
+  { publicLookup = true, requireLabel = true } = {},
+) {
   let remaining = readPost ? 3 : 0;
   const checked = [];
   const deadline = AbortSignal.timeout(16000);
   for (const lead of posts) {
     signal?.throwIfAborted();
-    const id = lead.menuUrl.split("/").at(-1);
+    const id = statusLink(lead.menuUrl)?.id;
+    if (!id) continue;
     let data;
-    try {
-      const { fetchTweet } = await import("react-tweet/api");
-      const timeout = AbortSignal.timeout(5000);
-      const result = await fetchTweet(id, {
-        signal: AbortSignal.any([
-          deadline,
-          timeout,
-          ...(signal ? [signal] : []),
-        ]),
-      });
-      data =
-        result.data?.__typename === "TweetTombstone" ? undefined : result.data;
-    } catch {
-      signal?.throwIfAborted();
+    if (publicLookup) {
+      try {
+        const { fetchTweet } = await import("react-tweet/api");
+        const timeout = AbortSignal.timeout(5000);
+        const result = await fetchTweet(id, {
+          signal: AbortSignal.any([
+            deadline,
+            timeout,
+            ...(signal ? [signal] : []),
+          ]),
+        });
+        data =
+          result.data?.__typename === "TweetTombstone"
+            ? undefined
+            : result.data;
+      } catch {
+        signal?.throwIfAborted();
+      }
     }
     if (
       remaining &&
@@ -78,6 +89,7 @@ export async function verifyPosts(posts, signal, readPost) {
     )
       continue;
     if (
+      requireLabel &&
       !/品書|しながき|品がき|menu|頒布物|価格表|お品かき|ラインナップ/i.test(
         data.text.normalize("NFKC"),
       )
@@ -112,8 +124,8 @@ export async function findMenuSources(input, signal, readPost) {
   const target = circle || handles.map((h) => "@" + h).join(" OR ");
   const query = [
     event,
-    target,
-    "お品書き OR おしながき OR 価格表",
+    handles.length > 1 ? "(" + target + ")" : target,
+    "(お品書き OR おしながき OR お品がき OR 価格表 OR 頒布物一覧)",
     circle ? "" : "site:x.com",
   ]
     .join(" ")
@@ -126,12 +138,23 @@ export async function findMenuSources(input, signal, readPost) {
     const source = URL.parse(url);
     if (!/^https?:$/.test(source?.protocol)) continue;
     const ref = statusLink(url);
-    const text = [title, snippet].filter(Boolean).join(" ").slice(0, 450);
+    const combined = [title, snippet].filter(Boolean).join(" ");
+    // searchWeb already selected a 450-character excerpt. Keep it intact
+    // when prepending the title would hide the strongest evidence.
+    const folded = combined.normalize("NFKC");
+    const matched =
+      folded.match(/品書|しながき|品がき|価格表|頒布物一覧|品书/) ??
+      folded.match(/menu/i);
+    const prefix = combined.slice(0, 450).toWellFormed();
+    const text =
+      matched && !prefix.normalize("NFKC").includes(matched[0])
+        ? snippet
+        : prefix;
     if (ref) {
-      if (seen.has(ref.id)) continue;
-      seen.add(ref.id);
       const handle = ref.handle === "i" ? undefined : ref.handle;
       if (handle && handles.length && !handles.includes(handle)) continue;
+      if (seen.has(ref.id)) continue;
+      seen.add(ref.id);
       leads.push({
         handle,
         menuUrl: "https://x.com/" + ref.handle + "/status/" + ref.id,
@@ -139,11 +162,7 @@ export async function findMenuSources(input, signal, readPost) {
         date: "",
         images: [],
       });
-    } else if (
-      circle &&
-      source.pathname !== "/" &&
-      /品書|しながき|品がき|価格表|menu/i.test(text.normalize("NFKC"))
-    ) {
+    } else if (circle && source.pathname !== "/" && matched) {
       links.push({
         menuUrl: source.href,
         text,
@@ -164,6 +183,19 @@ function normalizeHandle(handle) {
 }
 
 export async function menuSearch(input, signal, readPost) {
+  if (input.target) {
+    const data = await exploreSocial(input, signal);
+    const { accounts, posts } = socialResults(data, input.target, input.event);
+    const originals = await verifyPosts(
+      posts.filter((p) => p.handle),
+      signal,
+      readPost,
+    );
+    return {
+      accounts,
+      posts: [...originals, ...posts.filter((p) => !p.handle)],
+    };
+  }
   if (input.handles)
     input = { ...input, handles: input.handles.map(normalizeHandle) };
   // Refresh already linked posts without repeating a paid discovery call.

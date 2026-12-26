@@ -53,6 +53,7 @@ async function setup(t) {
     b,
     team,
     request,
+    origin: () => base,
     restart: async (prepare) => {
       await stop()
       prepare?.(join(dir, 'cmcomp.sqlite'))
@@ -200,6 +201,8 @@ test('old item status rolls up to booth progress once, preserving contents and r
     assert.deepEqual(booth, { ...booths[i], progress, progressNote })
   }
   assert.equal(state.items.length, 9)
+  assert.deepEqual(state.items.filter(i => i.purchased).map(i => [i.id, i.purchased]),
+    [['1-1', 1], ['2-0', 1], ['2-1', 1]])
   assert.ok(
     state.items.every(
       (item) => item.requesterId === team.me.id && !('buyerId' in item) && !('status' in item),
@@ -433,4 +436,143 @@ test('reducing demand preserves purchases recorded while the requester was away'
   const [item] = (await api(a, 'GET', 'team')).items
   assert.equal(item.quantity, 4)
   assert.equal(item.purchased, 4)
+})
+
+async function queuedTeam(t) {
+  await import('fake-indexeddb/auto')
+  const { api: client } = await import('../src/client.js')
+  const { createServerBoard, newAction, storage } = await import('../src/teamBoard.js')
+  const setupResult = await setup(t)
+  const { a, origin } = setupResult
+  const store = storage(['retry', a])
+  let drop = false
+  const warnings = []
+  function connect() {
+    return createServerBoard({
+      store,
+      report: value => { if (value) warnings.push(value) },
+      async request(path, method, body, confirmed) {
+        const result = await client(path, method, body, a, origin(), confirmed)
+        if (drop) {
+          drop = false
+          throw new TypeError('Failed to fetch')
+        }
+        return result
+      },
+    })
+  }
+  return { ...setupResult, connect, newAction, store, warnings, loseReply() { drop = true } }
+}
+
+test('lost progress replies advance only the next local revision across restart', async t => {
+  const { api, a, b, connect, store, loseReply, newAction, warnings } = await queuedTeam(t)
+  const booth = await api(a, 'POST', 'booths', { name: 'A' })
+  const path = 'booths/' + booth.id
+  const progress = (value, expectedProgressAt = '') =>
+    newAction(path, 'PATCH', { progress: value, expectedProgressAt })
+  loseReply()
+  const first = progress('queued')
+  await connect().send(first)
+  const second = progress('bought')
+  const bought = await connect().send(second)
+  assert.equal(bought.progress, 'bought')
+  assert.equal((await store.list()).length, 0)
+  assert.equal(await store.read('confirmed'), second.id)
+  assert.equal((await api(a, 'GET', 'team')).booths[0].progress, 'bought')
+  loseReply()
+  await connect().send(progress('queued', bought.progressAt))
+  await api(b, 'PATCH', path, { progress: 'other' })
+  await assert.rejects(connect().send(progress('pending', bought.progressAt)), { status: 409 })
+  assert.equal((await connect().get()).booths[0].progress, 'other')
+  assert.ok(warnings.some(v => v.includes('队友')))
+})
+
+test('only durably acknowledged receipts expire, including single and batch inserts', async t => {
+  const { api, a, b, restart, connect, newAction, loseReply } = await queuedTeam(t)
+  const { id: boothId } = await api(a, 'POST', 'booths', { name: 'A' })
+  const row = { name: 'Book', price: 500, quantity: 1 }
+  let prior
+  for (const batch of [false, true]) {
+    const action = batch
+      ? newAction('items/batch', 'POST', { boothId, rows: [row, row] })
+      : newAction('items', 'POST', { boothId, ...row })
+    loseReply()
+    await connect().send(action)
+    await restart(file => {
+      const db = new DatabaseSync(file)
+      try {
+        db.exec('UPDATE receipts SET created=unixepoch()-691200, acknowledged=acknowledged-691200')
+      } finally {
+        db.close()
+      }
+    })
+    await api(b, 'PATCH', 'booths/' + boothId, { marked: true, operationId: action.id })
+    const team = await connect().get()
+    assert.equal(team.items.length, batch ? 3 : 1)
+    await restart(file => {
+      const db = new DatabaseSync(file)
+      try {
+        const get = db.prepare('SELECT acknowledged FROM receipts WHERE memberId=? AND operationId=?')
+        assert.equal(get.get(team.me.id, action.id).acknowledged, null)
+        if (prior) assert.equal(get.get(team.me.id, prior), undefined)
+      } finally {
+        db.close()
+      }
+    })
+    prior = action.id
+  }
+})
+
+test('deleted targets leave reviewable edits without blocking independent queued work', async t => {
+  const { api, a, b, connect, newAction, store } = await queuedTeam(t)
+  const booth = await api(a, 'POST', 'booths', { name: 'A' })
+  const item = await api(a, 'POST', 'items', { name: 'book', boothId: booth.id })
+  const path = 'booths/' + booth.id
+  await api(b, 'DELETE', path)
+  const edits = [
+    newAction(path, 'PATCH', { progress: 'bought' }),
+    newAction('items/' + item.id, 'PATCH', { quantity: 2 }),
+    newAction('items/batch', 'POST', { boothId: booth.id, rows: [{ name: 'B', quantity: 2, price: 10 }] }),
+  ]
+  for (const action of edits) await store.put('op:' + action.id, action)
+  const board = connect()
+  const added = await board.send(newAction('booths', 'POST', { name: 'independent' }))
+  assert.equal((await board.get()).booths[0].id, added.id)
+  assert.deepEqual(await board.send(newAction(path, 'DELETE')), { ok: true })
+  assert.deepEqual(await store.list(), [])
+  assert.equal(await board.forget(), 3)
+  assert.deepEqual((await store.list(true)).map(row => row.data), edits.map(row => row.data))
+  await connect().dismiss(edits[0].id)
+  assert.equal((await store.list(true)).length, 2)
+  assert.equal((await connect().get()).booths.length, 1)
+})
+
+test('an unrelated JSON 404 keeps the original operation queued for retry', async () => {
+  const { storage, createServerBoard, newAction } = await import('../src/teamBoard.js')
+  await import('fake-indexeddb/auto')
+  const store = storage(['gateway-404'])
+  const action = newAction('booths/test', 'DELETE')
+  const board = createServerBoard({ store, request: async () => {
+    throw Object.assign(Error('not found'), { status: 404 })
+  } })
+  await assert.rejects(board.send(action), { status: 404 })
+  assert.deepEqual(await store.list(), [action])
+  assert.deepEqual(await store.list(true), [])
+})
+
+test('a teammate can recover a shared company map ID after a server restart', async t => {
+  const { api, restart } = await setup(t)
+  const { shareAction } = await import('../src/teamCloud.js')
+  const { withCompanyArt } = await import('../src/companyArt.js')
+  const { token: owner } = await api('', 'POST', 'teams', { name: 'Test', nickname: 'A', event: 'C109' })
+  const { code } = await api(owner, 'GET', 'team')
+  const { token: other } = await api('', 'POST', 'join', { code, nickname: 'B' })
+  const b = { id: 'corp-1-ms-987', corporate: true, boothId: '987', name: 'Sample', day: 1, space: '', hall: '' }
+  const payload = shareAction(b, { event: 'C109', items: [] })
+  await api(owner, 'POST', 'share', payload)
+  await restart()
+  const { booths } = await api(other, 'GET', 'team')
+  assert.equal(booths.length, 1)
+  assert.equal(withCompanyArt(booths[0]).corporate, true)
+  assert.equal(withCompanyArt(booths[0]).boothId, '987')
 })

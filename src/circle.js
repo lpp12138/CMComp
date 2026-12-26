@@ -1,3 +1,5 @@
+import { publicLink } from "./menuQueue.js";
+import { companyId } from "./companyArt.js";
 import Papa from "papaparse";
 import { resolveSpace } from "./layout.js";
 export const directory = "https://webcatalog.circle.ms/";
@@ -101,32 +103,42 @@ export function writeFavorites(booths) {
   );
 }
 
-export const publicLink = (s) =>
-  typeof s === "string" && /^https?:\/\//i.test(s) && URL.canParse(s);
+export { publicLink };
 
-export function shareFields({
-  name,
-  day,
-  hall,
-  space,
-  socialUrl,
-  socialUrls,
-  circleUrl,
-  menuUrl,
-  imageUrl,
-  thumbnailUrl,
-  secondThumbnailUrl,
-}) {
-  return {
+export function shareFields(b) {
+  const {
     name,
     day,
     hall,
     space,
+    socialUrl,
+    socialUrls,
+    circleUrl,
+    menuUrl,
+    imageUrl,
+    thumbnailUrl,
+    secondThumbnailUrl,
+  } = b;
+  const boothId = companyId(b);
+  // Existing Sheets templates require two nonempty location cells. Distinguish
+  // an unplaced official ID from a printed number until Circle supplies it.
+
+  return {
+    name,
+    day,
+    ...(boothId || b.corporate ? { corporate: true } : {}),
+    ...(boothId ? { boothId } : {}),
+    hall: !hall && boothId ? "企業" : hall,
+    space: !space && boothId ? "Circle.ms #" + boothId : space,
     socialUrl: publicLink(socialUrl) ? socialUrl : "",
     ...(Array.isArray(socialUrls) && socialUrls.length
       ? { socialUrls: socialUrls.filter(publicLink) }
       : {}),
-    circleUrl: publicLink(circleUrl) ? circleUrl : "",
+    circleUrl: boothId
+      ? directory + "booth/" + boothId
+      : publicLink(circleUrl)
+        ? circleUrl
+        : "",
     menuUrl: publicLink(menuUrl) ? menuUrl : "",
     imageUrl: publicLink(imageUrl) ? imageUrl : "",
     ...(publicLink(thumbnailUrl) ? { thumbnailUrl } : {}),

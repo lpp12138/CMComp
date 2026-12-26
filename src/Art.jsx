@@ -10,10 +10,12 @@ export function Art({ b, menu = false, standalone = false }) {
   const cut =
     b.thumbnailUrl && (!menu || !b.imageUrl || broken.has(b.imageUrl));
   const ref = useRef(null);
-  const poster = useMenuImage(!cut ? b.imageUrl : undefined, ref);
+
   const urls = (
     cut ? [b.thumbnailUrl, b.secondThumbnailUrl] : [b.imageUrl]
   ).filter((u) => u && !broken.has(u));
+  const first = useMenuImage(urls[0], ref, !cut);
+  const second = useMenuImage(urls[1], ref, false);
   const cutLabel = b.corporate ? "企业头图" : "社团头图";
   const zoomLabel = b.corporate ? "放大企业头图" : "放大社团头图";
   const opensDetails = cut && !standalone;
@@ -53,7 +55,7 @@ export function Art({ b, menu = false, standalone = false }) {
               title={label}
               data-side={i}
               onClick={standalone || opensDetails ? undefined : open}
-              src={cut ? src : poster}
+              src={i ? second : first}
               alt={i ? "" : b.name}
               loading="lazy"
               decoding="async"

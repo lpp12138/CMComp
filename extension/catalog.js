@@ -27,7 +27,10 @@
   };
 
   let until = 0,
-    busy;
+    busy,
+    chatBusy,
+    chatTabId,
+    profileBusy;
   // Observe only rate-limit responses for the catalog. No account headers or
   // private API responses are passed to CMComp.
   chrome.webRequest.onCompleted.addListener(
@@ -75,11 +78,12 @@
       throw Error("无法读取官网，请确认目录已加载");
     return frame.result;
   }
-  async function loaded(id) {
+  async function loaded(id, check) {
     const end = Date.now() + 20000;
     let tab;
     while (Date.now() < end) {
       checkLimit();
+      check?.();
       tab = await chrome.tabs.get(id);
       if (tab.status === "complete" && !tab.pendingUrl) return tab;
       await wait(75);
@@ -113,23 +117,44 @@
     await chrome.tabs.update(tab.id, { active: true });
     await chrome.windows.update(tab.windowId, { focused: true });
   }
-  async function catalog({ action, query, known, day }, saved) {
+  async function catalog(input, saved, task) {
+    const { action, query, known, day, directory, directoryUrl } = input;
+    const restore =
+      directory && action === "resume" && listing({ url: directoryUrl });
+    const check = () => {
+      if (task.superseded) throw Error("已切换社团列表");
+    };
+    // Only race read-only work. Finish tab creation and persistence in order.
+    const reading = (work) =>
+      Promise.race([work, task.stop.promise.then(check)]);
     const search = action === "search";
     const url = search
       ? searchUrl(query, day)
-      : listing({ url: saved.lastList })
-        ? saved.lastList
-        : list;
+      : restore
+        ? directoryUrl
+        : listing({ url: saved.lastList })
+          ? saved.lastList
+          : list;
     let tab = Number.isInteger(saved.catalogTab)
       ? await chrome.tabs.get(saved.catalogTab).catch(() => null)
       : null;
     // Never replace a user's unrelated official tab. Reuse this extension's
     // list across searches and worker shutdowns, or attach to an exact URL.
-    if (tab?.url && !official(tab)) tab = null;
+    const signingIn =
+      tab &&
+      saved.ownedTab === tab.id &&
+      (!tab.url || URL.parse(tab.url)?.origin === "https://auth2.circle.ms");
+    if (tab?.url && !official(tab) && !signingIn) tab = null;
+    if (directory && tab && saved.ownedTab !== tab.id) tab = null;
     const passive = action === "watch" || action === "next";
-    if (!tab && !passive) {
+    if (!tab && !passive && !directory) {
       const tabs = (await chrome.tabs.query({ url: origin + "/*" })).filter(
-        (t) => t.id !== saved.mapReader?.id,
+        // A concurrent chat search can create a tab after our session snapshot.
+        (t) =>
+          !chatBusy?.creating &&
+          t.id !== chatTabId &&
+          t.id !== saved.mapReader?.id &&
+          t.id !== saved.chatReader?.id,
       );
       tab = tabs.find((t) => t.url === url) || (!search && tabs.find(listing));
     }
@@ -151,8 +176,12 @@
         ownedTab: tab.id,
         lastList: url,
       });
-      tab = await loaded(tab.id);
-    } else if (search && tab.url !== url && official(tab)) {
+      tab = await loaded(tab.id, check);
+    } else if (
+      (search || restore) &&
+      (tab.url !== url || tab.pendingUrl) &&
+      official(tab)
+    ) {
       checkLimit();
       tab =
         saved.ownedTab === tab.id && listing(tab)
@@ -163,10 +192,11 @@
         ownedTab: tab.id,
         lastList: url,
       });
-      tab = await loaded(tab.id);
+      tab = await loaded(tab.id, check);
     } else if (saved.catalogTab !== tab.id) {
       await chrome.storage.session.set({ catalogTab: tab.id });
     }
+    check();
     const login = {
       ...idle,
       status: "login",
@@ -174,14 +204,35 @@
       message: "请在 Circle.ms 标签页登录，登录后自动同步",
     };
     if (action === "open" || !official(tab)) {
+      if (saved.ownedTab === tab.id || !official(tab)) {
+        await chrome.storage.session.set({ loginTab: tab.id, lastList: url });
+      }
       if (action === "open" || search || action === "resume") await bring(tab);
       if (official(tab)) login.message = "已打开 Circle.ms 目录窗口";
       return login;
     }
-    if (search || action === "resume") await ready(tab);
-    if (listing(tab) && tab.url !== saved.lastList)
-      await chrome.storage.session.set({ lastList: tab.url });
-    if (action === "next") {
+    if (search || action === "resume") await reading(ready(tab));
+    check();
+    const paged = directory && listing(tab);
+    const offset =
+      paged &&
+      tab.url === directoryUrl &&
+      Number.isSafeInteger(input.offset) &&
+      input.offset >= 0
+        ? input.offset
+        : 0;
+    if (paged) {
+      if (action === "next" && offset) {
+        checkLimit();
+        await reading(
+          runIn(tab, readCards, { selector, pageStart: offset, scroll: true }),
+        );
+        checkLimit();
+      }
+      await reading(
+        runIn(tab, directoryPaint, { selector, offset, size: directorySize }),
+      );
+    } else if (action === "next") {
       checkLimit();
       await runIn(tab, readCards, { selector, scroll: true });
       for (const delay of [20, 30, 40, 60, 80, 100, 120]) {
@@ -192,24 +243,58 @@
     }
     const frame = await runIn(tab, readCards, {
       selector,
-      limit: 60,
+      limit: paged ? directorySize : 60,
+      pageStart: paged ? offset : undefined,
+      focusId: paged && action === "watch" ? input.focusId : undefined,
       known: known || {},
     });
+    check();
     if (!frame.total && frame.login) {
+      await chrome.storage.session.set({ loginTab: tab.id, lastList: url });
       if (action === "resume") await bring(tab);
       return login;
     }
+    if (saved.loginTab === tab.id && frame.total) {
+      await chrome.storage.session.set({ loginTab: null });
+      if (
+        directory &&
+        action === "watch" &&
+        saved.ownedTab === tab.id &&
+        tab.url !== url
+      ) {
+        check();
+        return catalog(
+          {
+            ...input,
+            action: "resume",
+            directoryUrl: url,
+            offset: 0,
+            focusId: undefined,
+          },
+          { ...saved, loginTab: null },
+          task,
+        );
+      }
+    }
+    if (listing(tab) && tab.url !== saved.lastList)
+      await chrome.storage.session.set({ lastList: tab.url });
+    if (paged && offset && !frame.total && !frame.exhausted)
+      throw Error("官网暂未返回下一页，请稍后重试");
     if (saved.mapLoginRequired && frame.total)
       await chrome.storage.session.set({ mapLoginRequired: false });
+    return screen(tab, frame, paged);
+  }
+  function screen(tab, frame, paged) {
     const rows = frame.cards.map(parseCard).filter(Boolean);
     return {
-      status: frame.total ? "ready" : "empty",
+      status: frame.total || frame.exhausted ? "ready" : "empty",
       url: tab.url,
       rows,
+      ...(paged ? { pageSize: directorySize } : {}),
       more: !!frame.more,
       atStart: !!frame.atStart,
       visibleIds: frame.visibleIds,
-      message: !frame.total
+      message: !frame.total && !frame.exhausted
         ? "当前屏幕没有社团"
         : rows.length
           ? "已读取 " + rows.length + " 个社团"
@@ -217,7 +302,8 @@
     };
   }
 
-  async function lookup(patch) {
+  async function lookup(patch, checkGrant) {
+    checkGrant?.();
     checkLimit();
     const work = await chrome.tabs.create({
       url: searchUrl(patch.name, +patch.day),
@@ -244,15 +330,18 @@
       if (!/^\d+$/.test(id))
         throw Error("未在官网确认目标社团，请确认登录状态及摊位信息");
       checkLimit();
+      checkGrant?.();
       const result = await runIn(tab, editor, { id, patch });
       checkLimit();
       if (result.error) throw Error(result.error);
+      if (result.value?.webId !== id || typeof result.value.marked !== "boolean")
+        throw Error("Circle.ms 回读结果与修改不一致，未确认同步");
       return result;
     } finally {
       await chrome.tabs.remove(work.id).catch(() => {});
     }
   }
-  async function favorite(patch) {
+  async function favorite(patch, checkGrant) {
     if (!patch.name?.trim() || ![1, 2, 3].includes(+patch.day))
       throw Error("需要社团名和参展日期来核对官网收藏");
     if (
@@ -260,14 +349,17 @@
       (!Number.isInteger(+patch.color) || +patch.color < 1 || +patch.color > 18)
     )
       throw Error("请选择 1 至 18 的收藏色");
-    const { value, changed } = await lookup(patch);
+    const { value, changed } = await lookup(patch, checkGrant);
     if (!changed) return value;
+    // Once dispatched, finish only the read-back even if disconnected.
     const { value: confirmed } = await lookup({
       ...patch,
       webId: value.webId,
       inspect: true,
     });
     if (
+      confirmed.webId !== value.webId ||
+      confirmed.marked !== value.marked ||
       confirmed.color !== value.color ||
       confirmed.circleNote !== value.circleNote
     )
@@ -311,8 +403,9 @@
     await chrome.storage.session.set({ mapReader: { id: tab.id, url } });
     return tab;
   }
-  let mapSequence = 0;
-  globalThis.cmcompCatalog = async (input) => {
+  let mapSequence = 0,
+    directorySequence = 0;
+  globalThis.cmcompCatalog = async (input, checkGrant) => {
     if (
       ![
         "open",
@@ -323,30 +416,142 @@
         "next",
         "favorite",
         "mapCuts",
+        "companies",
         "refreshFavorites",
       ].includes(input.action)
     )
       throw Error("请选择网页操作");
     // Chrome messages already in flight cannot be cancelled by the sender.
     // Discard superseded viewport reads before they can create more tabs.
-    const viewport = input.action === "mapCuts" ? ++mapSequence : null;
-    while (busy) {
-      if (input.action === "watch") throw Error("正在读取网页，请稍后再试");
-      await busy.promise;
+    const profile = input.action === "mapCuts" && !!input.profileId;
+    const viewport =
+      input.action === "mapCuts" && !profile ? ++mapSequence : null;
+    const chat = input.chat && ["search", "watch"].includes(input.action);
+    const listRead =
+      !chat &&
+      input.directory &&
+      ["resume", "search", "watch", "next"].includes(input.action);
+    if (input.action === "search" && !input.chat) {
+      directorySequence++;
+      if (busy?.listRead) {
+        busy.superseded = true;
+        busy.stop.resolve();
+      }
+    }
+    const sequence = directorySequence;
+    // Each reader serializes its own requests. All share the 429 cooldown.
+    const current = () => (profile ? profileBusy : chat ? chatBusy : busy);
+    while (current()) {
+      if (input.action === "watch" && !input.chat) throw Error("正在读取网页，请稍后再试");
+      await current().promise;
+      if (listRead && sequence !== directorySequence) return idle;
       if (viewport && viewport !== mapSequence) return idle;
     }
-    busy = Promise.withResolvers();
+    checkGrant?.();
+    const task = {
+      ...Promise.withResolvers(),
+      listRead,
+      stop: Promise.withResolvers(),
+    };
+    if (profile) profileBusy = task;
+    else if (chat) chatBusy = task;
+    else busy = task;
     try {
       const saved = await chrome.storage.session.get([
         "catalogTab",
+        "loginTab",
         "ownedTab",
         "lastList",
         "limitedUntil",
         "mapLoginRequired",
         "mapReader",
+        "companyReader",
+        "chatReader",
       ]);
       until = Math.max(until, saved.limitedUntil || 0);
       if (!["open", "read", "watch"].includes(input.action)) checkLimit();
+      if (chat) {
+        const url = searchUrl(input.query, input.day);
+        const previous = saved.chatReader;
+        let tab = previous && await chrome.tabs.get(previous.id).catch(() => null);
+        // Leave a reader alone once the user takes it over.
+        if (tab?.active || tab?.pendingUrl ||
+            !globalThis.sameReaderURL(tab?.url, previous?.url)) tab = null;
+        if (input.action === "watch") {
+          if (!tab || !globalThis.sameReaderURL(tab.url, url)) return idle;
+        } else {
+          checkLimit();
+          task.creating = !tab;
+          tab = tab
+            ? await chrome.tabs.update(tab.id, { url })
+            : await chrome.tabs.create({ url, active: false });
+          chatTabId = tab.id;
+          task.creating = false;
+          await chrome.storage.session.set({ chatReader: { id: tab.id, url } });
+          tab = await loaded(tab.id);
+          if (listing(tab)) await ready(tab);
+        }
+        const login = { ...idle, status: "login", message: "请连接 Circle.ms 后重试" };
+        if (!listing(tab)) return login;
+        const frame = await runIn(tab, readCards, { selector, limit: 60, known: {} });
+        checkLimit();
+        return frame.login ? login : screen(tab, frame, false);
+      }
+      if (input.action === "companies") {
+        const url = origin + "/booth/list";
+        const previous = saved.companyReader;
+        let tab =
+          previous && (await chrome.tabs.get(previous.id).catch(() => null));
+        if (
+          tab?.active ||
+          tab?.pendingUrl ||
+          !globalThis.sameReaderURL(tab?.url, url)
+        )
+          tab = null;
+        const resume = !!input.next && !!tab;
+        if (!resume) {
+          tab = tab
+            ? await chrome.tabs.update(tab.id, { url })
+            : await chrome.tabs.create({ url, active: false });
+          await chrome.storage.session.set({
+            companyReader: { id: tab.id, url },
+          });
+        }
+        let keep = false;
+        const login = {
+          ...idle,
+          status: "login",
+          message: "请连接 Circle.ms 后重试",
+        };
+        try {
+          tab = await loaded(tab.id);
+          if (!official(tab)) return login;
+          const result = await runIn(tab, readCompanies, { next: resume });
+          if (result.status === "limited" && until <= Date.now())
+            await cooldown();
+          checkLimit();
+          if (result.status === "login") return login;
+          keep = !!result.more;
+          return result;
+        } catch (err) {
+          checkLimit();
+          const current = await chrome.tabs.get(tab.id).catch(() => null);
+          if (current && !official(current)) return login;
+          throw err;
+        } finally {
+          if (!keep) {
+            await chrome.storage.session.remove("companyReader");
+            const current = await chrome.tabs.get(tab.id).catch(() => null);
+            if (
+              current &&
+              !current.active &&
+              !current.pendingUrl &&
+              globalThis.sameReaderURL(current.url, tab.url)
+            )
+              await chrome.tabs.remove(tab.id).catch(() => {});
+          }
+        }
+      }
       if (input.action === "refreshFavorites" || input.action === "mapCuts") {
         const map = input.action === "mapCuts";
         const target = map ? mapRequest(input) : null;
@@ -359,10 +564,11 @@
         };
         // The map reader uses the site's index and tiles without scrolling,
         // focusing or navigating an existing WebCatalog tab.
-        if (map && input.tiles === true && !input.query && !input.force) {
+        if (map && !profile && input.tiles === true && !input.query && !input.force) {
           const tabs = (await chrome.tabs.query({ url: origin + "/*" })).filter(
             (t) =>
               official(t) &&
+              t.id !== profileBusy?.tabId &&
               t.status === "complete" &&
               !t.pendingUrl &&
               !t.discarded,
@@ -380,24 +586,30 @@
             checkLimit();
             if (tiles?.status === "ready") return tiles;
           }
-          if (viewport !== mapSequence) return idle;
+          if (viewport && viewport !== mapSequence) return idle;
         }
         // The extension was explicitly connected in this CMComp tab. Try
         // the regular Chrome session without activating any login window.
-        const work = map
+        checkGrant?.();
+        const work = map && !profile
           ? await mapReader(saved, target.url, input.retry)
           : await chrome.tabs.create({
-              url: origin + "/user/favorites",
+              url: profile ? target.url : origin + "/user/favorites",
               active: false,
             });
         if (!work) return { ...idle, status: "paused" };
+        if (profile) task.tabId = work.id;
         try {
-          const tab = await loaded(work.id);
+          const tab = await loaded(work.id, checkGrant);
+          checkGrant?.();
           if (!official(tab)) return signedOut();
+          if (profile && (tab.active || !globalThis.sameReaderURL(tab.url, target.url)))
+            return { ...idle, status: "paused" };
           const result = await runIn(tab, catalogPanel, {
             action: input.action,
             ...target,
           });
+          checkGrant?.();
           checkLimit();
           if (result.status === "login") return signedOut();
           if (target?.profileId) return result;
@@ -422,15 +634,27 @@
           if (current && !official(current)) return signedOut();
           throw error;
         } finally {
-          if (!map) await chrome.tabs.remove(work.id).catch(() => {});
+          if (profile) {
+            const tab = await chrome.tabs.get(work.id).catch(() => null);
+            // A disconnect or 429 can interrupt the initial navigation.
+            // Keep the tab only if the user focused it or navigated away.
+            if (
+              tab &&
+              !tab.active &&
+              globalThis.sameReaderURL(tab.pendingUrl || tab.url, target.url)
+            )
+              await chrome.tabs.remove(work.id).catch(() => {});
+          } else if (!map) await chrome.tabs.remove(work.id).catch(() => {});
         }
       }
       return input.action === "favorite"
-        ? await favorite(input)
-        : await catalog(input, saved);
+        ? await favorite(input, checkGrant)
+        : await catalog(input, saved, task);
     } finally {
-      busy.resolve();
-      busy = null;
+      task.resolve();
+      if (profile) profileBusy = null;
+      else if (chat) chatBusy = null;
+      else busy = null;
     }
   };
 })();

@@ -24,6 +24,6 @@
   color: white;
 }
 .team-clear {
-  margin: 12px auto;
+  min-height: 42px;
   color: var(--blue);
 }

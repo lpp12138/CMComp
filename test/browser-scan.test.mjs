@@ -26,6 +26,17 @@ const post = {
   images: ["https://pbs.twimg.com/media/menu"],
 };
 
+test("missing text from an older reader does not block this or the next account", async () => {
+  const rows = await browserScan(team("mixed", "following"), async (handle) => {
+    const menu = { ...post, menuUrl: `https://x.com/${handle}/status/2` };
+    return handle === "mixed"
+      ? [{ images: post.images, menuUrl: "https://x.com/mixed/status/1" }, menu]
+      : [menu];
+  });
+  assert.deepEqual(rows.map((row) => row.status), ["ready", "ready"]);
+  assert.deepEqual(rows.map((row) => row.candidates.length), [1, 1]);
+});
+
 test("browser scans preserve source order and reassess cached candidates per event and shared account", async (t) => {
   let now = Date.now();
   t.mock.method(Date, "now", () => now);

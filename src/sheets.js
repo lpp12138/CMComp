@@ -14,7 +14,7 @@ import {
 } from "./sheetsMacro.js";
 import { combined } from "./tables.js";
 
-import { legacyProgress, progressLabels } from "./progress.js";
+import { legacyProgress, legacyPurchased, progressLabels } from "./progress.js";
 
 const phases = new Map(
   Object.values(labelsByLanguage).flatMap((labels) =>
@@ -75,7 +75,7 @@ export function encodeRows(table, login, lang = "zh") {
         index ? "" : b.progressAt,
         i?.limit,
         i?.bundle,
-        i?.purchased,
+        i && legacyPurchased(i),
         b.socialUrls?.filter(link).join("\n"),
         link(b.thumbnailUrl),
         link(b.secondThumbnailUrl),
@@ -188,6 +188,10 @@ export function decodeRows(rows, login, event = "C109") {
       });
       return;
     }
+    // Only an empty set of product cells denotes a booth-only row.
+    // Explicit zeros are already strings here.
+    if (!itemName && (iid || p || q || limit || bundle || purchased))
+      problem("请填写物品名");
     const id = bid || JSON.stringify([day, hall, space, name]);
     const b = {
       id,
@@ -215,12 +219,20 @@ export function decodeRows(rows, login, event = "C109") {
     if (s && !status && !phases.has(s)) problem("请检查摊位进度");
     // A manual edit can be on any product row. Keep the winning status,
     // timestamp, editor and note together, including intentionally empty notes.
+    // lastEdit ranks non-pending edits first at equal times. Its final key
+    // is the tab owner, constant here, so keep the first equal-rank row.
+    const next = phases.get(s);
+    const time = Date.parse(progressAt) || 0;
+    const previous = Date.parse(state.at) || 0;
     if (
-      phases.has(s) &&
+      next &&
       (!state.progress ||
-        (Date.parse(progressAt) || 0) > (Date.parse(state.at) || 0))
+        time > previous ||
+        (time === previous &&
+          state.progress === "pending" &&
+          next !== "pending"))
     ) {
-      state.progress = phases.get(s);
+      state.progress = next;
       state.note = progressNote;
       state.at = progressAt;
       state.by = progressBy;
@@ -246,10 +258,15 @@ export function decodeRows(rows, login, event = "C109") {
         +purchased > quantity)
     )
       problem("请检查已购数量");
+    const count = legacyPurchased({
+      status,
+      quantity,
+      purchased: purchased ? +purchased : undefined,
+    });
     items.push({
       ...(limit ? { limit: +limit } : {}),
       ...(bundle ? { bundle } : {}),
-      ...(purchased ? { purchased: +purchased } : {}),
+      ...(count != null ? { purchased: count } : {}),
       id: itemId,
       boothId: id,
       name: itemName,
@@ -386,6 +403,7 @@ export async function sheetsSession({
   url,
   id,
   token,
+  isConfirmedMember,
   native = false,
   mode = "add",
   locale = language,
@@ -449,8 +467,31 @@ export async function sheetsSession({
       ? call(base + ":batchUpdate", { requests })
       : Promise.resolve();
   let doc = await metadata();
+  let memberIdentity;
+  const identityFor = (sheetId) =>
+    JSON.stringify([key, event, login, sheetId]);
+  async function checkMember() {
+    const mine = validatedSheets(doc.sheets, event).members.find(
+      (s) => memberId(s, event) === login,
+    );
+    if (!mine) return;
+    memberIdentity = identityFor(mine.properties.sheetId);
+    if (isConfirmedMember?.(memberIdentity) === true) return;
+    const [rows] = await values([mine]);
+    return {
+      setup: "existing",
+      repo: doc.properties.title,
+      branch,
+      memberIdentity,
+      rowCount: rows.filter((row) => row.some((v) => v !== "" && v != null))
+        .length,
+    };
+  }
+  const preview = await checkMember();
+  if (preview) return preview;
   let lang =
-    { "zh-CN": "zh", "zh-TW": "tw", en: "en", ja: "ja" }[locale] || "zh";
+    { "zh-CN": "zh", "zh-TW": "tw", en: "en", ja: "ja", ko: "ko" }[locale] ||
+    "zh";
   if (mode !== "initialize") {
     const checked = await checkFormat(doc, login, event, readRanges);
     if (checked.setup) return { setup: checked.setup };
@@ -479,6 +520,11 @@ export async function sheetsSession({
     );
     try {
       await batch(requests);
+      const created = requests.find(
+        (r) => r.addSheet?.properties.title === branch,
+      );
+      if (created)
+        memberIdentity = identityFor(created.addSheet.properties.sheetId);
       break;
     } catch (error) {
       if (
@@ -491,6 +537,8 @@ export async function sheetsSession({
       if (JSON.stringify(latest.sheets) === JSON.stringify(doc.sheets))
         throw error;
       doc = latest;
+      const preview = await checkMember();
+      if (preview) return preview;
     }
   }
   let installed = doc.developerMetadata?.some(
@@ -551,7 +599,7 @@ export async function sheetsSession({
     const mine = validatedSheets(current.sheets, event).members.find(
       (s) => memberId(s, event) === login,
     );
-    if (!mine)
+    if (!mine || identityFor(mine.properties.sheetId) !== memberIdentity)
       throw Object.assign(Error("个人分页已移除，请重新连接"), { status: 401 });
     const [old] = await values([mine], "FORMULA");
     if (JSON.stringify(old) !== expected) {
@@ -563,6 +611,8 @@ export async function sheetsSession({
         { status: 409 },
       );
     }
+    // A cached revision may predate the current row validation rules.
+    decodeRows(old, login, event);
     const data = encodeRows(table, login, lang);
     const endRowIndex = 1 + Math.max(data.length, old.length, 1);
     const requests = initRequests(
@@ -613,6 +663,7 @@ export async function sheetsSession({
     kind: "sheets",
     repo,
     branch,
+    memberIdentity,
     client,
     records,
     installed,

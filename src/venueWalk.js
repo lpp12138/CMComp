@@ -126,16 +126,38 @@ function gridFor(group, day) {
   return result;
 }
 
-function aisle(a, b, day, barriers) {
-  const { grid, w, h, point, index } = gridFor(a.group, day);
-  const cells = grid.slice();
-  const obstacles = barriers.filter((p) => p.group === a.group);
+// An itinerary has fixed barriers and day. Keep its searches local so changing
+// either setting never reuses a stale path or modifies the shared hall grid.
+function createAisleSearch() {
+  const halls = new Map();
+  const routes = new Map();
+  return (a, b, day, barriers) => {
+    if (!halls.has(a.group))
+      halls.set(a.group, hallSearch(a.group, day, barriers));
+    const search = halls.get(a.group);
+    // Reuse gate connections on adjacent legs and paths already evaluated
+    // by the stop ordering pass. Keep directions distinct for tied paths.
+    if (!routes.has(a)) routes.set(a, new Map());
+    const paths = routes.get(a);
+    if (!paths.has(b)) paths.set(b, search(a, b));
+    return paths.get(b);
+  };
+}
+
+function hallSearch(group, day, barriers) {
+  const { grid, w, h, point, index } = gridFor(group, day);
+  const obstacles = barriers.filter((p) => p.group === group);
+  const cells = obstacles.length ? grid.slice() : grid;
   for (const p of obstacles) {
-    const c = index(p);
-    for (let x = -6; x <= 6; x++)
-      for (let y = -6; y <= 6; y++)
-        if (x * x + y * y <= 36 && span(p, point(c + y * w + x)) <= 3.25)
-          cells[c + y * w + x] = 1;
+    // Allow half a step beyond the 3 m closure so a grid edge cannot cut through it.
+    const radius = 3 + step / 2,
+      limit = Math.ceil(radius / step),
+      c = index(p);
+    for (let y = -limit; y <= limit; y++)
+      for (let x = -limit; x <= limit; x++) {
+        const i = c + y * w + x;
+        if (cells[i] === 0 && span(p, point(i)) <= radius) cells[i] = 1;
+      }
   }
   function nearest(p) {
     const c = index(p);
@@ -156,36 +178,62 @@ function aisle(a, b, day, barriers) {
     }
     return selected;
   }
-  const start = nearest(a),
-    end = nearest(b);
-  if (start < 0 || end < 0) return null;
   const previous = new Int32Array(w * h),
     queue = new Int32Array(w * h);
-  queue[0] = start;
-  cells[start] = 1;
-  let count = 1;
-  for (let i = 0; i < count; i++) {
-    const here = queue[i];
-    if (here === end) {
-      const turns = [end];
-      let direction = 0;
-      for (let p = end; p !== start; p = previous[p]) {
-        const d = previous[p] - p;
-        if (direction && d !== direction) turns.push(p);
-        direction = d;
-      }
-      if (start !== end) turns.push(start);
-      const path = turns.reverse().map(point);
-      return { a, b, path, metres: length(path), kind: "aisle" };
-    }
-    for (const p of [here + 1, here - 1, here + w, here - w]) {
-      if (cells[p] !== 0) continue;
-      cells[p] = 1;
-      previous[p] = here;
-      queue[count++] = p;
-    }
+  const positions = new Map();
+  function position(p) {
+    if (!positions.has(p)) positions.set(p, nearest(p));
+    return positions.get(p);
   }
-  return null;
+  let start = -1,
+    head,
+    count;
+  return (a, b) => {
+    const source = position(a),
+      end = position(b);
+    if (source < 0 || end < 0) return null;
+    if (source !== start) {
+      start = source;
+      previous.fill(-1);
+      previous[start] = start;
+      queue[0] = start;
+      head = 0;
+      count = 1;
+    }
+    // Resume the same BFS for each successive gate or destination.
+    while (previous[end] === -1 && head < count) {
+      const here = queue[head++];
+      // Keep the original tie order without allocating a neighbour array
+      // for each of the hall's thousands of cells.
+      if (cells[here + 1] === 0 && previous[here + 1] === -1) {
+        previous[here + 1] = here;
+        queue[count++] = here + 1;
+      }
+      if (cells[here - 1] === 0 && previous[here - 1] === -1) {
+        previous[here - 1] = here;
+        queue[count++] = here - 1;
+      }
+      if (cells[here + w] === 0 && previous[here + w] === -1) {
+        previous[here + w] = here;
+        queue[count++] = here + w;
+      }
+      if (cells[here - w] === 0 && previous[here - w] === -1) {
+        previous[here - w] = here;
+        queue[count++] = here - w;
+      }
+    }
+    if (previous[end] === -1) return null;
+    const turns = [end];
+    let direction = 0;
+    for (let p = end; p !== start; p = previous[p]) {
+      const d = previous[p] - p;
+      if (direction && d !== direction) turns.push(p);
+      direction = d;
+    }
+    if (start !== end) turns.push(start);
+    const path = turns.reverse().map(point);
+    return { a, b, path, metres: length(path), kind: "aisle" };
+  };
 }
 const transit = new Set(links.flatMap(({ a, b }) => [a.id, b.id]));
 function blocked(a, b, barriers) {
@@ -205,16 +253,28 @@ function blocked(a, b, barriers) {
   });
 }
 const same = (a, b) => a.id === b.id || (a.code && a.code === b.code);
+// Keep the selected point's identity for navigation, but list every booth
+// sharing this stop in input order. Never annotate the shared desk objects.
+function mergeStop(first, next, prioritize = false) {
+  const selected = prioritize && next.priority && !first.priority ? next : first;
+  if (!first.code) return selected;
+  const names = new Set(first.names ?? [first.name]);
+  for (const name of next.names ?? [next.name]) names.add(name);
+  return names.size > 1 ? { ...selected, names: [...names] } : selected;
+}
+
 function journey(
   start,
   end,
   {
     day = 1,
     mode = "short",
+    accessible = false,
     closed = [],
     avoid = [],
     barriers = [],
     detail = true,
+    aisleSearch: aisle = createAisleSearch(),
   },
 ) {
   if (same(start, end)) return [];
@@ -223,7 +283,10 @@ function journey(
   function add(edge) {
     if (!edge) return;
     const { a, b, kind } = edge;
-    if (mode === "accessible" && (kind === "escalator" || kind === "stairs"))
+    if (
+      (accessible || mode === "accessible") &&
+      (kind === "escalator" || kind === "stairs")
+    )
       return;
     if (
       edge.id &&
@@ -309,8 +372,77 @@ function journey(
   return null;
 }
 
-// Keep both endpoints fixed. Greedy ordering avoids a factorial multi-stop
-// search on a phone. Each leg uses the shortest connected aisle/transit path.
+// Edge weights must come from the same aisle and transit graph as the
+// rendered route. All venue links are bidirectional. Populate by row to
+// let the aisle search reuse one BFS frontier for every target.
+function costMatrix(points, options) {
+  const costs = points.map(() => new Float64Array(points.length));
+  for (let i = 0; i < points.length - 1; i++) {
+    for (let j = i + 1; j < points.length; j++) {
+      if (i === 0 && j === points.length - 1) continue;
+      const edges = journey(points[i], points[j], options);
+      costs[i][j] = costs[j][i] = edges
+        ? edges.reduce((sum, edge) => sum + edge.metres, 0)
+        : Infinity;
+    }
+  }
+  return costs;
+}
+
+// Fixed endpoints, at most 10 intermediate stops. Each state stores the
+// cheapest remaining distance and the first stop of that suffix.
+function exactOrder(points, costs) {
+  const last = points.length - 1, masks = 1 << (last - 1);
+  const next = new Uint8Array(last * masks);
+  const memo = new Float64Array(last * masks).fill(-1);
+  function solve(from, mask) {
+    if (!mask) return costs[from][last];
+    const state = from * masks + mask;
+    if (memo[state] >= 0) return memo[state];
+    let best = Infinity;
+    for (let i = 1; i < last; i++) {
+      const bit = 1 << (i - 1);
+      if (!(mask & bit)) continue;
+      const value = costs[from][i] + solve(i, mask ^ bit);
+      if (value < best) {
+        best = value;
+        next[state] = i;
+      }
+    }
+    memo[state] = best;
+    return best;
+  }
+  let mask = masks - 1, from = 0;
+  if (!Number.isFinite(solve(from, mask))) return points;
+  const result = [points[0]];
+  while (mask) {
+    from = next[from * masks + mask];
+    mask ^= 1 << (from - 1);
+    result.push(points[from]);
+  }
+  return [...result, points[last]];
+}
+
+// Bounded 2-opt on a symmetric distance matrix. Neither endpoint moves.
+function improveOrder(points, costs) {
+  const indices = points.map((_, i) => i);
+  for (let pass = 0; pass < 4; pass++) {
+    let changed = false;
+    for (let i = 1; i < indices.length - 2; i++) {
+      for (let j = i + 1; j < indices.length - 1; j++) {
+        const a = indices[i - 1], b = indices[i];
+        const c = indices[j], d = indices[j + 1];
+        if (costs[a][c] + costs[b][d] + 1e-8 < costs[a][b] + costs[c][d]) {
+          indices.splice(i, j - i + 1, ...indices.slice(i, j + 1).reverse());
+          changed = true;
+        }
+      }
+    }
+    if (!changed) break;
+  }
+  return indices.map((index) => points[index]);
+}
+
 export function itinerary({
   start,
   end,
@@ -319,13 +451,30 @@ export function itinerary({
   ...settings
 }) {
   if (!start || !end) return null;
-  const pending = via.filter(
-    (v, i) =>
-      v &&
-      !same(v, start) &&
-      !same(v, end) &&
-      via.findIndex((t) => t && same(v, t)) === i,
-  );
+  const pending = [];
+  for (const point of via) {
+    if (!point) continue;
+    if (same(point, start)) {
+      start = mergeStop(start, point);
+      continue;
+    }
+    if (same(point, end)) {
+      end = mergeStop(end, point);
+      continue;
+    }
+    const index = pending.findIndex((other) => same(point, other));
+    if (index < 0) pending.push(point);
+    else pending[index] = mergeStop(pending[index], point, mode === "priority");
+  }
+  const options = { mode, ...settings, aisleSearch: createAisleSearch() };
+  const optimize = mode === "short" || mode === "accessible";
+  if (mode === "manual" || pending.length < 2)
+    return walkOrder([start, ...pending, end], options);
+  if (optimize && pending.length <= 10) {
+    const points = [start, ...pending, end];
+    return walkOrder(exactOrder(points, costMatrix(points, options)), options);
+  }
+
   const order = [start];
   while (pending.length) {
     const from = order.at(-1);
@@ -333,22 +482,35 @@ export function itinerary({
       span(p, from) +
       Math.abs(from.floor - p.floor) * 50 +
       (mode === "priority" && p.priority ? -100000 : 0) +
-      (mode === "halls" && p.group !== from.group ? 100000 : 0);
-    const next =
-      mode === "manual"
-        ? 0
-        : pending.reduce(
-            (idx, p, i) => (score(p) < score(pending[idx]) ? i : idx),
-            0,
-          );
+      (mode === "halls" && p.group !== from.group
+        ? p.group === end.group ? 200000 : 100000
+        : 0);
+    const next = pending.reduce(
+      (idx, p, i) => (score(p) < score(pending[idx]) ? i : idx),
+      0,
+    );
     order.push(...pending.splice(next, 1));
   }
   order.push(end);
+  if (!optimize) return walkOrder(order, options);
+  if (order.length <= 26)
+    return walkOrder(improveOrder(order, costMatrix(order, options)), options);
+
+  // Avoid a quadratic number of aisle searches on long shopping lists.
+  // Optimise five stops at a time, keeping the neighbouring stops fixed.
+  for (let i = 0; i < order.length - 3; i += 5) {
+    const slice = order.slice(i, i + 7);
+    order.splice(i, slice.length, ...exactOrder(slice, costMatrix(slice, options)));
+  }
+  return walkOrder(order, options);
+}
+
+function walkOrder(order, options) {
   const legs = [];
   for (let i = 1; i < order.length; i++) {
     const a = order[i - 1],
       b = order[i],
-      edges = journey(a, b, { mode, ...settings });
+      edges = journey(a, b, options);
     if (!edges) return { failed: [a, b], legs: [], order: [], metres: 0 };
     legs.push({ a, b, edges, metres: edges.reduce((n, e) => n + e.metres, 0) });
   }

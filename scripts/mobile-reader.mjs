@@ -3,11 +3,14 @@
 import { mkdir, writeFile } from "node:fs/promises";
 import { pathToFileURL } from "node:url";
 import { urlMethods } from "../src/urlMethods.js";
+import { readCompanies } from "../agent/companyReader.mjs";
 import { matches, editor } from "../agent/catalogEditor.js";
 import {
   mapRequest,
   mapTiles,
   parseCard,
+  directoryPaint,
+  directorySize,
   readCards,
   catalogPanel,
 } from "../agent/webcatalog.mjs";
@@ -21,6 +24,7 @@ async function read(input) {
       "watch",
       "next",
       "search",
+      "companies",
       "tiles",
       "mapCuts",
       "refreshFavorites",
@@ -33,6 +37,7 @@ async function read(input) {
   const login = { status: "login" };
   if (location.origin !== "https://webcatalog.circle.ms" || action === "open")
     return login;
+  if (action === "companies") return readCompanies({ next: !!input.next });
   const signedOut = () =>
     document.querySelector('input[type=password],a[href*="/account/login" i]');
   if (action === "tiles")
@@ -60,6 +65,17 @@ async function read(input) {
     }
   }
   let panel;
+  const paged =
+    input.directory === true &&
+    ["resume", "watch", "next", "search"].includes(action) &&
+    /^\/circle\/list\/?$/i.test(location.pathname);
+  const offset =
+    paged &&
+    location.href === input.directoryUrl &&
+    Number.isSafeInteger(input.offset) &&
+    input.offset >= 0
+      ? input.offset
+      : 0;
   if (action === "refreshFavorites" || action === "mapCuts") {
     panel = await catalogPanel({ ...target, action });
     if (target?.profileId) return panel;
@@ -72,13 +88,20 @@ async function read(input) {
       return signedOut() ? login : { status: "redirect" };
     }
     if (["resume", "search", "favorite"].includes(action)) {
-      const end = Date.now() + 8000;
+      // Background WebKit can finish navigation several seconds before
+      // Circle mounts even the shell. A blank document isn't an empty list.
+      // A favorite lookup also needs the cards after the header appears.
+      const start = Date.now();
+      const blank = () => !document.body?.innerText?.trim();
       while (
         !document.querySelector(selector) &&
         !signedOut() &&
-        Date.now() < end
+        Date.now() - start < 21000 &&
+        (action === "favorite" || Date.now() - start < 8000 || blank())
       )
         await wait(90);
+      if (!document.querySelector(selector) && !signedOut() && blank())
+        return { error: "官网社团列表尚未加载完成，请稍后重试" };
     }
     if (!document.querySelector(selector) && signedOut()) return login;
     if (action === "favorite") {
@@ -98,7 +121,12 @@ async function read(input) {
         return { error: "未在官网确认目标社团，请确认登录状态及摊位信息" };
       return editor({ id, patch });
     }
-    if (action === "next") {
+    if (paged) {
+      if (action === "next" && offset) {
+        await readCards({ selector, pageStart: offset, scroll: true });
+      }
+      await directoryPaint({ selector, offset, size: directorySize });
+    } else if (action === "next") {
       readCards({ selector, scroll: true });
       for (const delay of [20, 30, 40, 60, 80, 100, 120]) {
         await wait(delay);
@@ -110,16 +138,21 @@ async function read(input) {
   const frame = readCards({
     selector,
     known,
-    limit: targetIds?.length ?? 60,
+    limit: paged ? directorySize : (targetIds?.length ?? 60),
+    pageStart: paged ? offset : undefined,
+    focusId: action === "watch" ? input.focusId : undefined,
     targetIds,
   });
   if (frame.login) return login;
+  if (paged && offset && !frame.total && !frame.exhausted)
+    return { error: "官网暂未返回下一页，请稍后重试" };
   const rows = frame.cards.map(parseCard).filter(Boolean);
   if (panel) return { ...info, rows };
   return {
-    status: frame.total ? "ready" : "empty",
+    status: frame.total || frame.exhausted ? "ready" : "empty",
     rows,
     url: location.href,
+    ...(paged ? { pageSize: directorySize } : {}),
     more: frame.more,
     atStart: frame.atStart,
     visibleIds: frame.visibleIds,
@@ -131,7 +164,10 @@ export const reader = {
   script: [
     "const URL = (" + urlMethods.toString() + ")(globalThis.URL);",
     parseCard,
+    directoryPaint,
+    "const directorySize = " + directorySize + ";",
     readCards,
+    readCompanies,
     mapTiles,
     catalogPanel,
     editor,

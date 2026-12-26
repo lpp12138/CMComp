@@ -1,8 +1,18 @@
-import { legacyProgress, migrateProgress, progressLabels } from "./progress.js";
+import {
+  legacyProgress,
+  legacyPurchased,
+  migrateProgress,
+  progressLabels,
+} from "./progress.js";
+import { withCompanyArt } from "./companyArt.js";
 import { publicLink, shareFields } from "./circle.js";
+import { tr } from "./i18n.js";
 
 export const rowKey = (b) =>
-  b.sourceId || JSON.stringify([b.name, b.day, b.hall, b.space]);
+  b.sourceId ||
+  (/^corp-[123]-ms-\d+$/.test(b.id)
+    ? b.id
+    : JSON.stringify([b.name, b.day, b.hall, b.space]));
 // The same stall can be imported from Circle, the venue map, or a hand-written list.
 // Never fold case: Japanese catalogs assign different blocks to A and a.
 export function boothKey({ day = 1, hall = "", space = "", name }) {
@@ -24,6 +34,7 @@ export function sharedFields(b) {
 
 export function itemFields(i) {
   const { id, boothId, name, price, quantity } = i;
+  const purchased = legacyPurchased(i);
   return {
     id,
     boothId,
@@ -32,14 +43,52 @@ export function itemFields(i) {
     quantity,
     ...(i.limit ? { limit: i.limit } : {}),
     ...(i.bundle ? { bundle: i.bundle } : {}),
-    ...(i.purchased != null ? { purchased: i.purchased } : {}),
+    ...(purchased != null ? { purchased } : {}),
   };
+}
+
+export class TeamItemConflict extends Error {}
+
+function teamItemsByBooth(personal, chosen, previous) {
+  const result = new Map();
+  if (!previous) return result;
+  const remote = new Map(previous.booths.map((b) => [b.id, b]));
+  const local = new Map(personal.booths.map((b) => [b.id, b]));
+  const targets = new Map();
+  for (const item of previous.items) {
+    if (!item.id?.startsWith("team-")) continue;
+    const old = remote.get(item.boothId);
+    if (!old || !chosen.has(rowKey(old))) continue;
+    if (!targets.has(old.id)) {
+      const key = rowKey(old);
+      const exact = local.get(old.id);
+      if (exact && rowKey(exact) === key) targets.set(old.id, exact);
+      else {
+        const matches = personal.booths.filter((b) => rowKey(b) === key);
+        if (
+          matches.length > 1 ||
+          (matches.length && previous.booths.some((b) => b !== old && rowKey(b) === key))
+        )
+          throw new TeamItemConflict(
+            tr("队伍商品匹配到多个摊位，请核对重复摊位后再发布。") +
+              ` D${old.day} · ${old.hall} ${old.space} ${old.name}`,
+          );
+        targets.set(old.id, matches[0]);
+      }
+    }
+    const target = targets.get(old.id);
+    if (!target) continue; // Remote-only rows are copied in full below.
+    if (!result.has(target.id)) result.set(target.id, []);
+    result.get(target.id).push({ ...item, boothId: target.id });
+  }
+  return result;
 }
 
 export function makeTable(personal, chosen, previous, withNotes) {
   const booths = [],
     items = [];
   const localKeys = new Set(personal.booths.map(rowKey));
+  const teamItems = teamItemsByBooth(personal, chosen, previous);
   for (const b of personal.booths) {
     if (!chosen.has(rowKey(b))) continue;
     const { id, color, sourceId } = b;
@@ -48,6 +97,9 @@ export function makeTable(personal, chosen, previous, withNotes) {
     booths.push({
       ...sharedFields(b),
       progress: state.progress,
+      ...(state.progress === "queued" && !state.progressAt && state.progressBy
+        ? { progressBy: state.progressBy }
+        : {}),
       progressNote: state.progressNote || "",
       progressAt: b.progressAt || "",
       id,
@@ -56,13 +108,8 @@ export function makeTable(personal, chosen, previous, withNotes) {
       note: withNotes ? b.note : "",
     });
     items.push(...products.map(itemFields));
-    for (const i of previous?.items || [])
-      if (
-        i.boothId === id &&
-        i.id?.startsWith("team-") &&
-        !products.some((row) => row.id === i.id)
-      )
-        items.push(i);
+    for (const i of teamItems.get(id) || [])
+      if (!products.some((row) => row.id === i.id)) items.push(i);
   }
   // Preserve rows maintained solely on other devices, including their progress edits.
   for (const b of previous?.booths || []) {
@@ -94,14 +141,17 @@ export function combined(repo, login, records, teamId, event = "C109") {
     const id = boothKey(b),
       current = latest.get(id);
     if (!Object.hasOwn(progressLabels, b.progress)) return;
-    const score = JSON.stringify([
-      b.progressAt || "",
-      b.progress === "pending" ? 0 : 1,
-      owner,
-    ]);
-    if (!current || score > current.score)
+    const parsed = Date.parse(b.progressAt);
+    const score = Number.isFinite(parsed) ? parsed : -Infinity;
+    const tie = JSON.stringify([b.progress === "pending" ? 0 : 1, owner]);
+    if (
+      !current ||
+      score > current.score ||
+      (score === current.score && tie > current.tie)
+    )
       latest.set(id, {
         score,
+        tie,
         progress: b.progress,
         progressBy:
           b.progressAt || b.progress !== "pending" ? b.progressBy || owner : "",
@@ -117,7 +167,9 @@ export function combined(repo, login, records, teamId, event = "C109") {
     )
       throw Error(owner + " 的表格版本不兼容");
     const migrated = migrateProgress({
-      booths: table.booths.map((b) => ({ ...b })),
+      booths: table.booths.map((b) => ({
+        ...(event === "C109" ? withCompanyArt(b) : b),
+      })),
       items: table.items.map((i) => ({ ...i })),
     });
     const ids = new Map();
@@ -143,6 +195,10 @@ export function combined(repo, login, records, teamId, event = "C109") {
         booths.push(entry);
       }
       const entry = groups.get(id);
+      if (b.corporate) {
+        entry.corporate = true;
+        if (b.boothId && !entry.boothId) entry.boothId = b.boothId;
+      }
       if (!entry.owners.includes(owner)) entry.owners.push(owner);
       for (const key of [
         "socialUrl",
@@ -178,7 +234,7 @@ export function combined(repo, login, records, teamId, event = "C109") {
   for (const b of booths) {
     const selected = latest.get(b.id);
     if (selected) {
-      const { score, ...progress } = selected;
+      const { score, tie, ...progress } = selected;
       Object.assign(b, progress);
     }
   }

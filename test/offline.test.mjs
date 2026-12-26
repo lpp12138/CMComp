@@ -102,3 +102,128 @@ for (const scope of ["/", "/CMComp/"]) {
     },
   );
 }
+
+test("library, details and explicit downloads reuse a legacy menu without the retired worker", async (t) => {
+  const browser = await openBrowser(t);
+  if (!browser) return;
+  const { build } = await import("vite");
+  const { output } = await build({
+    logLevel: "error",
+    envFile: false,
+    build: { write: false },
+  });
+  const files = new Map(output.map((f) => ["/" + f.fileName, f]));
+  const host = await serve(t, (req, res) => {
+    if (req.url.startsWith("/api/")) {
+      res.setHeader("Content-Type", "application/json");
+      return res.end("{}");
+    }
+    const file = files.get(req.url === "/" ? "/index.html" : req.url);
+    if (!file) {
+      res.statusCode = 404;
+      return res.end();
+    }
+    res.setHeader(
+      "Content-Type",
+      file.fileName.endsWith(".js")
+        ? "text/javascript"
+        : "text/" + file.fileName.split(".").pop(),
+    );
+    res.end(file.code || file.source);
+  });
+  const page = await browser.newPage({
+    locale: "zh-CN",
+    serviceWorkers: "block",
+    viewport: { width: 1280, height: 800 },
+  });
+  page.setDefaultTimeout(8000);
+  const external = [];
+  await page.route("**/*", (r) => {
+    if (
+      r
+        .request()
+        .url()
+        .startsWith(host + "/")
+    )
+      return r.continue();
+    external.push(r.request().url());
+    return r.abort();
+  });
+  await page.addInitScript(() =>
+    Object.defineProperty(navigator, "onLine", { value: false }),
+  );
+  await page.goto(host);
+  await page.locator(".cv-find").waitFor();
+  await page.evaluate(async () => {
+    const url = "https://example.org/menu.png";
+    const cache = await caches.open("cmcomp-images-v1:/");
+    const canvas = document.createElement("canvas");
+    canvas.width = 100;
+    const blob = await new Promise((resolve) => canvas.toBlob(resolve));
+    await cache.put(url, new Response(blob));
+    const open = indexedDB.open("cmcomp-personal", 1);
+    await new Promise((resolve) => (open.onsuccess = resolve));
+    const db = open.result,
+      tx = db.transaction("workspace", "readwrite");
+    tx.objectStore("workspace").put(
+      {
+        event: "C109",
+        maps: {},
+        items: [],
+        booths: [
+          {
+            id: "sample",
+            name: "Test Menu",
+            day: 1,
+            hall: "东1",
+            space: "イ29a",
+            marked: true,
+            imageUrl: url,
+          },
+        ],
+      },
+      "C109",
+    );
+    await new Promise((resolve) => (tx.oncomplete = resolve));
+    db.close();
+  });
+  const button = (name) =>
+    page.getByRole("button", { name, exact: true }).first();
+  const check = async () => {
+    await page.reload();
+    await button("品书库").click();
+    await page.waitForFunction(
+      () => document.querySelector(".gallery .entry img")?.naturalWidth === 100,
+    );
+    await page
+      .locator(".entry strong")
+      .filter({ hasText: "Test Menu" })
+      .first()
+      .click();
+    await page.waitForFunction(
+      () =>
+        document.querySelector("dialog[open] img.poster")?.naturalWidth === 100,
+    );
+    await page.keyboard.press("Escape");
+  };
+  await check();
+  await page.locator(".bar .agent-link").click();
+  await page.locator("#tab-cache").click();
+  await page.setViewportSize({ width: 320, height: 680 });
+  await button("下载缺少的图片").click();
+  await page.getByText("离线资料已备妥", { exact: true }).waitFor();
+  assert.ok(
+    await page
+      .locator("#panel-cache")
+      .evaluate((el) => el.scrollWidth <= el.clientWidth),
+  );
+  await button("清空图片缓存").click();
+  await page.getByText("图片缓存已清空", { exact: true }).waitFor();
+  assert.equal(
+    await page.evaluate(() => caches.has("cmcomp-images-v1:/")),
+    false,
+  );
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await check();
+  assert.ok(!external.includes("https://example.org/menu.png"));
+});

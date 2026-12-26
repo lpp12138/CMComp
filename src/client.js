@@ -1,3 +1,5 @@
+import { tr } from "./i18n.js";
+import { teamEndpoint } from "./teamEndpoint.js";
 import { eventKey, activeEvent, dayNumbers } from "./events.js";
 import { pages } from "./runtime.js";
 import Papa from "papaparse";
@@ -42,10 +44,7 @@ export function teamRoot() {
   return localStorage[eventKey("cmcomp.server")] ?? defaultRoot ?? "";
 }
 export function normalizeServer(url) {
-  const value = new URL(url.trim() || location.origin);
-  if (!["http:", "https:"].includes(value.protocol))
-    throw Error("请填写服务器网址");
-  return value.origin;
+  return teamEndpoint(url.trim());
 }
 export async function api(
   path,
@@ -53,13 +52,15 @@ export async function api(
   data,
   token = localStorage[eventKey("cmcomp.token")],
   root = teamRoot(),
+  confirmed,
 ) {
   if (token === local) return personalApi(path, method, data);
-  const res = await fetch(root + "/api/" + path, {
+  const res = await fetch(teamEndpoint(root) + "/api/" + path, {
     signal: AbortSignal.timeout(45000),
     method,
     headers: {
       ...(token ? { Authorization: "Bearer " + token } : {}),
+      ...(confirmed ? { "X-CMComp-Ack": confirmed } : {}),
       "Content-Type": "application/json",
     },
     body: JSON.stringify(data),
@@ -78,11 +79,13 @@ export async function api(
   if (!res.ok)
     throw Object.assign(new Error(value?.error || "操作失败"), {
       status: res.status,
+      reason: value?.reason,
       retryable: res.status === 429 || res.status >= 500,
     });
   return value;
 }
-export const yen = (n) => "¥" + n.toLocaleString("ja-JP");
+export const yen = (n) =>
+  Number.isSafeInteger(n) ? "¥" + n.toLocaleString("ja-JP") : tr("金额超限");
 export function parseRows(text, catalog = false, event = activeEvent()) {
   const days = dayNumbers(event).map(String);
   const { data, errors } = Papa.parse(text.trim(), {
@@ -93,7 +96,11 @@ export function parseRows(text, catalog = false, event = activeEvent()) {
     throw Error("请按模板使用逗号或制表符分隔各列");
   if (data[0][0] === "Header" && data[0][1] === "ComicMarketCD-ROMCatalog")
     throw Error("这是官方收藏文件，请从 Circle.ms 面板导入。");
-  if (data[0][0].match(/^(name|社团名|サークル名)$/i)) data.shift();
+  if (
+    /^(name|circle name|社团名|社團名|サークル名|서클명)$/i.test(data[0][0].trim()) &&
+    /^(day|天数|天數|参加日|日目|日付|참가일)$/i.test(data[0][1]?.trim())
+  )
+    data.shift();
   return data.map(
     (
       [

@@ -136,10 +136,38 @@ export function reasoningPolicy({
   };
 }
 
+// Validate the entire turn before handing any of its calls to a tool loop.
+// A truncated second call must not leave an executable first write.
+function validCalls(calls) {
+  if (!Array.isArray(calls)) return false;
+  const ids = new Set();
+  return calls.every((call) => {
+    const fn = call?.function;
+    if (
+      typeof call?.id !== "string" ||
+      !call.id.trim() ||
+      ids.has(call.id) ||
+      (call.type != null && call.type !== "function") ||
+      typeof fn?.name !== "string" ||
+      !fn.name.trim() ||
+      typeof fn.arguments !== "string"
+    )
+      return false;
+    ids.add(call.id);
+    try {
+      const args = JSON.parse(fn.arguments);
+      return args !== null && typeof args === "object" && !Array.isArray(args);
+    } catch {
+      return false;
+    }
+  });
+}
+
 export async function complete(
   { base, key, model, messages, tools, expandEffort, reasoningEffort },
   signal,
 ) {
+  if (signal?.aborted) throw Error("已取消");
   if (!model?.trim()) throw Error("请填写模型名称");
   const url = chatURL(base);
   const grok = interactiveGrok(url, model);
@@ -154,6 +182,11 @@ export async function complete(
         ? 90000
         : 60000,
   );
+  function checkAbort(err) {
+    if (signal?.aborted) throw Error("已取消");
+    if (timeout.aborted || err?.name === "TimeoutError")
+      throw Error("模型请求超时");
+  }
   const response = await fetch(url, {
     redirect: "error",
     signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
@@ -173,20 +206,27 @@ export async function complete(
       stream: false,
     }),
   }).catch((err) => {
-    throw Error(
-      signal?.aborted
-        ? "已取消"
-        : err.name === "TimeoutError"
-          ? "模型请求超时"
-          : "无法连接模型，请核对接口和服务状态",
-    );
+    checkAbort(err);
+    throw Error("无法连接模型，请核对接口和服务状态");
   });
+  checkAbort();
+  async function readBody() {
+    const data = await response.json().catch((err) => {
+      checkAbort(err);
+      if (!response.ok) return null;
+      if (err?.name === "SyntaxError")
+        throw Error("未收到有效回复，模型接口返回的 JSON 格式有误");
+      throw Error("模型回复传输中断，请重试");
+    });
+    checkAbort();
+    return data;
+  }
   if (
     [400, 422].includes(response.status) &&
     expandEffort === undefined &&
     Object.keys(policy.params).length
   ) {
-    const error = await response.json().catch(() => null);
+    const error = await readBody();
     if (
       /reasoning|thinking/i.test(
         [error?.error?.param, error?.error?.message, error?.message].join(" "),
@@ -204,12 +244,24 @@ export async function complete(
             ? "，请检查接口路径及模型名称"
             : ""),
     );
-  const data = await response.json().catch(() => {
-    if (signal?.aborted) throw Error("已取消");
-    if (timeout.aborted) throw Error("模型请求超时");
-    return null;
-  });
-  const message = data?.choices?.[0]?.message;
+  const data = await readBody();
+  const choice = data?.choices?.[0];
+  const message = choice?.message;
+  const reason = choice?.finish_reason;
+  if (["length", "max_tokens"].includes(reason))
+    throw Error("模型回复不完整，请缩小范围后重试");
+  if (
+    data?.error ||
+    choice?.error ||
+    (message?.role != null && message.role !== "assistant") ||
+    ["error", "content_filter", "network_error", "sensitive"].includes(reason)
+  )
+    throw Error("模型未能完成回复，请核对接口和服务状态");
+  if (
+    (message?.tool_calls != null && !validCalls(message.tool_calls)) ||
+    (reason === "tool_calls" && !message?.tool_calls?.length)
+  )
+    throw Error("模型返回了无效的工具调用，请核对模型和接口");
   const text = typeof message?.content === "string" ? message.content : "";
   if (!text.trim() && !message?.tool_calls?.length)
     throw Error(

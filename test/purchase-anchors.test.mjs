@@ -6,13 +6,13 @@ test("desk labels separate sides, combine identical requests and exclude filtere
   const data = {
     camera: { x: 0, y: 0, k: 10 },
     size: { w: 400, h: 200 },
-    layers: {},
+    layers: { colors: true },
     tables: [{ x: 0, y: 0, w: 4, h: 4, code: "ケ54", cell: {} }],
     marked: new Map([
       [
         "ケ54",
         [
-          { id: "b", space: "ケ54b", day: 1 },
+          { id: "b", color: 5, space: "ケ54b", day: 1 },
           { id: "a", space: "ケ54a", day: 1 },
         ],
       ],
@@ -25,8 +25,19 @@ test("desk labels separate sides, combine identical requests and exclude filtere
     ],
   };
   assert.deepEqual(purchaseAnchors(data), [
-    { x: 190, y: 100, halfW: 10, halfH: 20, title: "ケ54a", lines: ["本 ×3"] },
     {
+      id: "a",
+      color: "#695ddf",
+      x: 190,
+      y: 100,
+      halfW: 10,
+      halfH: 20,
+      title: "ケ54a",
+      lines: ["本 ×3"],
+    },
+    {
+      id: "b",
+      color: "#00afad",
       x: 210,
       y: 100,
       halfW: 10,

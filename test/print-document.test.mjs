@@ -43,3 +43,25 @@ test("page splits read left-to-right and keep the original crop centered on resi
   const p = resizePage(pieces[2], 0.5);
   assert.deepEqual(p, { x: 10, y: 25, w: 40, h: 80 });
 });
+
+test("changing the document paper refits oriented pages and preserves each crop and page order", () => {
+  const rect = { x: 3, y: 5, w: 60, h: 22 };
+  let deck = {
+    active: 0,
+    paper: "A4",
+    pages: [
+      { id: 1, rect, orientation: "tall" },
+      { id: 2, rect },
+    ],
+  };
+  deck = editDeck(deck, { type: "paper", paper: "A5" });
+  const tall = deck.pages[0].rect;
+  assert.equal(tall.w / tall.h, (148 - 16) / (210 - 16));
+  assert.equal(deck.pages[1].rect, rect);
+  deck = editDeck(deck, { type: "move", from: 0, to: 1 });
+  assert.equal(deck.paper, "A5");
+  deck = editDeck(deck, { type: "paper", paper: "Letter" });
+  assert.equal(deck.pages[1].originalRect, rect);
+  deck = editDeck(deck, { type: "paper", paper: "A5" });
+  assert.deepEqual(deck.pages[1].rect, tall);
+});

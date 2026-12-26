@@ -32,6 +32,12 @@
   border-color: var(--blue);
   background: white;
 }
+@media (forced-colors: active) {
+  .discovery-search:focus-within {
+    outline: 2px solid Highlight;
+    outline-offset: 2px;
+  }
+}
 .discovery-search svg {
   flex: none;
 }

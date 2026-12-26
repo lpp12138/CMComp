@@ -24,3 +24,32 @@ test("catalog rows are unmarked with optional metadata", () => {
     /官方/,
   );
 });
+
+test("team invites, saved endpoints and streams share the same transport rules", async (t) => {
+  const { normalizeServer, api } = await import("../src/client.js");
+  const { watchTeam } = await import("../src/teamBoard.js");
+  const calls = [];
+  t.mock.method(globalThis, "fetch", async (url) => {
+    calls.push(url);
+    return Response.json({});
+  });
+  const remote = "http://team.example.org";
+  assert.throws(() => normalizeServer(remote), { code: "TEAM_HTTPS_REQUIRED" });
+  await assert.rejects(api("team", "GET", undefined, "dummy", remote), /HTTPS/);
+  watchTeam(remote, "dummy", () => {})();
+  assert.deepEqual(calls, []);
+  for (const root of [
+    "http://127.0.0.1:4318",
+    "http://localhost",
+    "http://[::1]",
+    "https://team.example.org/prefix",
+  ]) {
+    assert.equal(normalizeServer(root + "/"), root);
+    await api("team", "GET", undefined, "dummy", root);
+    watchTeam(root, "dummy", () => {})();
+    assert.deepEqual(calls.splice(0), [
+      root + "/api/team",
+      root + "/api/stream",
+    ]);
+  }
+});

@@ -3,14 +3,24 @@ import { assessMenus } from "../agent/assess.js";
 const sixHours = 6 * 3600_000;
 const prefix = "cmcomp.scan.";
 const memory = new Map();
+let nextPrune = 0;
+function schedulePrune() {
+  if (Date.now() < nextPrune) return;
+  nextPrune = Infinity;
+  if (typeof requestIdleCallback === "function")
+    requestIdleCallback(prune, { timeout: 10000 });
+  else setTimeout(prune, 1000);
+}
 function prune() {
+  const now = Date.now();
+  nextPrune = now + 3600_000;
   for (const [key, value] of memory)
-    if (value.until <= Date.now()) memory.delete(key);
+    if (value.until <= now) memory.delete(key);
   try {
     for (const key of Object.keys(localStorage)) {
       if (!key.startsWith(prefix)) continue;
       try {
-        if (JSON.parse(localStorage[key])?.until > Date.now()) continue;
+        if (JSON.parse(localStorage.getItem(key))?.until > now) continue;
       } catch {}
       localStorage.removeItem(key);
     }
@@ -65,8 +75,8 @@ async function bluesky(handle, signal) {
   const url =
     "https://public.api.bsky.app/xrpc/app.bsky.feed.getAuthorFeed?filter=posts_no_replies&limit=30&actor=" +
     actor;
-  while (cached("bsky")) {
-    const ms = (cached("bsky")?.until || 0) - Date.now();
+  for (let limit = cached("bsky"); limit; limit = cached("bsky")) {
+    const ms = limit.until - Date.now();
     if (ms > 15000) throw Error("Bluesky 已限流");
     await wait(ms, signal);
   }
@@ -112,7 +122,7 @@ async function bluesky(handle, signal) {
 
 export async function browserScan({ booths, event }, readX, signal) {
   signal?.throwIfAborted();
-  prune();
+  schedulePrune();
   const blocked = new Set();
   const results = [];
   let left = 10;
@@ -145,7 +155,7 @@ export async function browserScan({ booths, event }, readX, signal) {
         signal?.throwIfAborted();
         const candidates = feed.filter((p) =>
           /品書|しながき|品がき|menu|頒布物|価格表|お品かき|ラインナップ/i.test(
-            p.text.normalize("NFKC"),
+            (p.text ?? "").normalize("NFKC"),
           ),
         );
         entry = { until: Date.now() + sixHours, candidates };

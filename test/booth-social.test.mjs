@@ -153,3 +153,156 @@ test("partial profiles keep personal sites and add other official links", async 
   ]);
   assert.equal(saved.menuUrl, social.menuUrl);
 });
+
+test("profile refresh replaces cached details but preserves concurrent edits", async () => {
+  const booth = await personalApi("booths", "POST", {
+    ...at,
+    author: "Old",
+    description: "Old description",
+  });
+  const request = async () => {
+    await personalApi("booths/" + booth.id, "PATCH", { description: "Edited" });
+    return {
+      status: "ready",
+      rows: [
+        { ...at, name: "Updated", author: "New", description: "Official" },
+      ],
+    };
+  };
+  assert.equal(await fetchBoothSocial({ booth, request }), true);
+  const saved = (await personalApi("team")).booths.find(
+    (b) => b.id === booth.id,
+  );
+  assert.equal(saved.name, "Updated");
+  assert.equal(saved.author, "New");
+  assert.equal(saved.description, "Edited");
+});
+
+test("repeated profile links skip the workspace transaction, including X aliases", async () => {
+  const booth = { ...social, id: "already-linked" };
+  for (const [i, links] of [
+    [profile, "https://pixiv.net/users/99"],
+    ["https://twitter.com/TEST/"],
+  ].entries()) {
+    const changed = await fetchBoothSocial({
+      booth: { ...booth, id: booth.id + i },
+      request: async () => ({
+        status: "ready",
+        rows: [{ ...at, socialUrls: links }],
+      }),
+      api: () => assert.fail("duplicate links must not open IndexedDB"),
+    });
+    assert.equal(changed, false);
+  }
+});
+
+test("duplicate links do not suppress an author update", async () => {
+  const booth = { ...at, socialUrl: profile, id: "new-author" };
+  const changed = await fetchBoothSocial({
+    booth,
+    request: async () => ({
+      status: "ready",
+      rows: [{ ...at, socialUrl: profile, author: "New" }],
+    }),
+    api: async (route, method, data) => {
+      assert.equal(route, "booth-social");
+      assert.equal(method, "PATCH");
+      assert.deepEqual(data.previousLinks, [profile]);
+      assert.deepEqual(data.fields.author, { previous: "", value: "New" });
+      return { changed: true };
+    },
+  });
+  assert.equal(changed, true);
+});
+
+test("links in a new description do not hide other profile links or override a concurrent edit", async () => {
+  const links = [
+    profile,
+    "https://www.pixiv.net/users/99",
+    "https://test.booth.pm/",
+    "https://test.fanbox.cc/",
+  ];
+  const description = "Artist " + profile;
+  const personal = "https://x.com/Edited";
+  for (const edit of [false, true]) {
+    const booth = await personalApi("booths", "POST", {
+      ...at,
+      note: "keep",
+      description: "Old https://x.com/Old",
+    });
+    const request = async () => {
+      if (edit)
+        await personalApi("booths/" + booth.id, "PATCH", {
+          socialUrl: personal,
+        });
+      return {
+        status: "ready",
+        rows: [{ ...at, description, socialUrls: links }],
+      };
+    };
+    assert.equal(await fetchBoothSocial({ booth, request }), true);
+    const saved = (await personalApi("team")).booths.find(
+      (b) => b.id === booth.id,
+    );
+    assert.equal(saved.note, "keep");
+    assert.equal(saved.description, description);
+    assert.equal(saved.socialUrl, edit ? personal : profile);
+    assert.deepEqual(saved.socialUrls ?? [], edit ? [] : links);
+  }
+});
+
+test("only explicit profiles trigger enrichment while credited links remain visible", async () => {
+  const owner = "https://www.pixiv.net/users/78";
+  const guest = "https://x.com/guest";
+  const lookups = [];
+  for (const [index, fields] of [
+    { socialUrl: guest, socialUrls: [guest, owner], profileUrls: [owner] },
+    { socialUrl: owner },
+    { socialUrl: guest, profileUrls: [] },
+    {},
+  ].entries()) {
+    const booth = { ...at, id: "credits-" + index };
+    const displayed = [];
+    const row = { ...at, description: "Guest " + guest, ...fields };
+    await fetchBoothSocial({
+      booth,
+      request: async () => ({ status: "ready", rows: [row] }),
+      api: async (_, __, { links }) => {
+        displayed.push(...links);
+        return { changed: true, committedLinks: links };
+      },
+      enrich: ({ links }) => {
+        lookups.push(links);
+        return [];
+      },
+    });
+    assert.ok(displayed.includes(guest));
+  }
+  assert.deepEqual(lookups, [[owner], [owner]]);
+});
+
+test("failed cross-platform reads and writes can retry immediately without losing the official result", async () => {
+  const booth = { ...at, id: "cross-retry" };
+  const failures = [];
+  let count = 0;
+  const read = () =>
+    fetchBoothSocial({
+      booth,
+      request: async () => ({ status: "ready", rows: [social] }),
+      onUnavailable: (stage) => failures.push(stage),
+      api: async (_, __, { links, returnLinks }) => {
+        if (!returnLinks && count === 2) throw new Error("write failed");
+        return { changed: true, committedLinks: links };
+      },
+      enrich: () => {
+        if (++count === 1) throw new Error("lookup failed");
+        return ["https://skeb.jp/@Test"];
+      },
+    });
+  assert.equal(await read(), true);
+  assert.equal(await read(), true);
+  assert.equal(await read(), true);
+  assert.equal(await read(), false);
+  assert.equal(count, 3);
+  assert.deepEqual(failures, ["cross", "cross"]);
+});

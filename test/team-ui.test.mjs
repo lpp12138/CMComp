@@ -1,3 +1,4 @@
+import { mockCatalogExtension } from "./catalog-extension-fixture.mjs";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { once } from "node:events";
@@ -109,6 +110,10 @@ test("手机邀请入队、跨成员推送、离线重连、同步个人需求�
   await click(host, "队伍列表");
   await visible(host, "第一项");
   const guest = await member(390);
+  await mockCatalogExtension(guest);
+  await guest.route("**/api/agent/webcatalog", (route) =>
+    route.fulfill({ json: { status: "empty", rows: [] } }),
+  );
   const writes = [];
   app.on("request", (request) => {
     if (request.method !== "GET")
@@ -127,6 +132,13 @@ test("手机邀请入队、跨成员推送、离线重连、同步个人需求�
 
   const phases = guest.locator(".team-phases");
   const query = guest.locator(".team-filters input");
+  const clear = guest.locator(".team-filters .team-clear");
+  assert.equal(await clear.count(), 0);
+  await query.fill("第一项");
+  await visible(guest, "第一项");
+  await clear.tap();
+  assert.equal(await query.inputValue(), "");
+  assert.equal(await clear.count(), 0);
   await query.fill("第一项");
   await phases.getByRole("button", { name: /在排.*1/ }).click();
   await click(guest, "摊位地图");
@@ -177,6 +189,7 @@ test("手机邀请入队、跨成员推送、离线重连、同步个人需求�
     await dialog.locator('[name="space"]').fill("1111");
     await dialog.locator('button[type="submit"].primary').tap();
     await visible(guest.locator(".company-grid"), "Demo Booth");
+    await guest.locator('.company-grid a[href*=".pdf#page=10"]').waitFor();
   }
   await guest.getByPlaceholder("企业名称或摊位号").fill("Demo Booth");
   async function addItem(name) {
@@ -240,7 +253,7 @@ test("personal pick to team purchase on two phones, including failed share retry
     localStorage["cmcomp.token"] = key;
   }, token);
   await buyer.goto(base);
-  await buyer.locator(".bar nav button:visible").nth(2).tap();
+  await buyer.locator(".bar nav").getByRole("button", { name: "Team list", exact: true }).tap();
   await buyer.locator(".team-filters").waitFor();
   await picker.goto(
     base + "/?join=" + code + "&server=" + encodeURIComponent(base),
@@ -304,15 +317,15 @@ test("personal pick to team purchase on two phones, including failed share retry
   await map.locator("button.p-queued").tap();
   await map.locator("button.p-queued[aria-pressed=true]").waitFor();
   await visible(card.locator(".shared-progress .p-queued"), /甲/);
-  await picker.locator(".bar nav button:visible").nth(2).tap();
+  await picker.locator(".bar nav").getByRole("button", { name: "队伍列表", exact: true }).tap();
   await visible(picker, /修改人 甲/);
   await map.locator("button.p-bought").tap();
   await picker.locator(".mr-team button.p-bought[aria-pressed=true]").waitFor();
-  await buyer.locator(".bar nav button:visible").nth(2).tap();
+  await buyer.locator(".bar nav").getByRole("button", { name: "Team list", exact: true }).tap();
   await buyer.locator(".team-clear").waitFor();
   assert.equal(await buyer.locator(".team-filters input").inputValue(), "book");
   await buyer.locator(".team-clear").tap();
-  await buyer.locator(".bar nav button:visible").nth(3).tap();
+  await buyer.locator(".bar nav").getByRole("button", { name: "Shopping", exact: true }).tap();
   await buyer.locator(".order-locate").tap();
   await map.locator("button.p-bought[aria-pressed=true]").waitFor();
   assert.equal((await snapshot()).booths[0].progress, "bought");
@@ -492,5 +505,163 @@ test("one booth keeps several items, bundles, members and per-item purchases sep
     boothId,
   );
   await dialog.locator(".dialogtitle button").tap();
+  assert.deepEqual(errors, []);
+});
+
+test("a saved remote HTTP server offers the team address editor without sending credentials", async (t) => {
+  const context = await setup(t);
+  if (!context) return;
+  const { base, member, errors } = context;
+  const page = await member(390);
+  const outgoing = [];
+  page.on("request", (req) => {
+    if (req.url().startsWith("http://team.invalid/")) outgoing.push(req.url());
+  });
+  await page.addInitScript(() => {
+    localStorage["cmcomp.mode"] = "team";
+    localStorage["cmcomp.token"] = "dummy";
+    localStorage["cmcomp.server"] = "http://team.invalid";
+  });
+  await page.goto(base);
+  await click(page, "更改队伍服务器");
+  const server = page.locator('dialog input[name="server"]');
+  await server.waitFor();
+  assert.equal(await server.inputValue(), "http://team.invalid");
+  assert.deepEqual(outgoing, []);
+  assert.deepEqual(errors, []);
+});
+
+test("offline edits to a deleted booth can be reviewed and dismissed after reconnect", async (t) => {
+  const context = await setup(t);
+  if (!context) return;
+  const { api, base, member, token, errors } = context;
+  const { id } = await api("booths", token, {
+    day: 1, hall: "东1", space: "A01", name: "Fixture",
+  });
+  await api("items", token, { name: "Book", boothId: id });
+  const page = await member(390);
+  await page.addInitScript((key) => {
+    localStorage["cmcomp.mode"] = "team";
+    localStorage["cmcomp.token"] = key;
+  }, token);
+  await page.goto(base);
+  await click(page, "队伍列表");
+  await visible(page, "Book");
+  await page.context().setOffline(true);
+  await visible(page, /离线中.*队伍/);
+  await click(page, "在排");
+  await page.locator(".p-queued[aria-pressed=true]").first().waitFor();
+  const deleted = await fetch(base + "/api/booths/" + id, {
+    method: "DELETE", headers: { Authorization: "Bearer " + token },
+  });
+  assert.equal(deleted.status, 200);
+  await page.context().setOffline(false);
+  const message = page.getByText(/未同步的更改已保留在本机/).first();
+  await message.waitFor();
+  await page.reload();
+  await message.click();
+  await page.locator("details.sync-note pre").filter({ hasText: "queued" }).waitFor();
+  await click(page, "删除这条本机记录");
+  await message.waitFor({ state: "detached" });
+  assert.deepEqual(errors, []);
+});
+
+test("corporate tab reads the signed-in viewport, preserves personal stars and clears session images on login loss", async (t) => {
+  const context = await setup(t);
+  if (!context) return;
+  const { base, member, errors } = context;
+  const page = await member(390);
+  const requests = [];
+  let login = false;
+  await mockCatalogExtension(page);
+  await page.route("**/api/agent/webcatalog", async (route) => {
+    const body = route.request().postDataJSON();
+    if (body.action !== "companies")
+      return route.fulfill({ json: { status: "idle", rows: [] } });
+    requests.push(body.next);
+    const boothId = body.next ? "12" : "11";
+    const row = {
+      boothId,
+      space: "",
+      hall: "",
+      name: "Example " + boothId,
+      circleUrl: "https://webcatalog.circle.ms/booth/" + boothId,
+      thumbnailUrl:
+        "data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw==",
+    };
+    return route.fulfill({
+      json: login
+        ? { status: "login", rows: [] }
+        : { status: "ready", rows: [row], more: !body.next },
+    });
+  });
+  await page.goto(base);
+  await click(page.locator(".top .days"), "企业摊");
+  const grid = page.locator(".company-grid");
+  await visible(grid, "Example 11");
+  await grid.locator("img").first().waitFor();
+  assert.equal(await grid.locator('a[href$="/booth/11"]').count(), 1);
+  await page.mouse.wheel(0, 500);
+  await visible(grid, "Example 12");
+  assert.deepEqual(requests, [false, true]);
+  await click(grid, "星标 Example 11");
+  await button(grid, "取消星标 Example 11").waitFor();
+  await visible(grid, "Example 12");
+  login = true;
+  await click(page.locator(".company-session"), "刷新");
+  await visible(page, "登录 Circle.ms 后自动读取企业摊");
+  assert.equal(await grid.locator("img").count(), 0);
+  await visible(grid, "Example 11");
+  assert.equal(await grid.getByText("Example 12").count(), 0);
+  const pin = 'a[href="https://webcatalog.circle.ms/map?boothId=11&hall=c1"]';
+  await grid.locator(pin).waitFor();
+  await grid.locator(".company-name").click();
+  await page.locator("dialog[open]").locator(pin).waitFor();
+  assert.deepEqual(errors, []);
+});
+
+test("team import reports stored count", async (t) => {
+  const { member, base, token, snapshot } = await setup(t);
+  const host = await member(1280);
+  await host.addInitScript((key) => {
+    localStorage["cmcomp.mode"] = "team";
+    localStorage["cmcomp.token"] = key;
+  }, token);
+  await host.goto(base);
+  await host.locator('button[title="批量导入"]').click();
+  await host
+    .locator('textarea[name="raw"]')
+    .fill("Alpha,1,东1,カ-23a\nBeta,1,东1,カ-23a");
+  await host.locator("dialog button[type=submit]").click();
+  const toast = host.getByText(/已导入.*个摊位/).first();
+  await toast.waitFor();
+  const booths = (await snapshot()).booths;
+  assert.equal(booths.length, 1);
+  assert.match(
+    await toast.innerText(),
+    new RegExp("已导入 *" + booths.length + " *个摊位"),
+  );
+});
+
+test("慢网下首次队伍读取超过轮询间隔也能显示", async (t) => {
+  const context = await setup(t);
+  if (!context) return;
+  const { base, member, token, errors } = context;
+  const page = await member(390);
+  await page.addInitScript((key) => {
+    localStorage["cmcomp.mode"] = "team";
+    localStorage["cmcomp.token"] = key;
+  }, token);
+  let reads = 0;
+  await page.route("**/api/team", async (route) => {
+    reads++;
+    await new Promise((resolve) => setTimeout(resolve, 10000));
+    await route.continue();
+  });
+  await page.goto(base);
+  await page.locator(".team-name").filter({ hasText: "Test" }).waitFor({
+    timeout: 15000,
+  });
+  assert.equal(reads, 1);
   assert.deepEqual(errors, []);
 });

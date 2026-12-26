@@ -1,3 +1,4 @@
+import { OfflinePack } from "./OfflinePack.jsx";
 import { CacheSettings } from "./CacheSettings.jsx";
 import { menuCachePolicy, saveMenuCachePolicy } from "./menuCache.js";
 import {
@@ -30,7 +31,8 @@ import {
   WandSparkles,
 } from "lucide-react";
 import { agentRequest } from "./agent.js";
-import { tools } from "../agent/tools.js";
+import { McpCheck } from "./McpCheck.jsx";
+import { tools } from "../agent/mcpTools.js";
 import { reasoningPolicy } from "../agent/model.js";
 import { Preferences, LanguagePreference } from "./Preferences.jsx";
 import { GoogleOAuthSettings } from "./SheetsTeam.jsx";
@@ -119,6 +121,7 @@ function newKey() {
   ).join("");
 }
 export function LocalSettings({
+  checkingTransport,
   section,
   select,
   preference,
@@ -135,11 +138,32 @@ export function LocalSettings({
   onExplore,
 }) {
   const nav = useRef(null);
+  const [narrowTabs] = useState(() =>
+    globalThis.matchMedia?.("(max-width: 740px)"),
+  );
+  const [horizontal, setHorizontal] = useState(narrowTabs?.matches ?? false);
+  useEffect(() => {
+    if (!narrowTabs) return;
+    const sync = () => setHorizontal(narrowTabs.matches);
+    narrowTabs.addEventListener("change", sync);
+    sync();
+    return () => narrowTabs.removeEventListener("change", sync);
+  }, [narrowTabs]);
   const [dirty, mark] = useState(false);
   const [cache, editCache] = useState(null);
   const [saving, setSaving] = useState(false);
   const [cacheError, setCacheError] = useState(false);
-  async function store() {
+  const baseInput = useRef(null);
+  async function store(afterSave) {
+    if (value.enabled && !/^[!-~]+$/.test(value.bridgeKey || "")) {
+      choose("connections");
+      return;
+    }
+    if (invalidBase) {
+      if (section !== "model") choose("model");
+      requestAnimationFrame(() => baseInput.current?.focus());
+      return;
+    }
     if (cache) {
       setSaving(true);
       try {
@@ -156,6 +180,7 @@ export function LocalSettings({
     save(value);
     mark(false);
     say("已保存本机设置");
+    afterSave?.();
   }
   function choose(id) {
     select(id);
@@ -166,12 +191,24 @@ export function LocalSettings({
     [report, say] = useState(""),
     [testing, wait] = useState(false),
     [copied, copy] = useState("");
-  useEffect(() => {
-    if (!desktop) return;
+  const invalidBase =
+    !!value.base &&
+    (!/^https?:\/\/[^/\\\s]/i.test(value.base) || !URL.canParse(value.base));
+  function loadInfo() {
+    found(undefined);
     agentRequest("info")
       .then(found)
-      .catch((e) => say(e.message));
+      .catch(() => found(null));
+  }
+  useEffect(() => {
+    if (desktop) loadInfo();
   }, []);
+  const bridgeSaved =
+    options.enabled &&
+    value.bridgeKey &&
+    value.bridgeKey === options.bridgeKey &&
+    !!value.writable === !!options.writable &&
+    !!value.rememberBridge === !!options.rememberBridge;
   const set = (patch) => {
     mark(true);
     update((old) => ({ ...old, ...patch }));
@@ -218,9 +255,18 @@ export function LocalSettings({
       args = [info.path],
       env = { CMCOMP_URL: location.origin, CMCOMP_BRIDGE_KEY: value.bridgeKey };
     const code =
-      type === "JSON"
+      type !== "TOML"
         ? JSON.stringify(
-            { mcpServers: { cmcomp: { command, args, env } } },
+            {
+              mcpServers: {
+                cmcomp: {
+                  command,
+                  args,
+                  env,
+                  ...(type === "CLI" && { timeout: 320000 }),
+                },
+              },
+            },
             null,
             2,
           )
@@ -259,7 +305,7 @@ export function LocalSettings({
           type="button"
           className="primary"
           disabled={saving}
-          onClick={store}
+          onClick={() => store()}
         >
           <Check />
           保存设置
@@ -273,14 +319,13 @@ export function LocalSettings({
           role="tablist"
           ref={nav}
           className="settings-tabs panel"
+          aria-orientation={horizontal ? "horizontal" : "vertical"}
           aria-label={tr("设置分类")}
           onKeyDown={(e) => {
             const i = sections.findIndex(([id]) => id === section);
             const direction = {
-              ArrowLeft: -1,
-              ArrowRight: 1,
-              ArrowDown: 1,
-              ArrowUp: -1,
+              [horizontal ? "ArrowLeft" : "ArrowUp"]: -1,
+              [horizontal ? "ArrowRight" : "ArrowDown"]: 1,
               Home: -i,
               End: sections.length - 1 - i,
             }[e.key];
@@ -323,13 +368,28 @@ export function LocalSettings({
               <label>
                 接口地址
                 <input
+                  ref={baseInput}
+                  inputMode="url"
+                  aria-invalid={invalidBase}
+                  aria-describedby={invalidBase ? "model-base-error" : undefined}
                   value={value.base || ""}
                   placeholder="https://api.openai.com/v1 或本机接口"
                   onChange={(e) =>
-                    set({ base: e.target.value.trim(), searchMode: "auto" })
+                    set({
+                      base: e.target.value.trim(),
+                      key: undefined,
+                      searchMode: ["off", "exa"].includes(value.searchMode)
+                        ? value.searchMode
+                        : "auto",
+                    })
                   }
                 />
               </label>
+              {invalidBase && (
+                <small id="model-base-error" role="alert">
+                  {tr("请输入有效的 HTTP 或 HTTPS 接口地址，或留空。")}
+                </small>
+              )}
               <div className="model-fields">
                 <label>
                   模型名称
@@ -346,25 +406,25 @@ export function LocalSettings({
                   set={(key) => set({ key: key.trim() })}
                 />
               </div>
-              <ModelPicker value={value} set={set} />
+              <ModelPicker value={value} set={set} invalidBase={invalidBase} />
               <Thinking value={value} set={set} />
-              <button disabled={testing} onClick={test}>
+              <button disabled={testing || invalidBase} onClick={test}>
                 <Plug />
                 {testing ? "测试中…" : "测试模型连接"}
               </button>
               {report && <p role="status">{tr(report)}</p>}
               <small>
-                {modelProxy
-                  ? "通过本机服务访问模型。"
-                  : "浏览器直接访问模型，接口需允许本站跨域访问。"}
+                {checkingTransport
+                  ? "正在检测模型连接方式…"
+                  : modelProxy
+                    ? "通过本机服务访问模型。"
+                    : "浏览器直接访问模型，接口需允许本站跨域访问。"}
                 品书助手可以搜索官网和本地清单。发送品书原图或修改数据前会先询问。
               </small>
               <button
                 className="primary"
-                onClick={() => {
-                  store();
-                  onChat();
-                }}
+                disabled={saving}
+                onClick={() => store(onChat)}
               >
                 <Sparkles />
                 保存并打开品书助手
@@ -447,21 +507,19 @@ export function LocalSettings({
                 <WandSparkles />
                 内置技能
               </h3>
-              <button
-                onClick={() => {
-                  store();
-                  onExplore();
-                }}
-              >
-                按标记偏好筛选社团
-                <ChevronRight />
-              </button>
+              {onExplore && (
+                <button
+                  disabled={saving}
+                  onClick={() => store(onExplore)}
+                >
+                  按标记偏好筛选社团
+                  <ChevronRight />
+                </button>
+              )}
               {onScan && (
                 <button
-                  onClick={() => {
-                    store();
-                    onScan();
-                  }}
+                  disabled={saving}
+                  onClick={() => store(onScan)}
                 >
                   <Sparkles size={16} />
                   从社交媒体寻找品书
@@ -487,8 +545,8 @@ export function LocalSettings({
               {!mobile && (
                 <>
                   <small>
-                    已登录的 Chrome 可通过扩展读取社团原帖和配图。
-                    {desktop
+                    {!globalThis.cmcompNativeLinks && "已登录的 Chrome 可通过扩展读取社团原帖和配图。"}
+                    {globalThis.cmcompNativeLinks
                       ? "使用「连接 X 网页」时，专用窗口会在登录成功后自动关闭。"
                       : "在本站点击扩展图标，开启 X 和 Circle.ms 网页连接。"}
                   </small>
@@ -524,6 +582,7 @@ export function LocalSettings({
                     转发到此窗口当前清单。请保持窗口打开。连接密钥单独保存在本机，持有者可以读取社团、备注和购买记录。
                   </small>
                   {check("enabled", "开启本机 MCP 连接")}
+                  {check("rememberBridge", "在这台设备记住 MCP 连接密钥")}
                   {value.enabled && (
                     <>
                       {check("writable", "允许 MCP 写入当前清单")}
@@ -537,37 +596,57 @@ export function LocalSettings({
                       <button onClick={() => set({ bridgeKey: newKey() })}>
                         重新生成密钥
                       </button>
-                      <small>
-                        {value.bridgeKey !== options.bridgeKey ||
-                        !options.enabled
-                          ? "请先保存设置，再复制配置"
-                          : tr(status)}
-                      </small>
-                      {info &&
-                        value.bridgeKey &&
-                        options.enabled &&
-                        value.bridgeKey === options.bridgeKey && (
-                          <>
-                            <div className="agent-buttons">
-                              {["TOML", "JSON"].map((type) => (
-                                <button key={type} onClick={() => config(type)}>
-                                  <Copy size={15} />
-                                  {copied === type
-                                    ? "已复制"
-                                    : type === "TOML"
-                                      ? "复制 Codex 配置"
-                                      : "复制 JSON"}
-                                </button>
-                              ))}
-                            </div>
-                            <small>
-                              配置包含连接密钥，粘贴到自己的 MCP 客户端。
-                            </small>
-                            {copied.length > 6 && (
-                              <textarea readOnly value={copied} />
+                      {!/^[!-~]+$/.test(value.bridgeKey || "") ? (
+                        <small role="alert">
+                          {tr("请重新生成密钥，或填写不含空格的 ASCII 字符。")}
+                        </small>
+                      ) : (
+                        <small role="status">
+                          {tr(
+                            bridgeSaved ? status : "请先保存设置，再复制配置",
+                          )}
+                        </small>
+                      )}
+                      {bridgeSaved && status === "MCP 已连接" && (
+                        <McpCheck
+                          key={[t?.id, t?.event, !!options.writable].join("/")}
+                          token={options.bridgeKey}
+                        />
+                      )}
+                      {bridgeSaved && info === null && (
+                        <button type="button" onClick={loadInfo}>
+                          {tr("重新读取本机配置")}
+                        </button>
+                      )}
+                      {info && bridgeSaved && status === "MCP 已连接" && (
+                        <>
+                          <div className="agent-buttons">
+                            {["TOML", "CLI", "JSON"].map((type) => (
+                              <button key={type} onClick={() => config(type)}>
+                                <Copy size={15} />
+                                {copied === type
+                                  ? "已复制"
+                                  : type === "TOML"
+                                    ? "复制 Codex 配置"
+                                    : type === "CLI"
+                                      ? tr("复制 Gemini CLI 配置")
+                                      : tr("复制 JSON")}
+                              </button>
+                            ))}
+                          </div>
+                          <small>
+                            配置包含连接密钥，粘贴到自己的 MCP 客户端。
+                          </small>
+                          <small>
+                            {tr(
+                              "关闭此标签页后，未记住的密钥将失效。更换密钥后请重新复制配置。",
                             )}
-                          </>
-                        )}
+                          </small>
+                          {copied.length > 6 && (
+                            <textarea readOnly value={copied} />
+                          )}
+                        </>
+                      )}
                     </>
                   )}
                 </>
@@ -588,6 +667,9 @@ export function LocalSettings({
             aria-labelledby="tab-cache"
             hidden={section !== "cache"}
           >
+            {section === "cache" && t && (
+              <OfflinePack key={JSON.stringify([t.event, t.id, t.me?.id])} t={t} />
+            )}
             {section === "cache" && (
               <CacheSettings
                 policy={cache || menuCachePolicy()}

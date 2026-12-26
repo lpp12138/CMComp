@@ -1,7 +1,7 @@
 import { createServer } from 'node:http'
-import { randomBytes, randomUUID } from 'node:crypto'
+import { createHash, randomBytes, randomUUID } from 'node:crypto'
 import { mkdirSync, createReadStream } from 'node:fs'
-import { stat } from 'node:fs/promises'
+import { readFile, stat } from 'node:fs/promises'
 import { join, resolve, extname, sep } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { DatabaseSync } from 'node:sqlite'
@@ -21,8 +21,8 @@ const types = {
   '.webmanifest': 'application/manifest+json',
 }
 
-function fail(status, message) {
-  throw Object.assign(new Error(message), { status })
+function fail(status, message, reason) {
+  throw Object.assign(new Error(message), { status, reason })
 }
 
 function text(value, required = false) {
@@ -93,7 +93,10 @@ function openStore(dir) {
   // migration leaves both the old columns and their values intact for retry.
   transact(db, true, () => {
     if (db.prepare("SELECT 1 FROM pragma_table_info('booths') WHERE name='progress'").get()) return
+    if (!db.prepare("SELECT 1 FROM pragma_table_info('items') WHERE name='purchased'").get())
+      db.exec('ALTER TABLE items ADD COLUMN purchased INTEGER')
     db.exec(`
+      UPDATE items SET purchased=quantity WHERE status='bought' AND purchased IS NULL;
       ALTER TABLE booths ADD COLUMN progress TEXT NOT NULL DEFAULT 'pending';
       ALTER TABLE booths ADD COLUMN progressNote TEXT NOT NULL DEFAULT '';
       ALTER TABLE booths ADD COLUMN progressBy TEXT NOT NULL DEFAULT '';
@@ -151,8 +154,11 @@ function openStore(dir) {
         memberId TEXT REFERENCES members ON DELETE CASCADE,
         operationId TEXT, response TEXT, created INTEGER DEFAULT (unixepoch()),
         PRIMARY KEY(memberId, operationId));
-      CREATE INDEX IF NOT EXISTS receipt_cleanup ON receipts(created);
     `)
+    if (!db.prepare("SELECT 1 FROM pragma_table_info('receipts') WHERE name='acknowledged'").get()) {
+      db.exec('ALTER TABLE receipts ADD COLUMN acknowledged INTEGER; DROP INDEX IF EXISTS receipt_cleanup')
+    }
+    db.exec('CREATE INDEX IF NOT EXISTS receipt_cleanup ON receipts(acknowledged) WHERE acknowledged IS NOT NULL')
   })
   return db
 }
@@ -215,7 +221,48 @@ function itemFields(item) {
   ]
 }
 
-function api(db, method, path, token, data, batchLocations) {
+// Cache the UTF-8 portion common to all members. Local commits invalidate
+// one team; SQLite's data_version also detects commits on other connections.
+function teamSnapshots(db) {
+  const version = db.prepare('PRAGMA data_version')
+  const entries = new Map()
+  const budget = 16 * 1024 * 1024
+  let seen, bytes = 0
+  function invalidate(id) {
+    bytes -= entries.get(id)?.length || 0
+    entries.delete(id)
+  }
+  return {
+    invalidate,
+    get(id) {
+      const current = version.get().data_version
+      if (seen !== current) {
+        entries.clear()
+        bytes = 0
+        seen = current
+      }
+      const hit = entries.get(id)
+      if (hit) {
+        entries.delete(id)
+        entries.set(id, hit)
+      }
+      return hit
+    },
+    encode(id, team) {
+      // Leave the object open for the authenticated member's "me" field.
+      const prefix = Buffer.from(JSON.stringify(team).slice(0, -1))
+      if (prefix.length <= budget) {
+        while (bytes + prefix.length > budget || entries.size >= 128)
+          invalidate(entries.keys().next().value)
+        entries.set(id, prefix)
+        bytes += prefix.length
+      }
+      return prefix
+    },
+  }
+}
+
+function api(db, method, path, token, data, batchLocations, snapshots) {
   const query = (sql) => db.prepare(sql)
   if (method === 'POST' && (path === '/api/teams' || path === '/api/join')) {
     let teamId
@@ -249,6 +296,8 @@ function api(db, method, path, token, data, batchLocations) {
   const { teamId, ...me } = member
 
   if (method === 'GET' && path === '/api/team') {
+    const prefix = snapshots.get(teamId)
+    if (prefix) return { prefix, me }
     const team = query('SELECT * FROM teams WHERE id=?').get(teamId)
     const members = query('SELECT id,name FROM members WHERE teamId=?').all(teamId)
     const booths = query('SELECT * FROM booths WHERE teamId=?').all(teamId).map(publicBooth)
@@ -259,7 +308,8 @@ function api(db, method, path, token, data, batchLocations) {
       .map(publicItem)
     const shares = query(`SELECT s.* FROM shares s JOIN booths b ON s.boothId=b.id
       WHERE b.teamId=?`).all(teamId)
-    return { ...team, me, members, booths, items, shares, maps: {} }
+    const shared = { ...team, members, booths, items, shares, maps: {} }
+    return { prefix: snapshots.encode(teamId, shared), me }
   }
 
   function newId(table, clientId) {
@@ -269,7 +319,7 @@ function api(db, method, path, token, data, batchLocations) {
   }
   const getBooth = (id) =>
     query('SELECT * FROM booths WHERE teamId=? AND id=?').get(teamId, text(id, true)) ??
-    fail(404, '摊位不存在')
+    fail(404, '摊位不存在', 'missing_booth')
 
   const event = query('SELECT event FROM teams WHERE id=?').get(teamId).event
   const existingSpace = (b) =>
@@ -374,10 +424,12 @@ function api(db, method, path, token, data, batchLocations) {
     if (!Array.isArray(data.rows) || !data.rows.length) fail(400, '请至少填写一个摊位')
     const locations = new Map(query('SELECT * FROM booths WHERE teamId=?').all(teamId)
       .filter(b => b.space).map(b => [locationKey(b), publicBooth(b)]))
+    let added = 0
     const booths = data.rows.map((row, index) => {
       try {
         if (!row?.name) fail(400, '请填写摊位名')
         const booth = api(db, 'POST', '/api/booths', token, row, locations)
+        if (!booth.space || !locations.has(locationKey(booth))) added++
         if (booth.space) locations.set(locationKey(booth), booth)
         return booth
       } catch (error) {
@@ -385,7 +437,7 @@ function api(db, method, path, token, data, batchLocations) {
         throw error
       }
     })
-    return { booths }
+    return { booths, added }
   }
 
   if (method === 'POST' && path === '/api/items/batch') {
@@ -503,7 +555,7 @@ function api(db, method, path, token, data, batchLocations) {
   const current = existingId
     ? (query(
         'SELECT i.* FROM items i JOIN booths b ON i.boothId=b.id WHERE i.id=? AND b.teamId=?',
-      ).get(id, teamId) ?? fail(404, '购买项不存在'))
+      ).get(id, teamId) ?? fail(404, '购买项不存在', 'missing_item'))
     : { price: 0, quantity: 1 }
   if (method === 'DELETE') {
     query('DELETE FROM items WHERE id=?').run(id)
@@ -521,7 +573,7 @@ function api(db, method, path, token, data, batchLocations) {
   return publicItem(query('SELECT * FROM items WHERE id=?').get(id))
 }
 
-async function serveFile(path, res) {
+async function serveFile(path, req, res) {
   let file
   try {
     file = resolve(dist, '.' + decodeURIComponent(path))
@@ -532,10 +584,34 @@ async function serveFile(path, res) {
   if (!extname(file)) file = join(dist, 'index.html')
   const info = await stat(file).catch(() => null)
   if (!info?.isFile()) fail(404, '文件不存在，请确认已构建前端')
-  res.writeHead(200, {
-    'Content-Type': types[extname(file)] || 'application/octet-stream',
-    'Content-Length': info.size,
+  // Only Vite fingerprinted assets survive a release. Revalidate the shell,
+  // icons and service worker so an update never pins an older entry point.
+  const fingerprinted = /^\/assets\/[\w.-]+-[\w-]{8}\.(?:js|css)$/.test(path)
+  const shell = file === join(dist, 'index.html') ? await readFile(file) : null
+  const version = shell
+    ? createHash('sha256').update(shell).digest('base64url')
+    : [info.ino, info.size, info.mtimeMs, info.ctimeMs].join('-')
+  const tag = '"' + version + '"'
+  const headers = {
+    'Cache-Control': fingerprinted ? 'public, max-age=31536000, immutable' : 'no-cache',
+    ETag: 'W/' + tag,
+  }
+  const read = req.method === 'GET' || req.method === 'HEAD'
+  const matches = req.headers['if-none-match']?.split(',').some((value) => {
+    const candidate = value.trim()
+    return candidate === '*' || candidate === headers.ETag || candidate === tag
   })
+  if (read && matches) {
+    res.writeHead(304, headers)
+    return res.end()
+  }
+  res.writeHead(200, {
+    ...headers,
+    'Content-Type': types[extname(file)] || 'application/octet-stream',
+    'Content-Length': shell?.length ?? info.size,
+  })
+  if (req.method === 'HEAD') return res.end()
+  if (shell) return res.end(shell)
   createReadStream(file)
     .on('error', (error) => res.destroy(error))
     .pipe(res)
@@ -550,7 +626,7 @@ function cors(req, res, origins) {
     res.setHeader('Access-Control-Allow-Origin', origin)
     if (req.method === 'OPTIONS') {
       res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PATCH, DELETE, OPTIONS')
-      res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization')
+      res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization, X-CMComp-Ack')
       res.setHeader('Access-Control-Max-Age', '600')
     }
   }
@@ -567,6 +643,7 @@ export function createApp(dir = process.env.DATA_DIR || 'data', env = process.en
   const teamServer = env.TEAM_SERVER?.trim().replace(/\/+$/, '') || (mode === 'web' ? null : '')
   const googleTemplateUrl = env.GOOGLE_TEMPLATE_URL?.trim()
   const db = mode === 'web' ? null : openStore(dir)
+  const snapshots = db && teamSnapshots(db)
   const streams = new Map()
   function notify(client, message) {
     if (client.destroyed || client.writableEnded) return
@@ -592,12 +669,16 @@ export function createApp(dir = process.env.DATA_DIR || 'data', env = process.en
   }
   let gateway
   const server = createServer(async (req, res) => {
-    const json = (status, body) => {
+    const json = (status, body, prefix) => {
       if (res.headersSent || res.destroyed) return
       res.writeHead(status, {
         'Content-Type': 'application/json; charset=utf-8',
         'Cache-Control': 'no-store',
       })
+      if (prefix) {
+        res.write(prefix)
+        return res.end(',"me":' + JSON.stringify(body) + '}')
+      }
       res.end(JSON.stringify(body))
     }
     try {
@@ -637,14 +718,20 @@ export function createApp(dir = process.env.DATA_DIR || 'data', env = process.en
           const receiptId = data?.operationId && text(data.operationId, true)
           const owner = writing && member.get(token)
           if (receiptId && owner) {
+            // Only the client that durably removed a queued operation can retire
+            // its receipt. Offline time alone never authorizes a second write.
+            const ack = req.headers['x-cmcomp-ack']
+            if (ack && ack !== receiptId)
+              db.prepare('UPDATE receipts SET acknowledged=unixepoch() WHERE memberId=? AND operationId=? AND acknowledged IS NULL')
+                .run(owner.id, ack)
             const prior = db
               .prepare('SELECT response FROM receipts WHERE memberId=? AND operationId=?')
               .get(owner.id, receiptId)
             if (prior) return JSON.parse(prior.response)
           }
-          const value = api(db, req.method, path, token, data)
+          const value = api(db, req.method, path, token, data, undefined, snapshots)
           if (receiptId && owner) {
-            db.prepare('DELETE FROM receipts WHERE created < unixepoch()-604800').run()
+            db.prepare('DELETE FROM receipts WHERE rowid IN (SELECT rowid FROM receipts WHERE acknowledged < unixepoch()-604800 LIMIT 64)').run()
             db.prepare('INSERT INTO receipts(memberId,operationId,response) VALUES(?,?,?)').run(
               owner.id,
               receiptId,
@@ -654,16 +741,21 @@ export function createApp(dir = process.env.DATA_DIR || 'data', env = process.en
           if (writing) updated = value.token ? member.get(value.token)?.teamId : owner?.teamId
           return value
         })
+        if (updated) snapshots.invalidate(updated)
+        if (!writing && path === '/api/team') return json(200, result.me, result.prefix)
         json(200, result)
         if (updated)
           for (const client of streams.get(updated) || []) notify(client, 'data: refresh\n\n')
       } else {
         if (mode === 'team') fail(404, '此站点仅提供队伍服务')
-        await serveFile(path, res)
+        await serveFile(path, req, res)
       }
     } catch (error) {
       if (!error.status) console.error(error)
-      json(error.status || 500, { error: error.status ? error.message : '服务器出错，请稍后重试' })
+      json(error.status || 500, {
+        error: error.status ? error.message : '服务器出错，请稍后重试',
+        reason: error.status && error.reason,
+      })
     }
   })
   const close = server.close.bind(server)
@@ -676,11 +768,29 @@ export function createApp(dir = process.env.DATA_DIR || 'data', env = process.en
   return server
 }
 
-if (process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url) {
-  const host = process.env.HOST || '127.0.0.1'
-  const app = createApp()
-  app.listen(Number(process.env.PORT || 4317), host, () => {
-    console.log(`CMComp http://${host}:${app.address().port}`)
+function listenAddress(host, port) {
+  return host.includes(':') ? `[${host}]:${port}` : `${host}:${port}`
+}
+
+export function startServer(app, host, port, label = 'CMComp') {
+  function onListenError(error) {
+    if (error.code === 'EADDRINUSE') {
+      const address = listenAddress(error.address ?? host, error.port ?? port)
+      console.error(`${label} 无法启动，${address} 已被占用 (EADDRINUSE)。请设置环境变量 PORT 后重试，例如 PORT=0 可自动选择空闲端口。`)
+    } else {
+      console.error(error)
+    }
+    process.exitCode = 1
+    app.close()
+  }
+  app.once('error', onListenError)
+  app.listen(port, host, () => {
+    app.off('error', onListenError)
+    console.log(`${label} http://${listenAddress(host, app.address().port)}`)
   })
   for (const signal of ['SIGINT', 'SIGTERM']) process.once(signal, () => app.close())
+}
+
+if (process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url) {
+  startServer(createApp(), process.env.HOST || '127.0.0.1', Number(process.env.PORT || 4317))
 }

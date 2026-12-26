@@ -6,8 +6,14 @@ import UniformTypeIdentifiers
 final class Companion: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUIDelegate,
     WKDownloadDelegate {
     private var window: NSWindow!
-    private let local = WKWebView()
+    private let local: WKWebView = {
+        let config = WKWebViewConfiguration()
+        config.applicationNameForUserAgent = "CMCompMac/1"
+        config.userContentController.addScriptMessageHandler(Session(), contentWorld: .page, name: "cmcompSession")
+        return WKWebView(frame: .zero, configuration: config)
+    }()
     private var pending: String?
+    private var localFailureTitle: String?
     func applicationDidFinishLaunching(_ notification: Notification) {
         menus()
         let frame = NSScreen.main?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1400, height: 900)
@@ -20,10 +26,10 @@ final class Companion: NSObject, NSApplicationDelegate, WKNavigationDelegate, WK
         window.center()
 
         local.configuration.userContentController.addUserScript(WKUserScript(
-            source: "window.cmcompNativeLinks = true", injectionTime: .atDocumentStart, forMainFrameOnly: true))
+            source: "Object.defineProperty(window, 'cmcompNativeLinks', {value:true});Object.defineProperty(window, 'cmcompDetailReader', {value:true});Object.defineProperty(window, 'cmcompProfileLinks', {value:true})", injectionTime: .atDocumentStart, forMainFrameOnly: true))
         local.navigationDelegate = self
         local.uiDelegate = self
-        window.contentView = local
+        window.contentView = workspace
         window.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
         reloadLocal()
@@ -48,7 +54,7 @@ final class Companion: NSObject, NSApplicationDelegate, WKNavigationDelegate, WK
         }
         let windows = NSMenu(title: "窗口")
         menu.addItem(withTitle: "", action: nil, keyEquivalent: "").submenu = windows
-        windows.addItem(withTitle: "关闭", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
+        windows.addItem(withTitle: "关闭", action: #selector(closeView), keyEquivalent: "w")
         windows.addItem(withTitle: "最小化", action: #selector(NSWindow.performMiniaturize(_:)), keyEquivalent: "m")
         NSApp.mainMenu = menu
         NSApp.windowsMenu = windows
@@ -58,21 +64,17 @@ final class Companion: NSObject, NSApplicationDelegate, WKNavigationDelegate, WK
         window.title = "CMComp · " + msg
     }
 
-    private var reader: LinkWindow?
+    private lazy var workspace = Workspace(local: local)
     private func openLink(_ url: URL) {
-        if Bridge.usesSystemBrowser(url) {
-            NSWorkspace.shared.open(url)
-            return
-        }
-        if reader == nil {
-            reader = LinkWindow()
-            reader?.onClose = { [weak self] in self?.reader = nil }
-        }
-        reader?.show(url)
+        workspace.presentReader().show(url)
     }
 
+    @objc private func closeView() {
+        if workspace.reader != nil { workspace.closeReader() }
+        else { window.performClose(nil) }
+    }
     @objc private func reloadLocal() {
-        if let reader, reader.isKeyWindow { reader.page.reload(); return }
+        if localFailureTitle == nil, let reader = workspace.reader { reader.reloadPage(); return }
         local.load(URLRequest(url: Bridge.local))
     }
     @objc private func openCSV() {
@@ -86,11 +88,20 @@ final class Companion: NSObject, NSApplicationDelegate, WKNavigationDelegate, WK
     }
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+        if let title = localFailureTitle, window.title == title { window.title = "CMComp" }
+        localFailureTitle = nil
         if let csv = pending { deliver(csv) }
     }
     func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
+        handleLocalFailure(error)
+    }
+    func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
+        handleLocalFailure(error)
+    }
+    private func handleLocalFailure(_ error: Error) {
         guard (error as NSError).code != NSURLErrorCancelled else { return }
         status("请启动本地服务后按 ⌘R 重试")
+        localFailureTitle = window.title
     }
     func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction,
                  decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {

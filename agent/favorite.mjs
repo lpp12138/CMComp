@@ -1,35 +1,11 @@
+import { matches } from "./catalogEditor.js";
 import { parseCard } from "./webcatalog.mjs";
 
 const origin = "https://webcatalog.circle.ms";
 const cards = "[data-webcatalog-wcid]";
 const menu = ".menu-favorite-card-root:visible";
 const timeout = 4000;
-const normalize = (value) =>
-  String(value ?? "")
-    .normalize("NFKC")
-    .replace(/[\s「」『』‐ー–—−·-]/gu, "");
 const note = (value) => String(value ?? "").replace(/\r\n?/g, "\n");
-
-function matches(row, target) {
-  if (!row) return false;
-  if (target.webId) return row.webId === String(target.webId);
-  if (
-    row.day !== Number(target.day) ||
-    normalize(row.name) !== normalize(target.name)
-  )
-    return false;
-  const desk = normalize(target.space).match(
-    /([ァ-ヺぁ-ゖA-Za-z])(\d{1,2})([aAbB]{0,2})$/u,
-  );
-  if (!desk) return false;
-  const base = desk[1] + desk[2].padStart(2, "0"),
-    side = desk[3].toLowerCase();
-  // The WebCatalog CSV doesn't distinguish an a assignment from an ab assignment.
-  return (
-    row.space === base + side ||
-    (!side && [base + "a", base + "ab"].includes(row.space))
-  );
-}
 
 async function findCard(page, target, viewport) {
   if (URL.parse(page.url())?.origin !== origin) return;

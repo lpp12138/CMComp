@@ -5,7 +5,17 @@ export function matches(row, target) {
     String(value ?? "")
       .normalize("NFKC")
       .replace(/[\s「」『』‐ー–—−·-]/gu, "");
-  if (row.day !== +target.day || normalize(row.name) !== normalize(target.name))
+  // Long vowels are part of a Japanese name. Only strip them as separators
+  // in a desk code; a fallback name match can authorize a favorite edit.
+  const name = (v) =>
+    String(v ?? "")
+      .normalize("NFKC")
+      .replace(/[\s「」『』]/gu, "");
+  if (
+    row.day !== +target.day ||
+    !name(target.name) ||
+    name(row.name) !== name(target.name)
+  )
     return false;
   const m = normalize(target.space).match(
     /([ァ-ヺぁ-ゖA-Za-z])(\d{1,2})([aAbB]{0,2})$/u,

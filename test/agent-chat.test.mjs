@@ -47,6 +47,11 @@ async function action(ctx, calls, options = {}) {
     },
     ...options,
   });
+  if (calls.some(c=>c.function.name==="set_mark")) {
+    assert.equal(requests.length, 1);
+    assert.ok(answer.startsWith(tr("收藏操作未执行")),answer);
+    return {answer,requests};
+  }
   assert.equal(answer, "已完成 お花");
   const result = requests[1].messages.filter((m) => m.role === "tool");
   assert.deepEqual(
@@ -197,7 +202,7 @@ test("unsupported calls and malformed arguments cannot trigger writes on GitHub 
   const names = chatTools(ctx).map((t) => t.function.name);
   assert.ok(!names.includes("set_mark"));
   let approvals = 0;
-  const { results } = await action(
+  const { answer } = await action(
     ctx,
     [
       call("scan_menus", { apply: true }),
@@ -207,7 +212,7 @@ test("unsupported calls and malformed arguments cannot trigger writes on GitHub 
     { approve: () => approvals++ },
   );
   assert.equal(approvals, 0);
-  assert.ok(results.every((r) => r.error));
+  assert.ok(answer.includes(tr("当前清单或设备不支持此工具")));
 });
 test("vision sends only explicitly approved images, after all tool results", async (t) => {
   const url = URL.createObjectURL(new Blob(["PNG"], { type: "image/png" }));
@@ -356,12 +361,12 @@ test("offline linked stars require Circle before asking for approval or writing"
   };
   ctx.load = async () => {};
   let approvals = 0;
-  const { results } = await action(
+  const { answer } = await action(
     ctx,
     [call("set_mark", { id, marked: false })],
     { approve: async () => ++approvals },
   );
-  assert.match(results[0].error, /请连接 Circle/);
+  assert.ok(answer.includes(tr("请连接 Circle.ms 后重试")));
   assert.equal(approvals, 0);
   assert.deepEqual(operations, []);
 });
@@ -495,6 +500,138 @@ test("a burst of tool calls is bounded and only the final unstarred choices appe
     [["Beta", "Alpha", "Gamma"]],
   );
 });
+test("Day 1 recommendations can check a second directory name and recover a tool-only final reply", async (t) => {
+  t.mock.method(globalThis, "fetch", async () =>
+    Response.json({
+      results: [
+        {
+          title: "C109 Snow Garden",
+          snippet: "笑笑教授",
+          url: "https://example.org/book",
+        },
+      ],
+    }),
+  );
+  const lookups = [],
+    reports = [];
+  const ctx = workspace({
+    capabilities: { webSearch: true, catalog: true },
+    modelSettings: () => ({ base: "https://ollama.com/v1", key: "fixture" }),
+    searchOfficial: async (query, day) => {
+      lookups.push([query, day]);
+      return {
+        results: query === "Snow Garden" ? [{ ...booth, name: query }] : [],
+      };
+    },
+  });
+  const question = "帮我在Day1推荐一点笑笑教授的本子";
+  let turn = 0;
+  const answer = await runAgentTurn({
+    question,
+    getContext: () => ctx,
+    signal: new AbortController().signal,
+    report: (r) => reports.push(r),
+    complete: async ({ messages, tools }) => {
+      turn++;
+      if (turn <= 2)
+        return {
+          tool_calls: [
+            call("web_search", {
+              query: turn === 1 ? "C109 笑笑教授" : "笑笑教授",
+            }),
+          ],
+        };
+      if (turn === 3)
+        return {
+          tool_calls: [call("web_catalog", { query: "笑笑教授", day: 1 })],
+        };
+      if (turn === 4) {
+        assert.deepEqual(
+          tools.map((t) => t.function.name),
+          ["web_catalog"],
+        );
+        return {
+          reasoning_content: "private reasoning",
+          tool_calls: [call("web_catalog", { query: "Snow Garden", day: 1 })],
+        };
+      }
+      assert.deepEqual(tools, []);
+      if (turn === 5)
+        return { tool_calls: [call("set_mark", { id, marked: false })] };
+      assert.equal(turn, 6);
+      assert.ok(messages.every((m) => !m.tool_calls && m.role !== "tool"));
+      const text = JSON.stringify(messages);
+      assert.ok(text.includes(question) && text.includes("Snow Garden"));
+      assert.doesNotMatch(text, /private reasoning|set_mark/);
+      return { content: "Snow Garden，具体新刊待核实。[[cards:1]]" };
+    },
+  });
+  assert.equal(answer, "Snow Garden，具体新刊待核实。");
+  assert.deepEqual(lookups, [
+    ["笑笑教授", 1],
+    ["Snow Garden", 1],
+  ]);
+  assert.deepEqual(
+    reports.map((r) => r.matches.map((m) => m.id)),
+    [[id]],
+  );
+});
+
+test("six calls end in a bounded summary even if the model keeps requesting tools", async () => {
+  let turn = 0;
+  const ctx = workspace();
+  const answer = await runAgentTurn({
+    question: "查找",
+    getContext: () => ctx,
+    signal: new AbortController().signal,
+    complete: async ({ tools }) => {
+      assert.ok(++turn <= 3);
+      if (turn > 1) assert.deepEqual(tools, []);
+      return {
+        tool_calls: Array.from({ length: 7 }, () => call("search_circles", {})),
+      };
+    },
+  });
+  assert.equal(turn, 3);
+  assert.equal(answer, tr("模型未能整理查询结果，已停止继续调用工具。"));
+});
+
+test("summary retry retains permitted images and rechecks permission before resending", async () => {
+  for (const revoke of [true, false]) {
+    const ctx = workspace({ capabilities: { starredCuts: true } });
+    ctx.t.booths = [{ ...booth, thumbnailUrl: "data:image/png;base64,QQ==" }];
+    let turns = 0;
+    const answer = runAgentTurn({
+      question: "分析星标",
+      analyzeStars: true,
+      getContext: () => ctx,
+      signal: new AbortController().signal,
+      complete: async ({ messages, tools }) => {
+        turns++;
+        if (turns === 2 && revoke) ctx.capabilities.starredCuts = false;
+        if (turns === 3) {
+          assert.deepEqual(tools, []);
+          assert.equal(
+            messages.at(-1).content.filter((p) => p.type === "image_url")
+              .length,
+            1,
+          );
+          return { content: "ok" };
+        }
+        return {
+          tool_calls: Array.from({ length: 6 }, () =>
+            call("search_circles", {}),
+          ),
+        };
+      },
+    });
+    if (revoke) {
+      await assert.rejects(answer, /权限已变更/);
+      assert.equal(turns, 2);
+    } else assert.equal(await answer, "ok");
+  }
+});
+
 test("forces a final response after three tool rounds and bounds long text", async () => {
   const ctx = workspace();
   let requests = 0;
@@ -857,8 +994,11 @@ test("prompt follows the actual capabilities across all preference modes", async
       assert.match(prompt, /无法实时核对/);
       assert.doesNotMatch(prompt, /核对当届目录/);
     }
+    assert.match(prompt, /禁止用浏览缓存/);
+    if (!online && !web) assert.match(prompt, /停止推荐/);
     assert.match(prompt, /只要本届确定发售/);
     assert.match(prompt, /始终给出正文/);
+    assert.match(prompt, /【示例】.*首日摊位和旧刊.*\n\[\[cards:none\]\]/);
     assert.ok(prompt.length < 1100);
   }
 });
@@ -1010,6 +1150,38 @@ test("web-only recommendations resolve the consignment host using the remaining 
   assert.deepEqual(reports[0].leads, [
     { name: "Unknown Circle", url: "https://example.org/unknown" },
   ]);
+});
+
+test("a batch seeking live candidates cannot leak local results first or fall back to old cards", async () => {
+  for (const catalog of [true, false]) {
+    const ctx = workspace({
+      capabilities: { catalog },
+      searchOfficial: async () => {
+        throw Error("登录失效");
+      },
+    });
+    const reports = [];
+    const { requests, results } = await action(
+      ctx,
+      [
+        call("recommend_circles", {}),
+        call("web_catalog", { query: "花" }),
+        call("search_circles", {}),
+      ],
+      {
+        question: "推荐新社团",
+        history: [{ role: "assistant", cards: [booth] }],
+        report: (cards) => reports.push(cards),
+      },
+    );
+    for (const result of results) assert.ok(result.error);
+    assert.deepEqual(reports, []);
+    assert.ok(
+      !requests[1].tools.some(({ function: fn }) =>
+        ["search_circles", "recommend_circles"].includes(fn.name),
+      ),
+    );
+  }
 });
 
 test("personal search excludes transient directory and map rows", async () => {
@@ -1180,7 +1352,7 @@ test("a denied public lookup after a private read sends no request, including in
 
 test("a mark approved for an unlinked booth cannot target a newly linked favorite", async () => {
   const ctx = workspace({ capabilities: { catalog: true } });
-  const { results } = await action(
+  const { answer } = await action(
     ctx,
     [call("set_mark", { id, marked: false })],
     {
@@ -1190,7 +1362,7 @@ test("a mark approved for an unlinked booth cannot target a newly linked favorit
       },
     },
   );
-  assert.match(results[0].error, /摊位数据已变化/);
+  assert.ok(answer.includes(tr("摊位数据已变化，请重新核对")));
 });
 
 test("scan approval presents the actual proposed changes before any writes", async () => {
@@ -1272,4 +1444,514 @@ test("card references keep mixed web leads, none suppresses lead recovery", asyn
       );
     }
   }
+});
+
+test("Mac chat scans priority 1 favorites only, once, using the agent preview", async () => {
+  const ctx = workspace({ capabilities: { scan: true, menuAgent: true } });
+  ctx.t.booths = [
+    { ...booth, priority: 1, color: 8 },
+    { ...booth, id: "other", color: 1 },
+    { ...booth, id: "off", priority: 1, marked: false },
+    { ...booth, id: "another", priority: 1 },
+  ];
+  const scans = [];
+  ctx.scan = async ([b], signal, mode) => {
+    scans.push([b.id, mode]);
+    if (b.id === "circle") throw Error("blocked");
+    return [{ status: "empty", candidates: [] }];
+  };
+  let approvals = 0;
+  const { results } = await action(
+    ctx,
+    [
+      call("find_group_menus", { priority: 1 }),
+      call("find_group_menus", { priority: 1 }),
+    ],
+    {
+      approve: async () => {
+        approvals++;
+        return true;
+      },
+    },
+  );
+  assert.equal(approvals, 0);
+  assert.deepEqual(scans, [
+    ["circle", "tools"],
+    ["another", "tools"],
+  ]);
+  assert.equal(results[0].total, 2);
+  assert.equal(results[0].updated, 0);
+  assert.deepEqual(
+    results[0].results.map((r) => r.status),
+    ["incomplete", "empty"],
+  );
+  assert.deepEqual(results[0], results[1]);
+});
+test("empty priority group never falls back to color 1 or all favorites", async () => {
+  const ctx = workspace({ capabilities: { scan: true, menuAgent: true } });
+  ctx.t.booths = [{ ...booth, color: 1 }];
+  const { results } = await action(ctx, [
+    call("find_group_menus", { priority: 1 }),
+  ]);
+  assert.equal(results[0].total, 0);
+  assert.deepEqual(results[0].results, []);
+  assert.equal(
+    chatTools({ ...ctx, viewGit: true }).some(
+      (t) => t.function.name === "find_group_menus",
+    ),
+    false,
+  );
+});
+
+test("color group previews preserve favorite order with independent Mac readers", async () => {
+  const ctx = workspace({
+    capabilities: { scan: true, menuAgent: true },
+    menuWorkers: 4,
+  });
+  ctx.t.booths = [
+    { ...booth, color: 5, name: "first" },
+    { ...booth, id: "priority", color: 1, priority: 1 },
+    { ...booth, id: "unmarked", color: 5, marked: false },
+    { ...booth, id: "last", name: "second", color: 5, priority: 1 },
+  ];
+  const order = [];
+  const gate = Promise.withResolvers();
+  ctx.scan = async ([b], signal, mode) => {
+    assert.equal(mode, "tools");
+    if (b.name === "first") await gate.promise;
+    order.push(b.name);
+    gate.resolve();
+    return [{ status: "empty", candidates: [] }];
+  };
+  const { results } = await action(
+    ctx,
+    [call("find_group_menus", { color: 5 })],
+    { approve: async () => true },
+  );
+  assert.deepEqual(order, ["second", "first"]);
+  assert.deepEqual(
+    results[0].results.map((r) => r.name),
+    ["first", "second"],
+  );
+  assert.equal(results[0].updated, 0);
+});
+
+test("all marked menus use one chat tool even for 263 favorites and mixed failures", async () => {
+  const ctx = workspace({ capabilities: { scan: true, menuAgent: true } });
+  ctx.t.booths = Array.from({ length: 264 }, (_, i) => ({
+    ...booth,
+    id: String(i),
+    name: "Circle" + i,
+    marked: i < 263,
+  }));
+  const scanned = [];
+  ctx.scan = async ([b], signal, mode) => {
+    scanned.push([b.id, mode]);
+    if (b.id === "6") throw Error("blocked");
+    return [
+      { id: b.id, status: "empty", candidates: [], reason: "x".repeat(350) },
+    ];
+  };
+  let rounds = 0;
+  const answer = await runAgentTurn({
+    question: "更新一下我所有标记社团的品书",
+    getContext: () => ctx,
+    signal: new AbortController().signal,
+    approve: async () => assert.fail("read-only work should not prompt"),
+    complete: async ({ tools }) => {
+      rounds++;
+      assert.ok(
+        tools.some(
+          (t) =>
+            t.function.name === "find_group_menus" &&
+            t.function.parameters.properties.allMarked,
+        ),
+      );
+      return {
+        tool_calls: [
+          call("find_group_menus", { allMarked: true, apply: true }),
+        ],
+      };
+    },
+  });
+  assert.equal(rounds, 1);
+  assert.deepEqual(
+    scanned,
+    ctx.t.booths.slice(0, 263).map((b) => [b.id, "tools"]),
+  );
+  assert.match(answer, /未找到 262 个，未完成 1 个/);
+  assert.match(answer, /Circle6/);
+});
+test("group update only proposes single verified images and requires separate write approval", async () => {
+  for (const allow of [false, true]) {
+    const ctx = workspace({ capabilities: { scan: true, menuAgent: true } });
+    ctx.t.booths = [
+      "one",
+      "old",
+      "multi",
+      "other",
+      "review",
+      "conflict",
+      "ocr",
+    ].map((id) => ({
+      ...booth,
+      id,
+      name: id,
+      menuUrl: "",
+      imageUrl: id === "old" ? "saved" : "",
+    }));
+    const post = {
+      classification: "matches",
+      text: "C109 お品書き",
+      menuUrl: "https://x.com/artist/status/42",
+      images: ["https://pbs.twimg.com/media/sample"],
+      evidence: "MENU | C109",
+    };
+    ctx.scan = async ([b]) => [
+      {
+        id: b.id,
+        status: "ready",
+        candidates:
+          b.id === "multi"
+            ? [post, post]
+            : [
+                {
+                  ...post,
+                  classification: b.id === "review" ? "review" : "matches",
+                  evidence:
+                    b.id === "other"
+                      ? "OTHER"
+                      : b.id === "ocr"
+                        ? "MENU | C109 2日目"
+                        : post.evidence,
+                  text: b.id === "conflict" ? "2日目" : post.text,
+                },
+              ],
+      },
+    ];
+    const writes = [];
+    ctx.api = async (path, method, body) => {
+      if (path === "team") return ctx.t;
+      writes.push([path, body]);
+    };
+    ctx.load = async () => {};
+    const approvals = [];
+    const answer = await runAgentTurn({
+      question: "更新全部星标品书",
+      getContext: () => ctx,
+      signal: new AbortController().signal,
+      complete: async () => ({
+        tool_calls: [
+          call("find_group_menus", { allMarked: true, apply: true }),
+        ],
+      }),
+      approve: async (a) => {
+        approvals.push(a);
+        assert.equal(writes.length, 0);
+        return allow;
+      },
+    });
+    assert.equal(approvals.length, 1);
+    assert.deepEqual(
+      approvals[0].args.changes.map((b) => b.id),
+      ["one"],
+    );
+    assert.deepEqual(
+      writes,
+      allow
+        ? [["booths/one", { menuUrl: post.menuUrl, imageUrl: post.images[0] }]]
+        : [],
+    );
+    assert.match(answer, allow ? /已更新 1/ : /取消写入/);
+  }
+});
+test("Circle favorites include pending local edits, excluding removals, directory cache and companies", async () => {
+  const { menuFavorites, menuScope } = await import("../src/chatMenuGroup.js");
+  const rows = [
+    {
+      ...booth,
+      id: "a",
+      webId: "123",
+      color: 5,
+      favoritePending: { patch: { marked: true } },
+    },
+    {
+      ...booth,
+      id: "b",
+      sourceId: "C109:2",
+      color: 5,
+      day: 2,
+      priority: 1,
+      imageUrl: "saved",
+    },
+    {
+      ...booth,
+      id: "c",
+      webId: "3",
+      marked: false,
+      color: 5,
+      favoritePending: { patch: { marked: false } },
+    },
+    { ...booth, id: "d", webId: "4", marked: false },
+    { ...booth, id: "e", color: 5, corporate: true },
+    { ...booth, id: "f", color: 3 },
+  ];
+  assert.deepEqual(menuScope(rows), {
+    total: 3,
+    circle: 2,
+    colors: { 3: 1, 5: 2 },
+    priority: 1,
+    missing: 2,
+  });
+  const ids = (filter) => menuFavorites(rows, filter).map((b) => b.id);
+  assert.deepEqual(
+    ids({ allMarked: true, color: 5, source: "circle", missing: true }),
+    ["a"],
+  );
+  assert.deepEqual(ids({ source: "local" }), ["f"]);
+  assert.deepEqual(ids({ day: 2, priority: 1 }), ["b"]);
+});
+test("follow-up queries page through prior evidence without new scans and stay in the same library", async () => {
+  const ctx = workspace({
+    capabilities: { scan: true, menuAgent: true },
+    scan: assert.fail,
+  });
+  const lastMenus = {
+    workspace: "personal",
+    event: "C109",
+    results: Array.from({ length: 10 }, (_, i) => ({
+      ...booth,
+      id: String(i),
+      accounts: ["https://x.com/snow"],
+      candidates: [
+        { classification: "matches", url: "https://x.com/snow/status/" + i },
+      ],
+    })),
+  };
+  const {
+    results: [result],
+  } = await action(
+    ctx,
+    [call("last_menu_results", { query: "Snow", status: "hit", offset: 8 })],
+    { lastMenus, approve: assert.fail },
+  );
+  assert.equal(result.total, 10, JSON.stringify(result));
+  assert.equal(result.results.length, 2);
+  assert.match(result.results[1].candidates[0].url, /status\/9$/);
+  const { requests } = await action(ctx, [call("last_menu_results", {})], {
+    lastMenus: { ...lastMenus, event: "C108" },
+  });
+  assert.equal(
+    requests[0].tools.some((t) => t.function.name === "last_menu_results"),
+    false,
+  );
+});
+test("general reference lookup uses no catalog, local records or chat credentials", async (t) => {
+  const ctx = workspace({
+    capabilities: { catalog: true, webSearch: true },
+    searchOfficial: assert.fail,
+    modelSettings: () => ({
+      searchMode: "exa",
+      base: "https://ollama.com/v1",
+      key: "secret",
+    }),
+  });
+  t.mock.method(globalThis, "fetch", async (url, init) => {
+    assert.equal(url, "/api/agent/websearch");
+    assert.deepEqual(JSON.parse(init.body), {
+      searchMode: "exa",
+      query: "Vite",
+    });
+    return Response.json({
+      results: [
+        { title: "Vite docs", url: "https://vite.dev/", snippet: "Vite build" },
+      ],
+    });
+  });
+  const r = await action(
+    ctx,
+    [call("web_search", { query: "Vite", purpose: "reference" })],
+    { question: "Vite是什么？", approve: assert.fail },
+  );
+  assert.equal(r.results[0].results[0].title, "Vite docs");
+});
+test("live public profile lookup by directory number supplies verified links without local notes", async () => {
+  const ctx = workspace({
+    capabilities: { catalog: true },
+    searchOfficial: async () => ({
+      results: [{ ...booth, webId: "123", note: "private" }],
+    }),
+    profileForChat: async () => ({ socialUrls: ["https://x.com/snow"] }),
+  });
+  const r = await action(ctx, [
+    call("web_catalog", { query: "雪" }),
+    call("get_circle", { id: "123" }),
+  ]);
+  assert.deepEqual(r.results[1].socialUrls, ["https://x.com/snow"]);
+  assert.doesNotMatch(JSON.stringify(r.results), /private/);
+});
+test("one day and quantity constrain search, final prose and cards without a second lookup", async () => {
+  const days = [],
+    cards = [];
+  const ctx = workspace({
+    capabilities: { catalog: true },
+    searchOfficial: async (q, day) => {
+      days.push(day);
+      return {
+        results: [
+          { ...booth, name: "Snow" },
+          { ...booth, id: "other", name: "Moon" },
+          { ...booth, id: "later", name: "Sun", day: 2 },
+        ],
+      };
+    },
+  });
+  let round = 0;
+  const answer = await runAgentTurn({
+    question: "Day1 只要一家铁道摄影社团",
+    getContext: () => ctx,
+    signal: new AbortController().signal,
+    report: (x) => cards.push(x),
+    complete: async ({ tools, messages }) => {
+      if (!round++)
+        return {
+          tool_calls: [
+            call("web_catalog", { query: "鉄道写真", day: 2, marked: false }),
+          ],
+        };
+      if (round === 2) {
+        assert.match(messages.at(-1).content, /Snow/);
+        assert.doesNotMatch(messages.at(-1).content, /Sun/);
+        return { content: "1. Snow\n2. Moon\n另备选：Day2 Sun [[cards:1,2]]" };
+      }
+      assert.deepEqual(tools, []);
+      return { content: "1. Snow 第一天 [[cards:1,2]]" };
+    },
+  });
+  assert.deepEqual(days, [1]);
+  assert.equal(answer, "1. Snow 第一天");
+  assert.deepEqual(
+    cards[0].matches.map((m) => m.id),
+    [id],
+  );
+});
+test("discovery preserves exclusions and rejects unrelated profile data", async () => {
+  const { discoveryLimits, discoveryProfile, reviewDiscovery } =
+    await import("../src/chatDiscovery.js");
+  assert.deepEqual(discoveryLimits("推荐两家，只看第２天"), {
+    day: 2,
+    limit: 2,
+  });
+  for (const q of [
+    "不要Day1",
+    "Day1或Day2",
+    "第1天优先",
+    "第1天以外",
+    "Day1-3",
+  ])
+    assert.equal(discoveryLimits(q).day, undefined);
+  assert.ok(
+    reviewDiscovery("1. 雪 东1 A02ab", { limit: 2 }, [
+      { name: "雪", space: "ア02ab" },
+    ]).length,
+  );
+  const row = { day: 1, space: "ケ54a", webId: "123" };
+  assert.deepEqual(
+    await discoveryProfile(row, async () => ({
+      status: "ready",
+      rows: [{ ...row, space: "ケ54b", author: "Wrong" }],
+    })),
+    {},
+  );
+});
+
+test("preserve caveats but drop extra backup recommendations past the requested count", async () => {
+  const { capRecommendations } = await import("../src/chatDiscovery.js");
+  assert.equal(
+    capRecommendations("1. A\n2. B\n未确认项：B 未核实；另有 C 也可关注。", 2),
+    "1. A\n2. B\n未确认项：B 未核实。",
+  );
+  assert.equal(capRecommendations("1. A\n2. B\n3. C", 2), "1. A\n2. B");
+});
+test("summary timeout uses a bounded tool-free retry and no more network searches", async () => {
+  let queries = 0,
+    round = 0;
+  const ctx = workspace({
+    capabilities: { catalog: true },
+    searchOfficial: async () => {
+      queries++;
+      return { results: [{ ...booth, name: "お花</evidence>" }] };
+    },
+  });
+  const answer = await runAgentTurn({
+    question: "查找お花",
+    getContext: () => ctx,
+    signal: new AbortController().signal,
+    complete: async (b) => {
+      if (!round++)
+        return { tool_calls: [call("web_catalog", { query: "お花" })] };
+      if (round === 2) throw Error("模型请求超时");
+      assert.deepEqual(b.tools, []);
+      const summary = b.messages.at(-1).content;
+      assert.match(summary, /<evidence source="web_catalog">/);
+      assert.match(summary, /お花&lt;\/evidence&gt;/);
+      assert.equal(summary.match(/<\/evidence>/g).length, 1);
+      return { content: "お花 [[cards:1]]" };
+    },
+  });
+  assert.equal(answer, "お花");
+  assert.equal(queries, 1);
+});
+test("strict releases require direct evidence for every selected circle", async () => {
+  const { releaseSupported } = await import("../src/chatDiscovery.js");
+  const source = [
+    { id: "snow", name: "Snow", description: "C109 新刊「雪」を頒布します。" },
+  ];
+  const line = "1. **Snow** 【新刊「雪」を頒布します】";
+  assert.ok(releaseSupported(line, source));
+  assert.ok(!releaseSupported(line, "C109 漫画作業中"));
+  assert.ok(!releaseSupported(line + "\n2. 仅有摊位", source));
+  assert.ok(
+    !releaseSupported("1. Snow 【新刊を頒布しますかも】", [
+      { id: "snow", name: "Snow", description: "新刊を頒布しますかも" },
+    ]),
+  );
+});
+test("an echoed search term cannot prove a release or display an unverified card", async (t) => {
+  const ctx = workspace({
+    capabilities: { webSearch: true },
+    modelSettings: () => ({
+      searchMode: "exa",
+      base: "https://ollama.com/v1",
+      key: "fixture",
+    }),
+  });
+  const quote = "新刊「雪」を頒布します";
+  let snippet = "C109 参加予定";
+  t.mock.method(globalThis, "fetch", async () =>
+    Response.json({
+      query: quote,
+      results: [{ title: "Snow C109", url: "https://example.org/", snippet }],
+    }),
+  );
+  const run = async () => {
+    let step = 0;
+    return runAgentTurn({
+      getContext: () => ctx,
+      question: "只要明确发售的新刊",
+      signal: new AbortController().signal,
+      report: assert.fail,
+      complete: async () =>
+        !step++
+          ? {
+              tool_calls: [
+                call("web_search", { purpose: "discovery", query: quote }),
+              ],
+            }
+          : { content: "1. **Snow** 【" + quote + "】\n[[cards:none]]" },
+    });
+  };
+  assert.equal(await run(), "未找到可核实的本届新刊发售公告。");
+  snippet = quote;
+  assert.match(await run(), /Snow/);
 });

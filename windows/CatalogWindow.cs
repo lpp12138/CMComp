@@ -42,11 +42,32 @@ internal sealed class CatalogWindow : Form
         core.NewWindowRequested += (_, e) =>
         {
             e.Handled = true;
-            if (Visible && e.Uri.StartsWith("https://", StringComparison.OrdinalIgnoreCase))
-                core.Navigate(e.Uri);
+            if (!Visible || !e.IsUserInitiated || !Uri.TryCreate(e.Uri, UriKind.Absolute, out var uri)
+                || uri.Scheme != Uri.UriSchemeHttps) return;
+            // Leave the WebView2 callback before creating another controller.
+            BeginInvoke(() =>
+            {
+                if (IsDisposed || !Visible) return;
+                var window = new Form
+                {
+                    Text = "CMComp",
+                    Icon = Icon,
+                    StartPosition = FormStartPosition.CenterParent,
+                    ClientSize = ClientSize
+                };
+                var reader = new LinkPanel(environment, window.Close);
+                window.Controls.Add(reader);
+                window.Show(this);
+                reader.Open(uri);
+            });
         };
         core.NavigationStarting += (_, e) =>
         {
+            if (!Uri.TryCreate(e.Uri, UriKind.Absolute, out var target) || target.Scheme is not ("https" or "http"))
+            {
+                e.Cancel = true;
+                return;
+            }
             navigation = e.NavigationId;
             loading = true;
             // A login redirect may interrupt a watch. Never replay an edit.
@@ -104,6 +125,16 @@ internal sealed class CatalogWindow : Form
         catch (Exception ex) { task.TrySetException(ex); }
     }
 
+    public void Cancel(string id)
+    {
+        if (Visible || request == null || request.id != id) return;
+        bool work = request.slot == "work";
+        if (work && (!request.input.TryGetProperty("action", out var action)
+            || action.GetString() is not ("mapCuts" or "tiles"))) return;
+        Status("idle");
+        if (work || loading) Close();
+    }
+
     public async Task<JsonElement> Read(Call call)
     {
         if (pending != null) throw new InvalidOperationException("正在读取网页，请稍后再试");
@@ -112,8 +143,9 @@ internal sealed class CatalogWindow : Form
         pending = new(TaskCreationOptions.RunContinuationsAsynchronously);
         try
         {
-            if (view.CoreWebView2 == null) await Initialize().WaitAsync(timeout.Token);
             request = call;
+            if (view.CoreWebView2 == null) await Initialize().WaitAsync(timeout.Token);
+            if (pending.Task.IsCompleted) return await pending.Task;
             if (call.url != null)
             {
                 navigation = null;

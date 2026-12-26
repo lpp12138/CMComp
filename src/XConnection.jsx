@@ -1,5 +1,4 @@
 import { tr } from "./i18n.js";
-import { desktop } from "./runtime.js";
 import React, { useEffect, useState, useRef } from "react";
 import { ExternalLink, RefreshCw } from "lucide-react";
 import { agentRequest } from "./agent.js";
@@ -86,7 +85,7 @@ export function XConnection({ resume, disabled = false }) {
   return (
     <div>
       <div className="agent-buttons">
-        {(!waiting || retry) && (
+        {!globalThis.cmcompNativeLinks && (!waiting || retry) && (
           <button
             type="button"
             disabled={disabled}
@@ -95,7 +94,7 @@ export function XConnection({ resume, disabled = false }) {
             使用已登录的 Chrome
           </button>
         )}
-        {desktop && retry && (
+        {globalThis.cmcompNativeLinks && retry && (
           <button
             type="button"
             className="primary"
@@ -111,7 +110,7 @@ export function XConnection({ resume, disabled = false }) {
             停止等待
           </button>
         ) : (
-          desktop && (
+          globalThis.cmcompNativeLinks && (
             <button
               type="button"
               disabled={disabled}
@@ -123,15 +122,17 @@ export function XConnection({ resume, disabled = false }) {
           )
         )}
       </div>
-      <details>
-        <summary>如何启用 Chrome 扩展</summary>
-        <small>
-          在普通 Chrome 打开
-          chrome://extensions，开启开发者模式，选择「加载已解压的扩展程序」，选中
-          CMComp 发行包中的 CMComp-X 文件夹。点击扩展图标显示 ON
-          后即可采集，再点一次断开。
-        </small>
-      </details>
+      {!globalThis.cmcompNativeLinks && (
+        <details>
+          <summary>如何启用 Chrome 扩展</summary>
+          <small>
+            在普通 Chrome 打开
+            chrome://extensions，开启开发者模式，选择「加载已解压的扩展程序」，选中
+            CMComp 发行包中的 CMComp-X 文件夹。点击扩展图标显示 ON
+            后即可采集，再点一次断开。
+          </small>
+        </details>
+      )}
       {status && <p role="status">{tr(status)}</p>}
     </div>
   );

@@ -21,7 +21,7 @@ test("mobile map sheets, floor and zoom controls remain reachable across languag
   const browser = await chromium.launch();
   t.after(() => browser.close());
   const origin = server.resolvedUrls.local[0];
-  for (const locale of ["zh-CN", "zh-TW", "ja", "en"]) {
+  for (const locale of ["zh-CN", "zh-TW", "ja", "en", "ko"]) {
     const page = await browser.newPage({
       locale,
       viewport: { width: 320, height: 640 },
@@ -33,11 +33,41 @@ test("mobile map sheets, floor and zoom controls remain reachable across languag
       r.request().url().startsWith(origin) ? r.continue() : r.abort(),
     );
     await page.goto(origin);
+    await page.locator(".cv-controls").waitFor();
+    await page.setViewportSize({ width: 390, height: 844 });
+    for (const button of await page.locator(".cv-controls button").all())
+      await button.tap({ trial: true });
+    if (locale === "zh-CN") {
+      await searchMapByTouch(page, "水曜日 東イ29b");
+      await page.locator(".cv-info > button.primary").tap();
+      const dialog = page.locator("dialog[open]");
+      await dialog.locator('input[name="name"]').fill("Test Circle 29");
+      assert.equal(await dialog.locator('[name="space"]').inputValue(), "イ29b");
+      await dialog.locator('button.primary[type="submit"]').tap();
+      await dialog.waitFor({ state: "hidden" });
+      await page.reload();
+      const otherDay = page.locator(".empty button.primary");
+      assert.match(await otherDay.innerText(), /Day 2.*1/);
+      await otherDay.tap();
+      assert.match(
+        await page.locator('.days button[aria-pressed="true"]').innerText(),
+        /Day 2/,
+      );
+      await page.getByText("Test Circle 29", { exact: true }).first().waitFor();
+      await page.reload();
+    }
+    await page.setViewportSize({ width: 320, height: 640 });
     await page.locator(".atlas-menu button").last().tap();
     assert.equal(await page.locator("html").getAttribute("lang"), locale);
     await page.locator(".atlas-presets button").nth(1).tap();
     await page.locator(".atlas-menu button").first().tap();
-    await page.locator(".atlas-strategy select").selectOption("accessible");
+    const strategy = page.locator(".atlas-strategy select");
+    const accessible = page.locator('.atlas-walk input[name="accessible"]');
+    await strategy.selectOption("manual");
+    await accessible.check();
+    assert.equal(await strategy.inputValue(), "manual");
+    await strategy.selectOption("priority");
+    assert.ok(await accessible.isChecked());
     assert.ok(
       await page
         .locator(".atlas-panel")

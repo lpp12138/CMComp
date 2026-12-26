@@ -1,12 +1,13 @@
-import { resolveSpace, matchesSide } from "./layout.js";
+import { resolveSpace } from "./layout.js";
 import { blockVariants } from "./discovery.js";
-import { dayNumbers, events } from "./events.js";
+import { activeEvent, dayNumbers, events } from "./events.js";
 
 export function boothTargets(desk, day = desk?.day) {
   if (!desk) return null;
-  if (desk.day === -1) return [];
+  const days = dayNumbers(activeEvent());
+  if (desk.day === -1 || (day && !days.includes(day))) return [];
   const targets = [];
-  for (const date of day ? [day] : dayNumbers("C109")) {
+  for (const date of day ? [day] : days) {
     for (const code of desk.codes) {
       const cell = resolveSpace(code, date, desk.hall);
       if (cell)
@@ -37,7 +38,7 @@ export function boothAlternatives(desk, day = desk?.day) {
 }
 
 export function queryForTarget({ day, hall, code, side }) {
-  const date = events.C109.dates[day - 1];
+  const date = events[activeEvent()].dates[day - 1];
   const weekday = date && "日月火水木金土"[new Date(date).getUTCDay()];
   const prefix = date ? `${day}日目(${weekday})` : "";
   return (
@@ -49,15 +50,4 @@ export function queryForTarget({ day, hall, code, side }) {
     code.slice(1) +
     (side || "")
   );
-}
-
-// Official rows are authoritative. The requested placement changes their
-// order only, never which circles are shown.
-export function rankBoothRows(rows, target) {
-  function rank(row) {
-    const cell = resolveSpace(row.space, row.day);
-    if (row.day !== target.day || cell?.code !== target.code) return 2;
-    return matchesSide(target.side, cell.side || "a") ? 0 : 1;
-  }
-  return [...rows].sort((a, b) => rank(a) - rank(b));
 }

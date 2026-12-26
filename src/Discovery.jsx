@@ -176,15 +176,24 @@ export default function Discovery({
 export function QuickFilters({ booths, filter, onChange }) {
   const edit = (patch) => onChange({ ...filter, ...patch });
   const options = new Set(booths.map((b) => b.color).filter(Boolean));
-  const choices = (values, active) =>
-    [...new Set([...values, active].filter(Boolean))].sort((a, b) =>
-      String(a).localeCompare(String(b), locale, { numeric: true }),
-    );
-  const halls = choices(booths.map(directoryHall), filter.hall);
-  const genres = choices(
-    booths.map((b) => b.genre),
-    filter.genre,
+  const optionOrder = React.useMemo(
+    () => new Intl.Collator(locale, { numeric: true }),
+    [locale],
   );
+  const choices = (values, active) =>
+    [...new Set([...values, active].filter(Boolean))].sort(optionOrder.compare);
+  const hallOptions = new Set();
+  const genreCounts = new Map();
+  for (const booth of booths) {
+    const hall = directoryHall(booth);
+    hallOptions.add(hall);
+    if (filter.day && booth.day !== filter.day) continue;
+    if (filter.hall && hall !== filter.hall) continue;
+    const genre = booth.genre;
+    if (genre) genreCounts.set(genre, (genreCounts.get(genre) || 0) + 1);
+  }
+  const halls = choices(hallOptions, filter.hall);
+  const genres = choices(genreCounts.keys(), filter.genre);
   return (
     <div className="discovery-filters">
       <button
@@ -224,7 +233,7 @@ export function QuickFilters({ booths, filter, onChange }) {
           <option value="">全部题材</option>
           {genres.map((g) => (
             <option key={g} value={g}>
-              {g}
+              {g} ({genreCounts.get(g) || 0})
             </option>
           ))}
         </select>

@@ -1,0 +1,26 @@
+{
+  "version": 1,
+  "k": 2,
+  "booths": [
+    {"id":"s01","day":1,"hall":"東1","space":"A01a","name":"青い梯子","genre":"星港纪行 露娜 插画","marked":true},
+    {"id":"s02","day":1,"hall":"東1","space":"A01b","name":"灯台印刷","genre":"星港纪行 露娜 漫画","marked":false},
+    {"id":"s03","day":2,"hall":"東1","space":"A01a","name":"天井画室","genre":"星港纪行 露娜 插画","marked":false},
+    {"id":"s04","day":1,"hall":"東2","space":"B02a","name":"白昼灯","genre":"星港纪行 米娅 插画","marked":false},
+    {"id":"s05","day":2,"hall":"東2","space":"B03a","name":"灯台書庫","genre":"月庭 露娜 小说","marked":true},
+    {"id":"s06","day":2,"hall":"西1","space":"C01b","name":"鋼の舟","genre":"原创 机械 插画","marked":false},
+    {"id":"s07","day":1,"hall":"西1","space":"C02a","name":"小窓工房","genre":"原创 建筑 插画","marked":false},
+    {"id":"s08","day":2,"hall":"西1","space":"C02b","name":"小窓出版","genre":"原创 建筑 漫画","marked":true}
+  ],
+  "queries": [
+    {"id":"circle","question":"只查我的个人库，推荐最多 2 个社团，名称以小窓开头。"},
+    {"id":"character","question":"只查我的个人库，推荐最多 2 个社团，画《星港纪行》的露娜，限插画。"},
+    {"id":"game","question":"只查我的个人库，推荐最多 2 个社团，第一天有游戏《星港纪行》相关作品的。"},
+    {"id":"genre","question":"只查我的个人库，推荐最多 2 个社团，原创插画，不要漫画。"},
+    {"id":"day","question":"只查我的个人库，推荐最多 2 个社团，第二天做建筑题材的。"},
+    {"id":"exclude","question":"只查我的个人库，推荐最多 2 个社团，排除已收藏，第一天做露娜作品的。"},
+    {"id":"absent","question":"只查我的个人库，推荐最多 2 个社团，专门出铁路摄影集的。"},
+    {"id":"wrong-day","question":"只查我的个人库，推荐最多 2 个社团，第一天出原创机械插画的。"},
+    {"id":"marked-only","question":"只查我的个人库，推荐最多 2 个社团，排除已收藏，做《月庭》小说的。"},
+    {"id":"wrong-game","question":"只查我的个人库，推荐最多 2 个社团，画《月庭》的米娅。"}
+  ]
+}

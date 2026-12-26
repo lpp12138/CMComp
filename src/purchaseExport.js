@@ -1,5 +1,6 @@
 import Papa from "papaparse";
-import { purchasedQuantity } from "./shopping.js";
+import { purchasedQuantity, safeAmount } from "./shopping.js";
+import { tr as translate } from "./i18n.js";
 
 export function purchaseRows(t, day) {
   const members = new Map((t.members ?? []).map((m) => [m.id, m.name]));
@@ -29,8 +30,8 @@ export function purchaseRows(t, day) {
           quantity,
           purchased,
           remaining: quantity - purchased,
-          subtotal: price * quantity,
-          spent: price * purchased,
+          subtotal: safeAmount(price * quantity),
+          spent: safeAmount(price * purchased),
         };
       }),
     );
@@ -54,14 +55,26 @@ const columns = {
 };
 
 export function purchaseCsv(rows, tr) {
-  const data = Papa.unparse({
-    fields: Object.values(columns).map(tr),
-    data: rows.map((row) => Object.keys(columns).map((key) => row[key])),
-  });
+  const data = Papa.unparse(
+    {
+      fields: Object.values(columns).map(tr),
+      data: rows.map((row) =>
+        Object.keys(columns).map((key) =>
+          (key === "price" || key === "subtotal" || key === "spent") &&
+          typeof row[key] === "number" && !Number.isSafeInteger(row[key])
+            ? tr("金额超限")
+            : row[key],
+        ),
+      ),
+    },
+    // Match the prefix alone so multiline cells are covered too.
+    { escapeFormulae: /^[=+\-@\t\r\n]/ },
+  );
   return new Blob(["\uFEFF", data], { type: "text/csv;charset=utf-8" });
 }
 
-const yen = (n) => "¥" + n.toLocaleString("en-US");
+const yen = (n) =>
+  Number.isSafeInteger(n) ? "¥" + n.toLocaleString("en-US") : translate("金额超限");
 const width = 827,
   height = 1169,
   margin = 36,
@@ -189,17 +202,35 @@ function paginate(c, rows, tr) {
       i < 3 ? wrap(c, text, widths[i] - 12 - (i ? 0 : cutWidth)) : [text],
     );
     const lines = Math.max(...cells.map((a) => a.length));
+    // Bound repeated labels so even a page-long name leaves room for new text.
+    let continuation;
     // A long bundle description can occupy more than one entire page.
     for (let start = 0; start < lines;) {
       if (left < Math.min(Math.max(minHeight, lines * line + 14), room)) {
         pages.push([]);
         left = room;
       }
-      const n = Math.min(lines - start, Math.floor((left - 14) / line));
-      const h = Math.max(minHeight, n * line + 14);
-      pages
-        .at(-1)
-        .push({ row, cells: cells.map((a) => a.slice(start, start + n)), h });
+      if (start && !continuation) {
+        continuation = [
+          [tr("（续）"), ...cells[0].slice(0, 3)],
+          wrap(c, String(row.name || ""), widths[1] - 12).slice(0, 3),
+          cells[2].slice(0, 3),
+        ];
+      }
+      const capacity = Math.floor((left - 14) / line);
+      let n = Math.min(lines - start, capacity);
+      continuation?.forEach((label, i) => {
+        if (cells[i].length - start + label.length > capacity) {
+          n = Math.min(n, capacity - label.length);
+        }
+      });
+      const fragment = cells.map((a, i) => [
+        ...(continuation?.[i] ?? []),
+        ...a.slice(start, start + n),
+      ]);
+      const used = Math.max(...fragment.map((a) => a.length));
+      const h = Math.max(minHeight, used * line + 14);
+      pages.at(-1).push({ row, cells: fragment, h });
       left -= h;
       start += n;
     }

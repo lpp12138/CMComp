@@ -104,7 +104,15 @@ function wrap(c, texts, limit) {
 export function paintPurchases(
   canvas,
   anchors,
-  { pixelRatio = 1, extended = false, unplaced = [], gutter } = {},
+  {
+    pixelRatio = 1,
+    extended = false,
+    unplaced = [],
+    gutter,
+    cards,
+    large = false,
+    fixed = false,
+  } = {},
 ) {
   const { width, height } = canvas;
   const visible = anchors.filter(
@@ -114,7 +122,7 @@ export function paintPurchases(
   if (!visible.length) return { placed: 0, omitted: 0 };
   const c = canvas.getContext("2d");
   const base = Math.round(
-    Math.max(13 * pixelRatio, Math.max(width, height) / 132),
+    Math.max(13 * pixelRatio, Math.max(width, height) / (large ? 76 : 132)),
   );
   const step = Math.max(3, Math.round(base / 5));
   const map = inkGrid(c, width, height, step);
@@ -141,17 +149,18 @@ export function paintPurchases(
   c.save();
   c.setTransform(1, 0, 0, 1, 0, 0);
   c.globalCompositeOperation = "source-over";
-  c.textAlign = "left";
-  c.textBaseline = "middle";
-  c.lineWidth = Math.max(1.5, base / 11);
-  c.strokeStyle = "#255698";
+  const collected = cards || [];
   let placed = 0;
   for (const anchor of visible) {
     const { x, y, title, lines, halfW = 0, halfH = 0 } = anchor;
     let box, font, pitch, text, w, h;
-    for (const span of extended ? [11, 6] : [11, 6, 3]) {
+    for (const span of extended
+      ? [11, 6]
+      : fixed
+        ? [11, 6, 3, 8]
+        : [11, 6, 3]) {
       const radius = Math.ceil(
-        (extended
+        (extended || span === 8
           ? edge * 0.65
           : Math.max(halfW, halfH) + edge * (span === 11 ? 0.13 : 0.23)) / step,
       );
@@ -191,6 +200,60 @@ export function paintPurchases(
       top = (box.y + 1) * step;
     const bw = (w - 2) * step,
       bh = (h - 2) * step;
+    collected.push({
+      id: anchor.id,
+      color: anchor.color,
+      x,
+      y,
+      title,
+      halfW,
+      halfH,
+      left,
+      top,
+      bw,
+      bh,
+      font,
+      pitch,
+      text,
+    });
+    placed++;
+  }
+  if (!cards) paintCards(c, collected);
+  c.restore();
+  return { placed, omitted: visible.length - placed };
+}
+
+export function placeCards(cards, positions, width, height) {
+  return cards.map((card) => {
+    const point = positions?.[card.id];
+    if (!point) return card;
+    const clamp = (v, span, length) =>
+      Math.max(2, Math.min(length - span - 2, v * length - span / 2));
+    return {
+      ...card,
+      left: clamp(point.x, card.bw, width),
+      top: clamp(point.y, card.bh, height),
+    };
+  });
+}
+
+export function paintCards(c, cards) {
+  c.save();
+  c.globalCompositeOperation = "source-over";
+  c.textAlign = "left";
+  c.textBaseline = "middle";
+  for (const {
+    x,
+    y,
+    halfW,
+    halfH,
+    left,
+    top,
+    bw,
+    bh,
+    font,
+    color = "#255698",
+  } of cards) {
     c.beginPath();
     const dx = Math.max(left, Math.min(x, left + bw)) - x;
     const dy = Math.max(top, Math.min(y, top + bh)) - y;
@@ -201,13 +264,33 @@ export function paintPurchases(
     );
     c.moveTo(x + ratio * dx, y + ratio * dy);
     c.lineTo(x + dx, y + dy);
+    c.strokeStyle = "white";
+    c.lineWidth = font * 0.26;
     c.stroke();
+    c.strokeStyle = color;
+    c.lineWidth = Math.max(1.5, font * 0.13);
+    c.stroke();
+  }
+  for (const {
+    left,
+    top,
+    bw,
+    bh,
+    font,
+    text,
+    pitch,
+    title,
+    color = "#255698",
+  } of cards) {
+    c.strokeStyle = color;
+    c.lineWidth = Math.max(1.5, font * 0.13);
     c.beginPath();
     c.roundRect(left, top, bw, bh, font * 0.35);
     c.fillStyle = "#fff";
     c.fill();
     c.stroke();
-    c.fillStyle = "#255698";
+    c.fillStyle = "#192e47";
+    c.font = "600 " + font + "px system-ui,sans-serif";
     const first = top + (bh - text.length * pitch) / 2;
     c.fillText(title, left + font / 2, first, bw - font);
     c.fillStyle = "#192e47";
@@ -215,8 +298,6 @@ export function paintPurchases(
     text.forEach((line, i) =>
       c.fillText(line, left + font / 2, first + pitch * (i + 1), bw - font),
     );
-    placed++;
   }
   c.restore();
-  return { placed, omitted: visible.length - placed };
 }

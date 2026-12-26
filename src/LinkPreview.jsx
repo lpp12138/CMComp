@@ -41,17 +41,21 @@ export function LinkPreview({ notify }) {
   useEffect(() => {
     // Desktop shells handle new windows in their navigation delegates.
     if (import.meta.env.MODE === "windows" || window.cmcompNativeLinks) return;
+    const native = import.meta.env.MODE === "mobile";
     function openLink(event) {
       if (
         event.defaultPrevented ||
-        event.button ||
-        event.ctrlKey ||
-        event.metaKey ||
-        event.shiftKey ||
-        event.altKey
+        (!native &&
+          (event.button ||
+            event.ctrlKey ||
+            event.metaKey ||
+            event.shiftKey ||
+            event.altKey))
       )
         return;
-      const link = event.target.closest?.('a[target="_blank"][href]');
+      const link = event.target.closest?.(
+        native ? "a[href]" : 'a[target="_blank"][href]',
+      );
       if (
         !link ||
         link.hasAttribute("download") ||
@@ -63,13 +67,14 @@ export function LinkPreview({ notify }) {
         !url ||
         !/^https?:$/.test(url.protocol) ||
         url.origin === location.origin ||
-        /(^|\.)(circle\.ms|google\.com|sheets\.new|github\.com)$/i.test(
-          url.hostname,
-        )
+        (!native &&
+          /(^|\.)(circle\.ms|google\.com|sheets\.new|github\.com)$/i.test(
+            url.hostname,
+          ))
       )
         return;
       event.preventDefault();
-      if (import.meta.env.MODE === "mobile") {
+      if (native) {
         import("./nativeSession.js")
           .then(({ openSocial }) => openSocial(url.href))
           .catch(() => onError());

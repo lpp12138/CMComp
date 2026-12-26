@@ -100,6 +100,27 @@ test("closures, exclusions and local obstruction pins affect routing independent
   assert.equal(itinerary(options).metres, base.metres);
 });
 
+test("short compares both aisle routes and priority survives duplicate desks", () => {
+  const start = desks.get("ア16");
+  const end = desks.get("ア18");
+  const near = desks.get("ア17");
+  const far = desks.get("ア14");
+  const via = [near, far];
+  const manual = (order) =>
+    itinerary({ start, end, via: order, mode: "manual" }).metres;
+  const short = itinerary({ start, end, via });
+  assert.equal(short.metres, Math.min(manual(via), manual([far, near])));
+  assert.deepEqual(short.order, [start, far, near, end]);
+  const high = { ...far, id: "b:14", priority: 1 };
+  const options = { start, end, via: [near, far, high] };
+  assert.deepEqual(itinerary({ ...options, mode: "priority" }).order, [
+    start, high, near, end,
+  ]);
+  assert.deepEqual(itinerary({ ...options, mode: "manual" }).order, [
+    start, near, far, end,
+  ]);
+});
+
 test("fixed endpoints and via suggestions across floors", () => {
   const start = desks.get("ア16"),
     end = desks.get("1111"),

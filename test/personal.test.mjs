@@ -460,7 +460,7 @@ test("queued Circle edits survive imports and discard superseded acknowledgement
   assert.equal((await read()).note, "个人采购");
 });
 
-test("canceling and re-adding a Circle star drops earlier fields and keeps the new intent", async () => {
+test("re-adding a Circle star before removal is confirmed restores unsent fields across imports", async () => {
   const row = {
     day: 1,
     space: "ア16ab",
@@ -485,7 +485,11 @@ test("canceling and re-adding a Circle star drops earlier fields and keeps the n
   assert.equal((await read()).color, 0);
   assert.equal((await read()).circleNote, "");
   const again = await queue({ marked: true });
-  assert.deepEqual(again.favoritePending.patch, { marked: true });
+  assert.deepEqual(again.favoritePending.patch, {
+    marked: true,
+    color: 3,
+    circleNote: "edit",
+  });
   await api("confirmed/" + id, "PATCH", {
     revision: removed.favoritePending.revision,
     webId: row.webId,

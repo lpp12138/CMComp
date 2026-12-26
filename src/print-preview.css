@@ -76,3 +76,58 @@
   line-height: 1.3;
   color: #32435d;
 }
+.print-paper {
+  position: relative;
+  width: min(100cqw, calc(100cqh * var(--paper-aspect)));
+  aspect-ratio: var(--paper-aspect);
+  background: white;
+  box-shadow: 0 2px 12px #22365e26;
+}
+.print-paper > .print-surface,
+.print-thumb-image .print-paper > canvas {
+  position: absolute;
+  inset: 0;
+  margin: auto;
+  width: var(--content-width);
+  height: var(--content-height);
+  box-shadow: none;
+}
+.print-paper > .print-surface {
+  outline: 1px dashed #c5cedc;
+}
+
+.print-surface[data-locked] {
+  cursor: default;
+}
+.print-purchases {
+  position: absolute;
+  pointer-events: none;
+}
+.print-preview .print-purchases button {
+  position: absolute;
+  pointer-events: auto;
+  touch-action: none;
+  cursor: grab;
+  background: transparent;
+  border: none;
+  box-shadow: none;
+  border-radius: 3px;
+  min-height: 0;
+  min-width: 0;
+  padding: 0;
+}
+.print-preview .print-purchases button:is(:hover, :focus-visible, :active) {
+  outline: 2px dashed #3648bd;
+  outline-offset: 2px;
+  background: transparent;
+}
+.print-preview .print-purchases button:active {
+  cursor: grabbing;
+}
+
+.print-preview[data-locked]:not(:has(> small)) {
+  padding-bottom: 12px;
+}
+.print-preview[data-locked] > small {
+  right: 10px;
+}

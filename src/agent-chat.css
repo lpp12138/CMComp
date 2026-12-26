@@ -1,11 +1,14 @@
 .ac-panel {
   position: fixed;
   right: max(16px, env(safe-area-inset-right));
-  bottom: max(16px, env(safe-area-inset-bottom));
+  --ac-gap: 16px;
+  bottom: calc(
+    var(--ac-bottom, 0px) + max(var(--ac-gap), env(safe-area-inset-bottom))
+  );
   z-index: 36;
   box-shadow: 0 12px 45px #23285233;
   width: min(420px, calc(100vw - 32px));
-  height: min(670px, calc(100dvh - 32px));
+  height: min(670px, calc(var(--ac-height, 100dvh) - 32px));
   border: 1px solid var(--line);
   border-radius: 19px;
   background: white;
@@ -171,10 +174,11 @@
 @media (max-width: 520px) {
   .ac-panel {
     right: 6px;
-    bottom: max(6px, env(safe-area-inset-bottom));
+    --ac-gap: 6px;
     width: calc(100vw - 12px);
     height: calc(
-      100dvh - 20px - env(safe-area-inset-bottom) - env(safe-area-inset-top)
+      var(--ac-height, 100dvh) - 20px - env(safe-area-inset-bottom) -
+        env(safe-area-inset-top)
     );
   }
   .ac-compose textarea {
@@ -290,10 +294,10 @@
   display: grid;
   gap: 4px;
   min-width: 0;
+  overflow-wrap: anywhere;
   line-height: 1.3;
 }
-.ac-meta strong,
-.ac-meta small {
+.ac-meta small:not([role="status"]) {
   display: -webkit-box;
   -webkit-line-clamp: 2;
   -webkit-box-orient: vertical;
@@ -496,4 +500,238 @@ button.ac-launch {
 .ac-progress time {
   margin-inline-start: 4px;
   font-variant-numeric: tabular-nums;
+}
+
+.ac-menus {
+  font-size: 13px;
+  margin: 0 0 12px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  overflow: hidden;
+}
+.ac-menu-filters,
+.ac-menu-links {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+.ac-menu-filters {
+  padding: 8px;
+}
+.ac-menu-filters button {
+  min-height: 32px;
+  padding: 4px 8px;
+  font-size: 12px;
+}
+.ac-menu-filters button[aria-pressed="true"] {
+  background: var(--blue);
+  color: white;
+}
+.ac-menu-list {
+  max-height: min(38dvh, 320px);
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+.ac-menu-list article {
+  padding: 10px 12px;
+  border-top: 1px solid var(--line);
+  line-height: 1.55;
+}
+.ac-menu-list a {
+  color: var(--blue);
+  text-decoration: underline;
+  padding: 5px 4px;
+}
+.ac-menu-list summary {
+  cursor: pointer;
+  margin-top: 6px;
+}
+.ac-menu-list p {
+  margin: 5px 0;
+  white-space: pre-wrap;
+}
+
+.ac-card-tools {
+  display: grid;
+  gap: 4px;
+}
+.ac-card .ac-favorite {
+  padding: 0;
+  width: 40px;
+  height: 44px;
+  justify-content: center;
+  color: #996816;
+  background: #fff5d7;
+}
+.ac-card .ac-favorite svg {
+  width: 18px;
+}
+.ac-card .ac-favorite[aria-expanded="true"] {
+  box-shadow: inset 0 0 0 2px currentColor;
+}
+.ac-card:has(.ac-actions) {
+  flex-wrap: wrap;
+}
+.ac-actions {
+  flex: 1 0 100%;
+  padding: 8px 10px;
+  border-top: 1px solid var(--line);
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 6px;
+}
+.ac-actions > button {
+  background: #ececff;
+  color: #4541bf;
+  font-size: 13px;
+  min-height: 38px;
+}
+.ac-actions > div {
+  width: 100%;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(34px, 1fr));
+  gap: 5px;
+}
+.ac-actions > div button {
+  padding: 0;
+  min-height: 38px;
+  justify-content: center;
+  font-size: 14px;
+  font-weight: 650;
+}
+.ac-actions button[aria-pressed="true"] {
+  outline: 2px solid var(--blue);
+  outline-offset: 1px;
+}
+.ac-favorite-review {
+  display: grid;
+  gap: 6px;
+  font-size: 14px;
+}
+.ac-favorite-review > div {
+  border-top: 1px solid var(--line);
+  padding-top: 6px;
+  white-space: pre-wrap;
+  line-height: 1.6;
+}
+.ac-next-color {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-inline-start: 8px;
+}
+.ac-next-color i {
+  width: 13px;
+  height: 13px;
+  border-radius: 50%;
+}
+@media (max-height: 500px) {
+  .ac-panel:has(.ac-review) .ac-scroll,
+  .ac-review + .ac-compose > small,
+  .ac-review + .ac-compose textarea {
+    display: none;
+  }
+  .ac-review {
+    flex: 1;
+    max-height: none;
+  }
+  .ac-review + .ac-compose {
+    padding: 3px 10px;
+  }
+  .ac-review + .ac-compose > div {
+    justify-content: flex-end;
+  }
+  .ac-review + .ac-compose button {
+    padding: 6px;
+  }
+}
+
+.ac-memory ~ * {
+  display: none;
+}
+.ac-head .ac-memory-open.active {
+  color: var(--blue);
+  background: var(--tint);
+}
+.ac-memory {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 12px;
+  padding: 16px;
+  overflow: auto;
+  overscroll-behavior: contain;
+  line-height: 1.55;
+}
+.ac-memory > * {
+  flex-shrink: 0;
+}
+.ac-memory-title,
+.ac-memory-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.ac-memory-title {
+  justify-content: space-between;
+}
+.ac-memory-title strong {
+  color: var(--blue);
+}
+.ac-memory button {
+  padding: 8px;
+  white-space: normal;
+}
+.ac-memory textarea {
+  width: 100%;
+  min-height: 78px;
+  resize: vertical;
+}
+.ac-memory-row {
+  border-top: 1px solid var(--line);
+  padding-top: 10px;
+}
+.ac-memory-row span {
+  flex: 1;
+  min-width: 0;
+  white-space: pre-wrap;
+  font-size: 14px;
+}
+.ac-memory-row button {
+  flex: none;
+}
+.ac-memory-row svg {
+  width: 16px;
+  height: 16px;
+}
+.ac-memory .ac-memory-clear {
+  color: #bc3652;
+}
+.ac-memory [role="status"],
+.ac-compose small[role="status"]:first-child:not(:last-child) {
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+@media (max-width: 400px) {
+  .ac-head {
+    padding: 9px 8px;
+    gap: 3px;
+  }
+  .ac-head > svg {
+    display: none;
+  }
+  .ac-head button {
+    padding: 6px;
+  }
+  .ac-head strong {
+    font-size: 14px;
+  }
+}
+.ac-memory-row span {
+  overflow-wrap: anywhere;
 }

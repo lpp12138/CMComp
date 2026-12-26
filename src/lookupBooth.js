@@ -1,4 +1,4 @@
-import { rankBoothRows } from "./boothSearch.js";
+export class UnavailableBlock extends Error {}
 
 // A tile can succeed for just one half. Check the printed list once before
 // reporting that the requested side has no circle.
@@ -23,6 +23,10 @@ export async function lookupBooth(target, request, signal) {
     if (result.status === "wrongEvent")
       throw Error("官网当前届次与个人库不一致");
     if (result.status === "empty") return { rows: [] };
+    if (result.status === "unavailable")
+      throw new UnavailableBlock(
+        result.message || "无法读取官网，请确认目录已加载",
+      );
     if (result.status !== "ready" || !Array.isArray(result.rows))
       throw Error(result.message || "无法读取官网，请确认目录已加载");
     return {
@@ -37,8 +41,8 @@ export async function lookupBooth(target, request, signal) {
       rows.some((r) => r.space?.endsWith("ab") || r.space?.endsWith(s)),
     )
   )
-    return rankBoothRows(rows, target);
+    return rows;
   const merged = new Map(rows.map((row) => [row.webId, row]));
   for (const row of (await read(false)).rows) merged.set(row.webId, row);
-  return rankBoothRows([...merged.values()], target);
+  return [...merged.values()];
 }

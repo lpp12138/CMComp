@@ -114,7 +114,7 @@ test("mobile app reads synthetic Circle pages, retains scroll and verifies favor
   assert.equal((await run("resume")).status, "login");
   assert.equal(calls.at(-1).show, true);
   const count = calls.length;
-  assert.equal((await run("search", { query: "chat" })).status, "login");
+  assert.equal((await run("search", { query: "chat", chat: true })).status, "login");
   assert.equal(calls.length, count);
   await pages.list.setContent("<!doctype html><body></body>");
   assert.equal((await run("watch")).status, "login");
@@ -128,6 +128,12 @@ test("mobile app reads synthetic Circle pages, retains scroll and verifies favor
   assert.equal((await run("next")).rows.at(-1).name, "More");
   const scroll = await pages.list.evaluate(() => scrollY);
   assert.ok(scroll > 0);
+  const answer = await run("search", { chat: true, query: "assistant" });
+  assert.equal(calls.at(-1).slot, "chat");
+  assert.equal(calls.at(-1).show, false);
+  assert.equal((await run("watch", { chat: true })).url, answer.url);
+  assert.equal((await run("watch")).url, result.url);
+  assert.equal(await pages.list.evaluate(() => scrollY), scroll);
   const map = await run("mapCuts", { spaces: ["え17a"], day: 2 });
   assert.deepEqual(
     map.rows.map((r) => r.webId),
@@ -148,4 +154,82 @@ test("mobile app reads synthetic Circle pages, retains scroll and verifies favor
   assert.equal((await run("resume")).status, "ready");
   assert.equal(await pages.list.evaluate(() => scrollY), scroll);
   assert.equal((await run("open")).status, "login");
+});
+
+test("background favorites wait for late cards and distinguish a blank timeout", async () => {
+  const read = new Function(
+    "document",
+    "location",
+    "Date",
+    "setTimeout",
+    reader.script +
+      "\neditor = async ({ id }) => ({ value: { webId: id } }); return read;",
+  );
+  for (const delay of [11000, Infinity]) {
+    let now = 0;
+    const card = {
+      getClientRects: () => [{}],
+      getAttribute: () => "43",
+      innerText: "2日目 西「え」17ab\nTest",
+    };
+    const run = read(
+      {
+        body: { innerText: Number.isFinite(delay) ? "WebCatalog" : "" },
+        querySelector: (s) =>
+          s === "[data-webcatalog-wcid]" && now >= delay ? card : null,
+        querySelectorAll: () => (now >= delay ? [card] : []),
+      },
+      { origin: "https://webcatalog.circle.ms" },
+      { now: () => now },
+      (resolve, ms) => {
+        now += ms;
+        resolve();
+      },
+    );
+    const result = await run({
+      action: "favorite",
+      patch: { webId: "43", inspect: true },
+    });
+    if (Number.isFinite(delay)) {
+      assert.equal(result.value?.webId, "43");
+    } else {
+      assert.match(result.error, /尚未加载完成/);
+      assert.ok(now < 22000);
+    }
+  }
+});
+
+test("native readback verifies the first lookup's identity and marked state for CSV targets", async () => {
+  const expected = { webId: "1", marked: true, color: 18, circleNote: "x" };
+  for (const mismatch of [
+    { webId: "2" },
+    { marked: false },
+    { marked: undefined },
+  ]) {
+    const calls = [];
+    const plugin = {
+      async run({ input, slot, show }) {
+        assert.equal(slot, "work");
+        assert.equal(show, false);
+        calls.push(input.patch);
+        return {
+          result: input.patch.inspect
+            ? { value: { ...expected, ...mismatch } }
+            : { value: expected, changed: true },
+        };
+      },
+    };
+    await assert.rejects(
+      mobileCatalog(
+        { action: "favorite", name: "测试", space: "ア16", day: 2, color: 18 },
+        null,
+        plugin,
+        reader,
+      ),
+      /回读/,
+    );
+    assert.equal(calls.length, 2);
+    assert.equal(calls[1].webId, "1");
+    assert.equal(calls[1].inspect, true);
+  }
 });

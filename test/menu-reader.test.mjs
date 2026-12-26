@@ -60,6 +60,7 @@ test("Adding items from a zoomed menu keeps the correct booth and scale on mobil
                 hall: "东1",
                 day: 1,
                 marked: true,
+                menuUrl: side === "b" ? "https://example.org/post/b" : "",
                 imageUrl: side === "b" ? "" : "/poster.svg?side=" + side,
               })),
             },
@@ -72,17 +73,44 @@ test("Adding items from a zoomed menu keeps the correct booth and scale on mobil
       }),
   );
   await page.reload();
-  await page.locator(".bar nav button:visible").nth(1).tap();
+  await page.locator(".bar nav").getByRole("button", { name: "Menus", exact: true }).tap();
   await page.locator(".reader-switch button").nth(1).tap();
+  const cards = page.locator(".mr-story");
+  await page.setViewportSize({ width: 667, height: 375 });
+  const left = await cards.first().boundingBox();
+  const right = await cards.nth(1).boundingBox();
+  assert.equal(left.y, right.y);
+  assert.ok(left.x + left.width <= right.x);
+  assert.ok((await cards.nth(2).boundingBox()).y >= left.y + left.height);
+  for (const [key, name] of [
+    ["ArrowRight", "b"],
+    ["ArrowRight", "c"],
+    ["ArrowLeft", "b"],
+    ["ArrowLeft", "a"],
+  ]) {
+    await page.keyboard.press(key);
+    await page
+      .locator(`.mr-story[aria-current=true][aria-label="Circle ${name}"]`)
+      .waitFor();
+  }
+  await page.setViewportSize({ width: 320, height: 700 });
+  assert.ok(
+    (await cards.nth(1).boundingBox()).y > (await cards.first().boundingBox()).y,
+  );
   await page.locator(".mr-poster").first().tap();
   const zoom = page.locator(".mr-zoom[open]");
+  await zoom.locator(".mr-zoom-bar button").nth(4).tap();
   await zoom.locator(".mr-zoom-bar button").nth(1).tap();
+  assert.equal(await zoom.locator("strong").textContent(), "Circle b");
+  const link = zoom.locator("a");
+  assert.equal(await link.getAttribute("href"), "https://example.org/post/b");
+  await link.tap({ trial: true });
+  await page.keyboard.press("ArrowRight");
   assert.equal(await zoom.locator("strong").textContent(), "Circle c");
   assert.match(
     await zoom.locator(".mr-zoom-footer span").textContent(),
     /ケ56a/,
   );
-  await zoom.locator(".mr-zoom-bar button").nth(4).tap();
   const image = zoom.locator("img");
   await page.waitForFunction(
     () => document.querySelector(".mr-zoom img")?.style.width === "150%",
@@ -106,7 +134,13 @@ test("Adding items from a zoomed menu keeps the correct booth and scale on mobil
   await form.waitFor({ state: "hidden" });
   assert.equal(await image.evaluate((el) => el.style.width), "150%");
   await zoom.locator(".mr-zoom-bar button").last().tap();
-  await page.locator(".bar nav button:visible").nth(3).tap();
+  await page.locator(".mr-bar input").check();
+  await page.locator(".mr-nav button").first().tap();
+  await page.locator(".mr-nav button").first().tap();
+  await page.keyboard.press("m");
+  assert.equal(await page.locator(".mr-nav span").innerText(), "1 / 2");
+  assert.equal(await page.locator(".mr-story .mr-name").first().innerText(), "Circle b");
+  await page.locator(".bar nav").getByRole("button", { name: "Shopping", exact: true }).tap();
   const order = page.locator(".purchase-group");
   assert.match(await order.innerText(), /Circle c/);
   assert.match(await order.innerText(), /Book/);

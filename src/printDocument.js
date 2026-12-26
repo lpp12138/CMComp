@@ -1,3 +1,4 @@
+import { paperBox } from "./printPaper.js";
 import { c109 } from "./layout.js";
 import { hallBoxes, stops, eventNodes } from "./venueData.js";
 import {
@@ -17,6 +18,21 @@ import { tr } from "./i18n.js";
 
 let serial = 0;
 export const nextId = () => ++serial;
+
+export function fixedArea(area) {
+  return !!area && (area.startsWith("floor") || Object.hasOwn(hallBoxes, area));
+}
+
+// hallBoxes describe the desk plans. Include the south and west entrances
+// that extend beyond those plans in the building outlines (venuePaths).
+function hallRect({ group, x, y, w, h }) {
+  const right = Math.max(x + w, group === "s34" ? 833 : 0);
+  const bottom = Math.max(
+    y + h,
+    { w12: 355, w34: 346, s12: 193, s34: 193 }[group] || 0,
+  );
+  return { x: x - 2, y: y - 2, w: right - x + 4, h: bottom - y + 4 };
+}
 
 export function areasFor({
   event,
@@ -47,7 +63,7 @@ export function areasFor({
       areas[p.group] = {
         floor: p.floor,
         title: tr(p.name),
-        rect: { x: p.x - 2, y: p.y - 2, w: p.w + 4, h: p.h + 4 },
+        rect: hallRect(p),
       };
   if (imageUrl)
     areas.local = {
@@ -89,6 +105,45 @@ export function newPage(day, kind, origin) {
     edge: 2048,
   };
 }
+function fixedSource(page) {
+  if (fixedArea(page.area))
+    return { clip: page.base, hall: hallBoxes[page.area]?.group };
+  // Reset restores the immutable base rectangle, including its mask.
+  if (page.originalRect === page.base) return page.splitSource;
+}
+
+// A sheet can include blank margins added by orientPage. Preserve the
+// original venue mask inside each tile until the user reframes it.
+export function splitPage(page, rect) {
+  const source = fixedSource(page);
+  let splitSource;
+  if (source) {
+    const { clip, hall } = source;
+    const x = Math.max(rect.x, clip.x);
+    const y = Math.max(rect.y, clip.y);
+    splitSource = {
+      hall,
+      clip: {
+        x,
+        y,
+        w: Math.max(0, Math.min(rect.x + rect.w, clip.x + clip.w) - x),
+        h: Math.max(0, Math.min(rect.y + rect.h, clip.y + clip.h) - y),
+      },
+    };
+  }
+  return {
+    ...page,
+    id: nextId(),
+    rect,
+    area: "custom",
+    splitSource,
+    positions: undefined,
+    base: rect,
+    orientation: "auto",
+    originalRect: rect,
+  };
+}
+
 export function pageSource(page, ctx) {
   const { day, kind, filter, layers, radius, floor, edge } = page;
   const { event, scope, team, pointName } = ctx;
@@ -123,6 +178,7 @@ export function pageSource(page, ctx) {
     items,
     options: {
       day,
+      ...(fixedSource(page) ?? { clip: null }),
       detail,
       marked,
       route,
@@ -149,12 +205,36 @@ export function resizePage(rect, aspect) {
   return { x: rect.x + (rect.w - w) / 2, y: rect.y + (rect.h - h) / 2, w, h };
 }
 
+export function orientPage(page, orientation, paper) {
+  const originalRect = page.originalRect ?? page.rect;
+  const box = paperBox(paper, orientation === "wide");
+  return {
+    ...page,
+    orientation,
+    originalRect,
+    rect:
+      orientation === "auto"
+        ? originalRect
+        : resizePage(originalRect, box.innerWidth / box.innerHeight),
+  };
+}
+
 // Page records are immutable. Keep the moved page selected after a reorder.
 export function editDeck(deck, action) {
   const { pages, active } = deck;
   const page = pages[active];
   const next = pages.slice();
   switch (action.type) {
+    case "paper":
+      return {
+        ...deck,
+        paper: action.paper,
+        pages: pages.map((p) =>
+          p.orientation && p.orientation !== "auto"
+            ? orientPage(p, p.orientation, action.paper)
+            : p,
+        ),
+      };
     case "select":
       return { ...deck, active: action.index };
     case "patch":
@@ -162,21 +242,25 @@ export function editDeck(deck, action) {
       break;
     case "move":
       next.splice(action.to, 0, ...next.splice(action.from, 1));
-      return { pages: next, active: action.to };
+      return { ...deck, pages: next, active: action.to };
     case "delete":
       if (pages.length === 1) return deck;
       next.splice(active, 1);
-      return { pages: next, active: Math.min(active, next.length - 1) };
+      return {
+        ...deck,
+        pages: next,
+        active: Math.min(active, next.length - 1),
+      };
     case "insert":
       next.splice(active + 1, 0, ...action.pages);
-      return { pages: next, active: active + 1 };
+      return { ...deck, pages: next, active: active + 1 };
     case "replace":
       next.splice(active, 1, ...action.pages);
       break;
     default:
       return deck;
   }
-  return { pages: next, active };
+  return { ...deck, pages: next, active };
 }
 
 export function history(state, action) {

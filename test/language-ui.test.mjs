@@ -42,11 +42,8 @@ test("settings switch language live, preserve draft, persist choice and return t
         : "text/" + file.fileName.split(".").pop(),
     });
   });
-  const choose = (name) =>
-    page
-      .locator(".pref-language")
-      .getByRole("button", { name, exact: true })
-      .click();
+  const languagePicker = page.locator(".pref-language select");
+  const choose = (label) => languagePicker.selectOption({ label });
   const verify = async (lang, title) => {
     await page.locator('html[lang="' + lang + '"]').waitFor();
     assert.equal(await page.title(), "CMComp · " + title);
@@ -76,12 +73,15 @@ test("settings switch language live, preserve draft, persist choice and return t
     "unsaved",
   );
   await page.locator("#tab-display").click();
-  assert.equal(
-    await page
-      .getByRole("button", { name: "English" })
-      .getAttribute("aria-pressed"),
-    "true",
-  );
+  assert.equal(await languagePicker.inputValue(), "en");
+  assert.deepEqual(await languagePicker.locator("option").allTextContents(), [
+    "跟隨系統",
+    "简体中文",
+    "繁體中文",
+    "日本語",
+    "English",
+    "한국어",
+  ]);
   await page.reload();
   await verify("en", "Map");
   await page
@@ -92,27 +92,25 @@ test("settings switch language live, preserve draft, persist choice and return t
   await checkLanguagePosition();
   await choose("简体中文");
   await verify("zh-CN", "摊位地图");
+  await choose("한국어");
+  await verify("ko", "부스 지도");
   await choose("日本語");
   await verify("ja", "マップ");
   assert.ok(
-    await page
-      .locator(".pref-language button")
-      .evaluateAll((buttons) =>
-        buttons.every(
-          (b) => b.getBoundingClientRect().right <= window.innerWidth,
-        ),
-      ),
+    await languagePicker.evaluate((el) => {
+      const rect = el.getBoundingClientRect();
+      return (
+        rect.left >= 0 && rect.right <= window.innerWidth && rect.height >= 44
+      );
+    }),
   );
   await choose("繁體中文");
   await verify("zh-TW", "攤位地圖");
-  await choose("跟隨系統 · 繁體中文");
+  await choose("English");
+  await choose("跟隨系統");
+  await verify("zh-TW", "攤位地圖");
   assert.equal(await page.evaluate(() => localStorage["cmcomp.lang"]), "auto");
-  assert.equal(
-    await page
-      .getByRole("button", { name: /跟隨系統 ·/ })
-      .getAttribute("aria-pressed"),
-    "true",
-  );
+  assert.equal(await languagePicker.inputValue(), "auto");
   assert.ok(page.url().endsWith("?event=C110"));
 
   await page.evaluate(async () => {
@@ -150,7 +148,7 @@ test("settings switch language live, preserve draft, persist choice and return t
   assert.deepEqual(await page.evaluate(() => caches.keys()), [
     "cmcomp-images-v1:/",
   ]);
-  await panel.getByRole("checkbox").uncheck();
+  await panel.getByRole("checkbox", { name: "Automatically cache online menu images" }).uncheck();
   assert.equal(await panel.getByLabel("Keep for").isDisabled(), true);
   await page.locator(".settings-title .primary").click();
   await page.locator(".settings-dirty").waitFor({ state: "hidden" });

@@ -351,8 +351,7 @@ test("HTML gateway failures and credentials retain operations until acknowledged
   assert.deepEqual(JSON.parse(await store.read("follow:b")), action.data);
 });
 
-test("a bad encrypted operation is preserved without blocking later operations", async (t) => {
-  t.mock.method(console, "warn", () => {});
+test("a bad encrypted operation pauses its outbox and preserves all entries", async () => {
   const store = storage(["outbox"], {
     decryptQueue: (value) => {
       if (value === "bad") throw Error("old key");
@@ -361,7 +360,8 @@ test("a bad encrypted operation is preserved without blocking later operations",
   });
   await store.put("op:bad", "bad");
   await store.put("op:good", { id: "good", time: 1 });
-  assert.deepEqual(await store.list(), [{ id: "good", time: 1 }]);
+  await assert.rejects(store.list(), { code: "QUEUE_DECRYPTION", count: 1 });
+  assert.equal((await store.read("op:good")).id, "good");
   assert.equal(await storage(["outbox"]).read("op:bad"), "bad");
 });
 

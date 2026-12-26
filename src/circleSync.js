@@ -9,7 +9,7 @@ import { socialLinks } from "./social.js";
 function spaceKey({ day, space, name }) {
   return [
     day,
-    space.replace(/[ab]+$/i, ""),
+    space.replace(/ab?$/i, "").replace(/b$/i, "b"),
     (name ?? "").normalize("NFKC").replace(/\s/g, ""),
   ].join("/");
 }
@@ -119,6 +119,11 @@ const profileReads = new Map();
 export async function fetchBoothSocial({
   booth,
   signal,
+  onStart,
+  onUnavailable,
+  enrich,
+  onDirect,
+  force = false,
   request = agentRequest,
   api = personalApi,
 }) {
@@ -138,8 +143,12 @@ export async function fetchBoothSocial({
   const now = Date.now();
   for (const [k, read] of profileReads)
     if (read.expires <= now || read.signal?.aborted) profileReads.delete(k);
+  if (force && profileReads.get(key)?.task === false) profileReads.delete(key);
   const existing = profileReads.get(key);
+  if (existing?.task === false) return false;
+  onStart?.();
   if (existing) return existing.task;
+  let crossUnavailable = false;
   async function read() {
     const result = await request(
       "webcatalog",
@@ -153,7 +162,10 @@ export async function fetchBoothSocial({
       signal,
     );
     signal?.throwIfAborted();
-    if (result.status !== "ready") return false;
+    if (result.status !== "ready") {
+      onUnavailable?.();
+      return null;
+    }
     const row = result.rows?.find((candidate) => {
       if (candidate.day !== day || String(candidate.webId) !== String(webId))
         return false;
@@ -162,33 +174,110 @@ export async function fetchBoothSocial({
         point?.code === desk.code && (!desk.side || desk.side === point.side)
       );
     });
-    if (!row) return false;
+    if (!row) {
+      onUnavailable?.();
+      return false;
+    }
     const links = socialLinks(row).map(({ href }) => href);
-    const menuUrl =
-      /^https?:\/\//i.test(row.menuUrl) && URL.canParse(row.menuUrl)
-        ? row.menuUrl
-        : "";
-    if (!links.length && (!menuUrl || booth.menuUrl)) return false;
-    const saved = await api(
-      "booth-social",
-      "PATCH",
-      {
-        id,
-        webId,
-        day,
-        space: booth.space,
-        links,
-        previousLinks: socialLinks(booth).map(({ href }) => href),
-        menuUrl,
-      },
-      "C109",
-    );
-    return saved.changed;
+    const fields = {};
+    for (const key of [
+      "name",
+      "author",
+      "genre",
+      "description",
+      "menuUrl",
+      "imageUrl",
+    ]) {
+      const value = typeof row[key] === "string" && row[key].trim();
+      if (!value || value === booth[key]) continue;
+      if (key.endsWith("Url") && !/^https?:$/.test(URL.parse(value)?.protocol))
+        continue;
+      fields[key] = { previous: booth[key] || "", value };
+    }
+    const previousLinks = socialLinks(booth).map(({ href }) => href);
+    function adds(previous, urls) {
+      return (
+        socialLinks({ socialUrls: [...previous, ...urls] }).length >
+        previous.length
+      );
+    }
+    let current = previousLinks;
+    let changed = false;
+    if (Object.keys(fields).length || adds(previousLinks, links)) {
+      const saved = await api(
+        "booth-social",
+        "PATCH",
+        {
+          id,
+          webId,
+          day,
+          space: booth.space,
+          links,
+          previousLinks,
+          fields,
+          ...(enrich ? { returnLinks: true } : {}),
+        },
+        "C109",
+      );
+      changed = saved.changed;
+      if (!enrich || !saved.committedLinks || signal?.aborted) return changed;
+      current = saved.committedLinks;
+    }
+    if (!enrich || !links.length) return changed;
+    // Keep links in descriptions visible, but don't follow guest credits
+    // or other mentions when looking up the circle's own profiles.
+    const profiles = socialLinks({
+      socialUrls: row.profileUrls ?? row.socialUrls,
+      socialUrl: row.profileUrls ? undefined : row.socialUrl,
+    }).map(({ href }) => href);
+    if (!profiles.length) return changed;
+    // Show the official links first. The second write must compare with
+    // the committed snapshot, so it can't undo an edit made while waiting.
+    if (changed && onDirect) {
+      await onDirect();
+      changed = false;
+    }
+    signal?.throwIfAborted();
+    try {
+      const extra = await enrich({
+        links: profiles,
+        current,
+        request,
+        signal,
+        force,
+      });
+      signal?.throwIfAborted();
+      if (!extra?.length || !adds(current, extra)) return changed;
+      const saved = await api(
+        "booth-social",
+        "PATCH",
+        {
+          id,
+          webId,
+          day,
+          space: booth.space,
+          links: extra,
+          previousLinks: current,
+          fields: {},
+        },
+        "C109",
+      );
+      return saved.changed || changed;
+    } catch {
+      signal?.throwIfAborted();
+      crossUnavailable = true;
+      onUnavailable?.("cross");
+      return changed;
+    }
   }
   const entry = { task: read(), signal, expires: Infinity };
   profileReads.set(key, entry);
   try {
     const changed = await entry.task;
+    if (changed === null || crossUnavailable) {
+      if (profileReads.get(key) === entry) profileReads.delete(key);
+      return changed ?? false;
+    }
     // Briefly coalesce double taps even if the official card has no profiles.
     entry.task = false;
     entry.signal = undefined;

@@ -6,6 +6,7 @@ import { join } from "node:path";
 import assert from "node:assert/strict";
 import {
   createWebCatalog,
+  directoryPaint,
   mapRequest,
   catalogPanel,
   parseCard,
@@ -39,7 +40,8 @@ function fixture(status = 200, file, retryAfter = "120") {
   const visits = [],
     focused = [];
   let url = "about:blank",
-    time = 1000;
+    time = 1000,
+    blank = false;
   const page = {
     url: () => url,
     async goto(href) {
@@ -56,7 +58,7 @@ function fixture(status = 200, file, retryAfter = "120") {
     },
     async evaluate(fn) {
       if (fn !== readCards) return true;
-      return { total: 1, cards: [sample] };
+      return blank ? { total: 0, cards: [] } : { total: 1, cards: [sample] };
     },
     locator: () => ({ first: () => ({ async waitFor() {} }) }),
     async waitForLoadState() {},
@@ -70,7 +72,9 @@ function fixture(status = 200, file, retryAfter = "120") {
     ),
     visits,
     focused,
+    setBlank: (value) => (blank = value),
     advance: (ms) => (time += ms),
+    recover: () => (status = 200),
   };
 }
 
@@ -138,6 +142,8 @@ test("watch stays passive and resume restores the last list without an artificia
 
 test("only next scrolls the inner viewport, exports loaded PR, skips unchanged canvas work and stops at the end", async () => {
   let draws = 0;
+  let canvas;
+  let failEncode = false;
   const waits = [];
   let onWait;
   let loading = false;
@@ -205,14 +211,20 @@ test("only next scrolls the inner viewport, exports loaded PR, skips unchanged c
       scrollingElement: {},
       querySelector: () => cards[0],
       querySelectorAll: () => cards,
-      createElement: () => ({
-        getContext: () => ({
-          drawImage() {
-            draws++;
+      createElement() {
+        canvas = {
+          getContext: () => ({
+            drawImage() {
+              draws++;
+            },
+          }),
+          toDataURL() {
+            if (failEncode) throw Error("image unavailable");
+            return "jpeg";
           },
-        }),
-        toDataURL: () => "jpeg",
-      }),
+        };
+        return canvas;
+      },
     },
   };
   const page = {
@@ -239,6 +251,7 @@ test("only next scrolls the inner viewport, exports loaded PR, skips unchanged c
     () => now,
   );
   const first = await catalog.run({ action: "resume" });
+  assert.deepEqual([canvas.width, canvas.height], [0, 0]);
   assert.deepEqual(first.visibleIds, ["1"]);
   assert.deepEqual(first.rows[0].pr, ["https://images.example/first"]);
   assert.equal(first.more, true);
@@ -247,7 +260,11 @@ test("only next scrolls the inner viewport, exports loaded PR, skips unchanged c
   assert.equal(draws, 1);
   assert.equal(list.scrollTop, 0);
   pr.push(photo("https://images.example/next"));
+  failEncode = true;
   const change = await catalog.run({ action: "watch", known });
+  failEncode = false;
+  assert.equal(draws, 2);
+  assert.deepEqual([canvas.width, canvas.height], [0, 0]);
   assert.equal(change.rows[0].pr.length, 2);
   known["1"] = change.rows[0].revision;
   const next = await catalog.run({ action: "next", known });
@@ -448,11 +465,18 @@ test("profile reader matches only the current official placement and skips PR li
   const target = mapRequest({ day: 1, spaces: ["イ29"], profileId: "456" });
   assert.equal(target.url, "https://webcatalog.circle.ms/circle/456");
   const base = {
+    querySelector: (selector) =>
+      selector === ".circle-name" ? { innerText: " Test Circle " } : null,
     innerText: "配置スペース\n1日目(火)東1イ29ab\n東1ホール",
     closest: () => ({
       querySelectorAll: () => [
         { href: "https://twitter.com/sample", closest: () => null },
         { href: "https://shop.example/circle", closest: () => null },
+        {
+          href: "https://shop.example/menu",
+          innerText: "お品書き",
+          closest: () => null,
+        },
         { href: "https://webcatalog.circle.ms/map", closest: () => null },
         { href: "https://pixiv.net/artworks/1234", closest: () => ({}) },
       ],
@@ -469,6 +493,8 @@ test("profile reader matches only the current official placement and skips PR li
       webId: "456",
       day: 1,
       space: "イ29ab",
+      name: "Test Circle",
+      menuUrl: "https://shop.example/menu",
       socialUrls: ["https://twitter.com/sample", "https://shop.example/circle"],
     },
   ]);
@@ -484,6 +510,38 @@ test("profile reader matches only the current official placement and skips PR li
     );
 });
 
+test("profile reader keeps credit links visible but excludes them from account discovery", async () => {
+  const target = mapRequest({ day: 1, spaces: ["イ29"], profileId: "456" });
+  const credited = "https://www.pixiv.net/users/123";
+  const own = "https://twitter.com/sample";
+  const anchors = [
+    {
+      href: credited,
+      closest: (selector) => selector.includes(".circle-description") ? {} : null,
+    },
+  ];
+  const base = {
+    innerText: "1日目(火)東1イ29ab",
+    closest: () => ({ querySelectorAll: () => anchors }),
+  };
+  const read = runInNewContext("(" + catalogPanel.toString() + ")", {
+    document: { querySelectorAll: () => [], querySelector: () => base },
+    location: new URL(target.url),
+    URL,
+  });
+  const profile = async () =>
+    structuredClone((await read({ action: "mapCuts", ...target })).rows[0]);
+  assert.deepEqual((await profile()).profileUrls, []);
+  anchors.push({ href: own, closest: () => null });
+  const row = await profile();
+  assert.deepEqual(row.socialUrls, [credited, own]);
+  assert.deepEqual(row.profileUrls, [own]);
+  // A repeated URL is eligible if it also has a direct profile button.
+  anchors.push({ href: credited, closest: () => null });
+  const repeated = await profile();
+  assert.deepEqual(repeated.profileUrls ?? repeated.socialUrls, [credited, own]);
+});
+
 test("a 429 with no Retry-After cools down across requests and expires", async () => {
   const { run, visits, advance } = fixture(429, undefined, null);
   await assert.rejects(run({ action: "open" }), /限流/);
@@ -496,4 +554,226 @@ test("a 429 with no Retry-After cools down across requests and expires", async (
   assert.deepEqual(mapRequest({ day: 1, block: "", spaces: ["A01A"] }).spaces, [
     "A01",
   ]);
+});
+
+test("resume after throttling and repeated searches after errors revisit the list", async () => {
+  for (const status of [429, 503]) {
+    const { run, visits, advance, recover } = fixture(status);
+    const search = { action: "search", query: "MochiPeach" };
+    await assert.rejects(run(search), status === 429 ? /限流/ : /503/);
+    assert.equal((await run({ action: "watch" })).status, "idle");
+    advance(120001);
+    recover();
+    const result = await run(status === 429 ? { action: "resume" } : search);
+    assert.equal(result.status, "ready");
+    assert.deepEqual(visits, [visits[0], visits[0]]);
+  }
+});
+
+test("only explicit retries navigate again after an empty date viewport", async () => {
+  const { run, visits, setBlank } = fixture();
+  const search = { action: "search", query: "", day: 3 };
+  setBlank(true);
+  assert.equal((await run(search)).status, "empty");
+  await run({ action: "watch" });
+  assert.equal(visits.length, 1);
+  await run(search);
+  assert.equal(visits.length, 2);
+  setBlank(false);
+  assert.equal((await run({ action: "watch" })).status, "ready");
+  await run(search);
+  assert.equal(visits.length, 2);
+  setBlank(true);
+  await run({ ...search, query: "no-match" });
+  await run({ ...search, query: "no-match" });
+  assert.equal(visits.length, 3);
+});
+
+test(
+  "cancelling a slow directory paint releases the reader for the latest day",
+  { timeout: 3000 },
+  async () => {
+    const waiting = Promise.withResolvers();
+    const stalled = Promise.withResolvers();
+    let url = "about:blank";
+    const page = {
+      url: () => url,
+      async goto(href) {
+        url = href;
+        return { status: () => 200, ok: () => true };
+      },
+      locator: () => ({
+        first: () => ({
+          async waitFor() {
+            if (url.includes("day=2")) {
+              waiting.resolve();
+              await stalled.promise;
+            }
+          },
+        }),
+      }),
+      async waitForLoadState() {},
+      async evaluate(fn) {
+        return fn === readCards ? { total: 1, cards: [sample] } : true;
+      },
+    };
+    const { run } = createWebCatalog(async () => ({
+      pages: () => [page],
+      once() {},
+    }));
+    const first = new AbortController();
+    const pending = run({ action: "search", query: "", day: 2 }, first.signal);
+    await waiting.promise;
+    const latest = run({ action: "search", query: "", day: 3 });
+    first.abort();
+    try {
+      await assert.rejects(pending, { name: "AbortError" });
+      assert.match((await latest).url, /day=3/);
+    } finally {
+      stalled.resolve();
+    }
+  },
+);
+
+test(
+  "cancelling a private navigation frees the reader before goto times out",
+  { timeout: 3000 },
+  async () => {
+    const navigating = Promise.withResolvers();
+    const stalled = Promise.withResolvers();
+    let closed = false;
+    const page = {
+      url: () => "about:blank",
+      goto() {
+        navigating.resolve();
+        return stalled.promise;
+      },
+      async close() {
+        closed = true;
+        stalled.reject(Error("closed"));
+      },
+    };
+    const { run } = createWebCatalog(async () => ({
+      pages: () => [page],
+      once() {},
+    }));
+    const ctrl = new AbortController();
+    const pending = run({ action: "search", query: "", day: 2 }, ctrl.signal);
+    await navigating.promise;
+    ctrl.abort();
+    await assert.rejects(pending, { name: "AbortError" });
+    assert.equal(closed, true);
+  },
+);
+
+test("private directory reads every label in a batch, leaves lazy images alone and waits for an append", async () => {
+  const url = "https://webcatalog.circle.ms/circle/list";
+  const list = {
+    scrollHeight: 12000,
+    clientHeight: 1000,
+    scrollTop: 0,
+    scrollBy({ top }) {
+      this.scrollTop += top;
+    },
+    querySelectorAll: () => [],
+  };
+  const card = (i) => ({
+    getAttribute: () => String(i + 1),
+    parentElement: list,
+    innerText: sample.text,
+    getBoundingClientRect: () => ({
+      width: 100,
+      height: 100,
+      top: i * 120,
+      bottom: i * 120 + 100,
+      left: 0,
+      right: 100,
+    }),
+    querySelectorAll: () => [],
+  });
+  const cards = Array.from({ length: 100 }, (_, i) => card(i));
+  const scope = {
+    URL,
+    innerHeight: 1000,
+    innerWidth: 1440,
+    CSS: { escape: String },
+    document: {
+      scrollingElement: list,
+      querySelector: () => cards[0],
+      querySelectorAll: () => cards,
+    },
+  };
+  let appends = 0;
+  scope.setTimeout = (resume) => {
+    assert.equal(list.scrollTop, list.scrollHeight - list.clientHeight);
+    appends++;
+    cards.push(card(100), card(101));
+    resume();
+  };
+  const page = {
+    url: () => url,
+    locator: () => ({ first: () => ({ async waitFor() {} }) }),
+    async waitForLoadState() {},
+    async evaluate(fn, arg) {
+      if (fn !== readCards) return true;
+      return structuredClone(
+        await runInNewContext("(" + fn.toString() + ")(arg)", { ...scope, arg }),
+      );
+    },
+  };
+  const { run } = createWebCatalog(async () => ({
+    pages: () => [page],
+    once() {},
+  }));
+  const input = { directory: true, directoryUrl: url };
+  const first = await run({ ...input, action: "resume" });
+  assert.equal(first.pageSize, 100);
+  assert.equal(first.rows.length, 100);
+  assert.equal(first.more, true);
+  assert.deepEqual(
+    first.visibleIds,
+    Array.from({ length: 100 }, (_, i) => String(i + 1)),
+  );
+  assert.equal(list.scrollTop, 0);
+  const known = Object.fromEntries(
+    first.rows.map((r) => [r.webId, r.revision]),
+  );
+  const watch = await run({ ...input, action: "watch", known });
+  assert.equal(watch.rows.length, 0);
+  assert.deepEqual(watch.visibleIds, first.visibleIds);
+  assert.equal(appends, 0);
+  const next = await run({ ...input, action: "next", offset: 100, known });
+  assert.equal(appends, 1);
+  assert.deepEqual(next.visibleIds, ["101", "102"]);
+  assert.equal(next.more, false);
+  assert.equal(next.atStart, false);
+});
+
+test("a short batch must finish mounting its names before it can end the list", async () => {
+  let paints = 0;
+  const cards = Array.from({ length: 100 }, (_, i) => ({
+    getAttribute: () => String(i),
+    querySelector: () => ({ textContent: paints || i !== 2 ? "label" : "" }),
+  }));
+  const run = () =>
+    runInNewContext(
+      "(" +
+        directoryPaint.toString() +
+        ")({selector:'card',offset:0,size:100})",
+      {
+        document: {
+          querySelectorAll: () =>
+            cards.slice(0, paints === 0 ? 3 : paints === 1 ? 20 : 100),
+        },
+        requestAnimationFrame(fn) {
+          paints++;
+          fn();
+        },
+      },
+    );
+  await run();
+  assert.equal(paints, 2);
+  cards.length = 6;
+  await run();
+  assert.equal(paints, 3);
 });

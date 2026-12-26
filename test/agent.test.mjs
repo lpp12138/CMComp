@@ -313,8 +313,8 @@ test("web catalog previews without writes and applies only to a writable persona
   ctx.isLocal = false;
   await assert.rejects(run({}), /个人版/);
   assert.deepEqual(requests, [
-    { action: "search", query: "例", day: 3 },
-    { action: "search", day: 2 },
+    { action: "search", query: "例", day: 3, chat: true },
+    { action: "search", day: 2, chat: true },
     { action: "read" },
   ]);
 });
@@ -467,4 +467,26 @@ test("tool dispatch enforces schema before invoking a connector", async () => {
   const t = { booths: [], items: [{ boothId: "lost", name: "art book" }] };
   const [item] = await dispatchTool("list_items", {}, { t });
   assert.equal(item.name, "art book");
+});
+
+test("agent edits cannot consume an outstanding manual favorite revision", async (t) => {
+  const ctx = await workspace();
+  const { id } = ctx.t.booths[0];
+  await api("favoritePending/" + id, "PATCH", { color: 5, circleNote: "手动备注" });
+  await ctx.load();
+  const before = await api("team");
+  assert.ok(before.booths[0].favoritePending);
+  const send = t.mock.method(globalThis, "fetch", async () => {
+    throw Error("unexpected request");
+  });
+  await assert.rejects(
+    dispatchTool("set_mark", { id, marked: false }, ctx),
+    /待同步/,
+  );
+  await assert.rejects(
+    dispatchTool("edit_favorite", { id, color: 18 }, ctx),
+    /待同步/,
+  );
+  assert.equal(send.mock.callCount(), 0);
+  assert.deepEqual(await api("team"), before);
 });

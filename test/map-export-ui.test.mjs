@@ -130,6 +130,90 @@ test("personal map exports the selected floor or view and remembers island detai
     await studio.getByText("导出", { exact: true }).click();
     return readFile(await (await wait).path());
   }
+  const paper = studio.getByLabel("纸张大小");
+  assert.equal(await paper.inputValue(), "A4");
+  const rail = studio.locator(".print-rail");
+  await rail.getByRole("button", { name: "添加页面", exact: true }).click();
+  assert.equal(await rail.locator(".print-thumb").count(), 2);
+  assert.equal(
+    await studio.locator(".print-heading strong").innerText(),
+    "2 / 2",
+  );
+  await paper.selectOption("Letter");
+  const ratio = async (locator) => {
+    const box = await locator.boundingBox();
+    return Math.max(box.width, box.height) / Math.min(box.width, box.height);
+  };
+  assert.ok(
+    Math.abs(
+      (await ratio(studio.locator(".print-preview .print-paper"))) - 11 / 8.5,
+    ) < 0.002,
+  );
+  const thumb = rail.locator('[aria-current="page"] .print-paper');
+  await thumb.waitFor();
+  assert.ok(Math.abs((await ratio(thumb)) - 11 / 8.5) < 0.003);
+  const sized = await PDFDocument.load(await save("pdf"));
+  assert.deepEqual(
+    sized.getPages().map((p) => p.getSize()),
+    Array(2).fill({ width: 792, height: 612 }),
+  );
+  await studio.getByLabel("删除页").click();
+  assert.equal(await paper.inputValue(), "Letter");
+  await paper.selectOption("A4");
+  await page.getByLabel("导出范围").selectOption("e123");
+  const locked = studio.locator(".print-surface[data-locked]");
+  const card = studio.locator(".print-purchases button").first();
+  await card.waitFor();
+  await locked.scrollIntoViewIfNeeded();
+  const areaBox = await locked.boundingBox();
+  const original = await save("png");
+  async function drag(x, y, dx, dy) {
+    await page.mouse.move(x, y);
+    await page.mouse.down();
+    await page.mouse.move(x + dx, y + dy, { steps: 6 });
+    await page.mouse.up();
+  }
+  await locked.scrollIntoViewIfNeeded();
+  const box = await locked.boundingBox();
+  await drag(box.x + box.width * 0.15, box.y + box.height * 0.25, 31, 24);
+  await page.mouse.wheel(0, -90);
+  await locked.press("ArrowRight");
+  await locked.press("+");
+  assert.equal(await studio.locator(".print-zoom").count(), 0);
+  assert.ok(original.equals(await save("png")));
+  await card.scrollIntoViewIfNeeded();
+  const start = await card.boundingBox();
+  await drag(
+    start.x + start.width / 2,
+    start.y + start.height / 2,
+    -areaBox.width * 0.2,
+    -areaBox.height * 0.12,
+  );
+  const reset = studio.getByRole("button", { name: "重置购买标注" });
+  await reset.waitFor();
+  assert.ok(
+    Math.abs((await card.boundingBox()).x - start.x + areaBox.width * 0.2) < 1,
+  );
+  const moved = await save("png");
+  assert.ok(!moved.equals(original));
+  await studio.getByLabel("撤销").click();
+  assert.ok(original.equals(await save("png")));
+  await studio.getByLabel("重做").click();
+  assert.ok(moved.equals(await save("png")));
+  await reset.click();
+  assert.ok(original.equals(await save("png")));
+  await studio.getByLabel("导出范围").selectOption("custom");
+  await studio.locator(".print-zoom").waitFor();
+  await studio.locator(".print-surface").press("ArrowRight");
+  assert.ok(!original.equals(await save("png")));
+  await studio.getByLabel("导出范围").selectOption("e123");
+  const aspect = studio.getByLabel("页面比例");
+  await aspect.selectOption("wide");
+  const landscape = await save("png");
+  await aspect.selectOption("tall");
+  await aspect.selectOption("wide");
+  assert.ok(landscape.equals(await save("png")));
+  await aspect.selectOption("auto");
   for (const area of ["floor1", "e123", "view"]) {
     await page.getByLabel("导出范围").selectOption(area);
     const bytes = await save("png");
@@ -165,7 +249,7 @@ test("personal map exports the selected floor or view and remembers island detai
   );
   await studio.getByLabel("删除页").click();
   await studio.getByLabel("分页").selectOption("2x1");
-  await studio.getByRole("button", { name: "添加放大页" }).click();
+  await studio.getByLabel("选择页面类型").selectOption("zoom");
   await studio.getByLabel("导出范围").selectOption("e123");
   assert.equal((await PDFDocument.load(await save("pdf"))).getPageCount(), 3);
   assert.deepEqual(Object.keys(unzipSync(await save("png"))), [
@@ -204,6 +288,8 @@ test("personal map exports the selected floor or view and remembers island detai
       if (!frame) return;
       observer.disconnect();
       frame.contentWindow.addEventListener("beforeprint", () => {
+        window.printCSS =
+          frame.contentDocument.querySelector("style").textContent;
         window.printedPages = [...frame.contentDocument.images].map(
           (i) => i.className,
         );
@@ -211,9 +297,11 @@ test("personal map exports the selected floor or view and remembers island detai
     });
     observer.observe(document.body, { childList: true });
   });
+  await paper.selectOption("A5");
   await studio.getByRole("button", { name: "打印", exact: true }).click();
   await page.waitForFunction(() => window.printedPages);
   const printed = await page.evaluate(() => window.printedPages);
+  assert.match(await page.evaluate(() => window.printCSS), /size:210mm 148mm/);
   assert.equal(printed.length, 6);
   assert.deepEqual(printed.slice(2, 5), ["tall", "wide", "tall"]);
   await studio.locator(".print-thumb").nth(2).click();

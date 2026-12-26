@@ -193,6 +193,24 @@
   text-decoration: underline;
   text-underline-offset: 3px;
 }
+@media (any-pointer: coarse) {
+  .atlas-leg > small {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 4px;
+  }
+  .atlas-leg button.atlas-leg-step {
+    display: block;
+    min-width: 44px;
+    min-height: 44px;
+    max-width: 100%;
+    padding: 6px;
+    text-align: center;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+}
 
 /* Keep long localized strategy names within the route sheet. */
 .atlas-panel .atlas-strategy {

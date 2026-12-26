@@ -1,3 +1,4 @@
+import { readCompanies } from "../agent/companyReader.mjs";
 import { matches, editor } from "../agent/catalogEditor.js";
 import { copyFile, mkdir, readFile, writeFile } from "node:fs/promises";
 import { existsSync } from "node:fs";
@@ -6,6 +7,8 @@ import {
   mapRequest,
   mapTiles,
   parseCard,
+  directoryPaint,
+  directorySize,
   readCards,
   catalogPanel,
 } from "../agent/webcatalog.mjs";
@@ -38,7 +41,10 @@ await writeFile(
     mapRequest.toString(),
     mapTiles.toString(),
     parseCard.toString(),
+    directoryPaint.toString(),
+    "const directorySize = " + directorySize + ";",
     readCards.toString(),
+    readCompanies.toString(),
     catalogPanel.toString(),
     catalog,
   ].join("\n"),

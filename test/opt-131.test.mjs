@@ -1,0 +1,124 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { existsSync } from "node:fs";
+import { build } from "vite";
+
+test("model settings reject malformed addresses before saving or opening chat", async (t) => {
+  const { chromium } = await import("playwright-core").catch(() => ({}));
+  if (!chromium || !existsSync(chromium.executablePath()))
+    return t.skip("Install Chromium first");
+
+  const modules = {
+    "opt-131-settings-test": `
+      import React from "react";
+      import {createRoot} from "react-dom/client";
+      import {LocalSettings} from "/src/LocalSettings.jsx";
+      window.actions = [];
+      function App() {
+        const [section,select] = React.useState("model");
+        return React.createElement(LocalSettings, {
+          section, select, options:{model:"old"},
+          save: value => actions.push(["saved", value.base]),
+          onChat: () => actions.push(["opened"]),
+        });
+      }
+      createRoot(document.querySelector("#app")).render(React.createElement(App));
+    `,
+    "./menuCache.js": `
+      export const menuCacheDays=[30,180], menuCacheLimits=[128,256];
+      export const menuCachePolicy=()=>({enabled:true,maxMB:256,days:180});
+      export const menuCacheStats=async()=>({count:0,bytes:0});
+      export const clearMenuCache=async()=>{};
+      export function saveMenuCachePolicy(policy) {
+        actions.push(["cache",policy.days]);
+        window.pending = Promise.withResolvers();
+        return pending.promise;
+      }
+    `,
+    "./i18n.js": 'export const tr=x=>x, locale="zh-CN"',
+    "./runtime.js": "export const desktop=false,mobile=false,modelProxy=false",
+    "./offline.js": 'export const tripImageCache="fixture"',
+    "./events.js": 'export const activeEvent=()=>"fixture"',
+    "./agent.js":
+      "export const agentRequest=()=>{throw Error('Unexpected request')}",
+    "../agent/mcpTools.js": "export const tools=[]",
+    "./OfflinePack.jsx": "export const OfflinePack=()=>null",
+    "./XConnection.jsx": "export const XConnection=()=>null",
+    "./SheetsTeam.jsx": "export const GoogleOAuthSettings=()=>null",
+    "./Preferences.jsx":
+      "export const Preferences=()=>null,LanguagePreference=()=>null",
+  };
+  const { output } = await build({
+    configFile: false,
+    envFile: false,
+    logLevel: "error",
+    build: {
+      write: false,
+      rolldownOptions: { input: "opt-131-settings-test" },
+    },
+    plugins: [
+      {
+        name: "opt-131-settings-test",
+        enforce: "pre",
+        resolveId: (id) => (Object.hasOwn(modules, id) ? id : null),
+        load: (id) => modules[id] ?? null,
+      },
+    ],
+  });
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage({ locale: "zh-CN", offline: true });
+  page.setDefaultTimeout(4500);
+  const errors = [];
+  page.on("pageerror", (error) => errors.push(error.message));
+  await page.setContent('<div id="app"></div>');
+  await page.addScriptTag({
+    type: "module",
+    content: output.find((f) => f.isEntry).code,
+  });
+  const actions = () => page.evaluate(() => window.actions);
+  const open = page.getByRole("button", { name: "保存并打开品书助手" });
+  const base = page.getByLabel("接口地址", { exact: true });
+  const save = page.getByRole("button", { name: "保存设置" });
+  await base.fill("not a URL");
+  await save.click();
+  await open.click();
+  assert.deepEqual(await actions(), []);
+  assert.equal(await page.getByText("已保存本机设置").count(), 0);
+  for (const bad of [
+    "ftp://localhost",
+    "http://",
+    "https:///v1",
+    "https://a:99999",
+    "http:example.com",
+  ]) {
+    await base.fill(bad);
+    assert.equal(await base.getAttribute("aria-invalid"), "true");
+    assert.match(await page.getByRole("alert").innerText(), /HTTP/);
+    assert.ok(
+      await page.getByRole("button", { name: "测试模型连接" }).isDisabled(),
+    );
+    assert.ok(
+      await page.getByRole("button", { name: "获取模型列表" }).isDisabled(),
+    );
+    await open.click();
+    assert.deepEqual(await actions(), []);
+  }
+  await page.getByRole("tab", { name: "搜索" }).click();
+  await save.click();
+  await base.and(page.locator(":focus")).waitFor();
+  const expected = [];
+  for (const good of [
+    "http://localhost:11434/v1",
+    "http://[::1]:8080",
+    "https://example.org/v1",
+    "",
+  ]) {
+    await base.fill(good);
+    assert.equal(await page.getByRole("alert").count(), 0);
+    await open.click();
+    expected.push(["saved", good], ["opened"]);
+    assert.deepEqual(await actions(), expected);
+  }
+  assert.deepEqual(errors, []);
+});

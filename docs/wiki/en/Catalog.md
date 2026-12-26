@@ -13,9 +13,11 @@ A **circle** is a creator or group exhibiting at the event. A **circle cut** is 
 ## Find your first circle
 
 1. Check **Settings → Event and display**. Official catalog access and booth locations currently focus on C109.
-2. Return to Personal view. In the Windows installer version or full local desktop version, choose **Circle.ms → Log in to Circle.ms**. Use the dedicated window to sign in. It closes automatically after sign-in.
+2. Return to Personal view. In the Windows, Mac, iOS or Android app, choose **Circle.ms → Log in to Circle.ms**. Use the dedicated window to sign in. It closes automatically after sign-in.
 3. Open **Circles**, choose a day, enter a circle name, creator or title and tap **Search**. Scroll to load more. Switch between **Large image**, **Small image** and **Detailed list**. Image cards also let you hide extra promotional art.
-4. As you type, the app searches saved circles, booth numbers, notes and requested items. Tap **Search** to see official results first, followed by local matches. Each record appears once. To narrow results by taste, try **Settings → Built-in skills → Filter circles by tag preferences**.
+4. Online, the list shows booths in the order returned by Circle.ms. Offline, you can search saved circles, booth numbers, notes and requested items, or filter by favorites, hall or preferences.
+
+**Directory cache.** The apps and connected web clients save each batch in Circle.ms order. Your device remembers up to 24 recent positions, keeping events, days, searches and filters separate. When you return or restart the app, the list resumes at the same row if the circle is still cached. Without a saved position, the list starts at the first batch. Favorites stay in their original positions. Local and hosted web clients use the extension in the current browser.
 
 **Standalone iPhone and Android apps (preview).** Choose **Circle.ms → Log in to Circle.ms** and sign in through the official site on your device. The window closes when the app detects the catalog. Choose **Refresh from Circle** in Menus or search in **Circles**. Zoom into individual booths to load pictures in view. You can skip desktop pairing and extensions, and your team server doesn't need your password.
 
@@ -23,7 +25,7 @@ A **circle** is a creator or group exhibiting at the event. A **circle cut** is 
 
 **Chrome and Edge on desktop.** Connect using the extension.
 
-1. Download and extract [CMComp-X.zip](https://github.com/lpp12138/CMComp/releases/latest/download/CMComp-X.zip). Upgrade an existing extension to 1.3.1 or later.
+1. Download and extract [CMComp-X.zip](https://github.com/lpp12138/CMComp/releases/latest/download/CMComp-X.zip). Upgrade an existing extension to 1.3.4 or later.
 2. In the browser profile you use for CMComp, open extension management, turn on Developer mode and select **Load unpacked**. Choose the CMComp-X folder containing manifest.json. To update, replace the contents of the existing folder and reload the extension.
 3. Reopen CMComp, choose **Circle.ms → Connect to Circle.ms** and approve in the extension window. If prompted, sign in on the official site and return to CMComp. The connection is specific to this window. Choose **Disconnect extension** or close the window to end it.
 
@@ -37,7 +39,7 @@ Click the map, then use arrow keys to move. Hold Shift to move faster. The sideb
 
 In **Menus**, choose **Refresh from Circle** to sync available favorites, colors, official notes, circle cuts and social profiles. **Updated visible favorites only** means only some records were accessible. Check sign-in and retry.
 
-The heart changes favorites on your actual account when connected. Choose **Edit Circle note and color** in a linked booth to update the official entry. Use local notes for private reminders. Each linked personal booth has one favorite status. Offline, you can see the last status and reconnect to edit it. Manually added booths and exhibitors support local marks. Team marks leave your Circle.ms account unchanged.
+The heart changes favorites on your actual account when connected. Choose **Edit Circle note and color** in a linked booth to update the official entry. Use local notes for private reminders. Each linked personal booth has one favorite status. You can change favorites offline. Edits are saved locally and sync when Circle.ms reconnects. Choose **Retry** if a change fails. Manually added booths and exhibitors support local marks. Team marks leave your Circle.ms account unchanged.
 
 ## Browse one menu at a time
 
@@ -48,7 +50,7 @@ The heart changes favorites on your actual account when connected. Choose **Edit
 
 ## Find corporate booths or import a directory
 
-In **Exhibitors**, select the day and enter a company name or booth number. Open details to locate it, add items or share with your team. The C109 exhibitor list works offline.
+In **Exhibitors**, choose a day and search by name or booth number. Connect to Circle.ms in personal mode to load the official directory. Only records already saved on this device are available offline. Open details to add items or share with teammates. If an official map ID is available, use the location link to open the official map. Otherwise open the venue guide.
 
 Use **Import directory** for your own spreadsheet. The first four columns are circle name, day, hall and booth number, in that order. For older favorite files exported from the official site, open **Circle.ms** and choose the existing CSV import option.
 

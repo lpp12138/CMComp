@@ -5,15 +5,28 @@ import { locate } from "./layout.js";
 // C109 day + printed block -> runs of [inclusive end side, genre code].
 // 01a is offset 0, 01b is 1. Zero marks an unassigned range.
 const index = new Map();
+// A pan changes which desks count, but their labels are fixed for the day.
+const singles = new Map(
+  Object.values(names).map((name) => [name, Object.freeze([name])]),
+);
 for (const [key, runs] of Object.entries(ranges)) {
   const sides = [];
   for (const [end, code] of runs)
     while (sides.length <= end) sides.push(names[code]);
-  index.set(key, sides);
+  const labels = [];
+  for (let i = 0; i < sides.length; i += 2) {
+    const a = sides[i],
+      b = sides[i + 1];
+    labels.push(
+      a && b && a !== b ? Object.freeze([a, b]) : singles.get(a || b),
+    );
+  }
+  index.set(key, { sides, labels });
 }
 export function genreAt(day, cell, side = cell?.side) {
   if (!cell || cell.corporate) return;
-  return index.get(day + cell.block)?.[2 * (cell.n - 1) + Number(side === "b")];
+  const offset = 2 * (cell.n - 1) + Number(side === "b");
+  return index.get(day + cell.block)?.sides[offset];
 }
 export function boothGenre(b) {
   return (
@@ -40,9 +53,8 @@ export function genreLayer(day, tables) {
     counts = new Map();
   for (const { code, cell } of tables) {
     if (cell.corporate) continue;
-    const sides = [genreAt(day, cell, "a"), genreAt(day, cell, "b")];
-    const labels = [...new Set(sides.filter(Boolean))];
-    if (!labels.length) continue;
+    const labels = index.get(day + cell.block)?.labels[cell.n - 1];
+    if (!labels) continue;
     byDesk.set(code, labels);
     for (const label of labels) counts.set(label, (counts.get(label) || 0) + 1);
   }

@@ -3,6 +3,130 @@ import test from "node:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import {
+  pixivProfileId,
+  socialDisplayLinks,
+  socialLinks,
+} from "../src/social.js";
+
+test("creator aliases keep the first destination, upgrade Skeb and preserve other accounts", () => {
+  const first = "https://www.pixiv.net/member.php?ref=profile&id=123";
+  const links = socialLinks({
+    socialUrl: first,
+    socialUrls: [
+      "https://pixiv.net/users/123",
+      "https://www.pixiv.net/en/users/123/?ref=profile",
+      "https://pixiv.net/users/124",
+      "https://twitter.com/First",
+      "https://mobile.x.com/first/?s=20",
+      "https://x.com/second",
+      "http://skeb.jp/@First",
+      "https://skeb.jp/@first/",
+      "https://skeb.jp/@second",
+    ],
+  });
+  assert.deepEqual(
+    socialDisplayLinks(links).map(({ label, href }) => [label, href]),
+    [
+      ["Pixiv 123", first],
+      ["Pixiv 124", "https://pixiv.net/users/124"],
+      ["X First", "https://twitter.com/First"],
+      ["X second", "https://x.com/second"],
+      ["Skeb @First", "https://skeb.jp/@First"],
+      ["Skeb @second", "https://skeb.jp/@second"],
+    ],
+  );
+});
+
+test("Pixiv account lookup rejects ambiguous, non-profile and untrusted addresses", () => {
+  assert.equal(pixivProfileId("https://pixiv.net/member.php?id=123"), "123");
+  assert.equal(pixivProfileId("https://www.pixiv.net/users/123/"), "123");
+  for (const href of [
+    "https://pixiv.net/member.php?id=123&id=124",
+    "https://pixiv.net/member.php?id=123abc",
+    "https://pixiv.net/member_illust.php?id=123",
+    "https://pixiv.net/artworks/123",
+    "https://pixiv.net/users/123/bookmarks/artworks",
+    "https://pixiv.net.invalid/users/123",
+    "https://other.pixiv.net/users/123",
+    "https://user@pixiv.net/users/123",
+    "https://pixiv.net:8443/users/123",
+    "ftp://pixiv.net/users/123",
+  ])
+    assert.equal(pixivProfileId(href), undefined, href);
+});
+
+test("posts, works and distinct search URLs are not collapsed into accounts", () => {
+  const socialUrls = [
+    "https://pixiv.net/users/123",
+    "https://pixiv.net/artworks/123",
+    "https://www.pixiv.net/member_illust.php?id=123",
+    "https://skeb.jp/@example",
+    "https://skeb.jp/@example/works/1",
+    "https://skeb.jp/@example/works/2",
+    "https://x.com/example",
+    "https://x.com/example/status/123",
+    "https://x.com/search?q=one",
+    "https://x.com/search?q=two",
+  ];
+  assert.deepEqual(
+    socialLinks({ socialUrls }).map((link) => link.href),
+    socialUrls,
+  );
+});
+
+test("description punctuation separates profiles without changing explicit URLs", () => {
+  const links = socialLinks({
+    socialUrl: "https://example.org/a，b",
+    description:
+      "（https://ccc.fanbox.cc/posts/100） https://bsky.app/profile/foo，https://pixiv.net/users/44。",
+  });
+  assert.deepEqual(
+    links.map((link) => link.href),
+    [
+      "https://example.org/a%EF%BC%8Cb",
+      "https://ccc.fanbox.cc/posts/100",
+      "https://bsky.app/profile/foo",
+      "https://pixiv.net/users/44",
+    ],
+  );
+});
+
+test("cards distinguish repeated platforms after alias deduplication and bound long account names", () => {
+  const links = socialLinks({
+    socialUrls: [
+      "https://twitter.com/One/",
+      "https://x.com/one?m=3",
+      "https://x.com/Two",
+      "https://www.pixiv.net/users/10",
+      "https://www.pixiv.net/users/11",
+      "https://aa.booth.pm",
+      "https://bb.booth.pm",
+      "https://abc.fanbox.cc/",
+      "https://bsky.app/profile/very.long.example.foo.one",
+      "https://bsky.app/profile/very.long.example.foo.two",
+    ],
+  });
+  const display = socialDisplayLinks(links);
+  assert.deepEqual(
+    display.slice(0, 7).map((link) => link.label),
+    [
+      "X One",
+      "X Two",
+      "Pixiv 10",
+      "Pixiv 11",
+      "BOOTH aa",
+      "BOOTH bb",
+      "FANBOX",
+    ],
+  );
+  assert.equal(new Set(display.map((link) => link.label)).size, links.length);
+  assert.ok(display.every((link) => link.label.length < 32));
+  assert.deepEqual(
+    display.map((link) => link.href),
+    links.map((link) => link.href),
+  );
+});
 const dir = mkdtempSync(join(tmpdir(), "cmcomp-social-"));
 const previous = process.env.XDG_CACHE_HOME;
 process.env.XDG_CACHE_HOME = dir;

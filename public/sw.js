@@ -7,15 +7,27 @@ self.addEventListener("activate", (event) => {
 
 async function retire() {
   const path = new URL(self.registration.scope).pathname;
+  let keys;
   try {
-    for (const key of await caches.keys()) {
-      if (
-        key.startsWith("cmcomp-shell-" + path + ":") ||
-        (path === "/" && /^cmcomp-shell-[0-9a-f]{12}$/.test(key))
-      )
-        await caches.delete(key);
-    }
-  } finally {
-    await self.registration.unregister();
+    keys = await caches.keys();
+  } catch {
+    // Storage may be disabled. The obsolete worker must still retire.
+    keys = [];
   }
+  const retry = [];
+  for (const key of keys) {
+    if (
+      key.startsWith("cmcomp-shell-" + path + ":") ||
+      (path === "/" && /^cmcomp-shell-[0-9a-f]{12}$/.test(key))
+    ) {
+      try {
+        await caches.delete(key);
+      } catch {
+        retry.push(key);
+      }
+    }
+  }
+  // Retry transient failures once, after all other shells have been handled.
+  await Promise.allSettled(retry.map(async (key) => caches.delete(key)));
+  await self.registration.unregister();
 }

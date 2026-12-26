@@ -1,7 +1,7 @@
 import React, { useState } from "react";
 import MenuReader from "./MenuReader";
 import { progressLabels } from "./progress";
-import { boothMatches } from "./layout";
+import { boothMatcher } from "./layout";
 import { tr } from "./i18n";
 import "./team-directory.css";
 
@@ -58,17 +58,23 @@ export function TeamDirectory({
   }
   const search = query.trim();
   const itemTerm = search.toLowerCase();
+  const matches = boothMatcher(search);
+  const shared = React.useMemo(() => {
+    const ids = new Set();
+    if (member)
+      for (const share of team.shares || [])
+        if (share.memberId === member) ids.add(share.boothId);
+    return ids;
+  }, [team.shares, member]);
   const matching = rows.filter(
     (b) =>
       (!hall || hall === b.hall) &&
       (!member ||
         entries.get(b.id)?.some((i) => i.requesterId === member) ||
         b.owners?.includes(member) ||
-        team.shares?.some(
-          (s) => s.memberId === member && s.boothId === b.id,
-        )) &&
+        shared.has(b.id)) &&
       (!search ||
-        boothMatches(b, search) ||
+        matches(b) ||
         entries
           .get(b.id)
           ?.some((i) => i.name.toLowerCase().includes(itemTerm))),
@@ -84,6 +90,7 @@ export function TeamDirectory({
       <div className="team-filters">
         <input
           type="search"
+          aria-label="搜索摊位或商品"
           placeholder="搜索摊位或商品"
           value={query}
           onChange={(e) => update({ query: e.target.value })}
@@ -124,6 +131,15 @@ export function TeamDirectory({
             </option>
           ))}
         </select>
+        {(member || hall || phase || query) && (
+          <button
+            type="button"
+            className="team-clear"
+            onClick={() => update(defaults)}
+          >
+            清除筛选
+          </button>
+        )}
       </div>
       {rows.length > 0 && (
         <div className="team-phases">
@@ -152,20 +168,9 @@ export function TeamDirectory({
         />
       ) : (
         <p className="empty">
-          {rows.length ? (
-            <>
-              没有匹配的摊位
-              <button
-                type="button"
-                className="team-clear"
-                onClick={() => update(defaults)}
-              >
-                清除筛选
-              </button>
-            </>
-          ) : (
-            "本日尚无共享摊位。添加摊位，或从个人品书库加入队伍列表。"
-          )}
+          {rows.length
+            ? "没有匹配的摊位"
+            : "本日尚无共享摊位。添加摊位，或从个人品书库加入队伍列表。"}
         </p>
       )}
     </div>

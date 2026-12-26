@@ -7,6 +7,8 @@ import {
   mapRequest,
   mapTiles,
   parseCard,
+  directoryPaint,
+  directorySize,
   readCards,
   catalogPanel,
   createWebCatalog,
@@ -18,6 +20,8 @@ const source = [
   mapRequest.toString(),
   mapTiles.toString(),
   parseCard.toString(),
+  directoryPaint.toString(),
+  "const directorySize = " + directorySize + ";",
   readCards.toString(),
   catalogPanel.toString(),
   readFileSync(new URL("../extension/catalog.js", import.meta.url), "utf8"),
@@ -33,7 +37,14 @@ function worker(context) {
   async function get(id) {
     const page = tabs.get(id);
     if (!page) throw Error("closed");
-    return { id, url: page.url(), status: "complete", windowId: 1 };
+    return {
+      id,
+      url: page.url(),
+      status: "complete",
+      windowId: 1,
+      active: page.active,
+      pendingUrl: page.pendingUrl,
+    };
   }
   const chrome = {
     webRequest: {
@@ -56,8 +67,10 @@ function worker(context) {
     tabs: {
       get,
       query: async () => Promise.all(Array.from(tabs.keys(), get)),
-      async create({ url }) {
+      async create({ url, active }) {
         assert.equal(new URL(url).origin, origin);
+        if (/^\/circle\/\d+$/.test(new URL(url).pathname))
+          assert.equal(active, false);
         const page = await context.newPage();
         await page.goto(url);
         tabs.set(++id, page);
@@ -195,6 +208,32 @@ test("MV3 reader scrolls only on next and verifies edits on a fresh simulated pa
   const patch = (data) =>
     run({ action: "favorite", name: "测试", space: "ア16", day: 2, ...data });
   const list = tabs.get(1);
+  const edit = {
+    action: "favorite",
+    name: "测试",
+    space: "ア16",
+    day: 2,
+    color: 18,
+  };
+  const first = run({ action: "watch" });
+  let connected = true;
+  const queued = run(edit, () => {
+    if (!connected) throw Error("disconnected");
+  });
+  connected = false;
+  await first;
+  await assert.rejects(queued, /disconnected/);
+  assert.equal(created.length, 1);
+  // Disconnect after lookup starts but before editor dispatch.
+  let checks = 0;
+  await assert.rejects(
+    run(edit, () => {
+      if (++checks === 3) throw Error("disconnected");
+    }),
+    /disconnected/,
+  );
+  assert.equal(created.length, 2);
+  assert.equal(tabs.size, 1);
   assert.equal((await patch({ inspect: true })).circleNote, "备注");
   await assert.rejects(patch({ webId: "2", color: 19 }), /收藏色/);
   await assert.rejects(
@@ -298,6 +337,12 @@ test("both readers collect favorite CSV and social data in a temporary tab witho
     });
     assert.equal(map.rows[0].space, "ア16ab");
     assert.equal(context.pages().length, extension ? 2 : 1);
+    assert.equal(context.pages()[0].url(), start.url);
+    const chat = { action: "search", query: "assistant", day: 1, chat: true };
+    const answer = await run(chat);
+    assert.equal(new URL(answer.url).searchParams.get("keyword"), chat.query);
+    assert.equal((await run({ ...chat, action: "watch" })).url, answer.url);
+    assert.equal((await run({ action: "watch" })).url, start.url);
     assert.equal(context.pages()[0].url(), start.url);
     await context.close();
   }
@@ -539,5 +584,183 @@ ${Array.from({ length: images }, (_, i) => `<img class="circle-image native-cut-
       assert.equal(context.pages().length, 0);
     }
     await context.close();
+  }
+});
+
+test("explicit extension profile survives viewport refresh", async () => {
+  const calls = [];
+  const { run } = worker({
+    async newPage() {
+      let url;
+      return {
+        url: () => url,
+        goto: async (u) => {
+          url = u;
+          calls.push(u);
+        },
+        close: async () => {},
+        evaluate: async () => ({ status: "ready", cards: [] }),
+      };
+    },
+  });
+  const base = { action: "mapCuts", day: 1, block: "ケ", spaces: ["ケ54"] };
+  const results = await Promise.all([
+    run(base),
+    run({ ...base, profileId: "941" }),
+    run(base),
+  ]);
+
+  assert.equal(results[1].status, "ready");
+  assert.ok(calls.some(url => url.endsWith("/circle/941")));
+});
+
+test("detail links can load while the reusable viewport is busy", async () => {
+  const entered = Promise.withResolvers();
+  const release = Promise.withResolvers();
+  const { run, created, tabs } = worker({
+    async newPage() {
+      let url;
+      return {
+        url: () => url,
+        goto: (next) => { url = next; },
+        async close() {},
+        async evaluate(fn, target) {
+          if (fn.name === "readCards") return { cards: [], total: 0 };
+          assert.equal(fn.name, "catalogPanel");
+          if (target.profileId) return { status: "ready", rows: [{ webId: target.profileId }] };
+          entered.resolve();
+          await release.promise;
+          return { status: "ready", targetIds: [] };
+        },
+      };
+    },
+  });
+  const base = { action: "mapCuts", day: 1, block: "ケ", spaces: ["ケ54"] };
+  const viewport = run(base);
+  await entered.promise;
+  let result;
+  const detail = run({ ...base, profileId: "941" }).then((r) => { result = r; });
+  try {
+    await new Promise(setImmediate);
+    assert.equal(result?.rows[0].webId, "941");
+    assert.equal(created[1], origin + "/circle/941");
+    assert.deepEqual([...tabs.keys()], [1]);
+    assert.equal(tabs.get(1).url(), created[0]);
+  } finally {
+    release.resolve();
+    await Promise.all([viewport, detail]);
+  }
+  await run(base);
+  assert.equal(created.length, 2);
+  assert.equal(tabs.get(1).url(), created[0]);
+});
+
+test("queued detail reads honor grants, user tab takeover and shared cooldown", async () => {
+  const entered = Promise.withResolvers();
+  const release = Promise.withResolvers();
+  const { run, created, tabs, response } = worker({
+    async newPage() {
+      let url;
+      return {
+        url: () => url,
+        goto: (next) => { url = next; },
+        async close() {},
+        async evaluate() {
+          entered.resolve();
+          await release.promise;
+          return { status: "ready", rows: [] };
+        },
+      };
+    },
+  });
+  const input = { action: "mapCuts", day: 1, spaces: ["ケ54"], profileId: "941" };
+  const first = run(input);
+  await entered.promise;
+  let revoked = false;
+  const next = run({ ...input, profileId: "942" }, () => {
+    if (revoked) throw Error("disconnected");
+  });
+  await new Promise(setImmediate);
+  assert.equal(created.length, 1);
+  revoked = true;
+  tabs.get(1).active = true;
+  release.resolve();
+  await Promise.all([first, assert.rejects(next, /disconnected/)]);
+  assert.deepEqual([...tabs.keys()], [1]);
+  response({ statusCode: 429 });
+  await assert.rejects(run(input), /已限流/);
+  assert.equal(created.length, 1);
+});
+
+test("disconnect during a detail navigation only closes the original destination", async () => {
+  for (const moved of [false, true]) {
+    const { run, tabs } = worker({
+      async newPage() {
+        let url;
+        return {
+          url: () => url,
+          goto(next) {
+            url = next;
+            this.pendingUrl = moved ? origin + "/circle/123" : next;
+          },
+          async close() {},
+        };
+      },
+    });
+    await assert.rejects(
+      run(
+        { action: "mapCuts", day: 1, spaces: ["ケ54"], profileId: "941" },
+        () => {
+          if (tabs.size) throw Error("disconnected");
+        },
+      ),
+      /disconnected/,
+    );
+    assert.equal(tabs.size, Number(moved));
+  }
+});
+
+test("extension rejects a readback for a different identity or mark, even without a known webId", async () => {
+  const expected = { webId: "1", marked: true, color: 18, circleNote: "x" };
+  for (const mismatch of [
+    { webId: "2" },
+    { marked: false },
+    { marked: undefined },
+  ]) {
+    const calls = [];
+    const { run, tabs } = worker({
+      async newPage() {
+        let url;
+        return {
+          goto: async (next) => {
+            url = next;
+          },
+          url: () => url,
+          close: async () => {},
+          async evaluate(fn, arg) {
+            if (fn.name !== "editor")
+              return [{ webId: "1", text: "2日目 東「ア」16ab\n测试" }];
+            calls.push(arg.patch);
+            return arg.patch.inspect
+              ? { value: { ...expected, ...mismatch } }
+              : { value: expected, changed: true };
+          },
+        };
+      },
+    });
+    await assert.rejects(
+      run({
+        action: "favorite",
+        name: "测试",
+        space: "ア16",
+        day: 2,
+        color: 18,
+      }),
+      /回读/,
+    );
+    assert.equal(calls.length, 2);
+    assert.equal(calls[1].webId, "1");
+    assert.equal(calls[1].inspect, true);
+    assert.equal(tabs.size, 0);
   }
 });

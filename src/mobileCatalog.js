@@ -6,6 +6,7 @@ const queues = {};
 let lastList = list;
 let mapReady = false;
 let viewport = 0;
+let cancelViewport;
 let loginRequired = false;
 let loginVisible = false;
 
@@ -20,31 +21,73 @@ function searchUrl(query, day) {
   return url.href;
 }
 
-// Two native pages share the device session, never the scroll position.
+// Native pages share the device session, never the scroll position.
 // A cancelled navigation may still finish natively. Drain it before reusing
 // its page, including both halves of an edit + readback.
 export async function mobileCatalog(input, signal, plugin, reader) {
   const { action, query, day, known } = input;
   const map = action === "mapCuts";
-  const sequence = map ? ++viewport : 0;
-  const slot =
-    map || ["favorite", "refreshFavorites"].includes(action) ? "work" : "list";
+  if (map) signal?.throwIfAborted();
+  const sequence = map && !input.profileId ? ++viewport : 0;
+  if (sequence) cancelViewport?.();
+  const chat = input.chat && ["search", "watch"].includes(action);
+  const slot = chat
+    ? "chat"
+    : action === "companies"
+      ? "companies"
+      : map || ["favorite", "refreshFavorites"].includes(action)
+        ? "work"
+        : "list";
+  const detail = map && input.profileId && plugin.separateProfiles === true;
+  const queue = detail ? "detail" : slot;
   function check() {
     signal?.throwIfAborted();
   }
   async function run() {
     check();
     reader ??= (await import("virtual:mobile-reader")).default;
-    if (map && sequence !== viewport) return idle;
+    if (sequence && sequence !== viewport) return idle;
     async function page(body, url, show = false) {
-      check();
-      const { result } = await plugin.run({
-        slot,
-        ...(url ? { url } : {}),
-        show,
-        input: body,
-      });
-      check();
+      // Once a write starts, drain both the edit and its confirmation.
+      if (action !== "favorite" || !body.patch.inspect) check();
+      const listRead =
+        signal && slot === "list" && !loginVisible && action !== "open";
+      const requestId =
+        plugin.cancel && (listRead || sequence || (map && signal))
+          ? crypto.randomUUID()
+          : null;
+      let cancelled = false;
+      const cancel = async () => {
+        if (cancelled) return;
+        cancelled = true;
+        if (sequence) mapReady = false;
+        try {
+          await plugin.cancel({ slot, requestId });
+        } catch {
+          // Older native bridges may only support draining the original call.
+        }
+      };
+      if (requestId && sequence) cancelViewport = cancel;
+      let result;
+      if (requestId) signal?.addEventListener("abort", cancel, { once: true });
+      try {
+        ({ result } = await plugin.run({
+          slot,
+          ...(requestId ? { requestId } : {}),
+          ...(url ? { url } : {}),
+          show,
+          input: body,
+        }));
+      } catch (error) {
+        check();
+        if (sequence && sequence !== viewport) return idle;
+        throw error;
+      } finally {
+        if (cancelViewport === cancel) cancelViewport = undefined;
+        if (requestId) signal?.removeEventListener("abort", cancel);
+      }
+      if (action !== "favorite") check();
+      if (sequence && sequence !== viewport) return idle;
       if (result?.error) throw Error(result.error);
       if (result?.status === "limited")
         throw Error("Circle.ms 已限流，请稍后再试");
@@ -58,18 +101,28 @@ export async function mobileCatalog(input, signal, plugin, reader) {
         };
       }
       if (result.status === "ready") loginRequired = false;
-      if (result.status === "empty") result.message = "没有匹配的摊位";
+      if (result.status === "empty" && action !== "companies")
+        result.message = "没有匹配的摊位";
       return result;
+    }
+    if (action === "companies") {
+      if (loginVisible) return { ...idle, status: "login", message: login };
+      if (input.next) {
+        const result = await page({ action, next: true });
+        if (result.status !== "idle") return result;
+      }
+      return page({ action, next: false }, origin + "/booth/list");
     }
     if (map) {
       if (loginRequired && !input.force)
         return { ...idle, status: "login", message: login };
       const target = reader.mapRequest(input);
       if (!target) return idle;
+      if (detail) return page({ action, target }, target.url);
       if (mapReady && input.tiles && !input.query && !input.force) {
         const tiles = await page({ action: "tiles", target });
         if (tiles.status === "ready") return tiles;
-        if (sequence !== viewport) return idle;
+        if (sequence && sequence !== viewport) return idle;
       }
       mapReady = false;
       const result = await page({ action, target }, target.url);
@@ -99,39 +152,106 @@ export async function mobileCatalog(input, signal, plugin, reader) {
         return result;
       }
       const { value, changed } = await lookup(input);
-      if (!changed) return value;
+      if (
+        typeof value.webId !== "string" ||
+        !/^\d+$/.test(value.webId) ||
+        (input.webId != null && String(input.webId) !== value.webId) ||
+        typeof value.marked !== "boolean"
+      )
+        throw Error("Circle.ms 回读结果与修改不一致，未确认同步");
+      if (!changed) {
+        check();
+        return value;
+      }
       const { value: confirmed } = await lookup({
         ...input,
         webId: value.webId,
         inspect: true,
       });
       if (
+        confirmed.webId !== value.webId ||
+        confirmed.marked !== value.marked ||
         confirmed.color !== value.color ||
         confirmed.circleNote !== value.circleNote
       )
         throw Error("Circle.ms 回读结果与修改不一致，未确认同步");
+      check();
       return confirmed;
     }
     if (!["open", "resume", "search", "next", "watch"].includes(action))
       return idle;
-    // Chat searches share the directory. Never navigate away from an
-    // unfinished sign-in or present a login sheet for a background task.
-    if (loginVisible && ["search", "next"].includes(action))
-      return { ...idle, status: "login", message: login };
     const search = action === "search";
+    const request = { action, known };
+    if (chat) {
+      if (loginVisible) return { ...idle, status: "login", message: login };
+      return page(request, search ? searchUrl(query, day) : undefined);
+    }
+    // Keep the login sheet open until sign-in completes.
+    if (loginVisible && ["search", "next"].includes(action)) {
+      // Remember explicit directory choices while the sign-in page owns
+      // the native view. A background chat search must not replace them.
+      if (action === "search" && input.directory)
+        lastList = searchUrl(query, day);
+      return { ...idle, status: "login", message: login };
+    }
+    if (input.directory) {
+      const { directoryUrl, offset, focusId } = input;
+      Object.assign(request, {
+        directory: true,
+        ...(plugin.canResumeDirectory === true ? { canResume: true } : {}),
+        directoryUrl,
+        offset,
+        focusId,
+      });
+      const saved = URL.parse(directoryUrl);
+      if (
+        action === "resume" &&
+        !loginVisible &&
+        saved?.origin === origin &&
+        saved.pathname === "/circle/list"
+      )
+        lastList = saved.href;
+    }
     if (search) lastList = searchUrl(query, day);
     const show = action === "resume" || action === "open";
     if (action === "open") lastList = list;
     let result = await page(
-      { action, known },
+      request,
       search || action === "open" ? lastList : undefined,
       show,
     );
+    if (
+      result.status === "released" &&
+      input.directory &&
+      plugin.canResumeDirectory === true &&
+      (action === "watch" || action === "next")
+    ) {
+      // The native inactivity timer can fire while WebKit suspends JS in
+      // a minimized window. Revalidate the prefix without opening login.
+      const saved = URL.parse(input.directoryUrl);
+      if (saved?.origin !== origin || saved.pathname !== "/circle/list")
+        return idle;
+      lastList = saved.href;
+      const resumed = await page(
+        { ...request, action: "resume", offset: 0, focusId: undefined },
+        lastList,
+        false,
+      );
+      return { ...resumed, restarted: true };
+    }
     if (result.status === "idle" && action === "resume")
-      result = await page({ action, known }, lastList, true);
-    if (result.status === "redirect" && (loginVisible || show)) {
-      lastList = list;
-      result = await page({ action: "resume", known }, list, show);
+      result = await page(request, lastList, true);
+    const wrongList =
+      loginVisible &&
+      input.directory &&
+      result.status === "ready" &&
+      result.url !== lastList;
+    if (wrongList || (result.status === "redirect" && (loginVisible || show))) {
+      result = await page(
+        { ...request, action: "resume", offset: 0, focusId: undefined },
+        lastList,
+        show,
+      );
     }
     if (result.status === "redirect")
       return { ...idle, status: "login", message: "请连接 Circle.ms 后重试" };
@@ -145,8 +265,8 @@ export async function mobileCatalog(input, signal, plugin, reader) {
     if (result.status === "idle") return idle;
     return result;
   }
-  const task = (queues[slot] || Promise.resolve()).then(run);
-  queues[slot] = task.then(
+  const task = (queues[queue] || Promise.resolve()).then(run);
+  queues[queue] = task.then(
     () => {},
     () => {},
   );

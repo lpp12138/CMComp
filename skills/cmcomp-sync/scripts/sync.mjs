@@ -58,7 +58,9 @@ export async function posts([site, handle], get) {
 function read(key) {
   try {
     const data = JSON.parse(readFileSync(join(cache, key), 'utf8'))
-    if (Number.isFinite(data?.until) && data.until <= Date.now() + sixHours) return data
+    // Server-directed cooldowns are independent of the content cache TTL.
+    const cooldown = key === 'x-web.json' || key === 'bsky.json'
+    if (Number.isFinite(data?.until) && (cooldown || data.until <= Date.now() + sixHours)) return data
   } catch (err) {
     if (!(err instanceof SyntaxError) && err.code !== 'ENOENT') throw err
   }
@@ -105,7 +107,7 @@ async function social(site, url, signal) {
       : Date.parse(after)
     const resetAt = Number(res.headers.get('x-rate-limit-reset')) * 1000
     store(lock, {
-      until: Math.min(Date.now() + sixHours, Math.max(Date.now() + 15 * 60_000, retryAt || 0, resetAt || 0)),
+      until: Math.max(Date.now() + 15 * 60_000, ...[retryAt, resetAt].filter(Number.isFinite)),
     })
     throw Error('HTTP ' + res.status)
   }

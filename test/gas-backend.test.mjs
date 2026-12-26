@@ -8,7 +8,7 @@ import {
   summaryHeaders,
   summaryFormula,
 } from "../src/sheetsMacro.js";
-import { encodeRows } from "../src/sheets.js";
+import { encodeRows, decodeRows } from "../src/sheets.js";
 import { gasSession } from "../src/gasClient.js";
 
 const script = new vm.Script(
@@ -210,7 +210,10 @@ function setup() {
         prompt(title, message, buttons) {
           assert.equal(state.held, false);
           assert.equal(buttons, "OK_CANCEL");
-          assert.match(message, /管理部署|昵称|デプロイ|Manage deployments/);
+          assert.match(
+            message,
+            /管理部署|昵称|デプロイ|배포 관리|Manage deployments/,
+          );
           state.prompts++;
           const answer = state.answers.shift();
           return {
@@ -468,6 +471,7 @@ test("menus follow each editor but shared headers retain the captain's language"
   for (const [locale, label, day, actor, total] of [
     ["zh_CN", "初始化并查看连接信息", "天数", "进度修改人", "合计数量"],
     ["zh-Hant", "初始化並查看連線資訊", "天數", "進度修改人", "總數量"],
+    ["ko_KR", "초기 설정 및 연결 정보 보기", "참가일", "상태 변경자", "총수량"],
     ["ja_JP", "初期設定と接続情報", "日程", "進捗更新者", "合計数量"],
     [
       "en",
@@ -513,6 +517,7 @@ test("localized dropdowns and summary follow headers while API revisions stay ca
   for (const [locale, language, labels] of [
     ["zh_CN", "zh", ["未购买", "在排", "已购买", "其他"]],
     ["zh_TW", "tw", ["未購買", "在排", "已購買", "其他"]],
+    ["ko-KR", "ko", ["미구매", "대기 중", "구매 완료", "기타"]],
     ["ja", "ja", ["未購入", "並び中", "購入済み", "その他"]],
     ["en_US", "en", ["Pending", "In line", "Purchased", "Other"]],
   ]) {
@@ -594,4 +599,231 @@ test("GAS rejects malformed rows before changing a member tab, and reads respect
     }).code,
     "CONFLICT",
   );
+});
+
+test("editing only R3 inherits the booth phase and survives a read/write cycle", () => {
+  const { ctx, get, send } = setup();
+  ctx.CMCompSetup();
+  const rows = encodeRows(demand("Demo"), "alice");
+  rows[0][18] = "2099-01-01T00:00:00.000Z";
+  assert.equal(rows[1][7], "");
+  assert.ok(
+    send({ action: "write", expected: send().members[0].sha, rows }).ok,
+  );
+  for (const note of ["临时排队", ""]) {
+    const range = get("CM·alice").getRange(3, 18);
+    range.setValues([[note]]);
+    ctx.onEdit({ range });
+    const member = send({ action: "read" }).members[0];
+    const table = decodeRows(member.rows, "alice");
+    const booth = table.booths[0];
+    assert.equal(booth.progress, "queued");
+    assert.equal(booth.progressNote, note);
+    assert.match(booth.progressBy, /^表格用户-/);
+    assert.ok(Date.parse(booth.progressAt) > Date.parse(rows[0][18]));
+    const written = send({
+      action: "write",
+      expected: member.sha,
+      rows: encodeRows(table, "alice"),
+    });
+    assert.equal(written.members[0].rows[0][17], note);
+  }
+});
+
+import "fake-indexeddb/auto";
+import { storage, newAction } from "../src/teamBoard.js";
+import { sheetQueue } from "../src/sheetQueue.js";
+for (const mode of ["reorder", "quantity", "unchanged"])
+  test("offline Sheets replay " + mode, async (t) => {
+    const { ctx, state, get, send } = setup();
+    ctx.CMCompSetup();
+    const sha = send().members[0].sha;
+    const rows = encodeRows(demand("Demo"), "alice");
+    if (mode === "reorder") for (const r of rows) r[15] = "";
+    assert.equal(send({ action: "write", expected: sha, rows }).ok, true);
+    let offline = false;
+    t.mock.method(globalThis, "fetch", async (url, init) => {
+      if (offline) return new Response("", { status: 502 });
+      return new Response(ctx.doPost({ postData: { contents: init.body } }));
+    });
+    const join = () =>
+      gasSession({ url: deployment, key: state.props.key, id: "alice" });
+    const initial = await join(),
+      store = storage(["repro", mode]);
+    let msg;
+    const queue = (initial) =>
+      sheetQueue({
+        initial,
+        store,
+        active: () => true,
+        receive: () => {},
+        report: (m) => (msg = m),
+        pending: () => {},
+      });
+    const q = queue(initial),
+      target = initial.team.items[0];
+    offline = true;
+    await q.send(
+      newAction(
+        "items/" + target.id,
+        mode === "quantity" ? "PATCH" : "DELETE",
+        mode === "quantity" ? { quantity: 3 } : {},
+      ),
+    );
+    await q.resume();
+    assert.equal((await store.list()).length, 1);
+    const sheet = get("CM·alice");
+    if (mode === "reorder") {
+      const range = sheet.getRange(2, 1, 2, 26);
+      range.setValues(range.getValues().reverse());
+    }
+    if (mode === "quantity") sheet.getRange(2, 7).setValues([[8]]);
+    offline = false;
+    const next = await join();
+    await queue(next).resume();
+    const after = (await join()).team.items.map((i) => [i.name, i.quantity]);
+
+    if (mode === "unchanged") assert.equal(after.length, 1);
+    else {
+      assert.equal(after.length, 2);
+      assert.match(msg, /变更/);
+      const conflicts = await store.list(true);
+      assert.equal(conflicts.length, 1);
+      assert.equal(conflicts[0].original.name, target.name);
+      await queue(next).dismiss(conflicts[0].id);
+      assert.equal((await store.list(true)).length, 0);
+    }
+    if (mode === "quantity") assert.equal(after[0][1], 8);
+    else assert.ok(after.some(([name]) => name === "新刊2"));
+  });
+
+test("103 quantity writes exclude progress and notes even if edited during setValues", () => {
+  const { ctx, get, send } = setup();
+  ctx.CMCompSetup();
+  const rows = encodeRows(demand("Demo"), "alice");
+  const expected = send({
+    action: "write",
+    expected: send().members[0].sha,
+    rows,
+  }).members[0].sha;
+  const sheet = get("CM·alice");
+  const range = sheet.getRange.bind(sheet);
+  const writes = [];
+  sheet.getRange = (...args) => {
+    const r = range(...args);
+    const write = r.setValues;
+    r.setValues = (values) => {
+      writes.push(args);
+      range(2, 8).setValues([["已购买"]]);
+      range(2, 14).setValues([["摊位备注"]]);
+      range(2, 18).setValues([["进度备注"]]);
+      return write.call(r, values);
+    };
+    return r;
+  };
+  rows[0][6]++;
+  const result = send({ action: "write", expected, rows }).members[0];
+  assert.deepEqual(writes, [[2, 7, 1, 1]]);
+  assert.equal(result.rows[0][6], 3);
+  assert.equal(result.rows[0][7], "已购买");
+  assert.equal(result.rows[0][13], "摊位备注");
+  assert.equal(result.rows[0][17], "进度备注");
+});
+
+test("103 preflight detects an intervening manual edit before deleting rows", () => {
+  const { ctx, get, send } = setup();
+  ctx.CMCompSetup();
+  const rows = encodeRows(demand("Demo"), "alice");
+  const expected = send({
+    action: "write",
+    expected: send().members[0].sha,
+    rows,
+  }).members[0].sha;
+  const sheet = get("CM·alice");
+  const flush = ctx.SpreadsheetApp.flush;
+  ctx.SpreadsheetApp.flush = () => {
+    ctx.SpreadsheetApp.flush = flush;
+    sheet.getRange(2, 18).setValues([["现场修改"]]);
+    flush();
+  };
+  assert.equal(send({ action: "write", expected, rows: [] }).code, "CONFLICT");
+  assert.equal(sheet.getRange(2, 18).getValues()[0][0], "现场修改");
+  assert.equal(sheet.getRange(3, 16).getValues()[0][0], "2");
+});
+
+test("103 onEdit follows the booth and product IDs across a locked reorder", () => {
+  const { ctx, get, send } = setup();
+  ctx.CMCompSetup();
+  const rows = encodeRows(demand("Demo"), "alice");
+  assert.ok(
+    send({ action: "write", expected: send().members[0].sha, rows }).ok,
+  );
+  const sheet = get("CM·alice");
+  const range = sheet.getRange(2, 18);
+  range.setValues([["'=现场备注"]]);
+  const lock = ctx.LockService.getScriptLock();
+  const acquire = lock.tryLock;
+  lock.tryLock = () => {
+    lock.tryLock = acquire;
+    sheet.getRange(2, 1, 2, 26).setValues(rows.slice().reverse());
+    return acquire();
+  };
+  ctx.onEdit({ range });
+  const after = send({ action: "read" }).members[0].rows;
+  assert.equal(after[0][17], "");
+  assert.equal(after[0][25], "");
+  assert.equal(after[1][15], "1");
+  assert.equal(after[1][17], "=现场备注");
+  assert.match(after[1][25], /^表格用户-/);
+});
+
+test("102 damaged existing sheet cannot be erased even with the current SHA", () => {
+  const { ctx, get, send } = setup();
+  ctx.CMCompSetup();
+  const rows = encodeRows(demand("Demo"), "alice");
+  assert.ok(
+    send({ action: "write", expected: send().members[0].sha, rows }).ok,
+  );
+  const sheet = get("CM·alice");
+  sheet.getRange(2, 5).setValues([[""]]);
+  const expected = send({ action: "read" }).members[0].sha;
+  assert.equal(send({ action: "write", expected, rows: [] }).code, "CONFLICT");
+  assert.equal(sheet.getRange(2, 16).getValues()[0][0], "1");
+  sheet
+    .getRange(2, 1, 2, 26)
+    .setValues(
+      encodeRows({ ...demand("Demo"), items: [] }, "alice").concat([
+        Array(26).fill(""),
+      ]),
+    );
+  assert.ok(
+    send({
+      action: "write",
+      expected: send({ action: "read" }).members[0].sha,
+      rows: [],
+    }).ok,
+  );
+});
+
+test("103 manual note survives a simultaneous scripted progress update", () => {
+  const { ctx, get, send } = setup();
+  ctx.CMCompSetup();
+  const rows = encodeRows(demand("Demo"), "alice");
+  assert.ok(send({ action: "write", expected: send().members[0].sha, rows }).ok);
+  const sheet = get("CM·alice");
+  const range = sheet.getRange(2, 18);
+  range.setValues([["现场备注"]]);
+  const lock = ctx.LockService.getScriptLock();
+  const acquire = lock.tryLock;
+  lock.tryLock = () => {
+    lock.tryLock = acquire;
+    sheet.getRange(2, 8).setValues([["已购买"]]);
+    sheet.getRange(2, 18, 1, 2).setValues([["脚本备注", "2099-01-01T00:00:00Z"]]);
+    return acquire();
+  };
+  ctx.onEdit({ range });
+  const after = send({ action: "read" }).members[0].rows;
+  assert.equal(after[0][7], "已购买");
+  assert.equal(after[0][17], "现场备注");
+  assert.ok(Date.parse(after[0][18]) > Date.parse("2099-01-01T00:00:00Z"));
 });

@@ -1,8 +1,17 @@
+import { paperStyle } from "./printPaper.js";
 import React, { useLayoutEffect, useRef, useState } from "react";
-import { ArrowDown, ArrowUp, File, ListChecks, Map } from "lucide-react";
+import {
+  ArrowDown,
+  ArrowUp,
+  Plus,
+  ChevronDown,
+  File,
+  ListChecks,
+  Map,
+} from "lucide-react";
 import "./print-rail.css";
 
-function Thumbnail({ page }) {
+function Thumbnail({ page, paper }) {
   const ref = useRef(null);
   const Icon =
     page.kind === "map" ? Map : page.kind === "list" ? ListChecks : File;
@@ -20,7 +29,9 @@ function Thumbnail({ page }) {
   return (
     <span className="print-thumb-image" aria-hidden="true">
       {page.thumb?.width && page.thumb.height ? (
-        <canvas ref={ref} />
+        <span className="print-paper" style={paperStyle(paper, page.rect)}>
+          <canvas ref={ref} />
+        </span>
       ) : (
         <Icon size={22} />
       )}
@@ -28,7 +39,15 @@ function Thumbnail({ page }) {
   );
 }
 
-export function PrintRail({ pages, active, select, move, disabled }) {
+export function PrintRail({
+  paper,
+  insert,
+  pages,
+  active,
+  select,
+  move,
+  disabled,
+}) {
   const strip = useRef(null);
   const drag = useRef(null);
   const [drop, setDrop] = useState(null);
@@ -87,6 +106,37 @@ export function PrintRail({ pages, active, select, move, disabled }) {
           <ArrowDown />
         </button>
       </div>
+      <div className="print-add">
+        <button
+          type="button"
+          aria-label="添加页面"
+          title="添加页面"
+          disabled={disabled}
+          onClick={() => insert("same")}
+        >
+          <Plus size={16} />
+          <span>添加页面</span>
+        </button>
+        <label title="选择页面类型">
+          <ChevronDown size={16} aria-hidden="true" />
+          <select
+            disabled={disabled}
+            aria-label="选择页面类型"
+            value=""
+            onChange={(e) => insert(e.target.value)}
+          >
+            <option value="" disabled>
+              选择页面类型
+            </option>
+            <option value="map">地图页</option>
+            {pages[active].kind === "map" && (
+              <option value="zoom">添加放大页</option>
+            )}
+            <option value="list">购买列表</option>
+            <option value="blank">空白页</option>
+          </select>
+        </label>
+      </div>
       <div
         className="print-strip"
         ref={strip}
@@ -127,7 +177,7 @@ export function PrintRail({ pages, active, select, move, disabled }) {
               finishDrag();
             }}
           >
-            <Thumbnail page={page} />
+            <Thumbnail page={page} paper={paper} />
             <span className="print-thumb-title">
               <b>{i + 1}</b>
               <span>{page.title}</span>

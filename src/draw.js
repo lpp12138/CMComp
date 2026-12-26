@@ -3,7 +3,7 @@ import { paintGenreAreas } from "./genreAreas.js";
 import { deskSlots } from "./deskSlots.js";
 // World positions use approximate metres. Always draw to the viewport rather
 // than allocating a bitmap proportional to the scale of the whole site.
-import { swatches } from "./circle.js";
+import { markColor, markInk } from "./markColor.js";
 import { mapPlans, available } from "./layout.js";
 import { basemap, hallBoxes, toSite, intersects, links } from "./venueData.js";
 
@@ -94,7 +94,7 @@ function plans() {
   });
   return sheets;
 }
-function foundation(c, { floor, detail, layers, viewport, k }) {
+function foundation(c, { floor, detail, layers, viewport, k, hall }) {
   const paths = plans();
   const stroke = (path, ink, width) => {
     if (!path) return;
@@ -110,6 +110,7 @@ function foundation(c, { floor, detail, layers, viewport, k }) {
   const drawPanels = (ghost) => {
     for (const p of paths) {
       if (!intersects(p.box, viewport)) continue;
+      if (hall && overlays[p.key] && overlays[p.key] !== hall) continue;
       const current = p.floor === floor;
       const waiting = p.key === "queue";
       if (waiting && (!detail || !layers.queue)) continue;
@@ -223,6 +224,8 @@ export function draw(
   canvas,
   {
     boxes = [],
+    clip,
+    hall,
     pixelRatio,
     deferRoute,
     camera,
@@ -287,9 +290,12 @@ export function draw(
     c.fillStyle = ink;
     c.fillText(text, x, y, max / k);
   }
-  foundation(c, { floor, detail, layers, viewport, k });
+  foundation(c, { floor, detail, layers, viewport, k, hall });
   const halls = Object.values(hallBoxes).filter(
-    (p) => p.floor === floor && intersects(p, viewport),
+    (p) =>
+      p.floor === floor &&
+      (!hall || p.group === hall) &&
+      intersects(p, viewport),
   );
   for (const { group } of halls) {
     const plan = mapPlans[group];
@@ -412,10 +418,7 @@ export function draw(
       const active = list.find(isPrintMark);
       const numbers = layers.numbers && (!layers.markedNumbers || !!active);
       const selected = focus?.code === code;
-      const tint =
-        active &&
-        ((layers.colors && swatches[active.color]) ||
-          (layers.team && active.team ? "#058384" : "#695ddf"));
+      const tint = active && markColor(active, layers);
       const highlight = selected ? "#e36e3c" : tint;
       const px = Math.min(w, h) * k;
       if (px < 3.5 && !highlight) {
@@ -461,10 +464,7 @@ export function draw(
           const color =
             selected && (!focus.side || focus.side === side)
               ? "#e36e3c"
-              : b &&
-                (!b.catalog || b.marked || b.hasItems || b.team) &&
-                ((layers.colors && swatches[b.color]) ||
-                  (layers.team && b.team ? "#058384" : "#695ddf"));
+              : b && isPrintMark(b) && markColor(b, layers);
           c.fillStyle =
             color ||
             (layers.genre && "#ffffff80") ||
@@ -482,7 +482,7 @@ export function draw(
               (numbers ? code.slice(-2) : "") + (layers.ab ? side : ""),
               sx,
               y,
-              color ? "white" : "#273952",
+              color ? markInk(color) : "#273952",
               null,
               Math.min(12, px * 0.48),
               w * k * 0.45,
@@ -493,7 +493,7 @@ export function draw(
       const name = cell.corporate
         ? layers.companyNames && (list[0]?.name || cell.name)
         : layers.names && list[0]?.name;
-      const ink = highlight ? "white" : "#273952";
+      const ink = highlight ? markInk(highlight) : "#273952";
       if (numbers)
         label(
           cell.corporate ? code : String(cell.n).padStart(2, "0"),
@@ -518,6 +518,7 @@ export function draw(
         );
     }
   }
+  const hallFont = clip ? Math.max(13, Math.max(size.w, size.h) / 78) : null;
   for (const { group, x, y, w, h, name, ratio } of halls) {
     const plan = mapPlans[group];
     if (layers.halls && (!detail || k < 2.5)) {
@@ -527,7 +528,7 @@ export function draw(
         y + h * (group === "w34" ? 0.2 : 0.5),
         "#253454",
         "#ffffffeb",
-        k < 0.7 ? 11 : 13,
+        hallFont || (k < 0.7 ? 11 : 13),
         Math.max(63, k * w - 6),
       );
     }
@@ -566,9 +567,11 @@ export function draw(
               ["南 1", 496, 419],
             ],
           }[group];
+      if (!names.length && clip)
+        label(tr(name), x + w / 2, y + h / 2, "white", "#3c566d", hallFont);
       for (const [text, u, v] of names) {
         const p = toSite(group, u, v);
-        label(tr(text), p.x, p.y, "white", "#3c566d", 12);
+        label(tr(text), p.x, p.y, "white", "#3c566d", hallFont || 12);
       }
     }
   }
@@ -616,7 +619,7 @@ export function draw(
       if (floor !== p.floor || !(layers.stops || (layers.next && i === 1)))
         return;
       label(
-        String(i + 1),
+        i === 0 ? tr("起点") : String(i),
         p.x,
         p.y,
         "#fff",

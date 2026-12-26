@@ -66,7 +66,8 @@ test("official favorite actions using an offline simulated WebCatalog", async (t
   await page.goto("https://webcatalog.circle.ms/circle/list");
   const patch = (v) => editFavorite(context, { ...target, ...v });
   const writes = () => page.evaluate(() => Number(localStorage.writes || 0));
-  assert.deepEqual(await patch({ inspect: true, color: 2 }), active);
+  const original = await patch({ inspect: true, color: 2 });
+  assert.deepEqual(original, active);
   assert.deepEqual(await patch({ color: 9 }), active);
   assert.equal(await writes(), 0);
   await assert.rejects(
@@ -97,6 +98,10 @@ test("official favorite actions using an offline simulated WebCatalog", async (t
     color: 1,
     circleNote: "新的备注",
   });
+  // Restore the exact original color and note, then verify in a fresh page.
+  assert.deepEqual(await patch(original), original);
+  await page.reload();
+  assert.deepEqual(await patch({ webId: original.webId, inspect: true }), original);
   await page.evaluate(() => (localStorage.reject = "1"));
   await assert.rejects(patch({ color: 4 }), /回读结果/);
   assert.equal(context.pages().length, 1);

@@ -106,7 +106,7 @@ test("offline merge reads encrypted snapshots without network, secret or token p
   const github = await connectGithub(values);
   await github.write(previous, null);
   offline = true;
-  const saved = await readSnapshot(values.repo, values.branch);
+  const saved = await readSnapshot(values.repo, [values.branch, "C109"]);
   assert.doesNotMatch(
     JSON.stringify(saved),
     /共享口令|personal_token|已分享|社团/,

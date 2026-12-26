@@ -2,65 +2,17 @@ import { stat, mkdir, readFile, writeFile, rename } from "node:fs/promises";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 
+import { readCompanies } from "./companyReader.mjs";
+
 const origin = "https://webcatalog.circle.ms";
 const selector = "[data-webcatalog-wcid]";
 const limit = 60;
+// Circle's Web Catalog view appends up to 100 directory entries per search.
+// The DOM already contains the names before lazy images enter the viewport.
+export const directorySize = 100;
 
-// The WebCatalog filter takes a printed block letter (case sensitive),
-// not the localized hall label. Sort 1 orders by table; sort 2 ranks hits.
-export function mapRequest({
-  day,
-  block,
-  spaces,
-  query,
-  tiles,
-  profileId,
-  lookup,
-}) {
-  if (![1, 2, 3].includes(day) || !Array.isArray(spaces)) return null;
-  const desks = new Set(),
-    tileSpaces = new Set();
-  for (const space of spaces) {
-    const match = String(space)
-      .normalize("NFKC")
-      .match(/^([ァ-ヺぁ-ゖA-Za-z])(\d{1,2})(?:ab|a|b)?$/iu);
-    if (!match) continue;
-    block ||= match[1];
-    if (tiles) tileSpaces.add(match[1] + match[2].padStart(2, "0"));
-    if (match[1] === block) desks.add(block + match[2].padStart(2, "0"));
-  }
-  if (!desks.size) return null;
-  if (profileId != null) {
-    if (!/^\d+$/.test(profileId)) return null;
-    return {
-      day,
-      block,
-      spaces: [...desks],
-      profileId: String(profileId),
-      url: "https://webcatalog.circle.ms/circle/" + profileId,
-    };
-  }
-  const url = new URL("https://webcatalog.circle.ms/circle/list");
-  url.searchParams.set("day", day);
-  url.searchParams.set("view", "web");
-  // Circle's block filter compares full-width Latin letters literally.
-  url.searchParams.set(
-    "block",
-    block.replace(/[a-z]/gi, (c) =>
-      String.fromCharCode(c.charCodeAt(0) + 0xfee0),
-    ),
-  );
-  url.searchParams.set("sort", "1");
-  if (query?.trim()) url.searchParams.set("keyword", query.trim());
-  return {
-    url: url.href,
-    day,
-    block,
-    spaces: [...desks],
-    ...(lookup ? { lookup: true } : {}),
-    ...(tiles ? { tileSpaces: [...tileSpaces] } : {}),
-  };
-}
+import { mapRequest } from "../src/catalogRequest.js";
+export { mapRequest };
 
 // Executed on WebCatalog (also serialized for the extension). The map uses
 // a printed catalog index and a separate WCID -> grid rectangle index.
@@ -242,14 +194,45 @@ export function parseCard({
   }
 }
 
-// Runs inside the official page. Use only painted cards and already-loaded cuts.
-// Newly scrolled cards have priority when the list grows past one batch.
+// A short final batch and a batch still being mounted can initially look
+// identical. Check the list across paints, without waiting for lazy artwork.
+export async function directoryPaint({ selector, offset, size }) {
+  let previous = "";
+  for (let paint = 0; paint < 12; paint++) {
+    const cards = Array.prototype.slice.call(
+      document.querySelectorAll(selector),
+      offset,
+      offset + size,
+    );
+    if (!cards.length) return true;
+    const complete = cards.every(
+      (card) =>
+        card.querySelector(".circle-name")?.textContent?.trim() &&
+        card.querySelector(".circle-placement")?.textContent?.trim(),
+    );
+    const ids = cards
+      .map((card) => card.getAttribute("data-webcatalog-wcid"))
+      .join(",");
+    if (complete && (cards.length === size || ids === previous)) return true;
+    previous = complete ? ids : "";
+    await new Promise((resolve) => {
+      if (document.hidden) setTimeout(resolve, 50);
+      else requestAnimationFrame(() => resolve());
+    });
+  }
+  throw Error("官网社团列表尚未加载完成，请稍后重试");
+}
+
+// Use the mounted directory batch or the requested viewport. Only export
+// images the site has already loaded.
 export function readCards({
   selector,
   limit,
   known,
   scroll,
   probe,
+  pageStart,
+  focusId,
   targetIds,
 }) {
   const first = document.querySelector(selector);
@@ -274,6 +257,34 @@ export function readCards({
     x1 = Math.min(bounds.right, innerWidth);
   const remaining =
     container.scrollHeight - container.scrollTop - container.clientHeight;
+  const paged = pageStart != null;
+  // Circle puts an intersection trigger after the page wrapper while
+  // more results exist, and a spinner there during a fetch. Only a known
+  // wrapper with neither sibling confirms the end, even at exactly 100.
+  const exhausted = () => {
+    const pages = document
+      .querySelector(selector)
+      ?.closest?.(".page-content > div > #p1")?.parentElement;
+    return !!pages && !pages.nextElementSibling;
+  };
+  if (paged && scroll) {
+    // All bridges execute this same wait in the page. A queued next can
+    // race the removal of the trigger, including during the wait.
+    return (async () => {
+      const deadline = Date.now() + 8000;
+      if (
+        document.querySelectorAll(selector).length <= pageStart &&
+        !exhausted()
+      )
+        container.scrollBy({ top: remaining, behavior: "instant" });
+      while (Date.now() < deadline) {
+        const count = document.querySelectorAll(selector).length;
+        if (count > pageStart || (count === pageStart && exhausted())) break;
+        await new Promise((resolve) => setTimeout(resolve, 90));
+      }
+      return true;
+    })();
+  }
   if (scroll) {
     const before = container.scrollTop;
     if (first && remaining > 1)
@@ -290,21 +301,34 @@ export function readCards({
   let total = 0;
   const cards = [];
   const seen = new Set();
-  for (const card of document.querySelectorAll(selector)) {
+  const nodes = document.querySelectorAll(selector);
+  const ended = paged && exhausted();
+  const candidates = paged
+    ? Array.prototype.slice.call(nodes, pageStart, pageStart + limit)
+    : nodes;
+  for (const card of candidates) {
     const webId = card.getAttribute("data-webcatalog-wcid");
     const { width, height, top, bottom, left, right } =
       card.getBoundingClientRect();
-    if (!width || !height || !webId || seen.has(webId)) continue;
+    if ((!paged && (!width || !height)) || !webId || seen.has(webId)) continue;
     if (
       targets
         ? !targets.has(webId)
-        : bottom <= y0 || top >= y1 || right <= x0 || left >= x1
+        : !paged && (bottom <= y0 || top >= y1 || right <= x0 || left >= x1)
     )
       continue;
     seen.add(webId);
     total++;
     visibleIds.push(webId);
     cards.push({ card, webId });
+  }
+  if (paged && focusId) {
+    const target = cards.find(({ webId }) => webId === focusId);
+    if (target) {
+      const rect = target.card.getBoundingClientRect();
+      if (rect.bottom <= y0 || rect.top >= y1)
+        target.card.scrollIntoView({ block: "center", behavior: "instant" });
+    }
   }
   // The official list may briefly reach its end before adding a new page.
   // Probe readiness without encoding the same cuts on every check.
@@ -330,8 +354,12 @@ export function readCards({
   return {
     total,
     visibleIds,
-    atStart: container.scrollTop <= 1,
-    more: !!first && (remaining > 1 || loading),
+    atStart: paged ? pageStart === 0 : container.scrollTop <= 1,
+    exhausted: ended && pageStart === nodes.length,
+    more: paged
+      ? nodes.length > pageStart + limit ||
+        (candidates.length === limit && !ended)
+      : !!first && (remaining > 1 || loading),
     login:
       !first &&
       !!document.querySelector(
@@ -459,8 +487,9 @@ export function readCards({
         if (known?.[webId] === revision) return null;
         changed++;
         for (const img of loaded) {
+          let canvas;
           try {
-            const canvas = document.createElement("canvas");
+            canvas = document.createElement("canvas");
             const scale = Math.min(
               1,
               256 / img.naturalWidth,
@@ -474,6 +503,10 @@ export function readCards({
             images.push(canvas.toDataURL("image/jpeg", 0.91));
           } catch {
             /* An unavailable cut should not hide its circle. */
+          } finally {
+            // Drop the backing bitmap before encoding the next cut. WebKit
+            // can otherwise retain thousands of surfaces until a later GC.
+            if (canvas) canvas.width = canvas.height = 0;
           }
         }
         return { webId, text, images, revision, pr, favoriteColor, info };
@@ -545,11 +578,64 @@ export async function catalogPanel({
     if (profileId) {
       // The list can omit profiles. Let the official detail page resolve
       // them, excluding promotional artwork, adjacent circles and footers.
-      const base = await until(
-        () => document.querySelector(".circle-base-information"),
-        8500,
-      );
+      const findProfile = () =>
+        document.querySelector(".circle-base-information");
+      // Detached WebKit pages throttle polling. Watch the SPA render instead
+      // of waiting for unrelated images or the next background timer tick.
+      let base;
+      if (typeof MutationObserver === "function" && document.readyState) {
+        base = await new Promise((resolve) => {
+          const observer = new MutationObserver(check);
+          let grace, signature;
+          const deadline = setTimeout(() => finish(findProfile()), 8500);
+          function finish(value) {
+            clearTimeout(deadline);
+            clearTimeout(grace);
+            document.removeEventListener("readystatechange", check);
+            observer.disconnect();
+            document.removeEventListener("DOMContentLoaded", check);
+            resolve(value);
+          }
+          function check() {
+            if (document.readyState === "loading") return;
+            const panel = findProfile();
+            if (panel?.innerText?.includes("日目")) {
+              // A placement may mount one render before the link buttons.
+              const group = panel.closest(".circle") || panel;
+              // Platforms may arrive in separate renders. Wait for the
+              // link set to settle, ignoring unrelated carousel mutations.
+              const links = Array.from(group.querySelectorAll("a[href]"))
+                .filter(
+                  (a) =>
+                    !a.closest(".circle-announcement-image") &&
+                    /^https?:$/.test(a.protocol) &&
+                    !/(^|\.)circle\.ms$/.test(a.hostname),
+                )
+                .map((a) => a.href);
+              const next = JSON.stringify(links);
+              if (next === signature) return;
+              signature = next;
+              clearTimeout(grace);
+              grace = setTimeout(
+                () => finish(findProfile()),
+                links.length ? 120 : 400,
+              );
+            } else if (document.readyState === "complete" && signedOut())
+              finish();
+          }
+          observer.observe(document, {
+            attributeFilter: ["href"],
+            childList: true,
+            subtree: true,
+            characterData: true,
+          });
+          document.addEventListener("DOMContentLoaded", check);
+          document.addEventListener("readystatechange", check);
+          check();
+        });
+      } else base = await until(findProfile, 8500);
       if (signedOut()) return { status: "login" };
+      if (wrongEvent()) return { status: "wrongEvent" };
       const empty = { status: "empty", rows: [] };
       if (
         !base ||
@@ -567,25 +653,72 @@ export async function catalogPanel({
       const desk = block + placement[3].padStart(2, "0");
       if (!spaces.includes(desk)) return empty;
       const links = new Set();
+      const profiles = new Set();
       const group = base.closest(".circle") || base;
+      const info = {};
+      for (const [field, selector] of Object.entries({
+        name: ".circle-name",
+        author: ".circle-author,.circle-penname,[data-author]",
+        genre: ".circle-genre,[data-genre]",
+        description: ".circle-description,.circle-comment",
+      })) {
+        const el =
+          base.querySelector?.(selector) || group.querySelector?.(selector);
+        const value = el?.innerText?.trim();
+        if (value && !el.closest?.(".circle-announcement-image"))
+          info[field] = value;
+      }
       for (const anchor of group.querySelectorAll("a[href]")) {
         if (anchor.closest(".circle-announcement-image")) continue;
         const link = URL.parse(anchor.href);
+        const label = [
+          anchor.innerText,
+          anchor.title,
+          anchor.getAttribute?.("aria-label"),
+        ]
+          .join(" ")
+          .trim();
+        if (
+          link &&
+          /^https?:$/.test(link.protocol) &&
+          /お品書き|おしながき|品書|menu$/i.test(label)
+        ) {
+          info.menuUrl = link.href;
+          const image = URL.parse(anchor.querySelector?.("img")?.src);
+          if (
+            image &&
+            /^https?:$/.test(image.protocol) &&
+            !image.pathname.startsWith("/Spa/CachedImage/")
+          )
+            info.imageUrl = image.href;
+          continue;
+        }
         if (
           link &&
           /^https?:$/.test(link.protocol) &&
           !/(^|\.)circle\.ms$/.test(link.hostname)
-        )
+        ) {
           links.add(link.href);
+          // A comment can credit another creator. Preserve the link for
+          // display, but never use that mention to look up more accounts.
+          if (
+            !anchor.closest(
+              ".circle-description,.circle-comment,.favorite-memo,.favorite-comment",
+            )
+          )
+            profiles.add(link.href);
+        }
       }
       return {
         status: "ready",
         rows: [
           {
+            ...info,
             webId: profileId,
             day,
             space: desk + (placement[4] || ""),
             socialUrls: [...links],
+            ...(profiles.size < links.size ? { profileUrls: [...profiles] } : {}),
           },
         ],
       };
@@ -837,6 +970,23 @@ export async function launch({
   );
 }
 
+// Playwright's readiness waits do not take AbortSignal. They only observe
+// the page, so a newer directory action can safely proceed without them.
+async function waitForDirectoryRead(promise, signal) {
+  if (!signal) return promise;
+  let cancel;
+  const aborted = new Promise((_, reject) => {
+    cancel = () => reject(signal.reason);
+    if (signal.aborted) cancel();
+    else signal.addEventListener("abort", cancel, { once: true });
+  });
+  try {
+    return await Promise.race([promise, aborted]);
+  } finally {
+    signal.removeEventListener("abort", cancel);
+  }
+}
+
 function official(page) {
   return URL.parse(page.url())?.origin === origin;
 }
@@ -923,6 +1073,7 @@ export function createWebCatalog(
   let mapLoginRequired = false;
   // Keep at most one private headless page while panning within a block.
   // The foreground catalog must never adopt it as its own result list.
+  let companyPage, chatPage;
   let warmMap;
   async function takeMap(url) {
     if (!warmMap) return;
@@ -982,6 +1133,9 @@ export function createWebCatalog(
     schedule();
   }
   const failed = new WeakSet();
+  // A blank day list can recover while the SPA paints. Keep watching it,
+  // but let an explicit retry navigate again if it never populated.
+  const blankLists = new WeakMap();
   function recordLimit(response) {
     if (response.status() !== 429) return;
     limited = true;
@@ -1021,6 +1175,8 @@ export function createWebCatalog(
         });
         browser.once("close", () => {
           if (context === browser) {
+            chatPage = null;
+            companyPage = null;
             context = null;
             stopMonitor();
           }
@@ -1034,6 +1190,8 @@ export function createWebCatalog(
   }
   async function close() {
     stopMonitor();
+    chatPage = null;
+    companyPage = null;
     await takeMap();
     const current = context || (await pending?.catch(() => null));
     context = null;
@@ -1057,6 +1215,7 @@ export function createWebCatalog(
         timeout: 25000,
       });
       if (response?.status() === 429) {
+        failed.add(page);
         recordLimit(response);
         await remember(last, next, true);
         checkLimit();
@@ -1070,6 +1229,7 @@ export function createWebCatalog(
     signal?.throwIfAborted();
     if (
       ![
+        "companies",
         "favorite",
         "refreshFavorites",
         "mapCuts",
@@ -1094,11 +1254,13 @@ export function createWebCatalog(
     const target = action === "mapCuts" ? mapRequest(input) : null;
     if (action === "mapCuts" && !target) return idle;
     while (busy) {
-      if (action === "watch") throw Error("正在读取网页，请稍后再试");
+      if (action === "watch" && !input.chat)
+        throw Error("正在读取网页，请稍后再试");
       await busy.promise;
       signal?.throwIfAborted();
     }
     const search = action === "search";
+    const chat = input.chat === true && (search || action === "watch");
 
     const url = new URL(search ? "/circle/list" : "/", origin);
     if (search && query?.trim()) {
@@ -1129,7 +1291,7 @@ export function createWebCatalog(
       };
       if (restoreFrom && context !== restoreFrom) return idle;
       if (monitor?.required && !restoreFrom) {
-        if (search) await remember(url.href);
+        if (search && !chat) await remember(url.href);
         if (action === "favorite") throw Error(login.message);
         if (action === "open") await context.pages().at(-1)?.bringToFront();
         return login;
@@ -1153,6 +1315,57 @@ export function createWebCatalog(
       }
       await getBrowser(!manual);
       signal?.throwIfAborted();
+      if (action === "companies") {
+        checkLimit();
+        const directory = origin + "/booth/list";
+        const resume =
+          !!input.next &&
+          companyPage &&
+          !companyPage.isClosed() &&
+          official(companyPage);
+        if (!companyPage || companyPage.isClosed())
+          companyPage = await context.newPage();
+        const page = companyPage;
+        const cancel = () => page.close().catch(() => {});
+        signal?.addEventListener("abort", cancel, { once: true });
+        let keep = false;
+        try {
+          signal?.throwIfAborted();
+          if (!resume) {
+            const response = await page.goto(directory, {
+              waitUntil: "domcontentloaded",
+              timeout: 20000,
+            });
+            if (response?.status() === 429) recordLimit(response);
+            checkLimit();
+            if (!official(page) || response?.status() === 401) return login;
+            if (response && !response.ok())
+              throw Error("无法读取 Circle.ms · HTTP " + response.status());
+          }
+          const result = await page.evaluate(readCompanies, { next: !!resume });
+          signal?.throwIfAborted();
+          if (result.status === "limited") {
+            limited = true;
+            if (!(next > now())) next = now() + 60000;
+          }
+          checkLimit();
+          if (result.status === "login") return login;
+          keep = !!result.more;
+          return result;
+        } catch (err) {
+          signal?.throwIfAborted();
+          checkLimit();
+          if (!page.isClosed() && !official(page)) return login;
+          throw err;
+        } finally {
+          signal?.removeEventListener("abort", cancel);
+          if (!keep) {
+            companyPage = null;
+            await cancel();
+          }
+          if (limited) await remember(last, next, true);
+        }
+      }
       if (action === "mapCuts" || action === "refreshFavorites") {
         checkLimit();
         const map = !!target;
@@ -1330,7 +1543,22 @@ export function createWebCatalog(
         checkLimit();
         return result;
       }
-      const pages = context.pages().filter((page) => page !== warmMap?.page);
+      if (chat && (!chatPage || chatPage.isClosed())) {
+        if (!search) return idle;
+        checkLimit();
+        chatPage = await context.newPage();
+      }
+      const tabs = chat
+        ? [chatPage]
+        : context
+            .pages()
+            .filter(
+              (page) =>
+                page !== warmMap?.page &&
+                page !== companyPage &&
+                page !== chatPage,
+            );
+      const pages = tabs.filter((page) => !failed.has(page));
       const active = await Promise.all(
         pages.map(async (page) => {
           if (!official(page)) return false;
@@ -1341,10 +1569,7 @@ export function createWebCatalog(
       );
       const current =
         pages.find((p, i) => active[i]) || pages.findLast(official);
-      let page = search
-        ? pages.find((p) => p.url() === url.href && !failed.has(p))
-        : current;
-      if (action === "resume" && failed.has(page)) page = null;
+      let page = search ? pages.find((p) => p.url() === url.href) : current;
       if (action !== "watch" && action !== "read" && action !== "open") {
         checkLimit();
       }
@@ -1355,33 +1580,52 @@ export function createWebCatalog(
       if (!page && (action === "watch" || action === "next")) return idle;
       if (!page && action === "resume") url.href = last;
       if (!page && action === "read") action = "open";
-      if (!page) {
+      if (
+        !page ||
+        (search && !query?.trim() && blankLists.get(page) === url.href)
+      ) {
         checkLimit();
-        page =
+        page ??=
           pages.find((p) => p.url() === "about:blank") ||
-          current ||
+          (chat ? chatPage : current) ||
+          tabs.find((p) => failed.has(p)) ||
           (await context.newPage());
         signal?.throwIfAborted();
-        const response = await page
-          .goto(url.href, { waitUntil: "domcontentloaded", timeout: 25000 })
-          .catch(() => {
-            throw Error("目录未能加载，可在网页加载完成后读取当前页");
+        failed.add(page);
+        // Interrupt only a private, still-navigating list tab. Never close
+        // a visible browser, a login window or a completed viewport.
+        const cancelNavigation = () => page.close().catch(() => {});
+        const cancellable = background && (search || action === "resume");
+        if (cancellable)
+          signal?.addEventListener("abort", cancelNavigation, { once: true });
+        let response;
+        try {
+          response = await page.goto(url.href, {
+            waitUntil: "domcontentloaded",
+            timeout: 25000,
           });
+        } catch {
+          signal?.throwIfAborted();
+          throw Error("目录未能加载，可在网页加载完成后读取当前页");
+        } finally {
+          if (cancellable)
+            signal?.removeEventListener("abort", cancelNavigation);
+        }
         if (response?.status() === 429) {
-          failed.add(page);
           recordLimit(response);
-          await remember(url.href, next, true);
+          await remember(chat ? last : url.href, next, true);
           checkLimit();
         }
-        failed.delete(page);
         if (response?.status() === 401) {
-          await requestLogin(search ? url.href : last, restoreFrom);
+          failed.delete(page);
+          if (!chat) await requestLogin(search ? url.href : last, restoreFrom);
           return login;
         }
         if (response && !response.ok())
           throw Error(
             "Circle.ms 返回 HTTP " + response.status() + "，请在目录窗口查看",
           );
+        failed.delete(page);
       }
       signal?.throwIfAborted();
       if (action === "open") {
@@ -1398,30 +1642,74 @@ export function createWebCatalog(
         };
       }
       if (!official(page)) {
-        await requestLogin(search ? url.href : last, restoreFrom);
+        if (!chat) await requestLogin(search ? url.href : last, restoreFrom);
         return login;
       }
       const result = { ...idle, url: page.url() };
       if (search || action === "resume") {
-        await page
-          .locator(
-            selector +
-              ',input[type="password"],a[href*="auth2.circle.ms/Account/Login" i]',
-          )
-          .first()
-          .waitFor({ state: "visible", timeout: 8000 })
-          .catch(() => {});
-        await page.waitForLoadState("load", { timeout: 2500 }).catch(() => {});
+        await waitForDirectoryRead(
+          page
+            .locator(
+              selector +
+                ',input[type="password"],a[href*="auth2.circle.ms/Account/Login" i]',
+            )
+            .first()
+            .waitFor({ state: "visible", timeout: 8000 })
+            .catch(() => {}),
+          signal,
+        );
+        if (!(background && input.directory === true && listURL(page.url())))
+          await waitForDirectoryRead(
+            page.waitForLoadState("load", { timeout: 2500 }).catch(() => {}),
+            signal,
+          );
       }
       signal?.throwIfAborted();
       if (!official(page)) {
-        await requestLogin(search ? url.href : last, restoreFrom);
+        if (!chat) await requestLogin(search ? url.href : last, restoreFrom);
         return login;
       }
 
-      await remember(page.url());
+      if (!chat) await remember(page.url());
+      // Only the private directory reader owns its scroll position. Keep
+      // visible windows, chat, and map lookups on their viewport contract.
+      const paged =
+        background &&
+        input.directory === true &&
+        !!listURL(page.url()) &&
+        ["resume", "search", "next", "watch"].includes(action);
+      const offset =
+        paged &&
+        input.directoryUrl === page.url() &&
+        Number.isSafeInteger(input.offset) &&
+        input.offset >= 0
+          ? input.offset
+          : 0;
       const opts = { selector, limit, known };
-      if (action === "next") {
+      if (paged) {
+        opts.limit = directorySize;
+        opts.pageStart = offset;
+        if (action === "watch") opts.focusId = input.focusId;
+        if (action === "next" && offset) {
+          await waitForDirectoryRead(
+            page.evaluate(readCards, {
+              selector,
+              pageStart: offset,
+              scroll: true,
+            }),
+            signal,
+          );
+          signal?.throwIfAborted();
+        }
+        await waitForDirectoryRead(
+          page.evaluate(directoryPaint, {
+            selector,
+            offset,
+            size: directorySize,
+          }),
+          signal,
+        );
+      } else if (action === "next") {
         await page.evaluate(readCards, { selector, scroll: true });
         // Return immediately for a fully painted screen. Keep waiting bounded
         // even when some images fail. Only the original action can scroll.
@@ -1435,7 +1723,7 @@ export function createWebCatalog(
         if (!official(page)) return idle;
       }
       if (limited && action !== "watch" && action !== "read") {
-        await remember(page.url(), next, true);
+        await remember(chat ? last : page.url(), next, true);
         checkLimit();
       }
       const snapshot = await page.evaluate(readCards, opts);
@@ -1444,9 +1732,16 @@ export function createWebCatalog(
         ((search || action === "resume" || !snapshot.total) &&
           (await loginState(page)) === "login")
       ) {
-        await requestLogin(search ? url.href : last, restoreFrom);
+        if (!chat) await requestLogin(search ? url.href : last, restoreFrom);
         return login;
       }
+      if (paged) {
+        if (offset && !snapshot.total && !snapshot.exhausted)
+          throw Error("官网暂未返回下一页，请稍后重试");
+        result.pageSize = directorySize;
+      }
+      if (snapshot.total || snapshot.exhausted) blankLists.delete(page);
+      else if (listURL(page.url())) blankLists.set(page, page.url());
       result.atStart = !!snapshot.atStart;
       signal?.throwIfAborted();
       result.rows = snapshot.cards.map(parseCard).filter(Boolean);
@@ -1457,7 +1752,7 @@ export function createWebCatalog(
         needsManual = false;
         mapLoginRequired = false;
       }
-      result.status = snapshot.total ? "ready" : "empty";
+      result.status = snapshot.total || snapshot.exhausted ? "ready" : "empty";
       result.message =
         result.status === "empty"
           ? "当前屏幕没有社团"

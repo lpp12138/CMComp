@@ -13,6 +13,14 @@ export function SearchHistory({ onPick }) {
   const [items, setItems] = useState([]);
   const [position, place] = useState(null);
   const open = !!items.length;
+  function remove(item, index) {
+    const remaining = forgetSearch(item);
+    const buttons = popup.current.querySelectorAll(".recent-pick + button");
+    const neighbor =
+      remaining.length && (buttons[index + 1] || buttons[index - 1]);
+    (neighbor || anchor.current.previousElementSibling).focus();
+    setItems(remaining);
+  }
   useEffect(() => {
     const input = anchor.current.previousElementSibling;
     function show() {
@@ -46,11 +54,22 @@ export function SearchHistory({ onPick }) {
     const viewport = window.visualViewport;
     function align() {
       const rect = input.getBoundingClientRect();
+      const header = document.querySelector(".directory-header");
+      const top = Math.max(
+        viewport?.offsetTop || 0,
+        header && getComputedStyle(header).position === "sticky"
+          ? header.getBoundingClientRect().bottom
+          : 0,
+      );
+      if (header && rect.bottom <= top) {
+        setItems([]);
+        return;
+      }
       const width = Math.min(360, innerWidth - 16, Math.max(rect.width, 280));
       const bottom =
         (viewport?.offsetTop || 0) + (viewport?.height || innerHeight);
       const below = bottom - rect.bottom - 12;
-      const above = rect.top - (viewport?.offsetTop || 0) - 12;
+      const above = rect.top - top - 12;
       const flip = below < 150 && above > below;
       place({
         width,
@@ -103,11 +122,11 @@ export function SearchHistory({ onPick }) {
             <header>
               <History size={15} />
               {tr("最近搜索")}
-              <button type="button" onClick={() => setItems(forgetSearch())}>
+              <button type="button" onClick={() => remove()}>
                 {tr("清空")}
               </button>
             </header>
-            {items.map((item) => {
+            {items.map((item, index) => {
               const { query, day } = item;
               const label = day ? "Day " + day : tr("全部");
               return (
@@ -127,7 +146,7 @@ export function SearchHistory({ onPick }) {
                   <button
                     type="button"
                     aria-label={tr("删除搜索记录") + " " + query + " " + label}
-                    onClick={() => setItems(forgetSearch(item))}
+                    onClick={() => remove(item, index)}
                   >
                     <X size={15} />
                   </button>
