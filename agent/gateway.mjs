@@ -1,5 +1,6 @@
+import { publicImage } from "./publicImage.js";
 import { publicProfile } from "./publicProfile.js";
-import { menuSearch } from "./menuSearch.js";
+import { menuSearch, verifyPosts } from "./menuSearch.js";
 import { createExtension, extensionOrigin } from "./x-extension.mjs";
 import { fileURLToPath } from "node:url";
 import { scanMenus } from "./social.mjs";
@@ -64,6 +65,30 @@ export function createGateway() {
           return json(200, { connected: true, open: true, stage: "extension" });
         return json(200, { connected: false, open: false, stage: "offline" });
       }
+      if (path === "/api/agent/public-image") {
+        if (
+          !origin ||
+          URL.parse(origin)?.origin !== "http://" + host ||
+          !data ||
+          Object.keys(data).length !== 1 ||
+          !Object.hasOwn(data, "url")
+        )
+          return json(400, { error: "请从本机客户端读取公开原帖配图" });
+        const signal = AbortSignal.any([
+          ctrl.signal,
+          AbortSignal.timeout(15000),
+        ]);
+        const image = await publicImage(data.url, signal);
+        const bytes = Buffer.from(await image.arrayBuffer());
+        if (res.destroyed) return;
+        res.writeHead(200, {
+          "Content-Type": image.type,
+          "Content-Length": bytes.length,
+          "X-Content-Type-Options": "nosniff",
+          "Cache-Control": "no-store",
+        });
+        return res.end(bytes);
+      }
       if (path === "/api/agent/public-profile") {
         if (
           !data ||
@@ -82,6 +107,19 @@ export function createGateway() {
           }
           throw error;
         }
+      }
+      // Exact public link inspection may need the image to identify a menu.
+      // No login reader, model call, or automatic save on this path.
+      if (path === "/api/agent/public-x-post") {
+        if (typeof data?.id !== "string" || !/^[1-9]\d{0,19}$/.test(data.id))
+          return json(400, { error: "请提供原帖编号" });
+        const posts = await verifyPosts(
+          [{ menuUrl: "https://x.com/i/status/" + data.id }],
+          ctrl.signal,
+          undefined,
+          { requireLabel: false },
+        );
+        return json(200, posts);
       }
       if (path === "/api/agent/menus")
         return json(200, await menuSearch(data, ctrl.signal));

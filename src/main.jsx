@@ -122,12 +122,12 @@ import { canExpand, findWords } from "./queryExpansion.js";
 import { boothQuery, searchCircles } from "./discovery.js";
 import MenusScan from "./MenusScan.jsx";
 import { connectBridge } from "./bridge.js";
+import { dispatchInWorkspace } from "./mcpDispatch.js";
 import {
   snapshot,
   linked,
   settings,
   saveSettings,
-  dispatchTool,
   scanSocial,
   agentRequest,
   applyMenus,
@@ -797,11 +797,13 @@ function App() {
       feed.searchForChat(query, selectedDay, signal),
     writable: options.writable,
   };
+  const currentBridge = useRef();
+  currentBridge.current = team ? ctx : null;
   invoke.current = async (name, args, signal) => {
     if (!team) throw Error("当前清单仍在加载");
     if (modal && name === "locate_circle")
       throw Error("请先关闭当前弹窗再定位");
-    const result = await dispatchTool(name, args, ctx, signal);
+    const result = await dispatchInWorkspace(name, args, () => currentBridge.current, signal);
     if (result?.ok || result?.updated) notify("MCP 已更新当前清单");
     return result;
   };

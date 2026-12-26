@@ -31,7 +31,8 @@ import {
   WandSparkles,
 } from "lucide-react";
 import { agentRequest } from "./agent.js";
-import { tools } from "../agent/tools.js";
+import { McpCheck } from "./McpCheck.jsx";
+import { tools } from "../agent/mcpTools.js";
 import { reasoningPolicy } from "../agent/model.js";
 import { Preferences, LanguagePreference } from "./Preferences.jsx";
 import { GoogleOAuthSettings } from "./SheetsTeam.jsx";
@@ -154,6 +155,10 @@ export function LocalSettings({
   const [cacheError, setCacheError] = useState(false);
   const baseInput = useRef(null);
   async function store(afterSave) {
+    if (value.enabled && !/^[!-~]+$/.test(value.bridgeKey || "")) {
+      choose("connections");
+      return;
+    }
     if (invalidBase) {
       if (section !== "model") choose("model");
       requestAnimationFrame(() => baseInput.current?.focus());
@@ -189,12 +194,21 @@ export function LocalSettings({
   const invalidBase =
     !!value.base &&
     (!/^https?:\/\/[^/\\\s]/i.test(value.base) || !URL.canParse(value.base));
-  useEffect(() => {
-    if (!desktop) return;
+  function loadInfo() {
+    found(undefined);
     agentRequest("info")
       .then(found)
-      .catch((e) => say(e.message));
+      .catch(() => found(null));
+  }
+  useEffect(() => {
+    if (desktop) loadInfo();
   }, []);
+  const bridgeSaved =
+    options.enabled &&
+    value.bridgeKey &&
+    value.bridgeKey === options.bridgeKey &&
+    !!value.writable === !!options.writable &&
+    !!value.rememberBridge === !!options.rememberBridge;
   const set = (patch) => {
     mark(true);
     update((old) => ({ ...old, ...patch }));
@@ -241,9 +255,18 @@ export function LocalSettings({
       args = [info.path],
       env = { CMCOMP_URL: location.origin, CMCOMP_BRIDGE_KEY: value.bridgeKey };
     const code =
-      type === "JSON"
+      type !== "TOML"
         ? JSON.stringify(
-            { mcpServers: { cmcomp: { command, args, env } } },
+            {
+              mcpServers: {
+                cmcomp: {
+                  command,
+                  args,
+                  env,
+                  ...(type === "CLI" && { timeout: 320000 }),
+                },
+              },
+            },
             null,
             2,
           )
@@ -573,37 +596,57 @@ export function LocalSettings({
                       <button onClick={() => set({ bridgeKey: newKey() })}>
                         重新生成密钥
                       </button>
-                      <small>
-                        {value.bridgeKey !== options.bridgeKey ||
-                        !options.enabled
-                          ? "请先保存设置，再复制配置"
-                          : tr(status)}
-                      </small>
-                      {info &&
-                        value.bridgeKey &&
-                        options.enabled &&
-                        value.bridgeKey === options.bridgeKey && (
-                          <>
-                            <div className="agent-buttons">
-                              {["TOML", "JSON"].map((type) => (
-                                <button key={type} onClick={() => config(type)}>
-                                  <Copy size={15} />
-                                  {copied === type
-                                    ? "已复制"
-                                    : type === "TOML"
-                                      ? "复制 Codex 配置"
-                                      : "复制 JSON"}
-                                </button>
-                              ))}
-                            </div>
-                            <small>
-                              配置包含连接密钥，粘贴到自己的 MCP 客户端。
-                            </small>
-                            {copied.length > 6 && (
-                              <textarea readOnly value={copied} />
+                      {!/^[!-~]+$/.test(value.bridgeKey || "") ? (
+                        <small role="alert">
+                          {tr("请重新生成密钥，或填写不含空格的 ASCII 字符。")}
+                        </small>
+                      ) : (
+                        <small role="status">
+                          {tr(
+                            bridgeSaved ? status : "请先保存设置，再复制配置",
+                          )}
+                        </small>
+                      )}
+                      {bridgeSaved && status === "MCP 已连接" && (
+                        <McpCheck
+                          key={[t?.id, t?.event, !!options.writable].join("/")}
+                          token={options.bridgeKey}
+                        />
+                      )}
+                      {bridgeSaved && info === null && (
+                        <button type="button" onClick={loadInfo}>
+                          {tr("重新读取本机配置")}
+                        </button>
+                      )}
+                      {info && bridgeSaved && status === "MCP 已连接" && (
+                        <>
+                          <div className="agent-buttons">
+                            {["TOML", "CLI", "JSON"].map((type) => (
+                              <button key={type} onClick={() => config(type)}>
+                                <Copy size={15} />
+                                {copied === type
+                                  ? "已复制"
+                                  : type === "TOML"
+                                    ? "复制 Codex 配置"
+                                    : type === "CLI"
+                                      ? tr("复制 Gemini CLI 配置")
+                                      : tr("复制 JSON")}
+                              </button>
+                            ))}
+                          </div>
+                          <small>
+                            配置包含连接密钥，粘贴到自己的 MCP 客户端。
+                          </small>
+                          <small>
+                            {tr(
+                              "关闭此标签页后，未记住的密钥将失效。更换密钥后请重新复制配置。",
                             )}
-                          </>
-                        )}
+                          </small>
+                          {copied.length > 6 && (
+                            <textarea readOnly value={copied} />
+                          )}
+                        </>
+                      )}
                     </>
                   )}
                 </>

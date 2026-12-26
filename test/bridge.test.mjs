@@ -62,9 +62,14 @@ test(
     const init = await rpc(1, 'initialize', { protocolVersion: '2025-11-25' })
     assert.deepEqual(init.capabilities, { tools: {}, prompts: {} })
     assert.equal(init.protocolVersion, '2025-11-25')
+    assert.match(init.instructions, /禁止用浏览缓存/)
     send(undefined, 'notifications/initialized')
     const { tools } = await rpc(2, 'tools/list')
-    assert.equal(tools.length, 13)
+    assert.equal(new Set(tools.map(tool => tool.name)).size, tools.length)
+    for (const name of ['get_context', 'discover_circles', 'find_group_menus', 'verify_menu_post'])
+      assert.equal(tools.find(tool => tool.name === name).annotations.readOnlyHint, true)
+    for (const name of ['search_circles', 'recommend_circles'])
+      assert.match(tools.find((tool) => tool.name === name).description, /不用于发现新社团/)
     assert.ok(tools.some((t) => t.name === 'web_search'))
     assert.deepEqual(tools.find((t) => t.name === 'set_progress').inputSchema.required, [
       'id',
@@ -76,6 +81,11 @@ test(
     for (const { name } of prompts) {
       const { messages } = await rpc(name, 'prompts/get', { name, arguments: { query: '和风' } })
       assert.match(messages[0].content.text, /和风/)
+      if (name === 'filter_preferences') {
+        assert.match(messages[0].content.text, /目录不可用时仅列网页候选/)
+        assert.match(messages[0].content.text, /两者均不可用时说明限制并停止推荐/)
+        assert.doesNotMatch(messages[0].content.text, /不可用时用 search_circles/)
+      }
     }
     const data = { query: '日本語\n测试', day: 2, marked: false }
     const result = await rpc(4, 'tools/call', { name: 'search_circles', arguments: data })
@@ -205,6 +215,15 @@ test(
     const { results } = await call('search_circles', { marked: true, query: 'MCP Test' })
     assert.equal(results.length, 1)
     const { id } = results[0]
+    const info = await call('get_context', {})
+    assert.equal(info.workspace, 'personal')
+    assert.equal(info.favorites.total, 1)
+    const preview = await call('preview_menus', { ids: [id], mode: 'reader' })
+    assert.equal(preview.updated, 0)
+    assert.equal(preview.results[0].id, id)
+    const grouped = await call('find_group_menus', { missing: true, mode: 'reader' })
+    assert.equal(grouped.total, 1)
+    assert.equal(grouped.results[0].state, 'incomplete')
     const socialUrl = 'https://x.com/test'
     const menuUrl = 'https://x.com/test/status/123'
     assert.equal((await call('update_menu', { id, socialUrl })).updated, 1)
@@ -212,6 +231,39 @@ test(
     const saved = await call('get_circle', { id })
     assert.equal(saved.menuUrl, menuUrl)
     assert.equal(saved.socialUrl, socialUrl)
+    const menus = await call('list_saved_menus', { marked: true, missing: true })
+    assert.equal(menus.results[0].menuUrl, menuUrl)
+    assert.equal(menus.nextOffset, null)
+    // Full public-image path with only the two upstream hosts simulated.
+    // An image-only announcement need not contain the menu keyword.
+    const png = await page.evaluate(() => {
+      const canvas = document.createElement('canvas')
+      const ctx = canvas.getContext('2d')
+      ctx.fillStyle = 'white'
+      ctx.fillRect(0, 0, 300, 150)
+      ctx.fillStyle = 'black'
+      ctx.font = '28px sans-serif'
+      ctx.fillText('C109 Book 500 JPY', 12, 48)
+      return canvas.toDataURL().split(',')[1]
+    })
+    const requests = []
+    t.mock.method(globalThis, 'fetch', async (url) => {
+      const target = new URL(url)
+      requests.push(target.hostname)
+      if (target.hostname === 'cdn.syndication.twimg.com' && target.searchParams.get('id') === '123')
+        return Response.json({ id_str: '123', user: { screen_name: 'test' }, text: 'C109', photos: [{ url: 'https://pbs.twimg.com/media/demo.png' }] })
+      if (target.href === 'https://pbs.twimg.com/media/demo.png')
+        return new Response(Buffer.from(png, 'base64'), { headers: { 'Content-Type': 'image/png' } })
+      throw Error('unexpected network request')
+    })
+    const picture = await rpc(++seq, 'tools/call', { name: 'read_menu_image', arguments: { url: menuUrl } })
+    assert.deepEqual(requests, ['cdn.syndication.twimg.com', 'pbs.twimg.com'])
+    assert.equal(picture.structuredContent.menuVerified, false)
+    assert.equal(picture.structuredContent.width, 300)
+    assert.equal(picture.content[1].mimeType, 'image/jpeg')
+    assert.match(picture.content[1].data, /^\/9j\//)
+    globalThis.fetch.mock.restore()
+
     assert.equal((await call('update_menu', { id, menuUrl })).updated, 0)
     await page
       .locator('a[href="' + menuUrl + '"]')

@@ -42,7 +42,13 @@ export function settings() {
     }
     // Old session keys have no endpoint binding. Never attach them to a
     // provider that might have been changed in another tab.
-    return { ...saved, ...tab.modelSettings, ...tab.bridgeSettings };
+    const result = { ...saved, ...tab.modelSettings, ...tab.bridgeSettings };
+    // A new tab must not inherit active switches from an expired session.
+    if (!result.bridgeKey && (result.enabled || result.writable)) {
+      result.enabled = false;
+      result.writable = false;
+    }
+    return result;
   } catch {
     return {};
   }
