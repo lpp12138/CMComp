@@ -1,5 +1,11 @@
 $ErrorActionPreference = 'Stop'
 $dir = "$env:LOCALAPPDATA\Programs\CMComp"
+# This test installs and then removes the production app. Never upgrade an
+# existing installation, including one installed in a custom directory.
+$uninstall = 'Software\Microsoft\Windows\CurrentVersion\Uninstall\io.github.cmcomp.app_is1'
+if ((Test-Path -LiteralPath $dir) -or (Test-Path "HKCU:\$uninstall") -or (Test-Path "HKLM:\$uninstall")) {
+    throw 'CMComp already installed. Use a clean Windows test profile.'
+}
 function Invoke-Setup([string]$File) {
     $process = Start-Process -FilePath $File -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART' -Wait -PassThru
     if ($process.ExitCode -ne 0) { throw "$File exited with $($process.ExitCode)" }
