@@ -735,3 +735,44 @@ button.ac-launch {
 .ac-memory-row span {
   overflow-wrap: anywhere;
 }
+
+.ac-card:has(.ac-note) {
+  flex-wrap: wrap;
+}
+.ac-note {
+  flex: 1 0 100%;
+  box-sizing: border-box;
+  min-width: 0;
+  margin: 0;
+  padding: 9px 11px;
+  border-top: 1px solid var(--line);
+  background: color-mix(in srgb, var(--blue) 4%, transparent);
+}
+.ac-lead .ac-note {
+  padding: 7px 0 2px;
+  background: none;
+}
+.ac-note, .ac-original p {
+  font-size: 14px;
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+  white-space: pre-line;
+  color: #373e61;
+}
+.ac-note summary, .ac-original summary {
+  cursor: pointer;
+  color: var(--blue);
+}
+.ac-note[open] summary span:first-child,
+.ac-note:not([open]) summary span:last-child {
+  display: none;
+}
+.ac-note p {
+  margin: 0;
+}
+.ac-original {
+  margin-top: 8px;
+}
+:root[data-theme="dark"] :is(.ac-note, .ac-original p) {
+  color: #dfe3fa;
+}

@@ -877,9 +877,9 @@ export async function runAgentTurn({
             source: seatSource.source,
             url,
           });
-        matches.set(row.id, { id: row.id });
+        matches.set(row.id, { id: row.id, ...(row.name !== name && { alias: name }) });
       }
-      for (const m of cards?.matches || []) matches.set(m.id, m);
+      for (const m of cards?.matches || []) matches.set(m.id, { ...matches.get(m.id), ...m });
       if (matches.size || leads.length)
         cards = {
           ...cards,

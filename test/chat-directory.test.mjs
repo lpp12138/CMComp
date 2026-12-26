@@ -159,7 +159,7 @@ test("empty chat searches Circle by day, then saves and revokes automatic starre
       message = {
         role: "assistant",
         content:
-          "候选如下\n1. **Spring Artist**（2日目 東1ア16ab）\n2. **Missing**（待核实）",
+          "这两家都画春景，第二家还要核对摊位。\n1. **Spring Artist**（2日目 東1ア16ab）春日花园插画，适合喜欢淡彩的人。\n2. **Missing** 旧作以水彩为主，新刊待核实。",
       };
     else if (n === 1 || n === 6)
       message = tool("web_catalog", { query, day: 2 });
@@ -174,7 +174,7 @@ test("empty chat searches Circle by day, then saves and revokes automatic starre
     else if (n === 13)
       message = tool("web_catalog", { query: "Samples", marked: false });
     else if (n === 14)
-      message = { role: "assistant", content: "五家推荐 [[cards:1,2,3,4,5]]" };
+      message = { role: "assistant", content: "五家推荐\n1. **Sample 0** " + "适合喜欢淡彩插画的读者。".repeat(12) + "新刊仍未确认。\n[[cards:1,2,3,4,5]]" };
     else if (n === 11) message = tool("web_catalog", { query: circle, day: 2 });
     else
       message = {
@@ -412,6 +412,12 @@ test("empty chat searches Circle by day, then saves and revokes automatic starre
   await page.getByLabel("向品书助手提问").fill("推荐五个没收藏的社团");
   await button("发送问题").click();
   await page.getByText("五家推荐", { exact: true }).waitFor();
+  const review = page.locator("details.ac-note");
+  assert.equal(await review.locator("p").isVisible(), false);
+  await review.locator("summary").click();
+  assert.match(await review.innerText(), /新刊仍未确认。/);
+  await review.locator("summary").click();
+  assert.equal(await review.locator("p").isVisible(), false);
   assert.deepEqual(
     await page
       .locator(".ac-open")
@@ -422,6 +428,10 @@ test("empty chat searches Circle by day, then saves and revokes automatic starre
   await page.getByLabel("向品书助手提问").fill("推荐春日主题的社团");
   await button("发送问题").click();
   await page.locator(".ac-lead").waitFor();
+  assert.equal(await page.locator(".ac-assistant").innerText(), "这两家都画春景，第二家还要核对摊位。");
+  assert.match(await page.locator(".ac-card .ac-note").innerText(), /春日花园插画/);
+  assert.equal(await page.locator(".ac-lead .ac-note").innerText(), "旧作以水彩为主，新刊待核实。");
+  assert.doesNotMatch(await page.locator(".ac-scroll").innerText(), /\*\*|\[\[cards/);
   assert.equal(await page.locator(".ac-lead strong").innerText(), "Missing");
   assert.equal(
     await page.locator(".ac-lead a").getAttribute("href"),
