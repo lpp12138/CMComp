@@ -18,12 +18,25 @@ const { code } = await transformWithOxc(
 function directory(feedOverrides = {}, filter = {}, online = true) {
   const calls = [];
   const stub = () => null;
+  const buttons = [];
+  // Capture handlers as React renders the directory. Static HTML alone
+  // cannot exercise the callbacks for retry, paging and filter reset.
   const bindings = {
-    React,
+    React: {
+      ...React,
+      createElement(type, ...args) {
+        const element = React.createElement(type, ...args);
+        if (type === "button") buttons.push(element.props);
+        return element;
+      },
+    },
+    localStorage: {},
+    directoryInset: () => 0,
+    DirectoryBookmarks: stub,
     useDirectoryPosition: () => ({ count: 40, shown: [] }),
-    useState: () => ["large"],
-    useRef: stub,
-    useLayoutEffect: stub,
+    useState: React.useState,
+    useRef: React.useRef,
+    useLayoutEffect: React.useLayoutEffect,
     useEndScroll: stub,
     eventKey: String,
     tr: (text) => text,
@@ -40,7 +53,7 @@ function directory(feedOverrides = {}, filter = {}, online = true) {
     ...Object.keys(bindings),
     code + "\nreturn Directory;",
   )(...Object.values(bindings));
-  const tree = Directory({
+  const tree = React.createElement(Directory, {
     online,
     cachedDirectory: !online,
     booths: [{}],
@@ -61,13 +74,6 @@ function directory(feedOverrides = {}, filter = {}, online = true) {
       ...feedOverrides,
     },
   });
-  const buttons = [];
-  function visit(node) {
-    if (!React.isValidElement(node)) return;
-    if (node.type === "button") buttons.push(node.props);
-    React.Children.forEach(node.props.children, visit);
-  }
-  visit(tree);
   return {
     html: renderToStaticMarkup(tree),
     buttons: (label) => buttons.filter((button) => button.children === label),
