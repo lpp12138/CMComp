@@ -6,6 +6,7 @@ import { connectExtension, disconnectExtension } from "./browserTools.js";
 import { nativeCatalog, mobile } from "./runtime.js";
 import { agentRequest } from "./agent.js";
 import { personalApi } from "./personal.js";
+import { saveBackup } from "./saveBackup.js";
 import { refreshCircle } from "./circleSync.js";
 import {
   ExternalLink,
@@ -126,6 +127,13 @@ export function CircleRefresh({ event = "C109", onUpdated, onLogin }) {
   );
 }
 export function CirclePanel({ t, run, done, initial, onSearch, extension }) {
+  const [exportStatus, setExportStatus] = useState("");
+  const checking = !nativeCatalog && extension === undefined;
+  const probeError = !nativeCatalog && extension?.probeError;
+  const outdated =
+    !nativeCatalog && extension && !probeError && !extension.directoryPages;
+  const ready =
+    nativeCatalog || (extension?.enabled && extension.directoryPages);
   const [result, preview] = useState(initial);
   React.useEffect(() => {
     preview(initial);
@@ -196,43 +204,60 @@ export function CirclePanel({ t, run, done, initial, onSearch, extension }) {
               本机桌面版通过官网窗口直接同步收藏、颜色和备注。取消收藏的范围沿用官网设置。CSV
               仅用于可选备份和历史数据导入。
             </p>
+          ) : checking ? (
+            <p role="status">正在检查浏览器扩展…</p>
+          ) : probeError ? (
+            <p role="alert">{tr(probeError)}</p>
+          ) : outdated ? (
+            <p role="status">
+              {tr("请更新 CMComp 扩展至 1.3.4 或更高版本，然后重新打开应用。")}
+            </p>
           ) : (
             <p>
-              {extension
+              {ready
                 ? "已连接浏览器扩展"
                 : "桌面版 Chrome 或 Edge 可在此窗口连接。手机和 Safari 暂不支持直连。"}
             </p>
           )}
           <div className="links">
-            <button
-              type="button"
-              onClick={() =>
-                run(async () => {
-                  waitForLogin(false);
-                  report("正在检查目录登录状态…");
-                  try {
-                    if (!nativeCatalog) await connectExtension(language);
-                    const result = await agentRequest("webcatalog", {
-                      action: "resume",
-                    });
-                    waitForLogin(result.status === "login");
-                    report(
-                      result.status === "ready"
-                        ? "已连接 Circle.ms，目录将在后台读取。"
-                        : result.message,
-                    );
-                  } catch (error) {
-                    report(error.message);
-                  }
-                })
-              }
-            >
-              {nativeCatalog || extension
-                ? "登录 Circle.ms"
-                : "连接 Circle.ms"}{" "}
-              <ExternalLink />
-            </button>
-            {!nativeCatalog && extension && (
+            {probeError ? (
+              <button
+                type="button"
+                onClick={() => window.dispatchEvent(new Event("cmcomp-extension"))}
+              >
+                重试
+              </button>
+            ) : !checking && !outdated && (
+              <button
+                type="button"
+                onClick={() =>
+                  run(async () => {
+                    waitForLogin(false);
+                    report("正在检查目录登录状态…");
+                    try {
+                      if (!nativeCatalog) await connectExtension(language);
+                      const result = await agentRequest("webcatalog", {
+                        action: "resume",
+                      });
+                      waitForLogin(result.status === "login");
+                      report(
+                        result.status === "ready"
+                          ? "已连接 Circle.ms，目录将在后台读取。"
+                          : result.message,
+                      );
+                    } catch (error) {
+                      report(error.message);
+                    }
+                  })
+                }
+              >
+                {ready
+                  ? "登录 Circle.ms"
+                  : "连接 Circle.ms"}{" "}
+                <ExternalLink />
+              </button>
+            )}
+            {!nativeCatalog && extension?.enabled && (
               <button
                 type="button"
                 onClick={() =>
@@ -260,7 +285,7 @@ export function CirclePanel({ t, run, done, initial, onSearch, extension }) {
             </a>
           )}
           {connection && <small role="status">{tr(connection)}</small>}
-          {onSearch && (nativeCatalog || extension) && (
+          {onSearch && ready && (
             <div className="search">
               <input
                 type="search"
@@ -268,6 +293,7 @@ export function CirclePanel({ t, run, done, initial, onSearch, extension }) {
                 value={keyword}
                 onChange={(e) => type(e.target.value)}
                 onKeyDown={(e) => {
+                  if (e.nativeEvent.isComposing || e.nativeEvent.keyCode === 229) return;
                   if (e.key === "Enter") {
                     e.preventDefault();
                     if (keyword.trim()) onSearch(keyword.trim());
@@ -431,24 +457,27 @@ export function CirclePanel({ t, run, done, initial, onSearch, extension }) {
           type="button"
           onClick={() =>
             run(async () => {
-              const blob = new Blob(
-                [JSON.stringify(await personalApi("backup"))],
-                { type: "application/json" },
-              );
-              const a = document.createElement("a");
-              a.href = URL.createObjectURL(blob);
-              a.download =
-                "CMComp-personal-" +
-                new Date().toISOString().slice(0, 10) +
-                ".json";
-              a.click();
-              setTimeout(() => URL.revokeObjectURL(a.href), 30000);
+              setExportStatus("");
+              const backup = await personalApi("backup");
+              try {
+                const status = await saveBackup(backup);
+                setExportStatus(
+                  status === "saved"
+                    ? tr("个人备份已保存")
+                    : status === "cancelled"
+                      ? tr("已取消保存个人备份")
+                      : tr("已请求下载个人备份，请在浏览器中确认。"),
+                );
+              } catch {
+                setExportStatus(tr("个人备份保存失败，请检查存储空间后重试。"));
+              }
             })
           }
         >
           <Download />
           导出个人备份
         </button>
+        {exportStatus && <small role="status">{exportStatus}</small>}
         <label>
           从备份恢复
           <input
@@ -459,12 +488,16 @@ export function CirclePanel({ t, run, done, initial, onSearch, extension }) {
               e.target.value = "";
               if (f && confirm("将用备份替换本机个人数据，确定恢复？"))
                 run(async () => {
-                  await personalApi(
+                  const restored = await personalApi(
                     "restore",
                     "POST",
                     await readPackage(f, "个人备份"),
                   );
-                  done("已恢复个人数据");
+                  done(
+                    restored.downloadsFailed
+                      ? "已恢复个人数据，但离线图片保存失败。请保留备份。"
+                      : "已恢复个人数据",
+                  );
                 });
             }}
           />

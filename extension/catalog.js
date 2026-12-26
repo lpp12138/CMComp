@@ -27,7 +27,10 @@
   };
 
   let until = 0,
-    busy;
+    busy,
+    chatBusy,
+    chatTabId,
+    profileBusy;
   // Observe only rate-limit responses for the catalog. No account headers or
   // private API responses are passed to CMComp.
   chrome.webRequest.onCompleted.addListener(
@@ -146,7 +149,12 @@
     const passive = action === "watch" || action === "next";
     if (!tab && !passive && !directory) {
       const tabs = (await chrome.tabs.query({ url: origin + "/*" })).filter(
-        (t) => t.id !== saved.mapReader?.id && t.id !== saved.chatReader?.id,
+        // A concurrent chat search can create a tab after our session snapshot.
+        (t) =>
+          !chatBusy?.creating &&
+          t.id !== chatTabId &&
+          t.id !== saved.mapReader?.id &&
+          t.id !== saved.chatReader?.id,
       );
       tab = tabs.find((t) => t.url === url) || (!search && tabs.find(listing));
     }
@@ -326,6 +334,8 @@
       const result = await runIn(tab, editor, { id, patch });
       checkLimit();
       if (result.error) throw Error(result.error);
+      if (result.value?.webId !== id || typeof result.value.marked !== "boolean")
+        throw Error("Circle.ms 回读结果与修改不一致，未确认同步");
       return result;
     } finally {
       await chrome.tabs.remove(work.id).catch(() => {});
@@ -348,6 +358,8 @@
       inspect: true,
     });
     if (
+      confirmed.webId !== value.webId ||
+      confirmed.marked !== value.marked ||
       confirmed.color !== value.color ||
       confirmed.circleNote !== value.circleNote
     )
@@ -411,9 +423,12 @@
       throw Error("请选择网页操作");
     // Chrome messages already in flight cannot be cancelled by the sender.
     // Discard superseded viewport reads before they can create more tabs.
+    const profile = input.action === "mapCuts" && !!input.profileId;
     const viewport =
-      input.action === "mapCuts" && !input.profileId ? ++mapSequence : null;
+      input.action === "mapCuts" && !profile ? ++mapSequence : null;
+    const chat = input.chat && ["search", "watch"].includes(input.action);
     const listRead =
+      !chat &&
       input.directory &&
       ["resume", "search", "watch", "next"].includes(input.action);
     if (input.action === "search" && !input.chat) {
@@ -424,18 +439,23 @@
       }
     }
     const sequence = directorySequence;
-    while (busy) {
+    // Each reader serializes its own requests. All share the 429 cooldown.
+    const current = () => (profile ? profileBusy : chat ? chatBusy : busy);
+    while (current()) {
       if (input.action === "watch" && !input.chat) throw Error("正在读取网页，请稍后再试");
-      await busy.promise;
+      await current().promise;
       if (listRead && sequence !== directorySequence) return idle;
       if (viewport && viewport !== mapSequence) return idle;
     }
     checkGrant?.();
-    busy = {
+    const task = {
       ...Promise.withResolvers(),
       listRead,
       stop: Promise.withResolvers(),
     };
+    if (profile) profileBusy = task;
+    else if (chat) chatBusy = task;
+    else busy = task;
     try {
       const saved = await chrome.storage.session.get([
         "catalogTab",
@@ -450,7 +470,7 @@
       ]);
       until = Math.max(until, saved.limitedUntil || 0);
       if (!["open", "read", "watch"].includes(input.action)) checkLimit();
-      if (input.chat && ["search", "watch"].includes(input.action)) {
+      if (chat) {
         const url = searchUrl(input.query, input.day);
         const previous = saved.chatReader;
         let tab = previous && await chrome.tabs.get(previous.id).catch(() => null);
@@ -460,9 +480,13 @@
         if (input.action === "watch") {
           if (!tab || !globalThis.sameReaderURL(tab.url, url)) return idle;
         } else {
+          checkLimit();
+          task.creating = !tab;
           tab = tab
             ? await chrome.tabs.update(tab.id, { url })
             : await chrome.tabs.create({ url, active: false });
+          chatTabId = tab.id;
+          task.creating = false;
           await chrome.storage.session.set({ chatReader: { id: tab.id, url } });
           tab = await loaded(tab.id);
           if (listing(tab)) await ready(tab);
@@ -540,10 +564,11 @@
         };
         // The map reader uses the site's index and tiles without scrolling,
         // focusing or navigating an existing WebCatalog tab.
-        if (map && input.tiles === true && !input.query && !input.force) {
+        if (map && !profile && input.tiles === true && !input.query && !input.force) {
           const tabs = (await chrome.tabs.query({ url: origin + "/*" })).filter(
             (t) =>
               official(t) &&
+              t.id !== profileBusy?.tabId &&
               t.status === "complete" &&
               !t.pendingUrl &&
               !t.discarded,
@@ -565,20 +590,26 @@
         }
         // The extension was explicitly connected in this CMComp tab. Try
         // the regular Chrome session without activating any login window.
-        const work = map
+        checkGrant?.();
+        const work = map && !profile
           ? await mapReader(saved, target.url, input.retry)
           : await chrome.tabs.create({
-              url: origin + "/user/favorites",
+              url: profile ? target.url : origin + "/user/favorites",
               active: false,
             });
         if (!work) return { ...idle, status: "paused" };
+        if (profile) task.tabId = work.id;
         try {
-          const tab = await loaded(work.id);
+          const tab = await loaded(work.id, checkGrant);
+          checkGrant?.();
           if (!official(tab)) return signedOut();
+          if (profile && (tab.active || !globalThis.sameReaderURL(tab.url, target.url)))
+            return { ...idle, status: "paused" };
           const result = await runIn(tab, catalogPanel, {
             action: input.action,
             ...target,
           });
+          checkGrant?.();
           checkLimit();
           if (result.status === "login") return signedOut();
           if (target?.profileId) return result;
@@ -603,15 +634,27 @@
           if (current && !official(current)) return signedOut();
           throw error;
         } finally {
-          if (!map) await chrome.tabs.remove(work.id).catch(() => {});
+          if (profile) {
+            const tab = await chrome.tabs.get(work.id).catch(() => null);
+            // A disconnect or 429 can interrupt the initial navigation.
+            // Keep the tab only if the user focused it or navigated away.
+            if (
+              tab &&
+              !tab.active &&
+              globalThis.sameReaderURL(tab.pendingUrl || tab.url, target.url)
+            )
+              await chrome.tabs.remove(work.id).catch(() => {});
+          } else if (!map) await chrome.tabs.remove(work.id).catch(() => {});
         }
       }
       return input.action === "favorite"
         ? await favorite(input, checkGrant)
-        : await catalog(input, saved, busy);
+        : await catalog(input, saved, task);
     } finally {
-      busy.resolve();
-      busy = null;
+      task.resolve();
+      if (profile) profileBusy = null;
+      else if (chat) chatBusy = null;
+      else busy = null;
     }
   };
 })();

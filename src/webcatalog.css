@@ -39,6 +39,11 @@
   color: #545092;
   margin: 10px auto;
 }
+/* The focused load button moves down by an entire page after append.
+   Anchor to the reader's cards, never to the moving footer. */
+.directory .wc-end {
+  overflow-anchor: none;
+}
 .wc-end {
   text-align: center;
   font-size: 13px;

@@ -1,6 +1,14 @@
 import { teamEndpoint } from "./teamEndpoint.js";
 import { uid } from "./teamCloud.js";
 import { boothKey } from "./tables.js";
+import { tr } from "./i18n.js";
+
+function queueDecryptionError(count) {
+  const message = tr(
+    "有 {n} 条队伍记录无法解密，本队伍同步已暂停。记录已保留，请使用原队伍密钥重新连接。",
+  ).replace("{n}", count);
+  return Object.assign(Error(message), { code: "QUEUE_DECRYPTION", count });
+}
 
 // Each offline write is durable before transport. All network IO happens outside IDB transactions.
 let database,
@@ -61,12 +69,16 @@ export function storage(scope, client) {
     },
     async read(name) {
       const saved = await operation("readonly", (s) => s.get(key + name));
-      if (!client?.decryptQueue || !saved) return saved;
+      return this.decode(name, saved);
+    },
+    async decode(name, saved) {
+      if (saved === undefined) return;
+      if (name.startsWith("op:") && saved?.queueOrder) saved = saved.payload;
+      if (!client?.decryptQueue) return saved;
       try {
         return await client.decryptQueue(saved);
-      } catch (error) {
-        console.warn("无法解密一条队伍记录，已保留原记录", error);
-        return null;
+      } catch {
+        throw queueDecryptionError(1);
       }
     },
     async follows() {
@@ -90,7 +102,22 @@ export function storage(scope, client) {
       const saved = client?.encryptQueue
         ? await client.encryptQueue(value)
         : value;
-      return operation("readwrite", (s) => s.put(saved, key + name));
+      return operation("readwrite", (s) => {
+        if (!name.startsWith("op:")) return s.put(saved, key + name);
+        // Allocate the position atomically with the write, even across tabs.
+        // Rewrites keep the original position, including pre-sequence entries.
+        const prior = s.get(key + name);
+        const counter = s.get(key + "queueOrder");
+        counter.onsuccess = () => {
+          let queueOrder = prior.result?.queueOrder;
+          if (prior.result === undefined) {
+            queueOrder = (counter.result || 0) + 1;
+            s.put(queueOrder, key + "queueOrder");
+          }
+          s.put(queueOrder ? { queueOrder, payload: saved } : saved, key + name);
+        };
+        return { result: key + name };
+      });
     },
     async forgetSnapshot() {
       // A disconnected member can recover pending orders by signing in again.
@@ -109,16 +136,30 @@ export function storage(scope, client) {
       });
     },
     remove: (name) => operation("readwrite", (s) => s.delete(key + name)),
+    async queues() {
+      const saved = await operation("readonly", (s) =>
+        s.getAll(IDBKeyRange.bound(key + "op:", key + "op:\uffff")),
+      );
+      const decoded = await Promise.allSettled(
+        saved.map((entry) => this.decode("op:", entry)),
+      );
+      const failed = decoded.filter((entry) => entry.status === "rejected");
+      for (const { reason } of failed)
+        if (reason?.code !== "QUEUE_DECRYPTION") throw reason;
+      if (failed.length) throw queueDecryptionError(failed.length);
+      // Legacy operations precede new writes and keep their original time order.
+      const rows = decoded
+        .map(({ value }, i) => ({ value, order: saved[i]?.queueOrder || 0 }))
+        .filter(({ value }) => value)
+        .sort((a, b) => a.order - b.order || a.value.time - b.value.time);
+      const pending = [], conflicts = [];
+      for (const { value } of rows)
+        (value.conflict ? conflicts : pending).push(value);
+      return { pending, conflicts };
+    },
     async list(conflicts = false) {
-      const keys = await operation("readonly", (s) =>
-        s.getAllKeys(IDBKeyRange.bound(key + "op:", key + "op:\uffff")),
-      );
-      const rows = await Promise.all(
-        keys.map((k) => this.read(k.slice(key.length))),
-      );
-      return rows
-        .filter((row) => row && !!row.conflict === conflicts)
-        .sort((a, b) => a.time - b.time);
+      const queues = await this.queues();
+      return conflicts ? queues.conflicts : queues.pending;
     },
   };
 }
@@ -286,8 +327,8 @@ export function createServerBoard({
     serial = result.catch(() => {});
     return result;
   }
-  async function flush(current) {
-    const queue = await store.list();
+  async function flush(current, queue) {
+    queue ??= await store.list();
     if (globalThis.navigator?.onLine === false) {
       report("离线 · " + queue.length + " 项更改待同步");
       return;
@@ -405,9 +446,9 @@ export function createServerBoard({
     return result;
   }
   async function get() {
-    conflicts(await store.list(true));
-    const queue = await store.list();
-    if (queue.length) await flush();
+    const { pending: queue, conflicts: unresolved } = await store.queues();
+    conflicts(unresolved);
+    if (queue.length) await flush(undefined, queue);
     try {
       snapshot = await request("team", "GET");
       await store.put("snapshot", snapshot);

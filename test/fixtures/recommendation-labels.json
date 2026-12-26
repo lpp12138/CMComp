@@ -1,0 +1,12 @@
+{
+  "circle": ["s07", "s08"],
+  "character": ["s01", "s03"],
+  "game": ["s01", "s02", "s04"],
+  "genre": ["s06", "s07"],
+  "day": ["s08"],
+  "exclude": ["s02"],
+  "absent": [],
+  "wrong-day": [],
+  "marked-only": [],
+  "wrong-game": []
+}

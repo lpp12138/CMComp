@@ -6,6 +6,25 @@ import WebKit
 @MainActor
 final class Session: NSObject, WKScriptMessageHandlerWithReply {
     private var pages: [String: SessionPage] = [:]
+    // Company and legacy cursors have no restart protocol. A modern
+    // directory reader can resume from its verified local order after sleep.
+    private(set) var listExpired = false
+    func reader(for slot: String, idleDelay: TimeInterval = 45) -> SessionPage {
+        if let existing = pages[slot] { return existing }
+        let page = SessionPage(social: ["x", "profile", "post"].contains(slot))
+        pages[slot] = page
+        if ["profile", "post", "chat", "work", "detail", "list"].contains(slot) {
+            page.onIdle = { [weak self, weak page] in
+                guard let self, let page, self.pages[slot] === page else { return }
+                if slot == "list" { self.listExpired = true }
+                self.pages.removeValue(forKey: slot)
+            }
+            page.directory = slot == "list"
+            page.idleDelay = idleDelay
+        }
+        return page
+    }
+
     private let catalog = Bundle.main.url(forResource: "catalog-reader", withExtension: "js")
         .flatMap { try? String(contentsOf: $0, encoding: .utf8) }
     private let social = Bundle.main.url(forResource: "social-reader", withExtension: "js")
@@ -32,12 +51,34 @@ final class Session: NSObject, WKScriptMessageHandlerWithReply {
         }
     }
 
+    // The frontend retains the order, anchor and URL in its own store.
+    // Releasing the detached renderer must never dismiss a sign-in sheet.
+    func releaseDirectory() -> Bool {
+        guard let page = pages["list"] else { return false }
+        guard page.canRelease else {
+            // A slow read may still be completing when the frontend's
+            // one-shot inactivity timer fires. Retire it once it settles.
+            page.releaseAfterRead = { [weak page] in
+                guard let page, page.canRelease else { return }
+                page.onIdle?()
+            }
+            return false
+        }
+        // Like timed eviction, explicit release invalidates watch/next.
+        page.onIdle?()
+        return true
+    }
+
     func userContentController(_ userContentController: WKUserContentController,
                                didReceive message: WKScriptMessage,
                                replyHandler: @escaping (Any?, String?) -> Void) {
         guard message.frameInfo.isMainFrame, Bridge.isLocal(message.frameInfo.request.url),
               let body = message.body as? [String: Any] else {
             replyHandler(nil, "仅限本机 CMComp"); return
+        }
+        if body["releaseDirectory"] as? Bool == true {
+            replyHandler(releaseDirectory(), nil)
+            return
         }
         if let cancel = body["cancel"] as? String {
             for page in pages.values where page.id == cancel { page.cancel() }
@@ -56,8 +97,27 @@ final class Session: NSObject, WKScriptMessageHandlerWithReply {
               url != nil || (!isSocial && body["url"] == nil) else {
             replyHandler(nil, "内置网页不可用"); return
         }
-        let page = pages[slot] ?? SessionPage(social: isSocial)
-        pages[slot] = page
+        // A long-lived, hidden profile view can stop updating between accounts.
+        // Give each tool read a fresh view while keeping the default login store.
+        if slot == "profile", input["timeline"] as? Bool == true {
+            pages.removeValue(forKey: slot)?.cancel()
+        }
+        let detail = slot == "work" && action == "mapCuts" &&
+            (input["target"] as? [String: Any])?["profileId"] is String
+        if slot == "list" {
+            if listExpired && url == nil && input["directory"] as? Bool == true &&
+                (action == "watch" || action == "next") {
+                replyHandler(["status": "released"], nil)
+                return
+            }
+            // A fresh search has its own cursor. Don't keep a large
+            // detached directory in the new view's back/forward history.
+            if action == "search", url != nil, pages["list"]?.canRelease == true {
+                pages.removeValue(forKey: "list")
+            }
+            listExpired = false
+        }
+        let page = reader(for: detail ? "detail" : slot)
         let checkX = slot == "x" && action != "open" && action != "retry"
         page.run(id: id, url: checkX ? nil : url, script: script, input: input,
                  show: slot == "x" || body["show"] as? Bool == true, reply: replyHandler)
@@ -71,8 +131,14 @@ final class SessionPage: NSObject, WKNavigationDelegate, WKUIDelegate, NSWindowD
     private let social: Bool
     private var window: NSWindow?
     private var timeout: DispatchWorkItem?
+    fileprivate var directory = false
+    private var resumable = false
+    fileprivate var onIdle: (() -> Void)?
+    fileprivate var idleDelay: TimeInterval = 45
+    private var eviction: DispatchWorkItem?
     private var pending: Reply?
     private var navigation: WKNavigation?
+    private var readOnCommit = false
     private var loaded: (() -> Void)?
     private(set) var id: String?
 
@@ -84,6 +150,9 @@ final class SessionPage: NSObject, WKNavigationDelegate, WKUIDelegate, NSWindowD
         page.allowsBackForwardNavigationGestures = true
     }
 
+    fileprivate var releaseAfterRead: (() -> Void)?
+    fileprivate var canRelease: Bool { pending == nil && window == nil }
+
     private func finish(_ result: Any?, _ error: String? = nil) {
         let reply = pending
         pending = nil
@@ -92,16 +161,35 @@ final class SessionPage: NSObject, WKNavigationDelegate, WKUIDelegate, NSWindowD
         navigation = nil
         timeout?.cancel()
         timeout = nil
+        if onIdle != nil && window == nil && (!directory || resumable) {
+            eviction?.cancel()
+            let task = DispatchWorkItem { [weak self] in
+                guard let self, self.pending == nil, self.window == nil else { return }
+                self.page.stopLoading()
+                self.onIdle?()
+            }
+            eviction = task
+            DispatchQueue.main.asyncAfter(deadline: .now() + idleDelay, execute: task)
+        }
+        let retire = releaseAfterRead
+        releaseAfterRead = nil
+        retire?()
         reply?(result, error)
     }
     func cancel() {
         if navigation != nil { page.stopLoading() }
         finish(nil, "已取消")
     }
-    private func present() {
-        if window != nil { return }
+    private func present(action: String?) {
+        if let window {
+            // Background login checks must not reclaim focus.
+            guard action == "open" || action == "retry" else { return }
+            if window.isMiniaturized { window.deminiaturize(nil) }
+            window.makeKeyAndOrderFront(nil)
+            return
+        }
         let panel = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 920, height: 760),
-                             styleMask: [.titled, .closable, .resizable], backing: .buffered, defer: false)
+                             styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false)
         panel.title = social ? "CMComp · X" : "CMComp · Circle.ms"
         panel.isReleasedWhenClosed = false
         panel.delegate = self
@@ -126,11 +214,20 @@ final class SessionPage: NSObject, WKNavigationDelegate, WKUIDelegate, NSWindowD
         finish(["status": "idle"])
     }
     func run(id: String, url: URL?, script: String, input: [String: Any], show: Bool, reply: @escaping Reply) {
+        releaseAfterRead = nil
         if pending != nil { cancel() }
+        eviction?.cancel()
+        eviction = nil
         self.id = id
+        resumable = input["directory"] as? Bool == true && input["canResume"] as? Bool == true
+        // A background profile view may be throttled before it can scroll.
+        if social, input["handle"] != nil {
+            page.frame.size.height = input["timeline"] as? Bool == true && input["profileOnly"] as? Bool != true ? 6800 : 1000
+        }
         pending = reply
         let deadline = DispatchWorkItem { [weak self] in
             guard let self, self.id == id else { return }
+            if self.navigation != nil && self.window == nil { self.page.stopLoading() }
             self.finish(nil, "网页响应超时，请重试")
         }
         timeout = deadline
@@ -140,6 +237,8 @@ final class SessionPage: NSObject, WKNavigationDelegate, WKUIDelegate, NSWindowD
             self.read(id: id, script: script, input: input, show: show)
         }
         if let url {
+            readOnCommit = !social && !show && input["action"] as? String == "mapCuts" &&
+                (input["target"] as? [String: Any])?["profileId"] is String
             loaded = read
             navigation = page.load(URLRequest(url: url))
         } else if page.url == nil || page.url?.scheme == "about" {
@@ -152,7 +251,7 @@ final class SessionPage: NSObject, WKNavigationDelegate, WKUIDelegate, NSWindowD
     private func read(id: String, script: String, input: [String: Any], show: Bool) {
         let trusted = page.url?.scheme == "https" && page.url?.host == (social ? "x.com" : "webcatalog.circle.ms")
         guard trusted else {
-            if show { present() }
+            if show { present(action: input["action"] as? String) }
             finish(social ? ["stage": "login", "open": true] : ["status": "login"])
             return
         }
@@ -165,13 +264,22 @@ final class SessionPage: NSObject, WKNavigationDelegate, WKUIDelegate, NSWindowD
                 if status == "ready" || data?["connected"] as? Bool == true {
                     self.dismiss()
                 } else if show && (status == "login" || self.social) {
-                    self.present()
+                    self.present(action: input["action"] as? String)
                 }
                 self.finish(value)
             case .failure(let error):
                 self.finish(nil, error.localizedDescription)
             }
         }
+    }
+    // A circle profile can be read as soon as its information panel renders.
+    // Unrelated resources such as banner images may finish much later.
+    func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
+        guard readOnCommit, navigation === self.navigation,
+              webView.url?.host == "webcatalog.circle.ms" else { return }
+        let read = loaded
+        loaded = nil
+        read?()
     }
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
         guard navigation === self.navigation else { return }

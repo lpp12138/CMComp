@@ -132,6 +132,13 @@ test("手机邀请入队、跨成员推送、离线重连、同步个人需求�
 
   const phases = guest.locator(".team-phases");
   const query = guest.locator(".team-filters input");
+  const clear = guest.locator(".team-filters .team-clear");
+  assert.equal(await clear.count(), 0);
+  await query.fill("第一项");
+  await visible(guest, "第一项");
+  await clear.tap();
+  assert.equal(await query.inputValue(), "");
+  assert.equal(await clear.count(), 0);
   await query.fill("第一项");
   await phases.getByRole("button", { name: /在排.*1/ }).click();
   await click(guest, "摊位地图");
@@ -182,6 +189,7 @@ test("手机邀请入队、跨成员推送、离线重连、同步个人需求�
     await dialog.locator('[name="space"]').fill("1111");
     await dialog.locator('button[type="submit"].primary').tap();
     await visible(guest.locator(".company-grid"), "Demo Booth");
+    await guest.locator('.company-grid a[href*=".pdf#page=10"]').waitFor();
   }
   await guest.getByPlaceholder("企业名称或摊位号").fill("Demo Booth");
   async function addItem(name) {
@@ -245,7 +253,7 @@ test("personal pick to team purchase on two phones, including failed share retry
     localStorage["cmcomp.token"] = key;
   }, token);
   await buyer.goto(base);
-  await buyer.locator(".bar nav button:visible").nth(2).tap();
+  await buyer.locator(".bar nav").getByRole("button", { name: "Team list", exact: true }).tap();
   await buyer.locator(".team-filters").waitFor();
   await picker.goto(
     base + "/?join=" + code + "&server=" + encodeURIComponent(base),
@@ -309,15 +317,15 @@ test("personal pick to team purchase on two phones, including failed share retry
   await map.locator("button.p-queued").tap();
   await map.locator("button.p-queued[aria-pressed=true]").waitFor();
   await visible(card.locator(".shared-progress .p-queued"), /甲/);
-  await picker.locator(".bar nav button:visible").nth(2).tap();
+  await picker.locator(".bar nav").getByRole("button", { name: "队伍列表", exact: true }).tap();
   await visible(picker, /修改人 甲/);
   await map.locator("button.p-bought").tap();
   await picker.locator(".mr-team button.p-bought[aria-pressed=true]").waitFor();
-  await buyer.locator(".bar nav button:visible").nth(2).tap();
+  await buyer.locator(".bar nav").getByRole("button", { name: "Team list", exact: true }).tap();
   await buyer.locator(".team-clear").waitFor();
   assert.equal(await buyer.locator(".team-filters input").inputValue(), "book");
   await buyer.locator(".team-clear").tap();
-  await buyer.locator(".bar nav button:visible").nth(3).tap();
+  await buyer.locator(".bar nav").getByRole("button", { name: "Shopping", exact: true }).tap();
   await buyer.locator(".order-locate").tap();
   await map.locator("button.p-bought[aria-pressed=true]").waitFor();
   assert.equal((await snapshot()).booths[0].progress, "bought");
@@ -605,6 +613,10 @@ test("corporate tab reads the signed-in viewport, preserves personal stars and c
   assert.equal(await grid.locator("img").count(), 0);
   await visible(grid, "Example 11");
   assert.equal(await grid.getByText("Example 12").count(), 0);
+  const pin = 'a[href="https://webcatalog.circle.ms/map?boothId=11&hall=c1"]';
+  await grid.locator(pin).waitFor();
+  await grid.locator(".company-name").click();
+  await page.locator("dialog[open]").locator(pin).waitFor();
   assert.deepEqual(errors, []);
 });
 
@@ -629,4 +641,27 @@ test("team import reports stored count", async (t) => {
     await toast.innerText(),
     new RegExp("已导入 *" + booths.length + " *个摊位"),
   );
+});
+
+test("慢网下首次队伍读取超过轮询间隔也能显示", async (t) => {
+  const context = await setup(t);
+  if (!context) return;
+  const { base, member, token, errors } = context;
+  const page = await member(390);
+  await page.addInitScript((key) => {
+    localStorage["cmcomp.mode"] = "team";
+    localStorage["cmcomp.token"] = key;
+  }, token);
+  let reads = 0;
+  await page.route("**/api/team", async (route) => {
+    reads++;
+    await new Promise((resolve) => setTimeout(resolve, 10000));
+    await route.continue();
+  });
+  await page.goto(base);
+  await page.locator(".team-name").filter({ hasText: "Test" }).waitFor({
+    timeout: 15000,
+  });
+  assert.equal(reads, 1);
+  assert.deepEqual(errors, []);
 });

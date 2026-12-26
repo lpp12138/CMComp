@@ -6,6 +6,7 @@ const queues = {};
 let lastList = list;
 let mapReady = false;
 let viewport = 0;
+let cancelViewport;
 let loginRequired = false;
 let loginVisible = false;
 
@@ -26,7 +27,9 @@ function searchUrl(query, day) {
 export async function mobileCatalog(input, signal, plugin, reader) {
   const { action, query, day, known } = input;
   const map = action === "mapCuts";
+  if (map) signal?.throwIfAborted();
   const sequence = map && !input.profileId ? ++viewport : 0;
+  if (sequence) cancelViewport?.();
   const chat = input.chat && ["search", "watch"].includes(action);
   const slot = chat
     ? "chat"
@@ -35,6 +38,8 @@ export async function mobileCatalog(input, signal, plugin, reader) {
       : map || ["favorite", "refreshFavorites"].includes(action)
         ? "work"
         : "list";
+  const detail = map && input.profileId && plugin.separateProfiles === true;
+  const queue = detail ? "detail" : slot;
   function check() {
     signal?.throwIfAborted();
   }
@@ -43,20 +48,28 @@ export async function mobileCatalog(input, signal, plugin, reader) {
     reader ??= (await import("virtual:mobile-reader")).default;
     if (sequence && sequence !== viewport) return idle;
     async function page(body, url, show = false) {
-      check();
-      // Only interrupt list reads. Never abandon an edit or its readback.
+      // Once a write starts, drain both the edit and its confirmation.
+      if (action !== "favorite" || !body.patch.inspect) check();
+      const listRead =
+        signal && slot === "list" && !loginVisible && action !== "open";
       const requestId =
-        signal &&
-        slot === "list" &&
-        plugin.cancel &&
-        !loginVisible &&
-        action !== "open"
+        plugin.cancel && (listRead || sequence || (map && signal))
           ? crypto.randomUUID()
           : null;
-      const cancel = () =>
-        Promise.resolve(plugin.cancel({ slot, requestId })).catch(() => {});
+      let cancelled = false;
+      const cancel = async () => {
+        if (cancelled) return;
+        cancelled = true;
+        if (sequence) mapReady = false;
+        try {
+          await plugin.cancel({ slot, requestId });
+        } catch {
+          // Older native bridges may only support draining the original call.
+        }
+      };
+      if (requestId && sequence) cancelViewport = cancel;
       let result;
-      if (requestId) signal.addEventListener("abort", cancel, { once: true });
+      if (requestId) signal?.addEventListener("abort", cancel, { once: true });
       try {
         ({ result } = await plugin.run({
           slot,
@@ -65,10 +78,16 @@ export async function mobileCatalog(input, signal, plugin, reader) {
           show,
           input: body,
         }));
+      } catch (error) {
+        check();
+        if (sequence && sequence !== viewport) return idle;
+        throw error;
       } finally {
-        if (requestId) signal.removeEventListener("abort", cancel);
+        if (cancelViewport === cancel) cancelViewport = undefined;
+        if (requestId) signal?.removeEventListener("abort", cancel);
       }
-      check();
+      if (action !== "favorite") check();
+      if (sequence && sequence !== viewport) return idle;
       if (result?.error) throw Error(result.error);
       if (result?.status === "limited")
         throw Error("Circle.ms 已限流，请稍后再试");
@@ -99,6 +118,7 @@ export async function mobileCatalog(input, signal, plugin, reader) {
         return { ...idle, status: "login", message: login };
       const target = reader.mapRequest(input);
       if (!target) return idle;
+      if (detail) return page({ action, target }, target.url);
       if (mapReady && input.tiles && !input.query && !input.force) {
         const tiles = await page({ action: "tiles", target });
         if (tiles.status === "ready") return tiles;
@@ -132,17 +152,30 @@ export async function mobileCatalog(input, signal, plugin, reader) {
         return result;
       }
       const { value, changed } = await lookup(input);
-      if (!changed) return value;
+      if (
+        typeof value.webId !== "string" ||
+        !/^\d+$/.test(value.webId) ||
+        (input.webId != null && String(input.webId) !== value.webId) ||
+        typeof value.marked !== "boolean"
+      )
+        throw Error("Circle.ms 回读结果与修改不一致，未确认同步");
+      if (!changed) {
+        check();
+        return value;
+      }
       const { value: confirmed } = await lookup({
         ...input,
         webId: value.webId,
         inspect: true,
       });
       if (
+        confirmed.webId !== value.webId ||
+        confirmed.marked !== value.marked ||
         confirmed.color !== value.color ||
         confirmed.circleNote !== value.circleNote
       )
         throw Error("Circle.ms 回读结果与修改不一致，未确认同步");
+      check();
       return confirmed;
     }
     if (!["open", "resume", "search", "next", "watch"].includes(action))
@@ -165,6 +198,7 @@ export async function mobileCatalog(input, signal, plugin, reader) {
       const { directoryUrl, offset, focusId } = input;
       Object.assign(request, {
         directory: true,
+        ...(plugin.canResumeDirectory === true ? { canResume: true } : {}),
         directoryUrl,
         offset,
         focusId,
@@ -186,6 +220,25 @@ export async function mobileCatalog(input, signal, plugin, reader) {
       search || action === "open" ? lastList : undefined,
       show,
     );
+    if (
+      result.status === "released" &&
+      input.directory &&
+      plugin.canResumeDirectory === true &&
+      (action === "watch" || action === "next")
+    ) {
+      // The native inactivity timer can fire while WebKit suspends JS in
+      // a minimized window. Revalidate the prefix without opening login.
+      const saved = URL.parse(input.directoryUrl);
+      if (saved?.origin !== origin || saved.pathname !== "/circle/list")
+        return idle;
+      lastList = saved.href;
+      const resumed = await page(
+        { ...request, action: "resume", offset: 0, focusId: undefined },
+        lastList,
+        false,
+      );
+      return { ...resumed, restarted: true };
+    }
     if (result.status === "idle" && action === "resume")
       result = await page(request, lastList, true);
     const wrongList =
@@ -212,8 +265,8 @@ export async function mobileCatalog(input, signal, plugin, reader) {
     if (result.status === "idle") return idle;
     return result;
   }
-  const task = (queues[slot] || Promise.resolve()).then(run);
-  queues[slot] = task.then(
+  const task = (queues[queue] || Promise.resolve()).then(run);
+  queues[queue] = task.then(
     () => {},
     () => {},
   );

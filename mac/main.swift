@@ -13,6 +13,7 @@ final class Companion: NSObject, NSApplicationDelegate, WKNavigationDelegate, WK
         return WKWebView(frame: .zero, configuration: config)
     }()
     private var pending: String?
+    private var localFailureTitle: String?
     func applicationDidFinishLaunching(_ notification: Notification) {
         menus()
         let frame = NSScreen.main?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1400, height: 900)
@@ -25,7 +26,7 @@ final class Companion: NSObject, NSApplicationDelegate, WKNavigationDelegate, WK
         window.center()
 
         local.configuration.userContentController.addUserScript(WKUserScript(
-            source: "Object.defineProperty(window, 'cmcompNativeLinks', {value:true});Object.defineProperty(window, 'cmcompProfileLinks', {value:true})", injectionTime: .atDocumentStart, forMainFrameOnly: true))
+            source: "Object.defineProperty(window, 'cmcompNativeLinks', {value:true});Object.defineProperty(window, 'cmcompDetailReader', {value:true});Object.defineProperty(window, 'cmcompProfileLinks', {value:true})", injectionTime: .atDocumentStart, forMainFrameOnly: true))
         local.navigationDelegate = self
         local.uiDelegate = self
         window.contentView = workspace
@@ -73,7 +74,7 @@ final class Companion: NSObject, NSApplicationDelegate, WKNavigationDelegate, WK
         else { window.performClose(nil) }
     }
     @objc private func reloadLocal() {
-        if let reader = workspace.reader { reader.reloadPage(); return }
+        if localFailureTitle == nil, let reader = workspace.reader { reader.reloadPage(); return }
         local.load(URLRequest(url: Bridge.local))
     }
     @objc private func openCSV() {
@@ -87,11 +88,20 @@ final class Companion: NSObject, NSApplicationDelegate, WKNavigationDelegate, WK
     }
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+        if let title = localFailureTitle, window.title == title { window.title = "CMComp" }
+        localFailureTitle = nil
         if let csv = pending { deliver(csv) }
     }
     func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
+        handleLocalFailure(error)
+    }
+    func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
+        handleLocalFailure(error)
+    }
+    private func handleLocalFailure(_ error: Error) {
         guard (error as NSError).code != NSURLErrorCancelled else { return }
         status("请启动本地服务后按 ⌘R 重试")
+        localFailureTitle = window.title
     }
     func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction,
                  decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {

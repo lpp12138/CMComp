@@ -7,7 +7,7 @@ import {
   searchProvider,
 } from "../agent/webSearch.js";
 
-export function ModelPicker({ value, set }) {
+export function ModelPicker({ value, set, invalidBase }) {
   const { base, key, model, searchMode = "auto" } = value;
   const active = useRef(null);
   const [models, list] = useState([]),
@@ -54,7 +54,7 @@ export function ModelPicker({ value, set }) {
   );
   return (
     <>
-      <button type="button" disabled={!base || busy} onClick={load}>
+      <button type="button" disabled={!base || invalidBase || busy} onClick={load}>
         {tr(busy ? "正在获取模型…" : "获取模型列表")}
       </button>
       {error && <small role="alert">{error}</small>}
@@ -89,10 +89,15 @@ export function ModelPicker({ value, set }) {
         {tr("联网搜索协议")}
         <select
           className="model-choice"
-          value={searchMode}
+          value={
+            searchMode === "openai" && searchProvider(value) === "ollama"
+              ? "auto"
+              : searchMode
+          }
           onChange={(e) => set({ searchMode: e.target.value })}
         >
           <option value="auto">{tr("按接口自动识别")}</option>
+          <option value="exa">Exa MCP · {tr("独立网页搜索")}</option>
           <option value="openai">OpenAI Responses · Web Search</option>
           <option value="xai">Grok Responses · Web + X</option>
           <option value="off">{tr("关闭")}</option>
@@ -100,11 +105,13 @@ export function ModelPicker({ value, set }) {
       </label>
       {base && model && (
         <small role="status">
-          {supportsWebSearch(value)
-            ? searchNames[searchProvider(value)] +
-              " · " +
-              tr("搜索可用性和费用取决于平台及套餐。")
-            : tr("当前接口未启用联网搜索，仍可查询已连接的目录和本地清单。")}
+          {searchMode === "exa"
+            ? tr("仅向 Exa 发送搜索词，无需额外密钥，有频率限制。")
+            : supportsWebSearch(value)
+              ? searchNames[searchProvider(value)] +
+                " · " +
+                tr("搜索可用性和费用取决于平台及套餐。")
+              : tr("当前接口未启用联网搜索，仍可查询已连接的目录和本地清单。")}
         </small>
       )}
     </>

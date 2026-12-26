@@ -1,3 +1,4 @@
+import { OfflinePack } from "./OfflinePack.jsx";
 import { CacheSettings } from "./CacheSettings.jsx";
 import { menuCachePolicy, saveMenuCachePolicy } from "./menuCache.js";
 import {
@@ -119,6 +120,7 @@ function newKey() {
   ).join("");
 }
 export function LocalSettings({
+  checkingTransport,
   section,
   select,
   preference,
@@ -135,11 +137,28 @@ export function LocalSettings({
   onExplore,
 }) {
   const nav = useRef(null);
+  const [narrowTabs] = useState(() =>
+    globalThis.matchMedia?.("(max-width: 740px)"),
+  );
+  const [horizontal, setHorizontal] = useState(narrowTabs?.matches ?? false);
+  useEffect(() => {
+    if (!narrowTabs) return;
+    const sync = () => setHorizontal(narrowTabs.matches);
+    narrowTabs.addEventListener("change", sync);
+    sync();
+    return () => narrowTabs.removeEventListener("change", sync);
+  }, [narrowTabs]);
   const [dirty, mark] = useState(false);
   const [cache, editCache] = useState(null);
   const [saving, setSaving] = useState(false);
   const [cacheError, setCacheError] = useState(false);
-  async function store() {
+  const baseInput = useRef(null);
+  async function store(afterSave) {
+    if (invalidBase) {
+      if (section !== "model") choose("model");
+      requestAnimationFrame(() => baseInput.current?.focus());
+      return;
+    }
     if (cache) {
       setSaving(true);
       try {
@@ -156,6 +175,7 @@ export function LocalSettings({
     save(value);
     mark(false);
     say("已保存本机设置");
+    afterSave?.();
   }
   function choose(id) {
     select(id);
@@ -166,6 +186,9 @@ export function LocalSettings({
     [report, say] = useState(""),
     [testing, wait] = useState(false),
     [copied, copy] = useState("");
+  const invalidBase =
+    !!value.base &&
+    (!/^https?:\/\/[^/\\\s]/i.test(value.base) || !URL.canParse(value.base));
   useEffect(() => {
     if (!desktop) return;
     agentRequest("info")
@@ -259,7 +282,7 @@ export function LocalSettings({
           type="button"
           className="primary"
           disabled={saving}
-          onClick={store}
+          onClick={() => store()}
         >
           <Check />
           保存设置
@@ -273,14 +296,13 @@ export function LocalSettings({
           role="tablist"
           ref={nav}
           className="settings-tabs panel"
+          aria-orientation={horizontal ? "horizontal" : "vertical"}
           aria-label={tr("设置分类")}
           onKeyDown={(e) => {
             const i = sections.findIndex(([id]) => id === section);
             const direction = {
-              ArrowLeft: -1,
-              ArrowRight: 1,
-              ArrowDown: 1,
-              ArrowUp: -1,
+              [horizontal ? "ArrowLeft" : "ArrowUp"]: -1,
+              [horizontal ? "ArrowRight" : "ArrowDown"]: 1,
               Home: -i,
               End: sections.length - 1 - i,
             }[e.key];
@@ -323,17 +345,28 @@ export function LocalSettings({
               <label>
                 接口地址
                 <input
+                  ref={baseInput}
+                  inputMode="url"
+                  aria-invalid={invalidBase}
+                  aria-describedby={invalidBase ? "model-base-error" : undefined}
                   value={value.base || ""}
                   placeholder="https://api.openai.com/v1 或本机接口"
                   onChange={(e) =>
                     set({
                       base: e.target.value.trim(),
                       key: undefined,
-                      searchMode: "auto",
+                      searchMode: ["off", "exa"].includes(value.searchMode)
+                        ? value.searchMode
+                        : "auto",
                     })
                   }
                 />
               </label>
+              {invalidBase && (
+                <small id="model-base-error" role="alert">
+                  {tr("请输入有效的 HTTP 或 HTTPS 接口地址，或留空。")}
+                </small>
+              )}
               <div className="model-fields">
                 <label>
                   模型名称
@@ -350,25 +383,25 @@ export function LocalSettings({
                   set={(key) => set({ key: key.trim() })}
                 />
               </div>
-              <ModelPicker value={value} set={set} />
+              <ModelPicker value={value} set={set} invalidBase={invalidBase} />
               <Thinking value={value} set={set} />
-              <button disabled={testing} onClick={test}>
+              <button disabled={testing || invalidBase} onClick={test}>
                 <Plug />
                 {testing ? "测试中…" : "测试模型连接"}
               </button>
               {report && <p role="status">{tr(report)}</p>}
               <small>
-                {modelProxy
-                  ? "通过本机服务访问模型。"
-                  : "浏览器直接访问模型，接口需允许本站跨域访问。"}
+                {checkingTransport
+                  ? "正在检测模型连接方式…"
+                  : modelProxy
+                    ? "通过本机服务访问模型。"
+                    : "浏览器直接访问模型，接口需允许本站跨域访问。"}
                 品书助手可以搜索官网和本地清单。发送品书原图或修改数据前会先询问。
               </small>
               <button
                 className="primary"
-                onClick={() => {
-                  store();
-                  onChat();
-                }}
+                disabled={saving}
+                onClick={() => store(onChat)}
               >
                 <Sparkles />
                 保存并打开品书助手
@@ -453,10 +486,8 @@ export function LocalSettings({
               </h3>
               {onExplore && (
                 <button
-                  onClick={() => {
-                    store();
-                    onExplore();
-                  }}
+                  disabled={saving}
+                  onClick={() => store(onExplore)}
                 >
                   按标记偏好筛选社团
                   <ChevronRight />
@@ -464,10 +495,8 @@ export function LocalSettings({
               )}
               {onScan && (
                 <button
-                  onClick={() => {
-                    store();
-                    onScan();
-                  }}
+                  disabled={saving}
+                  onClick={() => store(onScan)}
                 >
                   <Sparkles size={16} />
                   从社交媒体寻找品书
@@ -595,6 +624,9 @@ export function LocalSettings({
             aria-labelledby="tab-cache"
             hidden={section !== "cache"}
           >
+            {section === "cache" && t && (
+              <OfflinePack key={JSON.stringify([t.event, t.id, t.me?.id])} t={t} />
+            )}
             {section === "cache" && (
               <CacheSettings
                 policy={cache || menuCachePolicy()}

@@ -75,6 +75,7 @@ test("static site extension uses a tab grant and dispatches catalog calls withou
     readFileSync(new URL("../extension/worker.js", import.meta.url), "utf8"),
     {
       chrome,
+      AbortSignal,
       URL,
       importScripts() {},
       sameReaderURL: (a, b) => a === b,
@@ -96,9 +97,46 @@ test("static site extension uses a tab grant and dispatches catalog calls withou
     "test",
   );
   checkGrant();
+  // Exercise the actual worker grant check, status validation and cleanup.
+  const savedScript = chrome.scripting.executeScript;
+  const savedTabs = chrome.tabs;
+  const tabs = [];
+  chrome.tabs = {
+    ...savedTabs,
+    onUpdated: { addListener() {}, removeListener() {} },
+    onRemoved: { addListener() {}, removeListener() {} },
+    async create(input) {
+      tabs.push([input.active, input.url]);
+      return { id: 91 };
+    },
+    async get() {
+      return { status: "complete", active: false, url: "https://x.com/name/status/456" };
+    },
+    async remove(id) {
+      tabs.push(id);
+    },
+  };
+  chrome.scripting.executeScript = async (input) => {
+    if (input.args) {
+      assert.equal(input.args[0].status, "456");
+      return [];
+    }
+    assert.equal(input.files[0], "reader.js");
+    return [{ result: { post: { text: "C109 お品書き" } } }];
+  };
+  const fetchStatus = (status) =>
+    new Promise((resolve) =>
+      message({ action: "post", status }, sender, resolve),
+    );
+  assert.equal((await fetchStatus("123/other")).error, "x-unavailable");
+  assert.equal((await fetchStatus("456")).post.text, "C109 お品書き");
+  assert.deepEqual(tabs, [[false, "https://x.com/i/status/456"], 91]);
+  chrome.tabs = savedTabs;
+  chrome.scripting.executeScript = savedScript;
   await new Promise((resolve) =>
     message({ action: "disconnect" }, sender, resolve),
   );
+  assert.match((await fetchStatus("456")).error, /CMComp/);
   await click();
   assert.throws(checkGrant, /已断开/);
   sender.tab.id = 18;

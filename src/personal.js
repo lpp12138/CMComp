@@ -1,7 +1,10 @@
+import { validateAmounts } from "./cloudValidation.js";
+import { readMenuImage, storedMenuImages, verifiedImage } from "./menuCache.js";
+import { packKeys, savePack, tripImages, tripImageCache } from "./offline.js";
 import { boothGenre } from "./venueGenres.js";
 import { activeEvent, dayNumbers, carryFavorites } from "./events.js";
 import { migrateProgress, progressLabels } from "./progress.js";
-import { companyById } from "./companies.js";
+import { companyById, missingCompanyPlacement } from "./companies.js";
 // Personal records live entirely in this browser. Only the team client uses HTTP.
 import { resolveSpace } from "./layout.js";
 import { socialLinks } from "./social.js";
@@ -84,7 +87,11 @@ function render(state, blobs) {
         const genre = boothGenre(b);
         if (genre) b.genre = genre;
       }
-      if (photoId) b.imageUrl = url(photoId);
+      if (photoId) {
+        b.imageUrl = url(photoId);
+        // Object URLs change on reload even for an unchanged upload.
+        b.menuPhotoId = photoId;
+      }
       if (cutIds?.length) b.thumbnailUrl = url(cutIds[0]);
       if (cutIds?.[1]) b.secondThumbnailUrl = url(cutIds[1]);
       return b;
@@ -155,9 +162,17 @@ function cutKey({ name, day, space }) {
   ]);
 }
 
+function decodeBase64(base64) {
+  // Avoid an intermediate array and one callback per byte on a page of cuts.
+  if (Uint8Array.fromBase64) return Uint8Array.fromBase64(base64);
+  const binary = atob(base64);
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < bytes.length; i++) bytes[i] = binary.charCodeAt(i);
+  return bytes;
+}
+
 function decodeImage(type, base64) {
-  const bytes = Uint8Array.from(atob(base64), (c) => c.charCodeAt(0));
-  return imageBlob(new Blob([bytes], { type }));
+  return imageBlob(new Blob([decodeBase64(base64)], { type }));
 }
 
 function decodeCuts(data, byWebId = false) {
@@ -224,8 +239,9 @@ function queueFavorite(b, data) {
   requireValue(b.sourceId || b.webId, "请选择从 Circle.ms 导入的收藏");
   const marked = data.marked ?? true;
   const patch = { marked };
+  const previous = b.favoritePending?.draft ?? b.favoritePending?.patch;
+  const pending = { revision: createId(), patch };
   if (marked) {
-    const previous = b.favoritePending?.patch;
     const color = data.color ?? previous?.color;
     const note = data.circleNote ?? previous?.circleNote;
     if (color != null) patch.color = Number(color);
@@ -235,13 +251,24 @@ function queueFavorite(b, data) {
       circleNote: patch.circleNote,
     });
   } else {
+    // Keep unsent fields local until this removal is confirmed. Only patch
+    // goes to Circle.ms, and confirmation discards the entire pending entry.
+    const draft = {};
+    if (previous?.color != null) draft.color = previous.color;
+    if (previous?.circleNote != null) draft.circleNote = previous.circleNote;
+    if (!previous && b.circleDirty && b.circleBase) {
+      if (b.color !== b.circleBase.color) draft.color = b.color;
+      if (b.circleNote !== b.circleBase.circleNote)
+        draft.circleNote = b.circleNote;
+    }
+    if (Object.keys(draft).length) pending.draft = draft;
     if (lineBreaks(b.note) === lineBreaks(b.circleNote)) b.note = "";
     b.color = 0;
     b.circleNote = "";
   }
   b.marked = marked;
   b.circleDirty = true;
-  b.favoritePending = { revision: createId(), patch };
+  b.favoritePending = pending;
   delete b.waitForFavorite;
   return b;
 }
@@ -374,6 +401,23 @@ function mutate(state, path, method, data, images, deleted) {
     images.delete(key);
     deleted.push(key);
   }
+  if (
+    route === "company-placements" &&
+    method === "PATCH" &&
+    state.event === "C109"
+  ) {
+    const placements = new Map(data.map((row) => [String(row.boothId), row]));
+    let updated = 0;
+    for (const saved of state.booths) {
+      if (!saved.corporate || !saved.boothId) continue;
+      const row = placements.get(String(saved.boothId));
+      const placement = missingCompanyPlacement(saved, row);
+      if (!placement) continue;
+      Object.assign(saved, placement);
+      updated++;
+    }
+    return { updated };
+  }
   if (route === "booth-social" && method === "PATCH") {
     // A directory response can race a local edit, move or deletion. Only
     // update fields that still match the snapshot taken on open.
@@ -435,12 +479,12 @@ function mutate(state, path, method, data, images, deleted) {
     };
   }
   if (route === "catalog" && method === "POST") {
-    const index = new Map(
-      state.booths.map((b) => [cutKey(b) || identity(b), b]),
-    );
-    const webIndex = new Map(
-      state.booths.filter((b) => b.webId).map((b) => [b.webId, b]),
-    );
+    const index = new Map();
+    const webIndex = new Map();
+    for (const b of state.booths) {
+      index.set(cutKey(b) || identity(b), b);
+      if (b.webId) webIndex.set(b.webId, b);
+    }
     let added = 0,
       enriched = 0;
     for (const row of data.rows) {
@@ -583,11 +627,18 @@ function mutate(state, path, method, data, images, deleted) {
   }
   if (route === "cuts" && method === "POST") {
     let matched = 0;
+    // A typical WebCatalog page has only WCIDs. Avoid normalizing thousands
+    // of unrelated names and desk codes unless this batch has positional cuts.
+    const positional = [...data.cuts.keys()].some(
+      (key) => !key.startsWith("web:"),
+    );
     for (const b of state.booths) {
-      const key =
-        b.webId && data.cuts.has("web:" + b.webId)
-          ? "web:" + b.webId
-          : cutKey(b);
+      if (!data.cuts.size) break;
+      let key = b.webId && "web:" + b.webId;
+      if (!key || !data.cuts.has(key)) {
+        if (!positional) continue;
+        key = cutKey(b);
+      }
       const blobs = data.cuts.get(key);
       if (!blobs || (data.rows && b.cutIds?.length > blobs.length)) continue;
       // A preview cropped from a 56×80 map cell must not replace a
@@ -742,24 +793,77 @@ function mutate(state, path, method, data, images, deleted) {
   throw Error("个人清单不支持此操作");
 }
 
+async function encodeImage(blob) {
+  const bytes = new Uint8Array(await blob.arrayBuffer());
+  let binary = "";
+  for (let start = 0; start < bytes.length; start += 16384)
+    binary += String.fromCharCode(...bytes.subarray(start, start + 16384));
+  return { type: blob.type, base64: btoa(binary) };
+}
+
+function backupLinks(workspace) {
+  // Maps in the personal database are upload IDs, not network addresses.
+  return tripImages({ booths: workspace.booths });
+}
+
 async function backup(workspace, blobs) {
-  const images = {};
-  for (const [id, blob] of blobs) {
-    const bytes = new Uint8Array(await blob.arrayBuffer());
-    let binary = "";
-    for (let start = 0; start < bytes.length; start += 16384)
-      binary += String.fromCharCode(...bytes.subarray(start, start + 16384));
-    images[id] = { type: blob.type, base64: btoa(binary) };
+  for (const id of mediaKeys(workspace))
+    imageBlob(requireValue(blobs.get(id), "备份缺少图片"));
+  const images = Object.create(null);
+  for (const [id, blob] of blobs) images[id] = await encodeImage(blob);
+  const downloads = [];
+  const links = backupLinks(workspace);
+  if (links.length && workspace.event === activeEvent()) {
+    const available = new Set([
+      ...(await storedMenuImages()),
+      ...(await packKeys()),
+    ]);
+    if (await globalThis.caches?.has?.(tripImageCache).catch(() => false)) {
+      const cache = await caches.open(tripImageCache);
+      for (const key of await cache.keys()) available.add(key.url);
+    }
+    for (const url of links) {
+      if (!available.has(url)) continue;
+      const blob = await readMenuImage(url);
+      if (blob) downloads.push({ url, ...(await encodeImage(blob)) });
+    }
   }
-  return { format, workspace, images };
+  return { format, workspace, images: { ...images }, downloads };
+}
+
+async function decodeDownloads(state, downloads) {
+  if (downloads === undefined) return; // Older v1 files contain uploads only.
+  requireValue(Array.isArray(downloads), "请选择 CMComp 个人清单备份");
+  if (!downloads.length) return;
+  const links = new Set(backupLinks(state));
+  const entries = new Map();
+  for (const { url, type, base64 } of downloads) {
+    requireValue(
+      links.delete(url) &&
+        typeof base64 === "string" &&
+        base64.length <= 32 * 1024 * 1024,
+      "请选择 CMComp 个人清单备份",
+    );
+    const bytes = decodeBase64(base64);
+    const blob = await verifiedImage(new Blob([bytes], { type }));
+    entries.set(url, requireValue(blob, "备份缺少图片"));
+  }
+  return entries;
+}
+
+function migratePersonalState(state) {
+  // Convert legacy purchase status before dropping team ownership.
+  migrateProgress(state);
+  for (const item of state.items) item.requesterId = "self";
+  return state;
 }
 
 function validateItem(i) {
   requireValue(i.name?.trim(), "请填写物品名");
   requireValue(
-    Number.isInteger(i.price) &&
+    Number.isSafeInteger(i.price) &&
       i.price >= 0 &&
-      Number.isInteger(i.quantity) &&
+      Number.isSafeInteger(i.quantity) &&
       i.quantity > 0,
     "请检查价格和数量",
   );
@@ -801,11 +905,38 @@ function decodeBackup(data) {
     "备份中有缺少摊位的物品",
   );
   const blobs = new Map();
-  for (const id of mediaKeys(state)) {
+  for (const id of new Set(mediaKeys(state))) {
     const { type, base64 } = requireValue(data.images[id], "备份缺少图片");
     blobs.set(id, decodeImage(type, base64));
   }
   return { state, blobs };
+}
+
+function restoreImages(restore, previous, others, images, deleted) {
+  // Legacy restores may already have shared an image key across events.
+  const owned = new Set(mediaKeys(previous));
+  for (const other of others) {
+    if ((other.event || "C109") === previous.event) continue;
+    for (const id of mediaKeys(other)) owned.delete(id);
+  }
+  for (const id of owned) {
+    deleted.push(id);
+    images.delete(id);
+  }
+  const ids = new Map();
+  for (const [id, blob] of restore.blobs) {
+    // Keep only keys exclusively owned by this event. A UUID collision
+    // must abort the transaction before it can replace an unrelated blob.
+    const next = owned.has(id) ? id : createId();
+    ids.set(id, next);
+    images.add(blob, next);
+  }
+  const { maps, booths } = restore.state;
+  for (const day of Object.keys(maps)) maps[day] = ids.get(maps[day]);
+  for (const booth of booths) {
+    if (booth.photoId) booth.photoId = ids.get(booth.photoId);
+    if (booth.cutIds) booth.cutIds = booth.cutIds.map((id) => ids.get(id));
+  }
 }
 
 // Keep writes short, but match inherited favorites only after all batches
@@ -930,6 +1061,10 @@ export async function personalApi(
     path === "restore" && method === "POST" ? decodeBackup(data) : null;
   if (restore && (restore.state.event || "C109") !== event)
     throw Error("请切换到备份所属的活动后再恢复");
+  if (restore && data.downloads?.length && event !== activeEvent())
+    throw Error("请切换到备份所属的活动后再恢复");
+  const downloads =
+    restore && (await decodeDownloads(restore.state, data.downloads));
   const db = await openDB();
   const read = method === "GET";
   const blobs = new Map(),
@@ -945,6 +1080,7 @@ export async function personalApi(
       tx.onabort = () => reject(tx.error || Error("未能保存本地数据"));
       const records = tx.objectStore("workspace"),
         images = tx.objectStore("images");
+      const workspaces = restore && records.getAll();
       const get = records.get(event);
       get.onsuccess = () => {
         try {
@@ -955,7 +1091,7 @@ export async function personalApi(
             importedAt: null,
           };
           state.event = event;
-          migrateProgress(state);
+          migratePersonalState(state);
           if (read && path === "following") return;
           if (read) {
             for (const id of mediaKeys(state)) {
@@ -968,17 +1104,15 @@ export async function personalApi(
             return;
           }
           if (restore) {
-            for (const id of mediaKeys(state)) {
-              deleted.push(id);
-              images.delete(id);
-            }
-            for (const [id, blob] of restore.blobs) images.put(blob, id);
-            state = migrateProgress(restore.state);
+            restoreImages(restore, state, workspaces.result, images, deleted);
+            state = migratePersonalState(restore.state);
             result = { ok: true };
           } else if (path === "inherit") {
             state.following = data;
             result = { count: data.length };
           } else result = mutate(state, path, method, data, images, deleted);
+          if (restore || (method !== "DELETE" && path.split("/")[0] === "items"))
+            validateAmounts(state.items);
           state.event = event;
           if (
             state.following?.length &&
@@ -993,7 +1127,7 @@ export async function personalApi(
             ].includes(path.split("/")[0])
           )
             carryFavorites(state);
-          records.put(state, event);
+          if (path !== "booth-social" || result.changed) records.put(state, event);
         } catch (e) {
           tx.abort();
           reject(e);
@@ -1004,6 +1138,18 @@ export async function personalApi(
     db.close();
   }
   for (const id of deleted) forget(id);
+  // The pack has its own database and may share URLs with other workspaces.
+  // Publish only after the personal transaction has committed.
+  if (downloads) {
+    try {
+      await savePack(
+        event === "C109" ? "personal" : "personal:" + event,
+        downloads,
+      );
+    } catch {
+      result.downloadsFailed = true;
+    }
+  }
   if (read && path === "following") return state;
   if (read)
     return path === "backup" ? backup(state, blobs) : render(state, blobs);

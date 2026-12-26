@@ -57,6 +57,8 @@ test("empty chat searches Circle by day, then saves and revokes automatic starre
     searches = [];
   const query = "ブルアカ";
   const circle = "Snow Garden";
+  const profileGate = Promise.withResolvers();
+  let profileReads = 0;
   await mockCatalogExtension(page);
   await page.route("**/api/agent/webcatalog", async (route) => {
     const body = route.request().postDataJSON();
@@ -75,12 +77,15 @@ test("empty chat searches Circle by day, then saves and revokes automatic starre
       await phase.filter({ hasText: "正在核对 Circle.ms…" }).waitFor();
     // Opening a card reads its public profile independently of model searches.
     if (body.action === "mapCuts" && body.profileId) {
+      profileReads++;
+      await profileGate.promise;
       return route.fulfill({
         json: {
           status: "ready",
           rows: [
             {
               webId: body.profileId,
+              author: "New Author",
               day: body.day,
               space: "ア16ab",
               socialUrls: ["https://x.com/sample_" + body.profileId],
@@ -186,9 +191,11 @@ test("empty chat searches Circle by day, then saves and revokes automatic starre
   await launcher.waitFor();
   assert.equal(await page.locator("header .chat-open").count(), 0);
   const start = await launcher.boundingBox();
-  assert.equal(start.width, 48);
-  assert.ok(start.y + start.height < 865 - 64);
-  assert.ok(start.x + start.width <= 390 - 70);
+  const lastTab = await page.locator(".bar nav button").last().boundingBox();
+  assert.equal(start.width, 44);
+  assert.ok(start.x >= lastTab.x + lastTab.width);
+  assert.ok(start.y >= lastTab.y && start.y + start.height <= 865);
+  assert.ok(start.x + start.width <= 390);
   await page.mouse.move(start.x + 24, start.y + 24);
   await page.mouse.down();
   await page.mouse.move(start.x - 70, start.y - 90, { steps: 6 });
@@ -244,7 +251,6 @@ test("empty chat searches Circle by day, then saves and revokes automatic starre
   await draft.fill("");
   await page.setViewportSize({ width: 390, height: 865 });
   await button("收起助手").click();
-  await page.locator("nav .more-pages").click();
   await button("社团列表").click();
   const userInput = page.locator(".wc-inline input");
   await page.waitForFunction(() => document.querySelector(".wc-inline input")?.value === "Personal");
@@ -271,6 +277,17 @@ test("empty chat searches Circle by day, then saves and revokes automatic starre
   assert.equal(await page.locator(".ac-card img").count(), 2);
   assert.doesNotMatch(JSON.stringify(asks), /base64/);
   await page.locator(".ac-open").click();
+  const detail = page.locator("dialog[open] .detail");
+  const updating = detail.getByRole("status");
+  await updating.waitFor();
+  assert.equal(await updating.innerText(), "正在更新");
+  assert.equal(await detail.locator("h3").innerText(), circle);
+  profileGate.resolve();
+  await updating.waitFor({ state: "hidden" });
+  await page
+    .locator("dialog[open]")
+    .getByText(/New Author/)
+    .waitFor();
   await page
     .locator('dialog[open] a[href="https://x.com/sample_9901"]')
     .waitFor();
@@ -278,6 +295,14 @@ test("empty chat searches Circle by day, then saves and revokes automatic starre
     await page.locator("dialog[open] h3").first().innerText(),
     circle,
   );
+  await page.locator('dialog[open] button[aria-label="关闭"]').first().click();
+  await page.locator(".ac-open").click();
+  await page
+    .locator("dialog[open]")
+    .getByText(/New Author/)
+    .waitFor();
+  assert.equal(await updating.count(), 0);
+  assert.equal(profileReads, 1);
   await page.locator('dialog[open] button[aria-label="关闭"]').first().click();
   await button("清空对话").click();
   await button("偏好推荐").click();

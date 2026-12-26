@@ -196,6 +196,14 @@ function onEdit(e) {
   if ((!phase && !note) || range.getLastRow() < 2) return;
   const sheet = range.getSheet();
   if (!sheet.getName().startsWith("CM·")) return;
+  // A sync can move a product while this trigger waits for the script lock.
+  // Capture the edited values with their identities before entering the queue.
+  const start = Math.max(2, range.getRow());
+  const height = Math.min(range.getLastRow(), sheet.getLastRow()) - start + 1;
+  if (height <= 0) return;
+  const edits = sheet
+    .getRange(start, 1, height, Math.min(26, sheet.getMaxColumns()))
+    .getValues();
   const editor = editor_();
   locked_(function () {
     if (
@@ -208,72 +216,121 @@ function onEdit(e) {
         )
     )
       return;
-    const start = Math.max(2, range.getRow());
-    const count = Math.min(range.getLastRow(), sheet.getLastRow()) - start + 1;
-    if (count <= 0) return;
     const language = sheetLanguage_();
     header_(sheet, personalHeaders, language);
-    if (phase) translateStatusCells_(sheet, start, count, language);
-    // A note-only edit on a product row inherits the booth's current phase.
-    // Read once so editing another row cannot revive an older phase or time.
-    const notesOnly = note && !phase;
-    const all = notesOnly
-      ? sheet.getRange(2, 1, sheet.getLastRow() - 1, 26).getValues()
-      : null;
-    const data = all
-      ? all.slice(start - 2, start - 2 + count)
-      : sheet.getRange(start, 1, count, 26).getValues();
-    const key = (row) =>
-      String(row[14]).trim() ||
-      JSON.stringify(row.slice(0, 4).map((v) => String(v).trim()));
-    const latest = new Map();
-    for (const row of all || []) {
-      const status = String(row[7]).trim();
-      if (!statusIndexes_.has(status) || row[14] === "@CMComp-progress")
-        continue;
-      const id = key(row);
-      const at = Date.parse(row[18]) || 0;
-      if (!latest.has(id) || latest.get(id).at < at)
-        latest.set(id, { status, at });
-    }
-    const inherited = [];
-    const times = [],
-      actors = [];
-    const now = Date.now();
-    for (const row of data) {
-      const prior = latest.get(key(row));
-      const status = prior
-        ? statusLabel_(prior.status, language)
-        : String(row[7]).trim();
-      inherited.push(prior && status !== row[7] ? [status] : null);
-      if (row[0] && row[1] && row[2] && row[3] && statusIndexes_.has(status)) {
-        const at = prior ? prior.at : Date.parse(row[18]) || 0;
-        times.push([new Date(Math.max(now, at + 1)).toISOString()]);
-        actors.push([editor]);
-      } else {
-        times.push([status ? row[18] : ""]);
-        actors.push([status ? row[25] : ""]);
-      }
-    }
-    function literals(column, values) {
-      const formulas = sheet.getRange(start, column, count, 1).getFormulas();
-      let batch = [];
-      for (let i = 0; i <= count; i++) {
-        if (i < count && values[i] && !formulas[i][0]) {
-          const v = values[i][0];
-          batch.push([typeof v === "string" && v ? "'" + v : v]);
-        } else if (batch.length) {
-          sheet
-            .getRange(start + i - batch.length, column, batch.length, 1)
-            .setValues(batch);
-          batch = [];
+    const count = sheet.getLastRow() - 1;
+    if (count <= 0) return;
+    const current = sheet.getRange(2, 1, count, 26).getValues();
+    const identity = (row) =>
+      JSON.stringify([
+        row[14] && row[14] !== "@CMComp-progress" ? row[14] : row.slice(0, 4),
+        row[15],
+      ]);
+    const positions = new Map();
+    current.forEach((row, i) => {
+      const id = identity(row);
+      positions.set(id, positions.has(id) ? null : i + 2);
+    });
+    const targets = [];
+    edits.forEach((row, i) => {
+      const before = start + i;
+      const id = identity(row);
+      const same = current[before - 2] && identity(current[before - 2]) === id;
+      const target = same ? before : positions.get(id);
+      if (!target) return; // Deleted or ambiguous. Never stamp the replacement.
+      // A progress write also changes its timestamp. If it won the lock,
+      // restore only the fields edited here, leaving its other fields intact.
+      const latest = current[target - 2];
+      if (!same || String(latest[18]) !== String(row[18])) {
+        for (const col of [8, 18]) {
+          if (col < first || col > last) continue;
+          const cell = sheet.getRange(target, col);
+          const value = row[col - 1];
+          if (value !== latest[col - 1] && !cell.getFormula())
+            cell.setValues([
+              [typeof value === "string" && value ? "'" + value : value],
+            ]);
         }
       }
+      targets.push(target);
+    });
+    targets.sort((a, b) => a - b);
+    for (let i = 0; i < targets.length;) {
+      const from = targets[i++];
+      while (i < targets.length && targets[i] === targets[i - 1] + 1) i++;
+      stampProgress_(
+        sheet,
+        from,
+        targets[i - 1] - from + 1,
+        language,
+        phase,
+        note,
+        editor,
+      );
     }
-    if (inherited.some(Boolean)) literals(8, inherited);
-    literals(26, actors);
-    literals(19, times);
   });
+}
+
+function stampProgress_(sheet, start, count, language, phase, note, editor) {
+  if (phase) translateStatusCells_(sheet, start, count, language);
+  // A note-only edit on a product row inherits the booth's current phase.
+  // Read once so editing another row cannot revive an older phase or time.
+  const notesOnly = note && !phase;
+  const all = notesOnly
+    ? sheet.getRange(2, 1, sheet.getLastRow() - 1, 26).getValues()
+    : null;
+  const data = all
+    ? all.slice(start - 2, start - 2 + count)
+    : sheet.getRange(start, 1, count, 26).getValues();
+  const key = (row) =>
+    String(row[14]).trim() ||
+    JSON.stringify(row.slice(0, 4).map((v) => String(v).trim()));
+  const latest = new Map();
+  for (const row of all || []) {
+    const status = String(row[7]).trim();
+    if (!statusIndexes_.has(status) || row[14] === "@CMComp-progress") continue;
+    const id = key(row);
+    const at = Date.parse(row[18]) || 0;
+    if (!latest.has(id) || latest.get(id).at < at)
+      latest.set(id, { status, at });
+  }
+  const inherited = [];
+  const times = [],
+    actors = [];
+  const now = Date.now();
+  for (const row of data) {
+    const prior = latest.get(key(row));
+    const status = prior
+      ? statusLabel_(prior.status, language)
+      : String(row[7]).trim();
+    inherited.push(prior && status !== row[7] ? [status] : null);
+    if (row[0] && row[1] && row[2] && row[3] && statusIndexes_.has(status)) {
+      const at = prior ? prior.at : Date.parse(row[18]) || 0;
+      times.push([new Date(Math.max(now, at + 1)).toISOString()]);
+      actors.push([editor]);
+    } else {
+      times.push([status ? row[18] : ""]);
+      actors.push([status ? row[25] : ""]);
+    }
+  }
+  function literals(column, values) {
+    const formulas = sheet.getRange(start, column, count, 1).getFormulas();
+    let batch = [];
+    for (let i = 0; i <= count; i++) {
+      if (i < count && values[i] && !formulas[i][0]) {
+        const v = values[i][0];
+        batch.push([typeof v === "string" && v ? "'" + v : v]);
+      } else if (batch.length) {
+        sheet
+          .getRange(start + i - batch.length, column, batch.length, 1)
+          .setValues(batch);
+        batch = [];
+      }
+    }
+  }
+  if (inherited.some(Boolean)) literals(8, inherited);
+  literals(26, actors);
+  literals(19, times);
 }
 
 function CMCompSetup() {
@@ -818,7 +875,7 @@ function write_(group, mine, req) {
       ),
     );
   if (JSON.stringify(old) === JSON.stringify(rows)) return;
-  if (expected !== revision_(old))
+  function changed() {
     fail_(
       "CONFLICT",
       text_(
@@ -829,6 +886,16 @@ function write_(group, mine, req) {
         "내 시트가 변경되었습니다. 동기화 후 확인하세요.",
       ),
     );
+  }
+  if (
+    expected !== revision_(old) ||
+    old.some(
+      (row) =>
+        !String(row[4]).trim() &&
+        [5, 6, 15, 19, 20, 21].some((i) => String(row[i] ?? "").trim()),
+    )
+  )
+    changed();
   if (req.progressVersions) {
     for (const other of group.members) {
       if (
@@ -869,14 +936,46 @@ function write_(group, mine, req) {
     grow_(group.summary, capacity_(group));
     statusDropdown_(sheet, language);
   }
-  for (const row of rows) row[7] = statusLabel_(row[7], language);
-  // Sheets may parse a string as a formula, number or date. A literal prefix
-  // keeps IDs, links, timestamps, and product names unchanged on round trip.
-  const values = rows.map((row) =>
-    row.map((v) => (typeof v === "string" && v !== "" ? "'" + v : v)),
-  );
-  while (values.length < old.length) values.push(Array(width).fill(""));
-  sheet.getRange(2, 1, values.length, width).setValues(values);
+  // Group adjacent changed cells into rectangles. In particular, a purchase
+  // update must never rewrite H, N, R, S or Z from an earlier snapshot.
+  const patches = [];
+  const empty = Array(width).fill("");
+  let previous = new Map();
+  for (let i = 0; i < Math.max(rows.length, old.length); i++) {
+    const before = old[i] || empty;
+    const after = rows[i] || empty;
+    const current = new Map();
+    for (let col = 0; col < width;) {
+      if (after[col] === (before[col] ?? "")) {
+        col++;
+        continue;
+      }
+      const start = col;
+      const values = [];
+      do {
+        const v = col === 7 ? statusLabel_(after[col], language) : after[col];
+        values.push(typeof v === "string" && v ? "'" + v : v);
+        col++;
+      } while (col < width && after[col] !== (before[col] ?? ""));
+      const key = start + ":" + col;
+      let patch = previous.get(key);
+      if (!patch) {
+        patch = { row: i + 2, column: start + 1, values: [] };
+        patches.push(patch);
+      }
+      patch.values.push(values);
+      current.set(key, patch);
+    }
+    previous = current;
+  }
+  // Locks serialize scripts only. Reject user edits made during validation,
+  // including edits on rows which are about to move or disappear.
+  SpreadsheetApp.flush();
+  if (revision_(rows_(sheet)) !== expected) changed();
+  for (const { row, column, values } of patches)
+    sheet
+      .getRange(row, column, values.length, values[0].length)
+      .setValues(values);
 }
 
 // Kept in sync with src/sheetsMacro.js by test/gas-backend.test.mjs.

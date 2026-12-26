@@ -11,6 +11,7 @@ import { summaryTitle, macroScript } from "../src/sheetsMacro.js";
 const url =
   "https://docs.google.com/spreadsheets/u/0/d/test-123_abc/edit?usp=sharing#gid=0";
 const auth = {
+  isConfirmedMember: () => true,
   locale: "zh-CN",
   mode: "initialize",
   url,
@@ -175,6 +176,43 @@ function google(
     },
   };
 }
+
+test("空摊位可保留，缺少物品名的商品行须修复后才能覆盖个人页", async (t) => {
+  const g = google(t);
+  const { client, records } = await sheetsSession(auth);
+  const empty = decodeRows([manual], "Alice");
+  await client.write(empty, records[0].sha);
+  const [booth] = g.rows.get("CM·Alice");
+  assert.equal(decodeRows([booth], "Alice").items.length, 0);
+  const error = /Alice.*第 3 行请填写物品名/;
+  for (const [column, value] of [
+    [5, 0],
+    [6, 1],
+    [15, "id"],
+    [19, 1],
+    [20, "特典"],
+    [21, 0],
+  ]) {
+    const damaged = [...booth];
+    damaged[4] = "  ";
+    damaged[column] = value;
+    assert.throws(() => decodeRows([booth, damaged], "Alice"), error);
+  }
+  const rows = encodeRows(data, "Alice");
+  rows[1][4] = "";
+  g.rows.set("CM·Alice", structuredClone(rows));
+  const previous = client.rows()[0].sha;
+  await assert.rejects(client.read(), error);
+  await assert.rejects(client.write(empty, previous), error);
+  await assert.rejects(client.write(empty, JSON.stringify(rows)), error);
+  assert.deepEqual(g.writes, ["CM·Alice"]);
+  assert.deepEqual(g.rows.get("CM·Alice"), rows);
+  g.rows.get("CM·Alice")[1][4] = "套装";
+  const [fixed] = await client.read();
+  assert.equal(fixed.table.items.length, 2);
+  await client.write(fixed.table, fixed.sha);
+  assert.deepEqual(g.writes, ["CM·Alice", "CM·Alice"]);
+});
 
 test("识别带账号和锚点的共享链接，拒绝其他文档", () => {
   assert.equal(sheetKey(url), "test-123_abc");
@@ -426,9 +464,45 @@ test("同一共享表格可以独立维护两届及整摊备注、限购、部�
   );
 });
 
-test("添加只读检查格式，已有队伍直接连接，缺页和损坏公式分别提示", async (t) => {
+test("同名分页须先核对摘要，初始化和安装宏均不可绕过，换页后重新确认", async (t) => {
   const g = google(t);
-  const add = { url, id: auth.id, token: auth.token };
+  const first = await sheetsSession(auth);
+  const add = { url, id: "Ａlice", token: auth.token };
+  const empty = await sheetsSession(add);
+  assert.equal(empty.setup, "existing");
+  assert.equal(empty.rowCount, 0);
+  await first.client.write(data, first.records[0].sha);
+  const before = g.batches.length;
+  for (const mode of ["add", "install", "initialize"]) {
+    const check = await sheetsSession({ ...add, native: true, mode });
+    assert.equal(check.setup, "existing");
+    assert.equal(check.repo, "冬展");
+    assert.equal(check.branch, "CM·Alice");
+    assert.equal(check.rowCount, 3);
+    assert.equal(check.memberIdentity, first.memberIdentity);
+    assert.equal(check.client, undefined);
+  }
+  assert.equal(g.batches.length, before);
+  assert.equal(g.scripts.length, 0);
+  const approved = {
+    ...add,
+    isConfirmedMember: (value) => value === empty.memberIdentity,
+  };
+  const session = await sheetsSession(approved);
+  assert.equal(session.client.login, "Alice");
+  const mine = g.doc.sheets.find((s) => s.properties.title === "CM·Alice");
+  mine.properties.sheetId = 42;
+  assert.equal((await sheetsSession(approved)).setup, "existing");
+  await assert.rejects(
+    session.client.write(data, session.records[0].sha),
+    /重新连接/,
+  );
+  assert.equal(g.batches.length, before);
+});
+
+test("添加只读检查格式，已确认的分页直接连接，缺页和损坏公式分别提示", async (t) => {
+  const g = google(t);
+  const add = { ...auth, mode: "add" };
   assert.equal((await sheetsSession(add)).setup, "missing");
   assert.equal(g.batches.length, 0);
   await sheetsSession(auth);

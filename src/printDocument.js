@@ -105,6 +105,45 @@ export function newPage(day, kind, origin) {
     edge: 2048,
   };
 }
+function fixedSource(page) {
+  if (fixedArea(page.area))
+    return { clip: page.base, hall: hallBoxes[page.area]?.group };
+  // Reset restores the immutable base rectangle, including its mask.
+  if (page.originalRect === page.base) return page.splitSource;
+}
+
+// A sheet can include blank margins added by orientPage. Preserve the
+// original venue mask inside each tile until the user reframes it.
+export function splitPage(page, rect) {
+  const source = fixedSource(page);
+  let splitSource;
+  if (source) {
+    const { clip, hall } = source;
+    const x = Math.max(rect.x, clip.x);
+    const y = Math.max(rect.y, clip.y);
+    splitSource = {
+      hall,
+      clip: {
+        x,
+        y,
+        w: Math.max(0, Math.min(rect.x + rect.w, clip.x + clip.w) - x),
+        h: Math.max(0, Math.min(rect.y + rect.h, clip.y + clip.h) - y),
+      },
+    };
+  }
+  return {
+    ...page,
+    id: nextId(),
+    rect,
+    area: "custom",
+    splitSource,
+    positions: undefined,
+    base: rect,
+    orientation: "auto",
+    originalRect: rect,
+  };
+}
+
 export function pageSource(page, ctx) {
   const { day, kind, filter, layers, radius, floor, edge } = page;
   const { event, scope, team, pointName } = ctx;
@@ -139,8 +178,7 @@ export function pageSource(page, ctx) {
     items,
     options: {
       day,
-      clip: fixedArea(page.area) ? page.base : null,
-      hall: hallBoxes[page.area]?.group,
+      ...(fixedSource(page) ?? { clip: null }),
       detail,
       marked,
       route,

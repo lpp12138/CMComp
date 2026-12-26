@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { Database, Trash2 } from "lucide-react";
 import { activeEvent } from "./events.js";
 import { locale, tr } from "./i18n.js";
@@ -25,34 +25,41 @@ function usage({ count, bytes }) {
 export function CacheSettings({ policy, change, saving }) {
   const [stats, setStats] = useState();
   const [legacy, setLegacy] = useState(false);
+  const revision = useRef(0);
   const [busy, setBusy] = useState(false);
   const [message, report] = useState("");
   useEffect(() => {
-    let active = true;
     if (saving) return;
+    const current = revision.current;
+    const active = () => current === revision.current;
     menuCacheStats().then(
-      (value) => active && setStats(value),
-      () => active && report("无法读取图片缓存"),
+      (value) => active() && setStats(value),
+      () => active() && report("无法读取图片缓存"),
     );
-    globalThis.caches?.has(tripImageCache).then(
-      (found) => active && setLegacy(found),
-      () => {},
-    );
+    Promise.resolve()
+      .then(() => globalThis.caches?.has(tripImageCache))
+      .then(
+        (found) => active() && setLegacy(found),
+        () => {},
+      );
     return () => {
-      active = false;
+      revision.current++;
     };
   }, [saving]);
 
   async function clear() {
+    revision.current++;
     setBusy(true);
     report("");
     try {
-      await clearMenuCache();
+      const results = await Promise.allSettled([
+        clearMenuCache(),
+        Promise.resolve().then(() => globalThis.caches?.delete(tripImageCache)),
+      ]);
+      if (results[1].status === "fulfilled") setLegacy(false);
       setStats(await menuCacheStats());
-      if (legacy) {
-        await caches.delete(tripImageCache);
-        setLegacy(false);
-      }
+      const failed = results.find((result) => result.status === "rejected");
+      if (failed) throw failed.reason;
       report("图片缓存已清空");
     } catch {
       report("图片缓存未完全清空，请重试");
@@ -81,7 +88,7 @@ export function CacheSettings({ policy, change, saving }) {
           ? tr(
               "从下载当天起计算保留期限。超过容量上限时，优先清理较早下载的图片。",
             )
-          : tr("关闭并保存后会清空自动缓存，查看在线图片需要联网。")}
+          : tr("关闭并保存后会清空自动缓存，离线资料包仍可使用。")}
       </small>
       <div className="model-fields">
         {[

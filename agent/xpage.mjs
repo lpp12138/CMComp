@@ -138,6 +138,7 @@ function screen(target) {
   if (loadError && !profileLinks?.length) return { error: "blocked" };
   if (headerOnly) return { profileLinks };
   const posts = [];
+  let expectedPhotos = 0;
   const articles = [
     ...document.querySelectorAll('article[data-testid="tweet"]'),
   ].filter(visible);
@@ -177,25 +178,35 @@ function screen(target) {
     const text = [...article.querySelectorAll('[data-testid="tweetText"]')]
       .find(main)
       ?.innerText.trim();
-    const images = new Set();
+    const photoPrefix = "/" + handle + "/status/" + match[2] + "/photo/";
+    function photoNumber(anchor) {
+      const path = anchor?.pathname?.toLowerCase();
+      if (!path?.startsWith(photoPrefix)) return 0;
+      const suffix = path.slice(photoPrefix.length);
+      return /^[1-9]\d*\/?$/.test(suffix) ? parseInt(suffix, 10) : 0;
+    }
+    // X can render the link before inserting the photo or setting its src.
+    if (typeof target !== "string") {
+      for (const anchor of article.querySelectorAll("a[href]"))
+        if (main(anchor))
+          expectedPhotos = Math.max(expectedPhotos, photoNumber(anchor));
+    }
+    const photos = new Map();
     for (const img of article.querySelectorAll(
       '[data-testid="tweetPhoto"] img',
     )) {
-      const anchor = img.closest("a");
-      if (
-        !main(img) ||
-        !anchor?.pathname
-          .toLowerCase()
-          .startsWith("/" + handle + "/status/" + match[2] + "/photo/")
-      )
-        continue;
+      const number = photoNumber(img.closest("a"));
+      if (!number || !main(img)) continue;
       const url = URL.parse(img.currentSrc || img.src);
       if (
         url?.origin === "https://pbs.twimg.com" &&
         url.pathname.startsWith("/media/")
       )
-        images.add(url.href);
+        photos.set(number, url.href);
     }
+    const images = new Set(
+      [...photos.keys()].sort((a, b) => a - b).map((n) => photos.get(n)),
+    );
     if (!text && !images.size) continue;
     posts.push({
       text: text || "",
@@ -206,6 +217,7 @@ function screen(target) {
   }
   return {
     profileLinks,
+    expectedPhotos,
     posts,
     loaded: articles.length > 0,
     empty: has('[data-testid="emptyState"]'),
@@ -216,7 +228,9 @@ function screen(target) {
 }
 
 // Match the exact status, not another post or a reply in its thread.
-export async function readStatus(page, id, signal) {
+export async function readStatus(page, id, signal, includeText = false) {
+  let textOnly, best;
+  let expected = 0;
   for (let i = 0; i < 16; i++) {
     signal.throwIfAborted();
     const view = await page.evaluate(screen, { id });
@@ -224,11 +238,25 @@ export async function readStatus(page, id, signal) {
     const post = view.posts?.find((item) =>
       item.menuUrl.endsWith("/status/" + id),
     );
-    if (post?.images.length)
-      return { ...post, handle: new URL(post.menuUrl).pathname.split("/")[1] };
-    if (view.empty) return;
+    expected = Math.max(expected, view.expectedPhotos || 0);
+    if (post?.images.length) {
+      // Allow one more render for siblings whose links aren't mounted yet.
+      const sampled = Boolean(best);
+      if (!best || post.images.length >= best.images.length) best = post;
+      if (sampled && best.images.length >= expected) break;
+    }
+    if (includeText && post?.text) textOnly = post;
+    if (view.empty || i === 15) break;
     await wait(200, undefined, { signal });
   }
+  // Wait for delayed photos first. Only the agent can use a text-only
+  // original as evidence for a new search, never as a menu image.
+  const result = best || textOnly;
+  if (result)
+    return {
+      ...result,
+      handle: new URL(result.menuUrl).pathname.split("/")[1],
+    };
 }
 
 export async function readX(page, handle, signal, options = {}) {
@@ -307,8 +335,10 @@ export function extensionScript() {
     ${failure}
     ${screen}
     ${readX}
+    ${readStatus}
     try {
       const handle=globalThis.cmcompTarget;
+      if(handle?.status) return {post:await readStatus({evaluate:async(fn,arg)=>fn(arg)},handle.status,new AbortController().signal) || null};
       const feed=await readX({evaluate:async(fn,arg)=>fn(arg)},handle);
       return {feed:feed.filter(post=>/品書|しながき|品がき|menu|頒布物|価格表|お品かき|ラインナップ/i.test(post.text.normalize('NFKC')))};
     }catch(err){return {error:err.code||"blocked"}}
@@ -329,7 +359,7 @@ export function macSocialScript() {
     try {
       if(input.handle && (input.timeline===true || input.profileOnly===true)) return await readX(page,input.handle,undefined,input);
       if(input.handle) return {feed:await readX(page,input.handle)};
-      if(input.status) return {post:await readStatus(page,input.status,new AbortController().signal) || null};
+      if(input.status) return {post:await readStatus(page,input.status,new AbortController().signal,input.includeText===true) || null};
       const connected=!!document.querySelector('a[href="/home"],[data-testid="AppTabBar_Home_Link"],[data-testid="SideNav_AccountSwitcher_Button"]');
       return {connected,open:!connected,stage:connected?"ready":"login"};
     } catch(err){return {error:err.code||"blocked"}}

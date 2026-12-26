@@ -95,6 +95,52 @@ enum ReaderTests {
             checked = true
         }
         wait { checked }
-        print("WKWebView packaged readers passed: 100 + 100 + 3, unchanged cache, social origin")
+        let reader = LinkReader()
+        let clipboard = NSPasteboard.withUniqueName()
+        defer { clipboard.releaseGlobally() }
+        let original = URL(string: "https://original.invalid/")!
+        clipboard.setString("untouched", forType: .string)
+        reader.page.loadSimulatedRequest(URLRequest(url: original), responseHTML: "<title>original</title>")
+        reader.copyLink(to: clipboard)
+        precondition(clipboard.string(forType: .string) == "untouched")
+        wait { reader.page.title == "original" && !reader.page.isLoading }
+        func checkVisibleLink(_ expected: URL) {
+            precondition(reader.committedURL == expected)
+            reader.copyLink(to: clipboard)
+            precondition(clipboard.string(forType: .string) == expected.absoluteString)
+        }
+        checkVisibleLink(original)
+        let anchor = URL(string: "https://original.invalid/#anchor")!
+        reader.show(anchor)
+        checkVisibleLink(original)
+        wait { reader.page.url == anchor && !reader.page.isLoading }
+        checkVisibleLink(anchor)
+        for (script, path) in [("location.hash = 'next'", "#next"),
+                               ("history.pushState({}, '', '/second')", "second"),
+                               ("history.replaceState({}, '', '/third')", "third"),
+                               ("history.back()", "#next")] {
+            let expected = URL(string: path, relativeTo: original)!.absoluteURL
+            reader.page.evaluateJavaScript(script)
+            wait { reader.page.url == expected && !reader.page.isLoading }
+            checkVisibleLink(expected)
+        }
+        // Navigation policy rejects this scheme without making a network request.
+        let visible = URL(string: "https://original.invalid/#next")!
+        reader.show(URL(string: "blocked://other.invalid/")!)
+        checkVisibleLink(visible)
+        wait { !reader.page.isLoading }
+        checkVisibleLink(visible)
+        let failed = URL(string: "https://failed.invalid/target")!
+        let failure = URLError(.cannotConnectToHost, userInfo: [NSURLErrorFailingURLErrorKey: failed])
+        reader.webView(reader.page, didFailProvisionalNavigation: nil, withError: failure)
+        checkVisibleLink(visible)
+        precondition(reader.retryURL == failed)
+        reader.webView(reader.page, didFailProvisionalNavigation: nil, withError: URLError(.cancelled))
+        precondition(reader.retryURL == failed)
+        reader.page.loadSimulatedRequest(URLRequest(url: original), responseHTML: "<title>recovered</title>")
+        wait { reader.page.title == "recovered" && !reader.page.isLoading }
+        checkVisibleLink(original)
+        precondition(reader.retryURL == nil)
+        print("WKWebView packaged readers passed: 100 + 100 + 3, unchanged cache, social origin, visible links")
     }
 }

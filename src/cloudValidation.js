@@ -1,3 +1,13 @@
+export function validateAmounts(items) {
+  let total = 0;
+  for (const { price, quantity } of items) {
+    const subtotal = price * quantity;
+    total += subtotal;
+    if (!Number.isSafeInteger(subtotal) || !Number.isSafeInteger(total))
+      throw Object.assign(Error("金额超限，请检查价格和数量"), { status: 400 });
+  }
+}
+
 export function validateTable(table, event = "C109", sheets = true) {
   const invalid = (message) => {
     throw Object.assign(Error(message), { status: 400 });
@@ -33,4 +43,5 @@ export function validateTable(table, event = "C109", sheets = true) {
     )
       invalid("请检查已购数量");
   }
+  validateAmounts(table.items);
 }

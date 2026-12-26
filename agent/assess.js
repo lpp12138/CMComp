@@ -1,17 +1,38 @@
 const editions =
-  /(?<![a-z0-9東东西南])(?:cm?|comic\s*market|コミ(?:ケ|ックマーケット))\s*(\d{2,3})(?![\dab])/gi;
+  /(?<![a-z0-9東东西南])(?:cm?|comic\s*market|コミ(?:ケット|ケ|ックマーケット))\s*(\d{2,3})(?![\dab])/gi;
 const officialImage = { x: "pbs.twimg.com", bsky: "cdn.bsky.app" };
 
+const menuLabel = /(?:お?品(?:書き?|がき)|お?しながき|価格表)/u;
+const unavailable =
+  /(?:品書き?|品がき|しながき|価格表)[^。！？\n]{0,24}?(?:はまだ|は後日|はなし|は無し|作(?:って|り)ません|作れません|作る余裕(?:が)?(?:無い|ない)|準備中|作成中|未完成|予告)/u;
+
+export function evidence(post) {
+  const body = (post.text || "")
+    .normalize("NFKC")
+    .replace(/https?:\/\/\S+/g, " ");
+  return { body, labels: [...body.matchAll(editions)].map((m) => m[1]) };
+}
+
+// Rank for display and the limited judge batch only. Never grant write
+// permission just because a candidate is the best of a weak set.
+export function menuRank(post, booth, event) {
+  const edition = /^C(\d{2,3})$/i.exec(event)?.[1];
+  const { body, labels } = evidence(post);
+  if (conflictingMenu(post, booth) || unavailable.test(body)) return 0;
+  if (edition && labels.length && !labels.includes(edition)) return 1;
+  if (!edition || !labels.includes(edition)) return 2;
+  return menuLabel.test(body) ? 4 : 3;
+}
+
 function assess(post, edition, site, shared) {
-  const body = post.text.normalize("NFKC").replace(/https?:\/\/\S+/g, " ");
-  const labels = [...body.matchAll(editions)].map((m) => m[1]);
+  const { body, labels } = evidence(post);
   let reason = "";
   if (!edition || !labels.includes(edition)) reason = "未确认当前届次";
   else if (labels.some((n) => n !== edition)) reason = "同时提及其他届次";
-  else if (!/(?:お?品(?:書き?|がき)|お?しながき|価格表)/u.test(body))
-    reason = "未明确标明品书或价格表";
+  else if (!menuLabel.test(body)) reason = "未明确标明品书或价格表";
   else if (
-    /予定|予告|準備中|作成中|未完成|仮版|後日|これから|まだ|間に合|後ほど|過去|前回|去年|中止|撤回|誤り|間違|訂正|訂正版|修正|お詫び|委託|ありません|ではな|出せ|遅れ|RT\s*@/iu.test(
+    unavailable.test(body) ||
+    /予定|予告|準備中|作成中|未完成|暫定|仮版|後日|これから|まだ|間に合|後ほど|過去|前回|去年|中止|撤回|誤り|間違|訂正|訂正版|修正|お詫び|委託|ありません|ではな|出せ|遅れ|RT\s*@/iu.test(
       body,
     )
   )
@@ -77,11 +98,16 @@ const compact = (s) => (s || "").normalize("NFKC").replace(/[\sー‐‑–−-]
 const desk = (b) =>
   compact(b.space).match(/([A-Za-zぁ-んァ-ヶ])0*(\d{1,3})(ab|a|b)?$/u);
 
-export function conflictingMenu(post, booth) {
-  const text = (post.text || "")
+function deskText(text) {
+  return text
     .normalize("NFKC")
     .replace(/https?:\/\/\S+/g, " ")
-    .replace(editions, " ");
+    .replace(editions, " ")
+    .replace(/[「『“"‘]([A-Za-zぁ-んァ-ヶ])[」』”"’](?:ブロック)?/gu, "$1");
+}
+
+export function conflictingMenu(post, booth) {
+  const text = deskText(post.text || "");
   for (const [, day] of text.matchAll(/(?:第?([123一二三])日目|初日)/gu)) {
     const n = day ? Number(day) || " 一二三".indexOf(day) : 1;
     if (booth.day && n !== Number(booth.day)) return true;
@@ -98,14 +124,27 @@ export function conflictingMenu(post, booth) {
   const target = desk(booth);
   if (!target) return false;
   const [, block, num, side] = target;
-  for (const [, letter, no, suffix] of text.matchAll(
-    /(?<![A-Za-z])([A-Za-zぁ-んァ-ヶ])[\sー‐‑–−-]*0*(\d{1,2})(ab|a|b)?(?![0-9a-z])/gu,
+  // A numbered hall plus a hyphenated desk identifies a block even
+  // without an a/b suffix. Bare paper sizes such as B5 are ambiguous.
+  for (const [, letter] of text.matchAll(
+    /[東东西南]\s*\d+\s*(?:(?:ホール|館|馆)\s*)?([A-Za-zぁ-んァ-ヶ])\s*[ー‐‑–−-]\s*\d{1,2}(?![0-9A-Za-z])/gu,
   )) {
-    if (letter === block && Number(no) !== Number(num)) return true;
-    if (
+    if (letter !== block) return true;
+  }
+  for (const [, letter, no, rawSide] of text.matchAll(
+    /(?<![A-Za-z])([A-Za-zぁ-んァ-ヶ])[\sー‐‑–−-]*0*(\d{1,2})([aA][bB]|[aAbB])?(?![0-9A-Za-z])/gu,
+  )) {
+    const suffix = rawSide?.toLowerCase();
+    if (suffix && letter !== block) return true;
+    if (letter === block) {
+      if (
+        Number(no) !== Number(num) ||
+        (side && suffix && !suffix.includes(side))
+      )
+        return true;
+    } else if (
       Number(no) === Number(num) &&
-      (letter.toLowerCase() === block.toLowerCase() || suffix) &&
-      (letter !== block || (side && suffix && !suffix.includes(side)))
+      letter.toLowerCase() === block.toLowerCase()
     )
       return true;
   }
@@ -118,7 +157,7 @@ export function exactMenu(post, booth, event) {
   const edition = /^C(\d{2,3})$/i.exec(event)?.[1];
   const name = compact(booth.name).toLowerCase();
   const space = desk(booth);
-  const text = compact(post.text.replace(/https?:\/\/\S+/g, " "));
+  const text = compact(deskText(post.text));
   if (
     !edition ||
     !name ||
@@ -130,7 +169,9 @@ export function exactMenu(post, booth, event) {
   const [, block, num, side] = space;
   const suffix =
     side === "a" ? "a(?:b)?" : side === "b" ? "a?b" : side || "(?:ab|a|b)?";
-  if (!new RegExp(block + "0*" + num + suffix + "(?![0-9ab])", "u").test(text))
+  if (
+    !new RegExp(block + "0*" + num + suffix + "(?![0-9aAbB])", "u").test(text)
+  )
     return false;
   // Check the same edition, correction and source rules as for single photos.
   const check = assess(

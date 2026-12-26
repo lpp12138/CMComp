@@ -696,3 +696,134 @@ for (const mode of ["reorder", "quantity", "unchanged"])
     if (mode === "quantity") assert.equal(after[0][1], 8);
     else assert.ok(after.some(([name]) => name === "新刊2"));
   });
+
+test("103 quantity writes exclude progress and notes even if edited during setValues", () => {
+  const { ctx, get, send } = setup();
+  ctx.CMCompSetup();
+  const rows = encodeRows(demand("Demo"), "alice");
+  const expected = send({
+    action: "write",
+    expected: send().members[0].sha,
+    rows,
+  }).members[0].sha;
+  const sheet = get("CM·alice");
+  const range = sheet.getRange.bind(sheet);
+  const writes = [];
+  sheet.getRange = (...args) => {
+    const r = range(...args);
+    const write = r.setValues;
+    r.setValues = (values) => {
+      writes.push(args);
+      range(2, 8).setValues([["已购买"]]);
+      range(2, 14).setValues([["摊位备注"]]);
+      range(2, 18).setValues([["进度备注"]]);
+      return write.call(r, values);
+    };
+    return r;
+  };
+  rows[0][6]++;
+  const result = send({ action: "write", expected, rows }).members[0];
+  assert.deepEqual(writes, [[2, 7, 1, 1]]);
+  assert.equal(result.rows[0][6], 3);
+  assert.equal(result.rows[0][7], "已购买");
+  assert.equal(result.rows[0][13], "摊位备注");
+  assert.equal(result.rows[0][17], "进度备注");
+});
+
+test("103 preflight detects an intervening manual edit before deleting rows", () => {
+  const { ctx, get, send } = setup();
+  ctx.CMCompSetup();
+  const rows = encodeRows(demand("Demo"), "alice");
+  const expected = send({
+    action: "write",
+    expected: send().members[0].sha,
+    rows,
+  }).members[0].sha;
+  const sheet = get("CM·alice");
+  const flush = ctx.SpreadsheetApp.flush;
+  ctx.SpreadsheetApp.flush = () => {
+    ctx.SpreadsheetApp.flush = flush;
+    sheet.getRange(2, 18).setValues([["现场修改"]]);
+    flush();
+  };
+  assert.equal(send({ action: "write", expected, rows: [] }).code, "CONFLICT");
+  assert.equal(sheet.getRange(2, 18).getValues()[0][0], "现场修改");
+  assert.equal(sheet.getRange(3, 16).getValues()[0][0], "2");
+});
+
+test("103 onEdit follows the booth and product IDs across a locked reorder", () => {
+  const { ctx, get, send } = setup();
+  ctx.CMCompSetup();
+  const rows = encodeRows(demand("Demo"), "alice");
+  assert.ok(
+    send({ action: "write", expected: send().members[0].sha, rows }).ok,
+  );
+  const sheet = get("CM·alice");
+  const range = sheet.getRange(2, 18);
+  range.setValues([["'=现场备注"]]);
+  const lock = ctx.LockService.getScriptLock();
+  const acquire = lock.tryLock;
+  lock.tryLock = () => {
+    lock.tryLock = acquire;
+    sheet.getRange(2, 1, 2, 26).setValues(rows.slice().reverse());
+    return acquire();
+  };
+  ctx.onEdit({ range });
+  const after = send({ action: "read" }).members[0].rows;
+  assert.equal(after[0][17], "");
+  assert.equal(after[0][25], "");
+  assert.equal(after[1][15], "1");
+  assert.equal(after[1][17], "=现场备注");
+  assert.match(after[1][25], /^表格用户-/);
+});
+
+test("102 damaged existing sheet cannot be erased even with the current SHA", () => {
+  const { ctx, get, send } = setup();
+  ctx.CMCompSetup();
+  const rows = encodeRows(demand("Demo"), "alice");
+  assert.ok(
+    send({ action: "write", expected: send().members[0].sha, rows }).ok,
+  );
+  const sheet = get("CM·alice");
+  sheet.getRange(2, 5).setValues([[""]]);
+  const expected = send({ action: "read" }).members[0].sha;
+  assert.equal(send({ action: "write", expected, rows: [] }).code, "CONFLICT");
+  assert.equal(sheet.getRange(2, 16).getValues()[0][0], "1");
+  sheet
+    .getRange(2, 1, 2, 26)
+    .setValues(
+      encodeRows({ ...demand("Demo"), items: [] }, "alice").concat([
+        Array(26).fill(""),
+      ]),
+    );
+  assert.ok(
+    send({
+      action: "write",
+      expected: send({ action: "read" }).members[0].sha,
+      rows: [],
+    }).ok,
+  );
+});
+
+test("103 manual note survives a simultaneous scripted progress update", () => {
+  const { ctx, get, send } = setup();
+  ctx.CMCompSetup();
+  const rows = encodeRows(demand("Demo"), "alice");
+  assert.ok(send({ action: "write", expected: send().members[0].sha, rows }).ok);
+  const sheet = get("CM·alice");
+  const range = sheet.getRange(2, 18);
+  range.setValues([["现场备注"]]);
+  const lock = ctx.LockService.getScriptLock();
+  const acquire = lock.tryLock;
+  lock.tryLock = () => {
+    lock.tryLock = acquire;
+    sheet.getRange(2, 8).setValues([["已购买"]]);
+    sheet.getRange(2, 18, 1, 2).setValues([["脚本备注", "2099-01-01T00:00:00Z"]]);
+    return acquire();
+  };
+  ctx.onEdit({ range });
+  const after = send({ action: "read" }).members[0].rows;
+  assert.equal(after[0][7], "已购买");
+  assert.equal(after[0][17], "现场备注");
+  assert.ok(Date.parse(after[0][18]) > Date.parse("2099-01-01T00:00:00Z"));
+});

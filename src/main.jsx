@@ -1,27 +1,40 @@
-import { crossSocial } from "./crossSocial.js";
 import { markInk } from "./markColor.js";
+import { discoveryProfile } from "./chatDiscovery.js";
 import { boothKey } from "./tables.js";
 import { teamInvitation } from "./teamEndpoint.js";
 import { boothHall, hallForSave } from "./boothHall.js";
+import { BoothSearchInput } from "./BoothSearchInput.jsx";
+import { bindAndroidBack } from "./androidBack.js";
 import { LinkPreview } from "./LinkPreview.jsx";
 import { ImagePreview, usePreview } from "./ImagePreview.jsx";
+import { imageUpgradeBlocked, subscribeImageUpgrade } from "./offline.js";
 import { cacheMenuImage, useMenuImage } from "./menuCache.js";
+import { hasSeenMenu, loadMenuSeen } from "./menuSeen.js";
 import { menuProvider, scanMenusAI } from "./menuSearch.js";
 import "./webview.js";
 import { supportsWebSearch } from "../agent/webSearch.js";
 import { Art } from "./Art.jsx";
+import { MapListRows } from "./MapListRows.jsx";
+import { MenuGridRows } from "./MenuGridRows.jsx";
 import { useVisibleCuts } from "./useVisibleCuts.js";
 import { indexCuts, attachCuts } from "./mapCuts";
 import { inLibrary } from "./library";
 import { activeEvent, events, eventKey, dayNumbers } from "./events.js";
-import { tr, syncLanguage, localDate, wikiUrl } from "./i18n.js";
+import { tr, prepareLanguage, syncLanguage, localDate, wikiUrl } from "./i18n.js";
 import { applyAppearance } from "./Preferences.jsx";
+import {
+  loadCirclePreferences,
+  saveCirclePreferences,
+} from "./circlePreferences.js";
 import { TeamDirectory } from "./TeamDirectory.jsx";
 import { Totals, InlineNote, BoothOrder } from "./Shopping.jsx";
 import { purchaseRows } from "./purchaseExport.js";
-import { orderLines, purchasedQuantity } from "./shopping.js";
+import { purchaseAction, purchasedQuantity } from "./shopping.js";
+import { useOrderView } from "./useOrderView.js";
 import { CircleRefresh } from "./Buyer.jsx";
 import { SocialLinks } from "./MenuReader.jsx";
+import { DirectoryNeighbors } from "./DirectoryNeighbors.jsx";
+import { crossSocial } from "./crossSocial.js";
 import { useFavoriteSync } from "./useFavoriteSync.js";
 import { useTeamList } from "./useTeamList.js";
 import {
@@ -31,7 +44,7 @@ import {
 } from "./circleSync.js";
 
 import { Progress } from "./Progress.jsx";
-import { Companies } from "./Companies.jsx";
+import { Companies, CompanyMapLink } from "./Companies.jsx";
 import { withCompanyArt } from "./companyArt.js";
 import { useCompanies } from "./useCompanies.js";
 import { displayCompany, sameCompany, missingCompanies } from "./companies.js";
@@ -45,16 +58,15 @@ import {
   pages as staticBuild,
   discoverModelTransport,
 } from "./runtime.js";
-import { probeExtension } from "./browserTools.js";
+import { probeExtensionStatus } from "./browserTools.js";
 import { ChatLauncher } from "./ChatLauncher.jsx";
-import { AgentChat } from "./AgentChat.jsx";
+import "./agent-chat.css";
 import React, { useEffect, useState, useRef } from "react";
 import { createRoot } from "react-dom/client";
 import {
   Map as MapIcon,
   PanelRightClose,
   PanelRightOpen,
-  Ellipsis,
   Building2,
   Sparkles,
   List,
@@ -82,13 +94,15 @@ import {
   Circle,
   CircleMinus,
   CheckCircle2,
+  CircleAlert,
+  Info,
 } from "lucide-react";
 import { importCatalog, personalApi } from "./personal";
 import BatchItems from "./BatchItems";
 import MenuReader from "./MenuReader";
 import Venue from "./Venue";
 import { PrintMap } from "./PrintMap.jsx";
-import { halls, locate, c109, boothMatches, resolveSpace } from "./layout";
+import { halls, locate, c109, boothMatcher, resolveSpace } from "./layout";
 import {
   api as request,
   teamRoot,
@@ -101,8 +115,9 @@ import {
 import "./style.css";
 import "./next.css";
 import "./field.css";
-import { Circles } from "./Circles.jsx";
+import { Circles, revealDirectoryFocus } from "./Circles.jsx";
 import { LocalSettings } from "./LocalSettings.jsx";
+import { useSettingsReturn } from "./useSettingsReturn.js";
 import { canExpand, findWords } from "./queryExpansion.js";
 import { boothQuery, searchCircles } from "./discovery.js";
 import MenusScan from "./MenusScan.jsx";
@@ -138,6 +153,8 @@ const loadingTeam = {
   items: [],
   maps: {},
 };
+const spaceOrder = new Intl.Collator("ja", { numeric: true });
+const emptyAliases = [];
 const modeKey = eventKey("cmcomp.mode");
 const shortcut = new URLSearchParams(location.search).get("open");
 function getSession() {
@@ -351,6 +368,20 @@ function MenuPoster({ b }) {
 }
 
 function App() {
+  const [checkingTransport, setCheckingTransport] = useState(desktop);
+  useEffect(() => {
+    if (desktop) discoverModelTransport().then(() => setCheckingTransport(false));
+  }, []);
+  const upgradeBlocked = React.useSyncExternalStore(
+    subscribeImageUpgrade,
+    imageUpgradeBlocked,
+    () => false,
+  );
+  const upgradeNotice = upgradeBlocked && (
+    <div className="toast" role="alert">
+      {tr("请关闭其他 CMComp 标签页或窗口，图片缓存将自动继续升级。")}
+    </div>
+  );
   const [{ preference, language }, updateLanguage] = useState(syncLanguage);
   useEffect(() => {
     document.documentElement.lang = language;
@@ -363,7 +394,7 @@ function App() {
         e.key === "cmcomp.lang" ||
         e.key === null
       )
-        updateLanguage(syncLanguage());
+        prepareLanguage().then(() => updateLanguage(syncLanguage()));
     }
     window.addEventListener("languagechange", refresh);
     window.addEventListener("storage", refresh);
@@ -423,6 +454,7 @@ function App() {
     [prefill, setPrefill] = useState(null),
     [edit, setEdit] = useState(null),
     [offline, setOffline] = useState(false),
+    [savedRefreshFailed, setSavedRefreshFailed] = useState(false),
     [orderQuery, setOrderQuery] = useState(""),
     [remainingOnly, setRemainingOnly] = useState(false),
     [mine, personal] = useState(false),
@@ -455,16 +487,48 @@ function App() {
     busy || modal === "发布我的表格" || modal === "GitHub 队伍",
   );
   const [chat, openChat] = useState(false);
+  const [AgentChat, setAgentChat] = useState(null);
+  useEffect(() => {
+    if (!chat || AgentChat) return;
+    let active = true;
+    import("./AgentChat.jsx").then(
+      (module) => {
+        if (active) setAgentChat(() => module.AgentChat);
+      },
+      () => {
+        if (!active) return;
+        openChat(false);
+        notify("助手加载失败，请刷新页面后重试", "error");
+      },
+    );
+    return () => {
+      active = false;
+    };
+  }, [chat, AgentChat]);
   const setMini = React.useCallback(
     (mini) => openChat(mini ? "mini" : true),
     [],
   );
   const [connected, online] = useState(navigator.onLine);
-  const [extension, detected] = useState(null);
+  const [extensionStatus, detected] = useState();
+  const extension =
+    extensionStatus === undefined ? null : !!extensionStatus?.enabled;
   useEffect(() => {
+    let probe;
     function refresh() {
       online(navigator.onLine);
-      if (!nativeCatalog) probeExtension().then(detected);
+      if (nativeCatalog) return;
+      probe?.abort();
+      probe = new AbortController();
+      const { signal } = probe;
+      probeExtensionStatus(signal).then(
+        (status) => {
+          if (!signal.aborted) detected(status);
+        },
+        (error) => {
+          if (!signal.aborted) detected({ probeError: error.message });
+        },
+      );
     }
     refresh();
     window.addEventListener("online", refresh);
@@ -472,6 +536,7 @@ function App() {
     window.addEventListener("focus", refresh);
     window.addEventListener("cmcomp-extension", refresh);
     return () => {
+      probe?.abort();
       window.removeEventListener("online", refresh);
       window.removeEventListener("offline", refresh);
       window.removeEventListener("focus", refresh);
@@ -482,7 +547,7 @@ function App() {
     activeEvent() === "C109" &&
     isLocal &&
     connected &&
-    (nativeCatalog || !!extension);
+    (nativeCatalog || !!(extension && extensionStatus.directoryPages));
   function gitUpdated(next, message) {
     setGit(next);
     gitMode(true);
@@ -546,7 +611,7 @@ function App() {
       else await task();
     } catch (error) {
       if (sameDialog()) fail(error.message);
-      else notify(error.message);
+      else notify(error.message, "error");
     } finally {
       setSheetTask(false);
       sheetLock.current = false;
@@ -650,6 +715,8 @@ function App() {
   const companyFeed = useCompanies(
     canBrowse,
     page === 5 && modal !== "Circle.ms",
+    workspace.booths,
+    currentPersonal,
   );
   const t = React.useMemo(
     () => ({
@@ -669,23 +736,18 @@ function App() {
     [workspace, canBrowse, favorites.errors, companyFeed.frame],
   );
   const [options, configureAgent] = useState(settings);
-  const [prefs, setPrefs] = useState(() => {
-    try {
-      return JSON.parse(localStorage["cmcomp.preference"]) || { learn: true };
-    } catch {
-      return { learn: true };
-    }
-  });
+  const [prefs, setPrefs] = useState(loadCirclePreferences);
+  const [prefsUnsaved, setPrefsUnsaved] = useState(false);
   const [criteria, criteriaChange] = useState({});
   const [bridgeStatus, setStatus] = useState("未开启");
-  const [returnPage, rememberPage] = useState(0);
+  const settingsReturn = useSettingsReturn(page, go);
   const invoke = useRef();
   const [settingsTab, setSettingsTab] = useState("model");
   function settingsPage() {
     setSettingsTab(
       sessionStorage["cmcomp.googleSetup"] === "1" ? "connections" : "model",
     );
-    if (page !== 4) rememberPage(page);
+    settingsReturn.rememberPage();
     open("");
     go(4);
     window.scrollTo(0, 0);
@@ -696,13 +758,13 @@ function App() {
     configureAgent(next);
     notify("已保存本地设置");
   }
-  function scan(booths, signal, mode, progress) {
+  function scan(booths, signal, mode, progress, request = agentRequest) {
     return scanMenusAI(
       booths,
       t.event,
       options,
       signal,
-      agentRequest,
+      request,
       scanSocial,
       mode,
       progress,
@@ -721,13 +783,16 @@ function App() {
     isLocal,
     viewGit,
     scan,
+    menuWorkers: globalThis.cmcompNativeLinks ? 3 : 1,
     capabilities: {
       catalog: canBrowse,
       webSearch: connected && supportsWebSearch(options),
       scan: connected,
+      menuAgent: !!globalThis.cmcompNativeLinks,
       starredCuts: isLocal && options.starredCuts === true,
     },
     modelSettings: () => options,
+    profileForChat: canBrowse && c109(t.event) ? (row,signal)=>discoveryProfile(row, agentRequest,signal) : undefined,
     searchOfficial: (query, selectedDay, signal) =>
       feed.searchForChat(query, selectedDay, signal),
     writable: options.writable,
@@ -785,12 +850,17 @@ function App() {
       ctrl.abort();
     };
   }, [expandLocal, typedQuery, options, currentExpansion]);
-  const aliases = currentExpansion?.words ?? [];
+  const aliases = currentExpansion?.words ?? emptyAliases;
   const expansionStatus = expandLocal
     ? (currentExpansion?.status ?? "正在扩展搜索词…")
     : "";
+  const [detailOrder, setDetailOrder] = useState(null);
+  const directoryDetail = page === 3 && modal === "摊位详情" && !!detailOrder;
+  useEffect(() => {
+    if (!directoryDetail && detailOrder) setDetailOrder(null);
+  }, [directoryDetail, detailOrder]);
   const feed = useFeed(
-    canBrowse && page === 3 && !modal && !!team,
+    canBrowse && page === 3 && (!modal || directoryDetail) && !!team,
     t.booths,
     load,
     options,
@@ -801,26 +871,34 @@ function App() {
   // Browser grants end when the tab closes. Keep a saved directory usable
   // before reconnecting, while explicit local filters still search all records.
   const cachedDirectory =
-    !canBrowse && !nativeCatalog && isLocal && page === 3 &&
-    activeEvent() === "C109" && !!feed.pageSize && !feed.keyword &&
-    feed.rows.length > 0 &&
-    Object.entries(criteria).every(([key, value]) =>
-      !value || (key === "day" && value === feed.day),
+    !canBrowse &&
+    isLocal &&
+    page === 3 &&
+    activeEvent() === "C109" &&
+    (feed.rows.length > 0 || feed.hasMoreCached()) &&
+    (criteria.day || 0) === feed.day &&
+    (criteria.query || "").trim() === feed.applied &&
+    Object.entries(criteria).every(
+      ([key, value]) => !value || key === "day" || key === "query",
     );
-  const circles = canBrowse || cachedDirectory
-    ? feed.rows
-    : page === 3 && (nativeCatalog || extension !== null || !connected)
-      ? searchCircles(t.booths, t.items, criteria, prefs, aliases)
-      : [];
-  if (directoryFilter.order === "space")
-    circles.sort(
-      (a, b) =>
-        a.day - b.day ||
-        halls.indexOf(a.hall) - halls.indexOf(b.hall) ||
-        a.space.localeCompare(b.space, "ja", { numeric: true }),
-    );
-  if (directoryFilter.order === "name")
-    circles.sort((a, b) => a.name.localeCompare(b.name, "ja"));
+  const localDirectory =
+    page === 3 && !canBrowse && !cachedDirectory &&
+    (nativeCatalog || extension !== null || !connected);
+  const localCircles = React.useMemo(() => {
+    if (!localDirectory) return [];
+    const rows = searchCircles(t.booths, t.items, criteria, prefs, aliases);
+    if (criteria.order === "space")
+      rows.sort(
+        (a, b) =>
+          a.day - b.day ||
+          halls.indexOf(a.hall) - halls.indexOf(b.hall) ||
+          spaceOrder.compare(a.space, b.space),
+      );
+    if (criteria.order === "name")
+      rows.sort((a, b) => a.name.localeCompare(b.name, "ja"));
+    return rows;
+  }, [localDirectory, t.booths, t.items, criteria, prefs, aliases]);
+  const circles = canBrowse || cachedDirectory ? feed.rows : localCircles;
   const [officialEdit, setOfficialEdit] = useState(null);
   function favorite(v) {
     if (busy) return;
@@ -886,6 +964,7 @@ function App() {
     change(5);
   }
   function navTo(n) {
+    if (n === 3 && page === 3) return;
     if (n === 6) return showTeam();
     if (!isLocal && (n === 3 || n === 1)) switchTo(local);
     change(n);
@@ -987,17 +1066,7 @@ function App() {
     return entries;
   }, [t.items]);
   function seenOn(date) {
-    try {
-      return new Set(
-        JSON.parse(
-          localStorage[
-            "cmcomp.reader." + t.id + ":" + date + "." + date + ".seen"
-          ] || "[]",
-        ),
-      );
-    } catch {
-      return new Set();
-    }
+    return loadMenuSeen("cmcomp.reader." + t.id + ":" + date + "." + date);
   }
   const seen = React.useMemo(() => seenOn(day), [page, day, t.id]);
   const enrichBooth = (v) => ({
@@ -1009,7 +1078,7 @@ function App() {
     hasItems: entries.has(v.id),
     quantity: (entries.get(v.id) || []).reduce((n, i) => n + i.quantity, 0),
     team: !isLocal || sharingList.shared(v),
-    seen: seen.has(v.id),
+    seen: hasSeenMenu(seen, v),
   });
   const printDays = React.useMemo(
     () =>
@@ -1020,7 +1089,7 @@ function App() {
               const viewed = seenOn(n);
               const booths = [...t.booths, ...companies]
                 .filter((v) => v.day === n)
-                .map((v) => ({ ...enrichBooth(v), seen: viewed.has(v.id) }));
+                .map((v) => ({ ...enrichBooth(v), seen: hasSeenMenu(viewed, v) }));
               return [
                 n,
                 { booths, rows: purchaseRows(t, n), imageUrl: t.maps?.[n] },
@@ -1029,29 +1098,55 @@ function App() {
           ),
     [page, t, companies, entries, isLocal, sharingList.sharedBooths],
   );
-  const currentHalls = [...new Set(todays.map((v) => v.hall))].sort(
-    (a, b) => halls.indexOf(a) - halls.indexOf(b),
-  );
-  const filtered = (rows) =>
-    rows.filter(
-      (b) =>
-        (!hallFilter || b.hall === hallFilter) &&
-        (!quick ||
-          (quick === "note"
-            ? b.note || b.circleNote
-            : quick === "menu"
-              ? b.imageUrl || b.menuUrl
-              : entries.has(b.id) && b.progress !== "bought")) &&
-        (!color || b.color === color) &&
-        (!stars || b.marked) &&
-        boothMatches(b, query),
-    );
-  const list = filtered(
-    page === 0 && query
-      ? [...todays, ...extra]
-      : page === 1
-        ? todays.filter((v) => !isLocal || inLibrary(v, entries.has(v.id)))
-        : todays,
+  const hallCounts = React.useMemo(() => {
+    const counts = new Map();
+    for (const { hall } of todays)
+      counts.set(hall, (counts.get(hall) || 0) + 1);
+    return [...counts].sort(([a], [b]) => halls.indexOf(a) - halls.indexOf(b));
+  }, [todays]);
+  const hasListFilters = !!(query || stars || hallFilter || quick || color);
+  const { list, mapRows, listTotal } = React.useMemo(() => {
+    const matches = boothMatcher(query);
+    const include = (b) =>
+      (!hallFilter || b.hall === hallFilter) &&
+      (!quick ||
+        (quick === "note"
+          ? b.note || b.circleNote
+          : quick === "menu"
+            ? b.imageUrl || b.menuUrl
+            : entries
+                .get(b.id)
+                ?.some(
+                  (item) => purchasedQuantity(item, b) < item.quantity,
+                ))) &&
+      (!color || b.color === color) &&
+      (!stars || b.marked) &&
+      matches(b);
+    let listTotal = 0;
+    const rows = todays.filter((v) => {
+      if (page === 1 && isLocal && !inLibrary(v, entries.has(v.id))) return false;
+      listTotal++;
+      return include(v);
+    });
+    if (page !== 0) return { list: rows, listTotal };
+    const mapRows = rows.concat(extra.filter(include));
+    if (query) listTotal += extra.length;
+    return { list: query ? mapRows : rows, mapRows, listTotal };
+  }, [
+    todays,
+    extra,
+    page,
+    isLocal,
+    entries,
+    query,
+    hallFilter,
+    quick,
+    color,
+    stars,
+  ]);
+  const venueBooths = React.useMemo(
+    () => mapRows?.map(enrichBooth),
+    [mapRows, entries, isLocal, sharingList.sharedBooths, seen],
   );
   const [updating, setUpdating] = useState(null);
   const [socialFailure, setSocialFailure] = useState(null);
@@ -1113,6 +1208,7 @@ function App() {
     [readSocial],
   );
   function showOnMap(v) {
+    if (v.corporate && !locate(v)) return directoryOpen(v);
     tell("");
     date(v.day);
     go(0);
@@ -1146,38 +1242,37 @@ function App() {
       ctrl.abort();
     };
   }, [canBrowse, modal, b?.id, b?.webId, b?.space, b?.day, b?.corporate, inspectSocial, socialRefresh]);
-  const groups = todays.flatMap((booth) => {
-    const rows = (entries.get(booth.id) || []).filter(
-      (i) => !mine || i.requesterId === t.me.id,
-    );
-    return rows.length
-      ? [
-          {
-            booth,
-            rows,
-            total: rows.reduce((n, i) => n + i.quantity * i.price, 0),
-          },
-        ]
-      : [];
-  });
+  const groups = React.useMemo(
+    () =>
+      page !== 2
+        ? []
+        : todays.flatMap((booth) => {
+            const rows = (entries.get(booth.id) || []).filter(
+              (i) => !mine || i.requesterId === t.me.id,
+            );
+            return rows.length
+              ? [
+                  {
+                    booth,
+                    rows,
+                    total: rows.reduce((n, i) => n + i.quantity * i.price, 0),
+                  },
+                ]
+              : [];
+          }),
+    [page, todays, entries, mine, t.me.id],
+  );
   function clearOrdersFilter() {
     setOrderQuery("");
     setRemainingOnly(false);
   }
   useEffect(clearOrdersFilter, [day, t.id, t.me.id]);
-  const term = orderQuery.trim().normalize("NFKC").toLowerCase();
-  const shownOrders =
-    page === 2
-      ? groups.flatMap(({ booth, rows }) => {
-          const lines = orderLines(
-            rows,
-            booth,
-            term && !boothMatches(booth, orderQuery.trim()) ? term : "",
-            remainingOnly,
-          );
-          return lines.rows.length ? [{ booth, ...lines }] : [];
-        })
-      : [];
+  const { term, shownOrders } = useOrderView(
+    page,
+    groups,
+    orderQuery,
+    remainingOnly,
+  );
   const paid = groups.filter((g) => g.booth.progress === "bought");
   const totalPrice = (rows) => yen(rows.reduce((n, g) => n + g.total, 0));
   function progressControl(booth) {
@@ -1227,12 +1322,15 @@ function App() {
   function need(m) {
     open(team ? m : "创建队伍");
   }
-  function reset() {
+  function clearListFilters() {
     search("");
     filter(false);
     setColor(0);
     byHall("");
     setQuick("");
+  }
+  function reset() {
+    clearListFilters();
     select("");
     place(false);
     focusBooth(null);
@@ -1242,6 +1340,8 @@ function App() {
     open("摊位详情");
   }
   const menuSearchField = useRef(null);
+  const gridBookmark = useRef(null);
+  const BoothRows = page === 1 && list.length > 100 ? MenuGridRows : MapListRows;
   useEffect(() => {
     if (page !== 1 || modal) return;
     function focusSearch(e) {
@@ -1297,18 +1397,19 @@ function App() {
     window.scrollTo(0, 0);
   }
   const noticeTimer = useRef();
-  function notify(msg) {
-    tell(msg);
+  function notify(msg, kind = "success") {
+    tell(msg ? { msg, kind } : "");
     clearTimeout(noticeTimer.current);
     noticeTimer.current = setTimeout(() => tell(""), 3200);
   }
-  async function load() {
+  async function load(reason) {
     const seq = ++version.current;
     try {
       const next = await api("team");
       if (version.current === seq) {
         setTeam(next);
         setOffline(false);
+        setSavedRefreshFailed(false);
       }
     } catch (e) {
       if (seq !== version.current) return;
@@ -1316,7 +1417,10 @@ function App() {
         logout();
         open("加入队伍");
         fail("请重新加入队伍");
-      } else setOffline(e.code === "TEAM_HTTPS_REQUIRED" ? "https" : true);
+      } else {
+        if (reason === "saved") setSavedRefreshFailed(true);
+        setOffline(e.code === "TEAM_HTTPS_REQUIRED" ? "https" : true);
+      }
     }
   }
   function logout() {
@@ -1330,27 +1434,73 @@ function App() {
     open("");
   }
   const root = teamRoot();
+  useEffect(() => {
+    setSavedRefreshFailed(false);
+  }, [token, root]);
   const refreshing = useRef(false);
   refreshing.current = busy;
   useEffect(() => {
     if (!token || viewGit) return;
-    load();
-    if (isLocal) {
-      const refresh = () => {
-        if (!document.hidden && !refreshing.current) load();
-      };
-      document.addEventListener("visibilitychange", refresh);
-      return () => document.removeEventListener("visibilitychange", refresh);
+    // A slow read must finish before a poll can supersede its version.
+    let pending = false;
+    async function refresh() {
+      if (pending) return;
+      pending = true;
+      try {
+        await load();
+      } finally {
+        pending = false;
+      }
     }
-    const timer = setInterval(() => {
-      if (!document.hidden && !refreshing.current) load();
-    }, 8000);
-    return () => clearInterval(timer);
+    function poll() {
+      if (!document.hidden && !refreshing.current) void refresh();
+    }
+    void refresh();
+    if (isLocal) document.addEventListener("visibilitychange", poll);
+    else window.addEventListener("online", poll);
+    const timer = isLocal ? null : setInterval(poll, 8000);
+    return () => {
+      version.current++;
+      if (isLocal) document.removeEventListener("visibilitychange", poll);
+      else {
+        window.removeEventListener("online", poll);
+        clearInterval(timer);
+      }
+    };
   }, [token, root, viewGit]);
+  const previousModal = useRef("");
   useEffect(() => {
-    if (!modal) dialog.current?.close();
-    else if (!dialog.current?.open) dialog.current?.showModal();
-  }, [modal]);
+    const node = dialog.current;
+    if (!node || previousModal.current === modal) return;
+    const previous = previousModal.current;
+    if (modal && node.open && busy) return;
+    previousModal.current = modal;
+    if (!modal) return node.close();
+    if (!node.open) return node.showModal();
+
+    // The keyed form was replaced inside the same native dialog.
+    let target;
+    if (modal === "添加物品" || modal === "编辑物品")
+      target = node.querySelector('input[name="name"]');
+    if (modal === "摊位详情") {
+      if (previous === "添加物品")
+        target = node.querySelector("[data-add-item]");
+      if (previous === "编辑物品" && edit)
+        target = node.querySelector(`[data-edit-item="${CSS.escape(edit.id)}"]`);
+    }
+    (target || node.querySelector(".dialogtitle h2"))?.focus();
+  }, [modal, busy, edit]);
+  React.useLayoutEffect(() => {
+    if (!mobile) return;
+    return bindAndroidBack(window, () => {
+      if (placing) place(false);
+      else if (page === 4) settingsReturn.back();
+      else if (page === 5) toggleCompanies();
+      else if (page !== 0) change(0);
+      else return false;
+      return true;
+    });
+  });
   async function run(action) {
     if (busy) return;
     lock(true);
@@ -1367,7 +1517,7 @@ function App() {
     if (!team) return need("");
     run(async () => {
       await writeWorkspace(path, method, data);
-      if (!viewGit) await load();
+      if (!viewGit) await load("saved");
       open(next);
     });
   }
@@ -1398,6 +1548,11 @@ function App() {
       e.nativeEvent.submitter?.value === "share-order" && canShare;
     const fields = new FormData(e.currentTarget);
     const data = Object.fromEntries(fields);
+    if (
+      (modal === "添加物品" || modal === "编辑物品") &&
+      (!data.boothId || b?.day !== day || b.id !== data.boothId)
+    )
+      return fail("请选择摊位");
     if (fields.getAll("name").some((name) => !name.trim()))
       return fail(modal.includes("物品") ? "请填写物品名" : "请填写必填信息");
     if (modal === "修改 Circle 收藏" && officialEdit) {
@@ -1491,7 +1646,7 @@ function App() {
           note: data.circleNote,
           color: +data.color,
         });
-        await load();
+        await load("saved");
         notify("已标记 " + b.name);
         open("");
         return;
@@ -1517,7 +1672,7 @@ function App() {
           existing ? "PATCH" : "POST",
           data,
         );
-        if (!viewGit) await load();
+        if (!viewGit) await load("saved");
         if (data.imageUrl) void cacheMenuImage(data.imageUrl);
         reset();
         date(data.day);
@@ -1540,22 +1695,24 @@ function App() {
             limit: +data.limit || 0,
             purchased: data.purchased === "" ? null : +data.purchased,
           });
-          if (!viewGit) await load();
+          if (!viewGit) await load("saved");
           notify("已保存到购买清单");
         } else {
           const q = fields.getAll("quantity"),
-            p = fields.getAll("price");
+            p = fields.getAll("price"),
+            limits = fields.getAll("limit"),
+            bundles = fields.getAll("bundle");
           const rows = fields.getAll("name").map((name, i) => ({
             name: name.trim(),
             quantity: +q[i],
             price: +p[i],
-            limit: +fields.getAll("limit")[i] || 0,
-            bundle: fields.getAll("bundle")[i]?.trim() || "",
+            limit: +limits[i] || 0,
+            bundle: bundles[i]?.trim() || "",
           }));
           const choice = extra.find((v) => v.id === data.boothId);
           if (choice && !isLocal) data.boothId = (await materialize(choice)).id;
           await api("items/batch", "POST", { boothId: data.boothId, rows });
-          if (!viewGit) await load();
+          if (!viewGit) await load("saved");
           if (page === 2) clearOrdersFilter();
           if (shareOrder && b && b.id === data.boothId) {
             try {
@@ -1588,7 +1745,7 @@ function App() {
         const { added: count, enriched: extra } = await importCatalog(rows);
         feed.setKeyword("");
         criteriaChange({});
-        await load();
+        await load("saved");
         notify("新增 " + count + " 个社团，补充 " + extra + " 条资料");
       } else if (modal === "批量导入") {
         const known = new Set((await api("team")).booths.map(identity));
@@ -1604,7 +1761,7 @@ function App() {
         if (rows.length) {
           const result = await api("booths/batch", "POST", { rows });
           count = result.added ?? new Set(result.booths.map(b => b.id)).size;
-          await load();
+          await load("saved");
         }
         reset();
         notify("已导入 " + count + " 个摊位，重复项已跳过");
@@ -1615,12 +1772,35 @@ function App() {
   function identity(v) {
     return isLocal ? JSON.stringify([v.name, v.day, v.hall, v.space]) : boothKey(v);
   }
-  function purchase(i) {
-    const member = t.members.find((m) => m.id === i.requesterId)?.name;
-    const v = t.booths.find((v) => v.id === i.boothId);
+  const purchaseHistory = React.useMemo(
+    () => new Map(),
+    [t.id, t.me.id, token, viewGit, root],
+  );
+  useEffect(() => {
+    if (!purchaseHistory.size) return;
+    const items = new Map(t.items.map((i) => [i.id, i]));
+    for (const [id, previous] of purchaseHistory) {
+      const item = items.get(id);
+      if (!item || item.quantity !== previous.quantity ||
+          (item.purchased ?? null) !== previous.purchased)
+        purchaseHistory.delete(id);
+    }
+  }, [t.items, purchaseHistory]);
+  const purchaseMemberNames = React.useMemo(
+    () => new Map(t.members.map((m) => [m.id, m.name])),
+    [t.members],
+  );
+  function purchase(i, v) {
+    const member = purchaseMemberNames.get(i.requesterId);
     const editable = canBuy && (!viewGit || i.requesterId === t.me.id);
     const bought = purchasedQuantity(i, v);
     const complete = bought === i.quantity;
+    const action = purchaseAction(i, v, purchaseHistory.get(i.id));
+    const hint = !complete
+      ? tr("标记此项已买齐")
+      : action.restore
+        ? tr("恢复买齐前的已购数量")
+        : tr("将此项已购数量清零");
     const Mark = complete ? CheckCircle2 : bought ? CircleMinus : Circle;
     const label = [
       member,
@@ -1637,25 +1817,21 @@ function App() {
             type="button"
             className="line-check flat"
             aria-pressed={complete ? true : bought ? "mixed" : false}
-            aria-label={label}
+            aria-label={label + " · " + hint}
             disabled={busy}
-            title={complete ? "撤销此项购买" : "标记此项已买齐"}
-            onClick={() =>
-              mutate(
-                "items/" + i.id,
-                "PATCH",
-                {
-                  purchased: complete
-                    ? v.progress === "bought"
-                      ? 0
-                      : null
-                    : v.progress === "bought"
-                      ? null
-                      : i.quantity,
-                },
-                modal,
-              )
-            }
+            title={hint}
+            onClick={() => {
+              if (!team) return need("");
+              run(async () => {
+                await writeWorkspace("items/" + i.id, "PATCH", {
+                  purchased: action.purchased,
+                });
+                if (action.previous) purchaseHistory.set(i.id, action.previous);
+                else purchaseHistory.delete(i.id);
+                if (!viewGit) await load();
+                open(modal);
+              });
+            }}
           >
             <Mark />
           </button>
@@ -1686,6 +1862,7 @@ function App() {
             type="button"
             className="flat"
             title="编辑物品"
+            data-edit-item={i.id}
             onClick={() => {
               setEdit(i);
               select(v.id);
@@ -1698,26 +1875,34 @@ function App() {
       </article>
     );
   }
-  function empty(msg) {
+  function empty() {
+    const counts = new Map();
+    if (!todays.length)
+      for (const booth of t.booths)
+        counts.set(booth.day, (counts.get(booth.day) || 0) + 1);
     return (
       <div className="empty">
         <MapPin />
-        <p>{tr(msg)}</p>
-        <button
-          onClick={() =>
-            list.length < todays.length
-              ? reset()
-              : viewGit
-                ? manageGit()
-                : need("添加摊位")
-          }
-        >
-          {list.length < todays.length
-            ? "清除筛选"
-            : viewGit
-              ? "管理表格"
-              : "添加摊位"}
-        </button>
+        <p>{counts.size ? "这一天还没有摊位" : "没有符合条件的摊位"}</p>
+        {dayNumbers(t.event).map((n) =>
+          counts.has(n) ? (
+            <button
+              key={n}
+              className="primary"
+              onClick={() => {
+                date(n);
+                reset();
+              }}
+            >
+              Day {n} · {tr("{n} 个摊位").replace("{n}", counts.get(n))}
+            </button>
+          ) : null,
+        )}
+        {!hasListFilters && (
+          <button onClick={() => (viewGit ? manageGit() : need("添加摊位"))}>
+            {viewGit ? "管理表格" : "添加摊位"}
+          </button>
+        )}
       </div>
     );
   }
@@ -1767,12 +1952,22 @@ function App() {
         )}
       </div>
     );
+  const refreshWarning = savedRefreshFailed && !viewGit && team && (
+    <div role="alert">
+      {tr("已保存，但列表刷新失败。无需再次提交。")}{" "}
+      <button type="button" disabled={busy} onClick={() => run(load)}>
+        重新加载
+      </button>
+    </div>
+  );
+  const selectedDay =
+    page === 5 ? null : page === 3 ? (canBrowse ? feed.day : criteria.day || 0) : day;
   return (
     <>
-      <header>
+      <header className={page === 3 ? "directory-header" : undefined}>
         <div className="bar">
           <div className="brand">
-            <img src={basePath + "logo.svg"} />
+            <img src={basePath + "logo.svg"} alt="" />
             CMComp
           </div>
           <nav>
@@ -1786,29 +1981,19 @@ function App() {
             ].map(([Icon, i]) => (
               <button
                 key={i}
-                className={
-                  (page === i ? "current " : "") +
-                  (i === 3 ? "optional-tab" : "")
-                }
+                className={page === i ? "current" : undefined}
+                aria-current={page === i ? "page" : undefined}
                 onClick={() => navTo(i)}
               >
                 <Icon />
                 {tr(pages[i])}
               </button>
             ))}
-            <button
-              className={
-                "more-pages " + ([3, 4].includes(page) ? "current" : "")
-              }
-              onClick={() => open("更多")}
-            >
-              <Ellipsis />
-              更多
-            </button>
           </nav>
           <div className="actions">
             <button
-              className="agent-link"
+              className={page === 4 ? "agent-link current" : "agent-link"}
+              aria-current={page === 4 ? "page" : undefined}
               title="本地设置"
               aria-label="本地设置"
               onClick={settingsPage}
@@ -1857,7 +2042,10 @@ function App() {
         </div>
       </header>
       {!chat && page !== 4 && <ChatLauncher onOpen={() => openChat(true)} />}
-      {chat && (
+      {chat && !AgentChat && (
+        <ChatLauncher busy onOpen={() => openChat(false)} />
+      )}
+      {chat && AgentChat && (
         <AgentChat
           mini={chat === "mini"}
           setMini={setMini}
@@ -1874,9 +2062,16 @@ function App() {
           onClose={() => openChat(false)}
         />
       )}
-      <main>
+      <main onFocus={page === 3 ? revealDirectoryFocus : undefined}>
         {favorites.count > 0 && (
-          <div className="favorite-status" role="status">
+          <div
+            className={
+              page === 3 && canBrowse && !favorites.failed.length
+                ? "favorite-status toast directory-sync"
+                : "favorite-status"
+            }
+            role="status"
+          >
             {favorites.syncing > 0 && (
               <span>
                 {tr("正在同步 {n} 个 Circle.ms 收藏…").replace(
@@ -1910,8 +2105,10 @@ function App() {
                 : "离线中 · 队伍修改将在恢复连接后同步"}
           </div>
         )}
+        {!modal && refreshWarning}
         {page === 4 ? (
           <LocalSettings
+            checkingTransport={checkingTransport}
             section={settingsTab}
             select={setSettingsTab}
             local={isLocal}
@@ -1921,7 +2118,7 @@ function App() {
                 const result = await personalApi("inherit", "POST", {
                   from: "C109",
                 });
-                await load();
+                await load("saved");
                 notify("已继承 " + result.count + " 个关注");
               })
             }
@@ -1930,7 +2127,7 @@ function App() {
             options={options}
             save={storeOptions}
             status={bridgeStatus}
-            onBack={() => go(returnPage)}
+            onBack={settingsReturn.back}
             onScan={viewGit ? null : () => open("从社交媒体寻找品书")}
             onExplore={canBrowse ? null : () => {
               feed.setKeyword("");
@@ -1941,7 +2138,7 @@ function App() {
             preference={preference}
             onLanguage={(value) => {
               localStorage["cmcomp.lang"] = value;
-              updateLanguage(syncLanguage());
+              prepareLanguage().then(() => updateLanguage(syncLanguage()));
             }}
           />
         ) : (
@@ -1963,16 +2160,8 @@ function App() {
                 ).map((n) => (
                   <button
                     key={n}
-                    className={
-                      page !== 5 &&
-                      (page === 3
-                        ? canBrowse
-                          ? feed.day
-                          : criteria.day || 0
-                        : day) === n
-                        ? "active"
-                        : ""
-                    }
+                    className={selectedDay === n ? "active" : ""}
+                    aria-pressed={selectedDay === n}
                     onClick={() => {
                       const target = page === 5 ? companyOrigin.current : page;
                       if (page === 5) {
@@ -1989,6 +2178,7 @@ function App() {
                         criteriaChange({ ...criteria, query, day: n });
                         return;
                       }
+                      if (n === selectedDay) return;
                       date(n);
                       reset();
                       if (target === 1) restoreLibrary(n);
@@ -2006,6 +2196,7 @@ function App() {
                       page === 5 ? "active company-tab" : "company-tab"
                     }
                     aria-pressed={page === 5}
+                    aria-current={page === 5 ? "page" : undefined}
                     onClick={toggleCompanies}
                   >
                     <Building2 size={16} />
@@ -2126,8 +2317,8 @@ function App() {
                 )}
               </div>
             </section>
-            {(offline || (error && !modal)) && (
-              <p role="alert">{offline ? "同步中断，正在重连…" : tr(error)}</p>
+            {((offline && !refreshWarning) || (error && !modal)) && (
+              <p role="alert">{offline && !refreshWarning ? "同步中断，正在重连…" : tr(error)}</p>
             )}
             {sharingList.status && (
               <p className="sync-note" role="status">
@@ -2185,7 +2376,7 @@ function App() {
                     {entries.get(v.id)?.length > 1 && (
                       <BoothOrder booth={v} rows={entries.get(v.id)} />
                     )}
-                    {(entries.get(v.id) || []).map(purchase)}
+                    {(entries.get(v.id) || []).map((i) => purchase(i, v))}
                   </div>
                 )}
               />
@@ -2230,11 +2421,20 @@ function App() {
                 }}
                 change={criteriaChange}
                 prefs={prefs}
+                prefsUnsaved={prefsUnsaved}
                 setPrefs={(v) => {
                   setPrefs(v);
-                  localStorage["cmcomp.preference"] = JSON.stringify(v);
+                  setPrefsUnsaved(!saveCirclePreferences(v));
                 }}
-                onOpen={directoryOpen}
+                onOpen={(v) => {
+                  setDetailOrder({
+                    ids: circles.map((row) => row.id),
+                    url: (canBrowse || cachedDirectory) && feed.url,
+                    day: feed.day,
+                    query: feed.applied,
+                  });
+                  directoryOpen(v);
+                }}
                 onLocate={showOnMap}
                 star={star}
                 onAdd={directoryBuy}
@@ -2303,6 +2503,7 @@ function App() {
                         scope={t.id}
                         day={day}
                         onDay={(n) => {
+                          if (n === day) return;
                           date(n);
                           reset();
                         }}
@@ -2325,12 +2526,10 @@ function App() {
                                 need("添加摊位");
                               }
                         }
-                        booths={(query
-                          ? list
-                          : [...list, ...filtered(extra)]
-                        ).map(enrichBooth)}
+                        booths={venueBooths}
                         selectedId={b?.id}
                         onSelect={active}
+                        updatingId={updating?.id}
                         onInspect={canBrowse && !modal ? inspectSocial : null}
                         renderFieldActions={fieldActions}
                         placing={placing}
@@ -2353,23 +2552,17 @@ function App() {
                   <div className="tools">
                     <div className="search">
                       <Search />
-                      <input
-                        type="search"
+                      <BoothSearchInput
+                        key={page + ":" + day}
                         ref={menuSearchField}
                         aria-keyshortcuts={page === 1 ? "/" : undefined}
-                        onKeyDown={(e) => {
-                          if (
-                            page === 1 &&
-                            e.key === "Enter" &&
-                            !e.nativeEvent.isComposing &&
-                            query.trim() &&
-                            list.length === 1
-                          )
+                        onEnter={() => {
+                          if (page === 1 && list.length === 1)
                             active(list[0].id);
                         }}
                         placeholder="搜索社团、摊位号"
-                        value={query}
-                        onChange={(e) => search(e.target.value)}
+                        query={query}
+                        search={search}
                       />
                     </div>
                     <button
@@ -2392,9 +2585,9 @@ function App() {
                         }}
                       >
                         <option value="">全部展馆</option>
-                        {currentHalls.map((h) => (
+                        {hallCounts.map(([h, count]) => (
                           <option key={h} value={h}>
-                            {h} · {todays.filter((v) => v.hall === h).length}
+                            {h} · {count}
                           </option>
                         ))}
                       </select>
@@ -2435,15 +2628,22 @@ function App() {
                       )}
                     </div>
                   )}
-                  <div className="sectiontitle">
+                  <div className="sectiontitle list-title">
                     <strong>
                       {page === 0
                         ? "摊位列表"
                         : isLocal
                           ? "我的品书"
                           : "共享品书"}{" "}
-                      <span>{list.length}</span>
+                      <span aria-live="polite">
+                        {hasListFilters ? `${list.length} / ${listTotal}` : list.length}
+                      </span>
                     </strong>
+                    {hasListFilters && (
+                      <button type="button" onClick={clearListFilters}>
+                        清除筛选
+                      </button>
+                    )}
                     {page === 1 && (
                       <div className="reader-switch">
                         {["网格", "连续浏览"].map((label, i) => (
@@ -2476,14 +2676,23 @@ function App() {
                       onUpdated={isLocal && canBrowse ? load : null}
                     />
                   ) : (
-                    <div className="rows">
-                      {list.map((v, i) => {
+                    <BoothRows
+                      bookmark={gridBookmark}
+                      scope={JSON.stringify([t.id, day, query, stars, hallFilter, quick, color])}
+                      rows={list}
+                      map={page === 0}
+                      hidden={page === 0 && hideList}
+                      selected={selected}
+                    >
+                      {(v, i) => {
                         const requests = entries.get(v.id) || [];
                         return (
                           <div
                             className={
                               "entry " + (v.id === selected ? "chosen" : "")
                             }
+                            data-settings-id={v.id}
+                            data-settings-index={page === 0 ? i : undefined}
                             data-cut-id={page === 1 ? v.id : undefined}
                             key={v.id}
                           >
@@ -2577,14 +2786,13 @@ function App() {
                             )}
                           </div>
                         );
-                      })}
-                    </div>
+                      }}
+                    </BoothRows>
                   )}
                   {!list.length &&
-                    (isLocal && (query || stars || hallFilter || quick || color) ? (
+                    (isLocal && hasListFilters ? (
                       <div className="empty">
                         <p>{tr("没有符合条件的摊位")}</p>
-                        <button onClick={reset}>清除筛选</button>
                         <button onClick={() => need("添加摊位")}>添加摊位</button>
                       </div>
                     ) : isLocal && !t.booths.length ? (
@@ -2625,7 +2833,7 @@ function App() {
                         <Link url={wikiUrl("Getting-Started")}>新手指南</Link>
                       </div>
                     ) : (
-                      empty("没有符合条件的摊位")
+                      empty()
                     ))}
                 </aside>
               </div>
@@ -2681,7 +2889,7 @@ function App() {
                   ))}
                 </div>
                 <Totals
-                  key={t.id + ":" + day + ":" + t.me.id}
+                  key={JSON.stringify([t.event, t.id, t.me.id, day])}
                   t={t}
                   day={day}
                   locate={showOnMap}
@@ -2721,7 +2929,11 @@ function App() {
                 )}
                 {shownOrders.map(
                   ({ booth, rows, units, missing, outstanding }) => (
-                    <section className="purchase-group" key={booth.id}>
+                    <section
+                      className="purchase-group"
+                      key={booth.id}
+                      data-settings-id={booth.id}
+                    >
                       <div className="purchase-heading">
                         <button
                           type="button"
@@ -2751,6 +2963,9 @@ function App() {
                             </small>
                           </div>
                         </button>
+                        {c109(t.event) && booth.corporate && !locate(booth) && (
+                          <CompanyMapLink b={booth} />
+                        )}
                         {locate(booth) && (
                           <button
                             type="button"
@@ -2765,7 +2980,7 @@ function App() {
                         {progressControl(booth)}
                       </div>
                       {teamButton(booth)}
-                      {rows.map(purchase)}
+                      {rows.map((i) => purchase(i, booth))}
                       {canBuy && (
                         <button
                           type="button"
@@ -2825,7 +3040,7 @@ function App() {
           <Link url="https://webcatalog.circle.ms/">Circle.ms 官方目录</Link>
         </footer>
       </main>
-      <LinkPreview notify={() => notify(tr("无法在应用内打开链接"))} />
+      <LinkPreview notify={() => notify("无法在应用内打开链接", "error")} />
       <dialog
         className={modal === "摊位详情" ? "booth-sheet" : ""}
         ref={dialog}
@@ -2853,8 +3068,9 @@ function App() {
           dismiss();
         }}
       >
+        {modal && upgradeNotice}
         <div className="dialogtitle">
-          <h2>
+          <h2 tabIndex={-1}>
             {modal === "GitHub 队伍" ? tr(backend) + tr(" 队伍") : tr(modal)}
           </h2>
           <button
@@ -2866,6 +3082,7 @@ function App() {
             <X />
           </button>
         </div>
+        {modal && refreshWarning}
         <form
           key={modal}
           onSubmit={submit}
@@ -2879,24 +3096,6 @@ function App() {
             </small>
           )}
           <fieldset disabled={busy || (sheetModal && sheetTask)}>
-            {modal === "更多" && (
-              <>
-                <button
-                  type="button"
-                  onClick={() => {
-                    open("");
-                    navTo(3);
-                  }}
-                >
-                  <List />
-                  社团列表
-                </button>
-                <button type="button" onClick={settingsPage}>
-                  <Settings />
-                  本地设置
-                </button>
-              </>
-            )}
             {modal === "查找该社团品书" && b && (
               <MenusScan
                 provider={menuProvider(options)}
@@ -2949,7 +3148,7 @@ function App() {
             )}
             {modal === "Circle.ms" && (
               <CirclePanel
-                extension={extension}
+                extension={extensionStatus}
                 onSearch={searchOfficial}
                 t={t}
                 run={run}
@@ -3187,7 +3386,7 @@ function App() {
                         const pending = await sharingList.forgetServer?.();
                         logout();
                         if (pending)
-                          notify("离线 · " + pending + " 项更改待同步");
+                          notify("离线 · " + pending + " 项更改待同步", "info");
                       });
                   }}
                 >
@@ -3290,10 +3489,28 @@ function App() {
             )}
             {modal === "摊位详情" && b && (
               <>
+                {directoryDetail && (
+                  <DirectoryNeighbors
+                    order={detailOrder}
+                    selected={b.id}
+                    booths={t.booths}
+                    feed={feed}
+                    online={canBrowse}
+                    cached={cachedDirectory}
+                    onOpen={(v, ids) => {
+                      if (dialog.current?.querySelector(".inline-note textarea")) return;
+                      setDetailOrder({ ...detailOrder, ids });
+                      directoryOpen(v);
+                    }}
+                  />
+                )}
                 <div className="detail">
                   <Art b={b} standalone />
                   <div className="grow">
                     <h3>{b.name}</h3>
+                    {updating?.id === b.id && !updating.signal.aborted && (
+                      <small role="status">{tr("正在更新")}</small>
+                    )}
                     <small>
                       Day {b.day} · {b.hall} {b.space}
                     </small>
@@ -3337,6 +3554,7 @@ function App() {
                     <button
                       className="flat"
                       type="button"
+                      data-add-item=""
                       onClick={() => addItem(b.id)}
                     >
                       <Plus />
@@ -3344,7 +3562,7 @@ function App() {
                     </button>
                   )}
                 </div>
-                {entries.get(b.id)?.map(purchase)}
+                {entries.get(b.id)?.map((i) => purchase(i, b))}
                 {error && <p role="alert">{tr(error)}</p>}
                 {teamButton(b)}
                 {b.author && (
@@ -3385,7 +3603,7 @@ function App() {
                     b={b}
                     save={async (note) => {
                       await writeWorkspace("booths/" + b.id, "PATCH", { note });
-                      await load();
+                      await load("saved");
                     }}
                   />
                 ) : (
@@ -3433,7 +3651,14 @@ function App() {
                   </button>
                 )}
                 {isLocal && canBrowse && b.syncError && (
-                  <div className="favorite-status" role="status">
+                  <div
+            className={
+              page === 3 && canBrowse && !favorites.failed.length
+                ? "favorite-status toast directory-sync"
+                : "favorite-status"
+            }
+            role="status"
+          >
                     <span>{tr(b.syncError)}</span>
                     <button type="button" onClick={() => favorites.retry(b.id)}>
                       重试
@@ -3463,6 +3688,9 @@ function App() {
                       <Upload />
                       上传品书
                     </button>
+                  )}
+                  {c109(t.event) && b.corporate && !locate(b) && (
+                    <CompanyMapLink b={b} />
                   )}
                   {c109(t.event) && locate(b) && (
                     <button type="button" onClick={() => showOnMap(b)}>
@@ -3496,9 +3724,11 @@ function App() {
                   摊位
                   <select
                     name="boothId"
-                    value={b?.id || ""}
+                    required
+                    value={b?.day === day ? b.id : ""}
                     onChange={(e) => select(e.target.value)}
                   >
+                    <option value="" disabled>请选择摊位</option>
                     {(extra.includes(b) ? [b, ...todays] : todays).map((v) => (
                       <option key={v.id} value={v.id}>
                         {v.hall} {v.space} · {v.name}
@@ -3744,17 +3974,24 @@ function App() {
           </fieldset>
         </form>
       </dialog>
-      {busy && !modal && (
-        <div className="toast" role="status">
-          正在保存…
-        </div>
-      )}
-      {notice && !busy && (
-        <div className="toast" role="status">
-          <CheckCircle2 />
-          {tr(notice)}
-        </div>
-      )}
+      {!modal && upgradeNotice}
+      <div role="status" aria-atomic="true">
+        {!upgradeBlocked && busy && !modal && (
+          <div className="toast">正在保存…</div>
+        )}
+        {!upgradeBlocked && notice && !busy && (
+          <div className="toast">
+            {notice.kind === "error" ? (
+              <CircleAlert />
+            ) : notice.kind === "info" ? (
+              <Info />
+            ) : (
+              <CheckCircle2 />
+            )}
+            {tr(notice.msg)}
+          </div>
+        )}
+      </div>
     </>
   );
 }
@@ -3769,7 +4006,7 @@ if (
 }
 if (mobile) document.documentElement.classList.add("native");
 applyAppearance();
-Promise.all([configure(), discoverModelTransport()]).then(() =>
+Promise.all([configure(), prepareLanguage()]).then(() =>
   createRoot(document.getElementById("root")).render(
     <ImagePreview>
       <App />

@@ -29,25 +29,52 @@ export function advanceDirectory(previous, result, saved) {
     // viewport does not establish either a new order or the end of a list.
     return same ? previous : browsePreview(saved ? [saved] : [], date);
   }
-  const old = same && previous.order ? previous.order : saved;
+  let old = same && previous.order ? previous.order : saved;
   // Watching an earlier page fills in late artwork without rewinding the
   // list. If the site reordered the batch, discard the unverified tail.
+  // The bridge slices raw cards first and de-duplicates within that slice.
+  // Each live page needs a boundary, even when it contributes no new IDs.
+  // Cache ends, in contrast, describe only screens with something to show.
+  const size = result.pageSize;
   const offset = result.watchOffset;
+  const watching = size && Number.isInteger(offset) && offset >= 0;
+  let pageEnds = [];
+  let watchedEnd;
   let prefix = previous.ids;
-  if (same && result.pageSize && Number.isInteger(offset) && offset >= 0) {
-    if (
-      result.visibleIds?.length === result.pageSize &&
-      offset + result.pageSize < previous.ids.length &&
-      result.visibleIds.every((id, i) => previous.ids[offset + i] === id)
-    )
-      return previous;
-    prefix = prefix.slice(0, offset);
+  if (same && size && prefix.length) {
+    // Tabs restored from earlier versions only have a unique ID count.
+    pageEnds =
+      previous.pageEnds ??
+      Array.from(
+        { length: Math.ceil(prefix.length / size) },
+        (_, i) => Math.min((i + 1) * size, prefix.length),
+      );
+    if (watching) {
+      const page = Math.floor(offset / size);
+      const start = pageEnds[page - 1] ?? 0;
+      if (
+        result.more &&
+        page + 1 < pageEnds.length &&
+        result.visibleIds?.length === pageEnds[page] - start &&
+        result.visibleIds.every((id, i) => prefix[start + i] === id)
+      )
+        return previous;
+      prefix = prefix.slice(0, start);
+      if (result.more && page + 1 < pageEnds.length)
+        watchedEnd = pageEnds[page];
+      pageEnds = pageEnds.slice(0, page);
+    } else if (result.atStart) pageEnds = [];
   }
   const live = appendScreen(
     same ? { ids: prefix, url: result.url } : { ids: [] },
     result,
   );
   if (!live.ids.length || !live.url) return live;
+  if (
+    live.ids.length === watchedEnd &&
+    live.ids.every((id, i) => id === previous.ids[i])
+  )
+    return previous;
   // A native window can resume in the middle. Only join that viewport
   // to an existing sequence when its position is known.
   let anchored = false;
@@ -63,8 +90,24 @@ export function advanceDirectory(previous, result, saved) {
       anchored = true;
     }
   }
+  // Consider a longer shared order only when the reader advanced. The
+  // entire live prefix, including this batch, must still match below.
+  if (
+    same &&
+    previous.order &&
+    !previous.order.partial &&
+    live.more &&
+    !result.atStart &&
+    live.ids.length > previous.ids.length &&
+    saved?.url === live.url &&
+    !saved.partial &&
+    saved.ids.length > previous.order.ids.length
+  )
+    old = saved;
   const matches = old && live.ids.every((id, i) => old.ids[i] === id);
   const end = live.ids.length;
+  if (size && !anchored)
+    live.pageEnds = result.visibleIds?.length ? [...pageEnds, end] : pageEnds;
   const ends = anchored
     ? old.ends.filter((n) => n < end)
     : same && !result.atStart
@@ -105,23 +148,33 @@ export function advanceDirectory(previous, result, saved) {
 export function directoryOffset(frame, action, focusId) {
   const size = frame.order?.pageSize;
   if (!size || !frame.ids.length) return 0;
-  if (action === "next") return frame.ids.length;
+  const pages = frame.pageEnds;
+  if (action === "next")
+    return pages?.length && frame.more ? pages.length * size : frame.ids.length;
   if (action === "watch") {
     const index = focusId ? frame.ids.indexOf(focusId) : -1;
+    if (pages?.length) {
+      const page = index < 0 ? -1 : pages.findIndex((end) => end > index);
+      return (page < 0 ? pages.length - 1 : page) * size;
+    }
     return Math.floor((index < 0 ? frame.ids.length - 1 : index) / size) * size;
   }
   return 0;
 }
 
+export function directoryUrl(value) {
+  const url = URL.parse(value);
+  return url?.origin === "https://webcatalog.circle.ms" &&
+    /^\/circle\/list\/?$/i.test(url.pathname)
+    ? url
+    : null;
+}
+
 // Only ordinary day lists are interchangeable. A block, a keyword or a
 // different sort can place the very same circle on another screen.
 export function browseDay(value) {
-  const url = URL.parse(value);
-  if (
-    url?.origin !== "https://webcatalog.circle.ms" ||
-    !/^\/circle\/list\/?$/i.test(url.pathname)
-  )
-    return null;
+  const url = directoryUrl(value);
+  if (!url) return null;
   for (const [key, val] of url.searchParams) {
     if (!val || key === "day" || (key === "view" && val === "web")) continue;
     return null;
@@ -148,6 +201,69 @@ export function browsePreview(orders, day) {
   };
 }
 
+// Persist the selected list separately from the order cache. Its most recent
+// entry can belong to another tab, a previous search, or an expanded alias.
+export function directorySource(frame) {
+  const { url, original, initialUrl, prefix, ids, otherDays } = frame;
+  if (!directoryUrl(url) || frame.pending) return;
+  if (browseDay(url) !== null) return { url };
+  if (frame.preview) return;
+  if (frame.placement) return { url, placement: true, ids, otherDays };
+  return {
+    url,
+    ...(prefix ? { original, initialUrl, prefix } : {}),
+    empty: !ids.length,
+  };
+}
+
+export function restoreDirectory(orders, source, day, days) {
+  const url = directoryUrl(source?.url);
+  if (!url || ![0, ...days].includes(Number(url.searchParams.get("day"))))
+    return browsePreview(orders, day);
+  const date = browseDay(url.href);
+  if (date !== null) return browsePreview(orders, date);
+  if (source.placement && Array.isArray(source.ids))
+    return {
+      url: url.href,
+      placement: true,
+      ids: source.ids,
+      otherDays: source.otherDays,
+      more: false,
+    };
+  const order = !source.empty
+    ? orders.find((o) => o.url === url.href && !o.partial)
+    : undefined;
+  const { original, initialUrl, prefix } = source;
+  return {
+    url: url.href,
+    ...(Array.isArray(prefix) && typeof original === "string"
+      ? { original, initialUrl, prefix }
+      : {}),
+    ids: [],
+    order,
+    through: order?.ends[0] ?? 0,
+    more: false,
+    preview: true,
+  };
+}
+
+// Find the first cached batch with any locally available rows below the
+// viewport. Missing pages must not trigger a live fetch during restoration.
+export function nextCachedEnd({ order, through }, byId) {
+  if (!order) return;
+  for (let i = through; i < order.ids.length; i++) {
+    if (byId.has(order.ids[i])) return order.ends.find((end) => end > i);
+  }
+}
+
+export function revealDirectory(frame, webId) {
+  const index = frame.order?.ids.indexOf(webId) ?? -1;
+  if (index < 0) return;
+  const through = frame.order.ends.find((end) => end > index);
+  if (!through) return;
+  return through > frame.through ? { ...frame, through } : frame;
+}
+
 export function readOrders(key) {
   try {
     return JSON.parse(localStorage.getItem(key)).filter(
@@ -162,14 +278,30 @@ export function readOrders(key) {
   }
 }
 
-export function saveOrder(key, order) {
+export function saveOrder(key, order, more = false) {
   const date = browseDay(order.url);
+  // Another tab may have advanced between the live read and this write.
+  const stored = readOrders(key);
+  const sameList = (o) =>
+    date === null ? o.url === order.url : browseDay(o.url) === date;
+  if (more && !order.partial) {
+    const shared = stored.find((o) => !o.partial && sameList(o));
+    const end = order.ids.length;
+    if (
+      shared && shared.ids.length > end &&
+      order.ids.every((id, i) => shared.ids[i] === id)
+    ) {
+      order = {
+        ...order,
+        ids: shared.ids,
+        ends: [...order.ends, ...shared.ends.filter((n) => n > end)],
+      };
+    }
+  }
   const orders = [
     order,
-    ...readOrders(key).filter(
-      (o) =>
-        (date === null ? o.url !== order.url : browseDay(o.url) !== date) ||
-        (order.partial && !o.partial),
+    ...stored.filter(
+      (o) => !sameList(o) || (order.partial && !o.partial),
     ),
   ];
   // Keep ordinary browsing independent of recent searches. Drop older

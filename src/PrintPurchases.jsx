@@ -1,54 +1,25 @@
-import React, { useLayoutEffect, useRef, useState } from "react";
+import React, { useLayoutEffect, useRef } from "react";
 import { paintCards, placeCards } from "./purchaseLabels.js";
 import { tr } from "./i18n.js";
 
 const percent = (n) => 100 * n + "%";
 
 // Coordinates refer to the fitted export image, including its label gutter.
-export function PrintPurchases({ layout, positions, onMove, disabled }) {
-  const ref = useRef(null),
-    drag = useRef(null);
-  const [pending, setPending] = useState(null);
+export function PrintPurchases({
+  layout,
+  positions,
+  onMove,
+  onDragStart,
+  disabled,
+}) {
+  const ref = useRef(null);
   const { w, h, cards, left, top, width, height } = layout;
-  const placed = placeCards(cards, pending || positions, w, h);
+  const placed = placeCards(cards, positions, w, h);
   useLayoutEffect(() => {
     const c = ref.current.getContext("2d");
     c.clearRect(0, 0, w, h);
     paintCards(c, placed);
   }, [placed, w, h]);
-  function down(e, card) {
-    if (e.button !== 0 || drag.current) return;
-    const box = e.currentTarget.parentElement.getBoundingClientRect();
-    drag.current = {
-      id: card.id,
-      pointer: e.pointerId,
-      startX: e.clientX,
-      startY: e.clientY,
-      box,
-      x: (card.left + card.bw / 2) / w,
-      y: (card.top + card.bh / 2) / h,
-    };
-    e.currentTarget.setPointerCapture(e.pointerId);
-  }
-  function move(e) {
-    const d = drag.current;
-    if (!d || e.pointerId !== d.pointer) return;
-    const dx = e.clientX - d.startX,
-      dy = e.clientY - d.startY;
-    if (!d.next && Math.hypot(dx, dy) < 2) return;
-    d.next = {
-      ...positions,
-      [d.id]: { x: d.x + dx / d.box.width, y: d.y + dy / d.box.height },
-    };
-    setPending(d.next);
-  }
-  function finish(e) {
-    const d = drag.current;
-    if (!d || e.pointerId !== d.pointer) return;
-    drag.current = null;
-    setPending(null);
-    if (e.type === "pointerup" && d.next && !disabled) onMove(d.next);
-  }
   function key(e, card) {
     const dir = {
       ArrowLeft: [-1, 0],
@@ -92,11 +63,7 @@ export function PrintPurchases({ layout, positions, onMove, disabled }) {
             width: percent(card.bw / w),
             height: percent(card.bh / h),
           }}
-          onPointerDown={(e) => down(e, card)}
-          onPointerMove={move}
-          onPointerUp={finish}
-          onPointerCancel={finish}
-          onLostPointerCapture={finish}
+          onPointerDown={(e) => onDragStart(e, card)}
           onKeyDown={(e) => key(e, card)}
         />
       ))}

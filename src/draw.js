@@ -619,7 +619,7 @@ export function draw(
       if (floor !== p.floor || !(layers.stops || (layers.next && i === 1)))
         return;
       label(
-        String(i + 1),
+        i === 0 ? tr("起点") : String(i),
         p.x,
         p.y,
         "#fff",

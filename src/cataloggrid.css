@@ -9,13 +9,14 @@
   --cg-line: 21px;
 }
 .cg-grid {
-  --cg-track: min(var(--cg-width), calc((100cqi - 2px) / 2));
+  --cg-gap: 2px;
+  --cg-track: min(var(--cg-width), calc((100cqi - var(--cg-gap)) / 2));
   display: flex;
   flex-wrap: wrap;
   /* A double desk stays intact. The rest of a short line absorbs the
      remaining track proportionally, preserving reading and tab order. */
   justify-content: center;
-  gap: 2px;
+  gap: var(--cg-gap);
 }
 .cg-card,
 .cg-card.cg-pr,
@@ -41,6 +42,13 @@
 .cg-card:hover {
   border-color: var(--blue);
 }
+/* Keep the focus ring inside the clipped card and visible on photos. */
+.cg-card button:focus-visible,
+.cg-card.cg-pr:focus-visible {
+  outline: 2px solid #232067;
+  outline-offset: -4px;
+  box-shadow: inset 0 0 0 5px white;
+}
 .cg-grid > .cg-card {
   box-sizing: border-box;
   flex: 1 0 var(--cg-track);
@@ -49,14 +57,14 @@
     calc(var(--cg-track) * 1.42 + 2 * var(--cg-line) + 4px);
 }
 .cg-grid > .cg-card.cg-double {
-  flex: 2 0 calc(2 * var(--cg-track) + 2px);
+  flex: 2 0 calc(2 * var(--cg-track) + var(--cg-gap));
 }
 /* Keep one or two cards on the unfinished last line close to their intended size. */
 .cg-grid::after {
   content: "";
   flex: 999 0 0;
   min-width: 0;
-  margin-inline-start: -2px;
+  margin-inline-start: calc(-1 * var(--cg-gap));
 }
 
 .cg-images {
@@ -133,7 +141,7 @@
   border-left: 1px solid #e6e6e6;
 }
 .cg-mark button + button {
-  width: 20px;
+  width: 24px;
 }
 .cg-mark button svg,
 .cg-actions button svg {
@@ -166,11 +174,8 @@
 @media (pointer: coarse) {
   .cg-mark button,
   .cg-actions button {
-    width: 32px;
-    height: 32px;
-  }
-  .cg-mark button + button {
-    width: 28px;
+    min-width: 40px;
+    height: 40px;
   }
 }
 .cg-open .cg-images,
@@ -203,11 +208,7 @@ button.preview-image {
 
 /* Exact booth results keep actions visible without covering the cut. */
 .cg-placement .cg-grid {
-  gap: 8px;
-  --cg-track: min(var(--cg-width), calc((100cqi - 8px) / 2));
-}
-.cg-placement .cg-card.cg-double {
-  flex-basis: calc(2 * var(--cg-track) + 8px);
+  --cg-gap: 8px;
 }
 .cg-placement .cg-card .cg-actions {
   position: static;
@@ -219,12 +220,15 @@ button.preview-image {
 }
 .cg-placement .cg-actions button {
   height: 40px;
-  min-width: 36px;
+  min-width: 40px;
   border-radius: 0;
 }
 .cg-placement .cg-actions .cg-locate {
   flex: 1;
   gap: 3px;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  line-height: 1.15;
   font-size: 12px;
   font-weight: 600;
   color: var(--blue);
@@ -252,8 +256,10 @@ button.preview-image {
   background-size: 240% 100%;
 }
 @media (prefers-reduced-motion: no-preference) {
-  .cg-loading {
-    animation: cg-loading 1.6s linear infinite;
+  /* Lazy thumbnails can wait offscreen indefinitely. Animate only the
+     eight temporary pagination placeholders, and stop on a stalled load. */
+  .cg-placeholder .cg-loading {
+    animation: cg-loading 1.6s linear 3;
   }
 }
 @keyframes cg-loading {
@@ -263,4 +269,14 @@ button.preview-image {
   to {
     background-position: 0 0;
   }
+}
+
+/* Offscreen rows are represented by padding. Keep the line pitch identical
+   across lazy image loads, including rows made up entirely of PR cards. */
+.cg-grid.cg-window > .cg-card {
+  height: var(--cg-card-height);
+  content-visibility: visible;
+}
+.cg-grid.cg-truncated::after {
+  content: none;
 }

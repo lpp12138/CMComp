@@ -1,3 +1,4 @@
+import { tr } from "./i18n.js";
 import { teamEndpoint } from "./teamEndpoint.js";
 import { eventKey, activeEvent, dayNumbers } from "./events.js";
 import { pages } from "./runtime.js";
@@ -83,7 +84,8 @@ export async function api(
     });
   return value;
 }
-export const yen = (n) => "¥" + n.toLocaleString("ja-JP");
+export const yen = (n) =>
+  Number.isSafeInteger(n) ? "¥" + n.toLocaleString("ja-JP") : tr("金额超限");
 export function parseRows(text, catalog = false, event = activeEvent()) {
   const days = dayNumbers(event).map(String);
   const { data, errors } = Papa.parse(text.trim(), {
@@ -94,7 +96,11 @@ export function parseRows(text, catalog = false, event = activeEvent()) {
     throw Error("请按模板使用逗号或制表符分隔各列");
   if (data[0][0] === "Header" && data[0][1] === "ComicMarketCD-ROMCatalog")
     throw Error("这是官方收藏文件，请从 Circle.ms 面板导入。");
-  if (data[0][0].match(/^(name|社团名|サークル名)$/i)) data.shift();
+  if (
+    /^(name|circle name|社团名|社團名|サークル名|서클명)$/i.test(data[0][0].trim()) &&
+    /^(day|天数|天數|参加日|日目|日付|참가일)$/i.test(data[0][1]?.trim())
+  )
+    data.shift();
   return data.map(
     (
       [

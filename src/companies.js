@@ -42,7 +42,6 @@ export function companyById(id) {
 }
 
 function companyKey(b) {
-  if (b.boothId) return b.day + "-ms-" + b.boothId;
   if (!b.space) return b.id;
   const hall = String(b.hall)
     .normalize("NFKC")
@@ -54,10 +53,21 @@ export function sameCompany(a, b) {
   if (a.boothId || b.boothId) return a.boothId === b.boothId;
   return !!a.space && a.hall === b.hall && a.space === b.space;
 }
+export function missingCompanyPlacement(saved, row) {
+  if (!row?.space || !row.hall || (saved.space && saved.hall)) return;
+  if (saved.space && saved.space !== row.space) return;
+  if (saved.hall && saved.hall[0] !== row.hall[0]) return;
+  return { space: saved.space || row.space, hall: saved.hall || row.hall };
+}
 export function displayCompany(b) {
-  if (!b.corporate || b.thumbnailUrl) return b;
+  if (!b.corporate) return b;
   const row = directory.get(b.id);
-  return row?.thumbnailUrl ? { ...b, thumbnailUrl: row.thumbnailUrl } : b;
+  if (!row) return b;
+  return {
+    ...b,
+    ...missingCompanyPlacement(b, row),
+    thumbnailUrl: b.thumbnailUrl || row.thumbnailUrl,
+  };
 }
 export function missingCompanies(saved, day) {
   const existing = new Set(saved.flatMap((b) => [b.id, companyKey(b)]));

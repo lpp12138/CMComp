@@ -1,7 +1,7 @@
 import "./team-mobile.css";
 import React, { useState } from "react";
 import { events, activeEvent, switchEvent } from "./events";
-import { tr, languageNames, chooseLanguage } from "./i18n";
+import { tr, translateFor, languageNames, chooseLanguage } from "./i18n";
 import { Languages } from "lucide-react";
 export function applyAppearance() {
   const root = document.documentElement;
@@ -107,6 +107,7 @@ export function Preferences({ inherit, t, local }) {
 }
 
 export function LanguagePreference({ preference, onLanguage }) {
+  const system = chooseLanguage("auto");
   return (
     <section
       className="panel preferences pref-language"
@@ -117,27 +118,20 @@ export function LanguagePreference({ preference, onLanguage }) {
         {tr("界面语言")}
         {tr("界面语言") === "Language" ? "" : " / Language"}
       </h3>
-      <div>
-        <button
-          type="button"
-          aria-pressed={preference === "auto"}
-          onClick={() => onLanguage("auto")}
-        >
-          {tr("跟随系统")} ·{" "}
-          {languageNames[chooseLanguage("auto", navigator.language)]}
-        </button>
+      <select
+        aria-labelledby="pref-language-label"
+        value={preference}
+        onChange={(e) => onLanguage(e.target.value)}
+      >
+        <option value="auto" lang={system}>
+          {translateFor("跟随系统", system)}
+        </option>
         {Object.entries(languageNames).map(([id, name]) => (
-          <button
-            key={id}
-            type="button"
-            lang={id}
-            aria-pressed={preference === id}
-            onClick={() => onLanguage(id)}
-          >
+          <option key={id} value={id} lang={id}>
             {name}
-          </button>
+          </option>
         ))}
-      </div>
+      </select>
     </section>
   );
 }

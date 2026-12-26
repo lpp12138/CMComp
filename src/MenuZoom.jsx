@@ -2,7 +2,7 @@ import { neighbor } from "./menuQueue.js";
 import { flushSync } from "react-dom";
 import { tr } from "./i18n.js";
 import { useMenuImage } from "./menuCache.js";
-import React, { useEffect, useRef, useState } from "react";
+import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
 import {
   ChevronLeft,
   ChevronRight,
@@ -34,50 +34,82 @@ export function MenuZoom({
   move,
   close,
   onAdd,
+  onImageLoad,
   label = "品书原图",
 }) {
   const dialog = useRef(null),
     pane = useRef(null),
     fingers = useRef(new Map()),
     tap = useRef(null),
+    pending = useRef(null),
     level = useRef(1);
   const [scale, zoom] = useState(1);
   const b = stories[index];
-  const menu = useMenuImage(b.cut ? undefined : b.imageUrl);
-  const poster = b.cut ? b.imageUrl : menu;
+  const poster = useMenuImage(b.imageUrl, undefined, !b.cut);
   const [failed, fail] = useState(null);
   const generic = label !== "品书原图";
   const prev = neighbor(stories, index, -1, generic),
     after = neighbor(stories, index, 1, generic);
   function change(value, x, y, dx = 0, dy = 0) {
     if (!b.imageUrl) return;
-    const el = pane.current;
-    const rect = el.getBoundingClientRect();
-    x = x == null ? el.clientWidth / 2 : x - rect.left;
-    y = y == null ? el.clientHeight / 2 : y - rect.top;
-    const ratio = Math.max(1, Math.min(7, value)) / level.current;
-    const left = (el.scrollLeft + x) * ratio - x - dx,
-      top = (el.scrollTop + y) * ratio - y - dy;
-    level.current *= ratio;
-    flushSync(() => zoom(level.current));
-    el.scrollTo({ left, top, behavior: "instant" });
+    if (!pending.current) {
+      const el = pane.current;
+      const view = {
+        rect: el.getBoundingClientRect(),
+        width: el.clientWidth,
+        height: el.clientHeight,
+        left: el.scrollLeft,
+        top: el.scrollTop,
+        initial: level.current,
+      };
+      pending.current = view;
+      view.frame = requestAnimationFrame(() => {
+        pending.current = null;
+        if (view.initial !== level.current)
+          flushSync(() => zoom(level.current));
+        el.scrollTo({ left: view.left, top: view.top, behavior: "instant" });
+      });
+    }
+    // Compose each gesture at its own anchor before rounding to device pixels.
+    const view = pending.current;
+    x = x == null ? view.width / 2 : x - view.rect.left;
+    y = y == null ? view.height / 2 : y - view.rect.top;
+    const next = Math.max(1, Math.min(7, value));
+    const ratio = next / level.current;
+    const offset = (start, anchor, delta, size) =>
+      Math.max(
+        0,
+        Math.min(size * (next - 1), (start + anchor) * ratio - anchor - delta),
+      );
+    view.left = offset(view.left, x, dx, view.width);
+    view.top = offset(view.top, y, dy, view.height);
+    level.current = next;
   }
-  useEffect(() => {
+  function navigate(next) {
+    // A navigation button loses focus when it becomes disabled at either end.
+    dialog.current.focus({ preventScroll: true });
+    if (next != null) move(next);
+  }
+  useLayoutEffect(() => {
     const el = dialog.current;
     el.showModal();
-    // The first enabled arrow can become disabled on the very next key.
-    // Keep keyboard navigation on the dialog across both ends of the gallery.
     el.focus({ preventScroll: true });
+    // Close before DOM removal so the browser can restore the opener's focus.
     return () => el.close();
   }, []);
-  useEffect(() => {
+  useLayoutEffect(() => {
     tap.current = null;
     fingers.current.clear();
-    if (generic) {
-      level.current = 1;
-      zoom(1);
-    }
+    // A user can request zoom and advance before the next animation frame.
+    // Preserve that scale across menus, but never carry over the pan offset.
+    if (generic) level.current = 1;
+    zoom(level.current);
     pane.current.scrollTo(0, 0);
+    return () => {
+      if (!pending.current) return;
+      cancelAnimationFrame(pending.current.frame);
+      pending.current = null;
+    };
   }, [b.id, b.imageUrl, generic]);
   useEffect(() => {
     const el = pane.current;
@@ -89,7 +121,7 @@ export function MenuZoom({
     return () => el.removeEventListener("wheel", wheel);
   }, [b.imageUrl]);
   function onBackground(e) {
-    if (e.target.closest("a")) return false;
+    if (e.target.closest("a, button")) return false;
     return pane.current.contains(e.target)
       ? outsidePhoto(pane.current, e)
       : e.target === dialog.current ||
@@ -104,7 +136,13 @@ export function MenuZoom({
       tap.current = null;
     points.set(e.pointerId, e);
     if (points.size === 1) {
-      pane.current.scrollBy(old.clientX - e.clientX, old.clientY - e.clientY);
+      change(
+        level.current,
+        null,
+        null,
+        e.clientX - old.clientX,
+        e.clientY - old.clientY,
+      );
       return;
     }
     const second = [...points.values()].find(
@@ -163,10 +201,8 @@ export function MenuZoom({
         if (e.key === "+" || e.key === "=") change(level.current * 1.5);
         if (e.key === "-") change(level.current / 1.5);
         if (e.key === "0") change(1);
-        if (e.key === "ArrowRight" || e.key === "ArrowLeft")
-          e.currentTarget.focus({ preventScroll: true });
-        if (e.key === "ArrowRight" && after != null) move(after);
-        if (e.key === "ArrowLeft" && prev != null) move(prev);
+        if (e.key === "ArrowRight") navigate(after);
+        if (e.key === "ArrowLeft") navigate(prev);
       }}
     >
       <div className="mr-zoom-bar">
@@ -174,7 +210,7 @@ export function MenuZoom({
           type="button"
           aria-label={tr(generic ? "上一张图片" : "上一张品书")}
           disabled={prev == null}
-          onClick={() => move(prev)}
+          onClick={() => navigate(prev)}
         >
           <ChevronLeft />
         </button>
@@ -183,7 +219,7 @@ export function MenuZoom({
           type="button"
           aria-label={tr(generic ? "下一张图片" : "下一张品书")}
           disabled={after == null}
-          onClick={() => move(after)}
+          onClick={() => navigate(after)}
         >
           <ChevronRight />
         </button>
@@ -191,7 +227,7 @@ export function MenuZoom({
           type="button"
           disabled={!b.imageUrl}
           aria-label="缩小"
-          onClick={() => change(scale / 1.5)}
+          onClick={() => change(level.current / 1.5)}
         >
           <Minus />
         </button>
@@ -208,7 +244,7 @@ export function MenuZoom({
           type="button"
           disabled={!b.imageUrl}
           aria-label="放大"
-          onClick={() => change(scale * 1.5)}
+          onClick={() => change(level.current * 1.5)}
         >
           <Plus />
         </button>
@@ -223,9 +259,13 @@ export function MenuZoom({
       <div
         className="mr-zoom-pane"
         ref={pane}
-        onDoubleClick={(e) => change(scale > 1 ? 1 : 2.5, e.clientX, e.clientY)}
+        onDoubleClick={(e) =>
+          change(level.current > 1 ? 1 : 2.5, e.clientX, e.clientY)
+        }
         onPointerDown={(e) => {
-          if (!b.imageUrl || e.button !== 0) return;
+          if (fingers.current.size >= 2) return;
+          if (!b.imageUrl || e.button !== 0 || e.target.closest("button"))
+            return;
           const el = pane.current;
           const box = el.getBoundingClientRect();
           if (
@@ -247,18 +287,27 @@ export function MenuZoom({
               href={b.menuUrl}
               target="_blank"
               rel="noreferrer"
-              style={{ color: "inherit", display: "inline-block", padding: "1rem" }}
+              style={{
+                color: "inherit",
+                display: "inline-block",
+                padding: "1rem",
+              }}
             >
               {tr("品书原帖")} ↗
             </a>
           </div>
         ) : failed && failed === poster ? (
           <div className="mr-zoom-error" role="status">
-            {tr("图片无法加载")}
+            {tr("图片无法加载")}{" "}
+            <button type="button" onClick={() => fail(null)}>
+              {tr("重试")}
+            </button>
           </div>
         ) : (
           <img
+            key={b.id}
             src={poster}
+            onLoad={() => onImageLoad?.(b)}
             onError={() => fail(poster)}
             alt={b.name}
             referrerPolicy="no-referrer"

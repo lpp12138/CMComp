@@ -1,4 +1,5 @@
 import { languagePlugin } from "./scripts/ui-language.mjs";
+import { translationChunks } from "./scripts/translation-chunks.mjs";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 const native = (mode) => mode === "mobile" || mode === "windows";
@@ -12,11 +13,6 @@ export default ({ mode }) => ({
           // Claim static data and React first so shared dependencies stay
           // outside the application chunk. Keep native sessions lazy.
           groups: [
-            {
-              name: "translations",
-              test: /\/src\/messages\.json$/,
-              priority: 3,
-            },
             { name: "venue-data", priority: 2, test: /\/src\/[^/]+\.json$/ },
             {
               name: "react",
@@ -25,7 +21,8 @@ export default ({ mode }) => ({
             },
             {
               name: "core",
-              test: /^(?!.*\/node_modules\/).*\/(src|agent)\/(?!nativeSession|windowsSession|mobileCatalog)[^/]+\.js$/,
+              // Leave chat-only modules to the dynamic assistant and OCR entries.
+              test: /^(?!.*\/node_modules\/).*\/(src|agent)\/(?!nativeSession|windowsSession|mobileCatalog|agentChat|chatMemory|chatMenuReader|assistantPrompt|preferenceCuts)[^/]+\.js$/,
             },
           ],
         },
@@ -51,6 +48,7 @@ export default ({ mode }) => ({
   },
   plugins: [
     languagePlugin,
+    translationChunks(),
     {
       name: "public-app-assets",
       apply: "build",

@@ -1,9 +1,26 @@
+import { ChatMemory } from "./ChatMemory.jsx";
+import {
+  memoryKey,
+  canKeepChat,
+  readMemory,
+  saveMemory,
+  memoryCommand,
+  notesForModel,
+  maxNotes,
+  maxNoteLength,
+} from "./chatMemory.js";
+import { chatMenuReader } from "./chatMenuReader.js";
+import { agentRequest, linked } from "./agent.js";
+import { swatches } from "./circle.js";
+import { markInk } from "./markColor.js";
+import { ChatMenuResults } from "./ChatMenuResults.jsx";
 import { GoogleResult } from "./GoogleResult.jsx";
 import { ChatLauncher } from "./ChatLauncher.jsx";
 import { tr } from "./i18n";
 import React, { useEffect, useRef, useState } from "react";
 import {
   ArrowUp,
+  Brain,
   Check,
   ChevronDown,
   MapPin,
@@ -42,10 +59,10 @@ function TurnStatus({ phase, started }) {
   );
 }
 
-const preferencePrompt = "分析我的星标偏好，推荐 3 个新社团";
+const preferencePrompt = "分析我的收藏偏好，推荐 3 个新社团";
 const examples = [
-  "查找我星标中已有品书的社团",
-  "读取第一张星标品书，列出商品和价格",
+  "查找我收藏中已有品书的社团",
+  "读取第一张收藏品书，列出商品和价格",
   "按社团汇总购买清单和预算",
 ];
 function reviewText({ args }) {
@@ -67,7 +84,7 @@ function reviewText({ args }) {
       )
       .join("\n");
   const fields = {
-    marked: "星标",
+    marked: "收藏状态",
     color: "收藏色",
     circleNote: "官网备注",
     imageUrl: "图片",
@@ -75,6 +92,8 @@ function reviewText({ args }) {
     menuUrl: "品书原帖",
     query: "检索",
     ids: "摊位",
+    allMarked: "全部收藏",
+    priority: "优先级",
     apply: "写入结果",
   };
   return Object.entries(args)
@@ -91,7 +110,7 @@ function reviewText({ args }) {
     )
     .join("\n");
 }
-const shortcuts = ["偏好推荐", "星标品书", "待购摊位"];
+const shortcuts = ["偏好推荐", "收藏品书", "待购摊位"];
 function reason(text) {
   const m = text.match(/^(偏好色|常标题材|常标颜色) (.+)$/);
   return m ? tr(m[1]) + " " + m[2] : tr(text);
@@ -126,9 +145,66 @@ function Evidence({ check }) {
     </small>
   );
 }
-function BoothCards({ matches, index, onDetails, onMap, menu, batch = 3 }) {
+function favoriteLabel(marked, official) {
+  return official
+    ? tr(marked ? "收藏到 Circle.ms" : "取消 Circle.ms 收藏")
+    : tr(marked ? "添加星标" : "取消星标");
+}
+
+function FavoriteReview({ review: { args, favorites, official } }) {
+  const mark = args.marked !== false;
+  return (
+    <div className="ac-favorite-review">
+      {favorites.map((b) => (
+        <div key={b.id}>
+          <strong>{b.name}</strong>
+          <small>
+            D{b.day} · {tr(b.hall)} {b.space}
+          </small>
+          <span>
+            {b.marked ? tr("已收藏") : tr("未收藏")}
+            {b.marked && b.official && !!b.color && " #" + b.color}
+            {" → "}
+            {favoriteLabel(mark, b.official)}
+            {mark && !!args.color && (
+              <span className="ac-next-color">
+                <i style={{ background: swatches[args.color] }} />
+                {tr("收藏色")} {args.color}
+              </span>
+            )}
+          </span>
+        </div>
+      ))}
+      {args.circleNote != null && (
+        <div>
+          {tr("官网备注")} · <span>{args.circleNote || tr("清空")}</span>
+        </div>
+      )}
+      {!mark && official && <b>{tr("取消收藏可能同时删除官网备注。")}</b>}
+    </div>
+  );
+}
+
+function BoothCards({
+  matches,
+  moreMatches,
+  index,
+  onDetails,
+  onMap,
+  menu,
+  batch = 3,
+  favorites,
+}) {
+  const [editing, setEditing] = useState(null);
+  const actions = useRef(null);
+  React.useLayoutEffect(() => {
+    if (favorites?.busy) setEditing(null);
+    else actions.current?.scrollIntoView({ block: "nearest" });
+  }, [editing, favorites?.busy]);
   const [limit, expand] = useState(batch);
-  const rows = matches.filter((m) => m.preview || index.has(m.id));
+  const rows = [...matches, ...(moreMatches || [])].filter(
+    (m) => m.preview || index.has(m.id),
+  );
   if (!rows.length) return null;
   return (
     <section className="ac-cards">
@@ -146,9 +222,21 @@ function BoothCards({ matches, index, onDetails, onMap, menu, batch = 3 }) {
               </a>
             </article>
           );
+        const saved = index.get(id);
         const b = directory
-          ? { ...index.get(id), ...directory }
-          : index.get(id);
+          ? { ...saved, ...directory, marked: saved.marked }
+          : saved;
+        const official = favorites?.local && linked(saved);
+        const editable = favorites && (!official || favorites.catalog);
+        const active =
+          editable &&
+          editing === id &&
+          !favorites.busy &&
+          !saved.favoritePending;
+        function draft(mark, color) {
+          setEditing(null);
+          favorites.prefill(saved, favoriteLabel(mark, official), color);
+        }
         const hint = reasons?.length
           ? reasons.map(reason).join(" · ")
           : b.author || b.genre;
@@ -184,7 +272,7 @@ function BoothCards({ matches, index, onDetails, onMap, menu, batch = 3 }) {
                       <Star
                         size={13}
                         fill="currentColor"
-                        aria-label={tr("已星标")}
+                        aria-label={tr("已收藏")}
                       />
                     )}
                     {(b.menuUrl || b.imageUrl) && (
@@ -197,15 +285,64 @@ function BoothCards({ matches, index, onDetails, onMap, menu, batch = 3 }) {
                 )}
               </span>
             </button>
-            <button
-              type="button"
-              className="ac-map"
-              aria-label={tr("在地图定位") + " · " + b.name}
-              title="在地图定位"
-              onClick={() => onMap(b)}
-            >
-              <MapPin size={18} />
-            </button>
+            <div className="ac-card-tools">
+              {editable && (
+                <button
+                  type="button"
+                  className="ac-favorite"
+                  title={tr("编辑收藏")}
+                  aria-label={tr("编辑收藏") + " · " + saved.name}
+                  aria-expanded={!!active}
+                  disabled={favorites.busy || !!saved.favoritePending}
+                  onClick={() => setEditing(active ? null : id)}
+                >
+                  <Star
+                    size={18}
+                    fill={
+                      saved.marked
+                        ? swatches[saved.color] || "currentColor"
+                        : "none"
+                    }
+                  />
+                </button>
+              )}
+              <button
+                type="button"
+                className="ac-map"
+                aria-label={tr("在地图定位") + " · " + b.name}
+                title="在地图定位"
+                disabled={!onMap}
+                onClick={() => onMap(b)}
+              >
+                <MapPin size={18} />
+              </button>
+            </div>
+            {active && (
+              <div className="ac-actions" ref={actions}>
+                <button type="button" onClick={() => draft(!saved.marked)}>
+                  {favoriteLabel(!saved.marked, official)}
+                </button>
+                {official && (
+                  <>
+                    <small>{tr("收藏颜色")}</small>
+                    <div>
+                      {swatches.slice(1).map((background, i) => (
+                        <button
+                          key={background}
+                          type="button"
+                          aria-label={tr("收藏色") + " " + (i + 1)}
+                          aria-pressed={!!saved.marked && saved.color === i + 1}
+                          style={{ background, color: markInk(background) }}
+                          onClick={() => draft(true, i + 1)}
+                        >
+                          {i + 1}
+                        </button>
+                      ))}
+                    </div>
+                  </>
+                )}
+              </div>
+            )}
             {evidence && <Evidence check={evidence} />}
           </article>
         );
@@ -216,7 +353,7 @@ function BoothCards({ matches, index, onDetails, onMap, menu, batch = 3 }) {
           type="button"
           onClick={() => expand((n) => n + batch)}
         >
-          {tr("更多")} · {limit}/{rows.length}
+          {moreMatches?.length ? tr("继续查看已核对的目录结果") : tr("更多")} · {limit}/{rows.length}
         </button>
       )}
     </section>
@@ -243,7 +380,21 @@ function shortcutRows(i, ctx, index) {
   );
   return booths.filter((b) => pending.has(b.id));
 }
-export function AgentChat({
+// Keep mounted cards and their local state while minimized. Always render
+// the latest lines and handlers on reopen, before the scroll layout effect.
+const ChatHistory = React.memo(
+  function ChatHistory({ lines, children, mini }) {
+    return mini ? null : lines.map(children);
+  },
+  (_, next) => next.mini,
+);
+
+export function AgentChat(props) {
+  const storageKey = memoryKey(props.ctx, props.options.base);
+  return <ScopedChat key={storageKey} storageKey={storageKey} {...props} />;
+}
+function ScopedChat({
+  storageKey,
   mini,
   setMini,
   options,
@@ -262,12 +413,136 @@ export function AgentChat({
     ...examples,
   ];
   const panel = useRef(null);
+  React.useLayoutEffect(() => {
+    const viewport = window.visualViewport;
+    if (mini || !viewport) return;
+    const { style } = panel.current;
+    // Some mobile keyboards shrink and pan only the visual viewport.
+    function fitPanel() {
+      const bottom = window.innerHeight - viewport.offsetTop - viewport.height;
+      style.setProperty("--ac-bottom", `${Math.max(0, bottom)}px`);
+      style.setProperty("--ac-height", `${viewport.height}px`);
+    }
+    fitPanel();
+    viewport.addEventListener("resize", fitPanel);
+    viewport.addEventListener("scroll", fitPanel);
+    return () => {
+      viewport.removeEventListener("resize", fitPanel);
+      viewport.removeEventListener("scroll", fitPanel);
+      style.removeProperty("--ac-bottom");
+      style.removeProperty("--ac-height");
+    };
+  }, [mini]);
   const index = React.useMemo(
     () => new Map(ctx.t.booths.map((b) => [b.id, b])),
     [ctx.t.booths],
   );
-  const [lines, setLines] = useState([]);
-  const [draft, setDraft] = useState("");
+  const [memory, setMemory] = useState(() => readMemory(storageKey));
+  const latestMemory = useRef(memory);
+  const [lines, setLines] = useState(() => memory.history);
+  const restored = useRef(memory.history.length > 0);
+  const [managing, manage] = useState(false);
+  const [notice, say] = useState("");
+  const storageError = "本地记忆无法保存，请检查设备存储空间和浏览器权限。";
+  const unavailable = memory.unavailable ? storageError : notice;
+  useEffect(() => {
+    function refresh(event) {
+      if (event.key !== null && event.key !== storageKey) return;
+      const next = readMemory(storageKey);
+      const keep = event.key !== null && canKeepChat(latestMemory.current, next);
+      latestMemory.current = next;
+      setMemory(next);
+      if (keep) return;
+      running.current?.abort();
+      menuReader.clear();
+      restored.current = next.history.length > 0;
+      setLines(next.history);
+      manage(false);
+      say("");
+    }
+    window.addEventListener("storage", refresh);
+    return () => window.removeEventListener("storage", refresh);
+  }, [storageKey]);
+  function memoryCurrent() {
+    const next = readMemory(storageKey);
+    if (
+      memory === latestMemory.current &&
+      JSON.stringify(next) === JSON.stringify(memory)
+    )
+      return true;
+    const keep =
+      canKeepChat(latestMemory.current, next) && canKeepChat(memory, next);
+    latestMemory.current = next;
+    setMemory(next);
+    if (keep) return true;
+    restored.current = next.history.length > 0;
+    setLines(next.history);
+    manage(false);
+    menuReader.clear();
+    return false;
+  }
+  function updateMemory(patch, message = "") {
+    if (!memoryCurrent()) return false;
+    // A pending reply may still hold the state from before a storage event.
+    const current = latestMemory.current;
+    if (
+      patch.notes &&
+      JSON.stringify(current.notes) !== JSON.stringify(memory.notes)
+    )
+      return false;
+    const reset =
+      patch.enabled === false ||
+      (patch.notes && memory.notes.some((n) => !patch.notes.includes(n)));
+    try {
+      const next = saveMemory(storageKey, {
+        ...current,
+        ...patch,
+        history: reset ? [] : (patch.history ?? lines),
+      });
+      latestMemory.current = next;
+      setMemory(next);
+      if (reset) {
+        restored.current = false;
+        setLines([]);
+        menuReader.clear();
+      }
+      say(message);
+      return true;
+    } catch {
+      say(storageError);
+      return false;
+    }
+  }
+  function storeNote(value, previous = null) {
+    const note = value.trim();
+    if (!note || note.length > maxNoteLength) {
+      say("每条记忆最多 240 个字符");
+      return false;
+    }
+    if (memory.notes.includes(note) && note !== previous) {
+      say("这条记忆已经存在");
+      return false;
+    }
+    if (previous === null && memory.notes.length >= maxNotes) {
+      say("记忆已满，请先删除一条");
+      return false;
+    }
+    const notes =
+      previous === null
+        ? [note, ...memory.notes]
+        : memory.notes.map((n) => (n === previous ? note : n));
+    return updateMemory(
+      { notes },
+      memory.enabled ? "已保存到本地记忆" : "已保存，记忆已暂停使用",
+    );
+  }
+  const menuReader = React.useMemo(
+    () => chatMenuReader(agentRequest),
+    [ctx.t.id, ctx.t.event, options.base, options.model],
+  );
+  // Keep the text in the textarea. Only the send button needs to know
+  // whether it is empty, so typing need not rebuild the whole transcript.
+  const [hasDraft, setHasDraft] = useState(false);
   const [started, setStarted] = useState(null);
   const busy = started !== null;
   const [phase, setPhase] = useState("思考中…");
@@ -288,23 +563,80 @@ export function AgentChat({
     return () => document.removeEventListener("click", collapse, true);
   }, [mini, review, setMini]);
   useVisibleCuts(canLoadCuts && !mini, ctx.t.booths, ctx.load, panel);
+  const configured = !!(options.model?.trim() && options.base?.trim());
+  const canMark = configured && !ctx.viewGit;
   const cards = {
     index,
-    onDetails,
-    onMap: (b) => {
-      setMini(true);
-      ctx.showOnMap(b);
+    favorites: canMark && {
+      local: ctx.isLocal,
+      catalog: ctx.capabilities?.catalog,
+      busy,
+      prefill(b, action, color) {
+        const draft = input.current;
+        const request = [
+          action,
+          color && tr("收藏色") + " " + color,
+          "D" + b.day,
+          tr(b.hall),
+          b.space,
+          JSON.stringify(b.name),
+          "(ID " + b.id + ")",
+        ]
+          .filter(Boolean)
+          .join(" · ");
+        draft.value += (draft.value ? "\n" : "") + request;
+        setHasDraft(true);
+        draft.focus();
+        draft.setSelectionRange(draft.value.length, draft.value.length);
+        draft.scrollTop = draft.scrollHeight;
+      },
     },
+    onDetails,
+    onMap: review
+      ? null
+      : (b) => {
+          setMini(true);
+          ctx.showOnMap(b);
+        },
   };
   const running = useRef(null),
     pane = useRef(null),
     input = useRef(null),
     latest = useRef(ctx);
   latest.current = ctx;
-  const configured = !!(options.model?.trim() && options.base?.trim());
+  const shortcutLabel = (i) =>
+    i === 0 && !(configured && ctx.isLocal)
+      ? tr(ctx.isLocal ? "品书库" : "队伍列表") + " · " + tr(shortcuts[i])
+      : tr(shortcuts[i]);
+  const displayed = useRef(null);
+  const following = useRef(true);
   useEffect(() => () => running.current?.abort(), []);
-  useEffect(() => {
-    if (pane.current && !mini && !document.querySelector("dialog[open]")) {
+  React.useLayoutEffect(() => {
+    if (mini) return;
+    function follow() {
+      if (!pane.current) return;
+      // The non-bubbling close event may be the only update after a reply.
+      // Check again in case another dialog is still covering the chat.
+      if (document.querySelector("dialog[open]")) {
+        document.addEventListener("close", follow, {
+          capture: true,
+          once: true,
+        });
+        return;
+      }
+      // Reopening an unchanged conversation should preserve a scroll back.
+      // Responses received while minimized still advance to the new result.
+      const lastView = displayed.current;
+      if (
+        lastView?.lines === lines &&
+        lastView.busy === busy &&
+        lastView.review === review
+      )
+        return;
+      displayed.current = { lines, busy, review };
+      // Someone reading earlier messages during a request should not lose
+      // their place to progress updates or the final answer.
+      if (!following.current) return;
       const log = pane.current;
       const last = log.lastElementChild;
       const group = last?.previousElementSibling;
@@ -319,6 +651,8 @@ export function AgentChat({
           9;
       } else log.scrollTop = log.scrollHeight;
     }
+    follow();
+    return () => document.removeEventListener("close", follow, true);
   }, [lines, busy, review, mini]);
   function approve(payload, signal) {
     setMini(false);
@@ -339,35 +673,53 @@ export function AgentChat({
     setLines((old) => [...old, line]);
   }
   function localAnswer(i) {
+    following.current = true;
     if (i === 0 && configured && ctx.isLocal) return send(tr(preferencePrompt));
     const matches = shortcutRows(i, ctx, index).map(({ id, reasons }) => ({
       id,
       reasons,
     }));
-    append({ role: "user", content: tr(shortcuts[i]) });
+    append({ role: "user", content: shortcutLabel(i) });
     append({
       role: "step",
-      title: tr(shortcuts[i]),
+      title: shortcutLabel(i),
       menu: i === 1,
       matches,
       detail: matches.length
         ? String(matches.length)
         : tr(
             [
-              "在社团列表设置偏好，或星标喜欢的社团后再试。",
-              "暂无已收录品书的星标摊位",
+              "在社团列表设置偏好，或收藏喜欢的社团后再试。",
+              "收藏社团暂无已收录的品书",
               "暂无待购摊位",
             ][i],
           ),
     });
   }
+  function clearDraft() {
+    input.current.value = "";
+    setHasDraft(false);
+  }
   async function send(text) {
-    const question = (text ?? draft).trim();
-    if (!question || running.current || !configured) return;
+    const question = (text ?? input.current.value).trim();
+    if (!question || running.current) return;
+    const command = memoryCommand(question);
+    if (command) {
+      if (command.show) {
+        manage(true);
+        say("");
+      } else if (!storeNote(command.note)) return;
+      if (text == null) clearDraft();
+      return;
+    }
+    if (!configured || !memoryCurrent()) return;
+    say("");
+    following.current = true;
     const controller = (running.current = new AbortController());
+    const lastMenus = lines.findLast((l) => l.role === "menus")?.group;
     const history = lines.slice(-12).flatMap((l) => {
       if (l.role === "assistant" || l.role === "user")
-        return [{ role: l.role, content: l.content }];
+        return [{ role: l.role, content: l.content, targets: l.targets }];
       if (!l.matches?.length) return [];
       const cards = l.matches
         .slice(0, 12)
@@ -383,34 +735,64 @@ export function AgentChat({
       ];
     });
     append({ role: "user", content: question });
-    if (text == null) setDraft("");
+    if (text == null) clearDraft();
     setPhase("思考中…");
     setStarted(performance.now());
     setSearchFailed(false);
     try {
       let results;
+      const targets = new Set();
       const answer = await runAgentTurn({
         question,
         analyzeStars: question === tr(preferencePrompt),
         history,
+        memories: notesForModel(memory),
+        resumed: restored.current && history.length > 0,
+        lastMenus,
+        onMenus: (group) => {
+          if (controller.signal.aborted) return;
+          setLines((old) => [
+            ...(old.at(-1)?.role === "menus" ? old.slice(0, -1) : old),
+            { role: "menus", group },
+          ]);
+        },
         signal: controller.signal,
-        getContext: () => latest.current,
-        approve,
+        getContext: () => ({ ...latest.current, menuRequest: menuReader.read }),
+        async approve(review, signal) {
+          const accepted = await approve(review, signal);
+          if (accepted)
+            for (const row of review.favorites || []) targets.add(row.id);
+          return accepted;
+        },
         onPhase: setPhase,
         onGrounding: (grounding) => append({ role: "grounding", grounding }),
         onSearchFailure: () => setSearchFailed(true),
-        complete: (body, signal) => chatCompletion(options, body, signal),
+        complete: (body, signal) => {
+          if (!memoryCurrent()) controller.abort();
+          controller.signal.throwIfAborted();
+          return chatCompletion(options, body, signal);
+        },
         report: (line) => {
           results = line;
         },
       });
-      append({ role: "assistant", content: answer });
+      controller.signal.throwIfAborted();
+      const response = {
+        role: "assistant",
+        content: answer,
+        targets: [...targets],
+      };
+      append(response);
+      if (memory.resume)
+        updateMemory({
+          history: [...lines, { role: "user", content: question }, response],
+        });
       if (results) append({ role: "step", ...results });
     } catch (err) {
       append({
         role: "error",
         content: controller.signal.aborted
-          ? "已停止。此前完成的操作已保留。"
+          ? err.partialSummary || "已停止。此前完成的操作已保留。"
           : err.message,
       });
     } finally {
@@ -420,8 +802,14 @@ export function AgentChat({
     }
   }
   const clear = () => {
+    following.current = true;
+    menuReader.clear();
+    if (memory.resume && !updateMemory({ history: [] })) return;
+    say("");
+    restored.current = false;
     setLines([]);
-    setDraft("");
+    clearDraft();
+    setSearchFailed(false);
     input.current?.focus();
   };
   const close = () => {
@@ -440,9 +828,23 @@ export function AgentChat({
         aria-label="品书助手"
         onKeyDown={(e) => {
           e.stopPropagation();
-          if (e.key === "Escape" && !review) setMini(true);
+          if (e.nativeEvent.isComposing || e.nativeEvent.keyCode === 229) return;
+          if (e.key === "Escape" && !review) {
+            if (managing) manage(false);
+            else setMini(true);
+          }
         }}
       >
+        {managing && (
+          <ChatMemory
+            data={memory}
+            hasChat={lines.length > 0 || memory.history.length > 0}
+            storeNote={storeNote}
+            update={updateMemory}
+            back={() => manage(false)}
+            notice={unavailable}
+          />
+        )}
         <div className="ac-head">
           <Sparkles size={20} />
           <div>
@@ -451,6 +853,22 @@ export function AgentChat({
               <span>{ctx.t.name}</span> · {ctx.t.event}
             </small>
           </div>
+          <button
+            type="button"
+            className={
+              "ac-memory-open" +
+              (memory.enabled && memory.notes.length ? " active" : "")
+            }
+            title={tr("本地记忆")}
+            aria-label={tr("本地记忆")}
+            disabled={busy}
+            onClick={() => {
+              say("");
+              manage(true);
+            }}
+          >
+            <Brain />
+          </button>
           <button
             type="button"
             aria-label="清空对话"
@@ -484,13 +902,47 @@ export function AgentChat({
             <X />
           </button>
         </div>
-        <div ref={pane} className="ac-scroll" role="log" aria-live="polite">
+        <div
+          ref={pane}
+          className="ac-scroll"
+          role="log"
+          aria-live="polite"
+          onScroll={({ currentTarget: log }) => {
+            if (busy && !mini)
+              following.current =
+                log.scrollHeight - log.scrollTop - log.clientHeight < 32;
+          }}
+        >
           {!lines.length && (
             <div className="ac-welcome">
               <strong>
                 {configured ? "想先看看哪些社团？" : "先连接支持工具调用的模型"}
               </strong>
-              <p>提问和查询结果会发给模型。关闭助手会清空对话。</p>
+              <p>
+                {tr(
+                  memory.resume
+                    ? "提问和查询结果会发给模型。本机将保留最近 12 条对话文字。"
+                    : "提问和查询结果会发给模型。关闭助手会清空对话。",
+                )}
+              </p>
+              <small>
+                {tr(
+                  "输入“记住：我喜欢原创画集”保存偏好。启用的记忆会随问题发给模型。",
+                )}
+              </small>
+              {canMark && ctx.isLocal && ctx.capabilities?.catalog && (
+                <small>
+                  {tr(
+                    "点击结果中的星标可拟好收藏请求，也可以直接说“把前 3 个社团设为 5 号色”。发送后确认修改。",
+                  )}
+                </small>
+              )}
+              {ctx.capabilities?.menuAgent && (
+                <small>
+                  查找品书会联网读取公开资料、X
+                  原帖和配图，可能计费。保存前会显示改动。
+                </small>
+              )}
               {configured ? (
                 prompts.map((q) => (
                   <button
@@ -517,8 +969,11 @@ export function AgentChat({
               )}
             </div>
           )}
-          {lines.map((line, i) =>
-            line.role === "grounding" ? (
+          <ChatHistory mini={mini} lines={lines}>
+            {(line, i) =>
+            line.role === "menus" ? (
+              <ChatMenuResults key={i} group={line.group} />
+            ) : line.role === "grounding" ? (
               <GoogleResult key={i} grounding={line.grounding} />
             ) : line.role === "step" ? (
               <div
@@ -537,6 +992,7 @@ export function AgentChat({
                       line.explicitSelection ? line.matches.length : undefined
                     }
                     matches={line.matches}
+                    moreMatches={line.moreMatches}
                     menu={line.menu}
                     {...cards}
                   />
@@ -587,8 +1043,8 @@ export function AgentChat({
               <div key={i} className={"ac-line ac-" + line.role}>
                 {line.role === "error" ? tr(line.content) : line.content}
               </div>
-            ),
-          )}
+            )}
+          </ChatHistory>
         </div>
         {review && (
           <div className="ac-review">
@@ -597,9 +1053,11 @@ export function AgentChat({
                 ? "发送给 " + options.model + " 识别？"
                 : review.title + "？"}
             </strong>
-            <div>{review.target}</div>
+            {!review.favorites && <div>{review.target}</div>}
             {review.official && <b>将同步修改真实 Circle.ms 收藏</b>}
-            {review.imageUrl ? (
+            {review.favorites ? (
+              <FavoriteReview review={review} />
+            ) : review.imageUrl ? (
               <img
                 src={review.imageUrl}
                 referrerPolicy="no-referrer"
@@ -629,14 +1087,15 @@ export function AgentChat({
         )}
         {!busy && (
           <div className="ac-shortcuts">
-            {shortcuts.map((label, i) => (
+            {shortcuts.map((_, i) => (
               <button key={i} type="button" onClick={() => localAnswer(i)}>
-                {tr(label)}
+                {shortcutLabel(i)}
               </button>
             ))}
           </div>
         )}
         <div className="ac-compose">
+          {unavailable && <small role="status">{tr(unavailable)}</small>}
           {configured && (!ctx.capabilities?.webSearch || searchFailed) && (
             <small role="status">
               {tr(
@@ -660,9 +1119,12 @@ export function AgentChat({
               ref={input}
               aria-label="向品书助手提问"
               placeholder="询问商品、价格或摊位…"
-              value={draft}
-              disabled={!configured}
-              onChange={(e) => setDraft(e.target.value)}
+              onChange={(e) =>
+                setHasDraft(
+                  !!e.target.value.trim() &&
+                    (configured || !!memoryCommand(e.target.value)),
+                )
+              }
               onKeyDown={(e) => {
                 if (
                   e.key === "Enter" &&
@@ -688,7 +1150,7 @@ export function AgentChat({
                 type="button"
                 className="primary"
                 aria-label="发送问题"
-                disabled={!configured || !draft.trim()}
+                disabled={!hasDraft}
                 onClick={() => send()}
               >
                 <ArrowUp />

@@ -10,6 +10,12 @@ trap 'rm -rf "$icons"' EXIT
 mkdir "$icons/CMComp.iconset"
 for size in 16 32 128 256 512; do
   sips -z "$size" "$size" ../public/icon-512.png --out "$icons/CMComp.iconset/icon_${size}x${size}.png" >/dev/null
+done
+for size in 16 128 256; do
+  pixels=$((size*2))
+  cp "$icons/CMComp.iconset/icon_${pixels}x${pixels}.png" "$icons/CMComp.iconset/icon_${size}x${size}@2x.png"
+done
+for size in 32 512; do
   sips -z "$((size*2))" "$((size*2))" ../public/icon-512.png --out "$icons/CMComp.iconset/icon_${size}x${size}@2x.png" >/dev/null
 done
 iconutil -c icns "$icons/CMComp.iconset" -o "$app/Contents/Resources/CMComp.icns"

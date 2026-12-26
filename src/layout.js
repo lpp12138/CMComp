@@ -136,16 +136,26 @@ export function matchesSide(requested, occupied) {
   );
 }
 export function boothMatches(b, q) {
+  return boothMatcher(q)(b);
+}
+
+// A query can span several days, each with different available tables.
+export function boothMatcher(q) {
   const term = normalize(q);
-  if (!term) return true;
-  const p = resolveSpace(term, b.day);
-  const hit = locate(b);
-  if (p && hit && p.code === hit.code && matchesSide(p.side, hit.side))
-    return true;
-  return (
-    (!(p && hit) && normalize(b.hall + b.space).includes(term)) ||
-    [b.name, b.note, b.circleNote, b.author].some((v) =>
-      normalize(v).toLowerCase().includes(term.toLowerCase()),
-    )
-  );
+  if (!term) return () => true;
+  const lower = term.toLowerCase();
+  const spaces = new Map();
+  return (b) => {
+    if (!spaces.has(b.day)) spaces.set(b.day, resolveSpace(term, b.day));
+    const p = spaces.get(b.day);
+    const hit = p && locate(b);
+    if (p && hit && p.code === hit.code && matchesSide(p.side, hit.side))
+      return true;
+    return (
+      (!(p && hit) && normalize(b.hall + b.space).includes(term)) ||
+      [b.name, b.note, b.circleNote, b.author].some((v) =>
+        normalize(v).toLowerCase().includes(lower),
+      )
+    );
+  };
 }

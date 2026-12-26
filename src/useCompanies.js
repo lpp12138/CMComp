@@ -1,9 +1,12 @@
 import { useState, useRef, useCallback, useEffect } from "react";
+import { personalApi } from "./personal.js";
 import { agentRequest } from "./agent.js";
 import { receiveCompanies } from "./companies.js";
 
 const initial = { status: "idle", more: false };
-export function useCompanies(enabled, active) {
+export function useCompanies(enabled, active, saved, refresh) {
+  const existing = useRef(saved);
+  existing.current = saved;
   const [frame, setFrame] = useState(initial);
   const request = useRef(null);
   const read = useCallback(
@@ -25,6 +28,25 @@ export function useCompanies(enabled, active) {
         else if (status === "login" || status === "updateExtension")
           receiveCompanies([]);
         setFrame({ status, more: !!more, message });
+        if (
+          status === "ready" &&
+          existing.current.some(
+            (b) => b.corporate && b.boothId && (!b.space || !b.hall),
+          )
+        ) {
+          const placements = rows.map(({ boothId, space, hall }) => ({
+            boothId,
+            space,
+            hall,
+          }));
+          const { updated } = await personalApi(
+            "company-placements",
+            "PATCH",
+            placements,
+            "C109",
+          );
+          if (updated && !ctrl.signal.aborted) await refresh.current?.();
+        }
       } catch (error) {
         if (!ctrl.signal.aborted)
           setFrame({ status: "error", message: error.message });
@@ -32,7 +54,7 @@ export function useCompanies(enabled, active) {
         if (request.current === ctrl) request.current = null;
       }
     },
-    [enabled, active],
+    [enabled, active, refresh],
   );
   useEffect(() => {
     if (!enabled) {

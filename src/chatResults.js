@@ -6,6 +6,7 @@ export function visibleText(content) {
       /<(think(?:ing)?|analysis|reasoning)\b[^>]*>[\s\S]*?(?:<\/\1\s*>|$)/gi,
       "",
     )
+    .replace(/^\s*\{(?:"query":.*?,)?"cards":\[.*\]\}\s*$/gm, "")
     .replace(/^[\s\S]*<\/(?:think(?:ing)?|analysis|reasoning)\s*>/i, "")
     .trim();
 }
@@ -13,21 +14,22 @@ export function visibleText(content) {
 export function parseReply(content) {
   let selection;
   const text = visibleText(content)
-    .replace(/\[\[cards?\s*[:：]([^\]\n]*)\]\]/gi, (_, refs) => {
+    // Normalize only the hidden marker. Preserve Japanese names and booth
+    // codes in the answer exactly as written.
+    .replace(/[\[［]{2}([^\[［\]］\n]*)[\]］]{2}/gu, (tag, body) => {
+      const marker = /^cards?\s*:(.*)$/i.exec(body.normalize("NFKC"));
+      if (!marker) return tag;
+      const refs = marker[1].trim().toLowerCase();
+      const numbers = refs
+        .split(/[,、\s]+/)
+        .filter((v) => /^\d+$/.test(v))
+        .map(Number);
       selection =
-        refs.trim().toLowerCase() === "none"
+        refs === "none"
           ? []
-          : [
-              ...new Set(
-                refs
-                  .normalize("NFKC")
-                  .split(/[,、\s]+/)
-                  .filter((v) => /^\d+$/.test(v))
-                  .map(Number),
-              ),
-            ];
-      if (!selection.length && refs.trim().toLowerCase() !== "none")
-        selection = undefined;
+          : numbers.length
+            ? [...new Set(numbers)]
+            : undefined;
       return "";
     })
     .trim();
@@ -105,12 +107,17 @@ function endorsed(text, row, declined, mentioned, index) {
   );
 }
 
-export function finalCards(groups, answer, fresh, selection, checks) {
+export function finalCards(groups, answer, fresh, selection, checks, limit = 6) {
   const text = normalize(answer);
   const candidates = new Map();
   for (const { matches, catalogQuery } of groups) {
     for (const { id, name, marked, reasons, card, crossCheck } of matches) {
-      if (!name || !id || (fresh && marked)) continue;
+      if (!name || !id) continue;
+      if (fresh && marked) {
+        // A newer lookup may have discovered a favorite after a local read.
+        candidates.delete(id);
+        continue;
+      }
       const old = candidates.get(id);
       const key = normalize(name).trim();
       candidates.set(id, {
@@ -147,7 +154,8 @@ export function finalCards(groups, answer, fresh, selection, checks) {
     [...candidates.values()].map((row) => [row.card, row]),
   );
   const selected = selection?.map((n) => byCard.get(n)).filter(Boolean);
-  const rows = (selected?.length ? selected : fallback).slice(0, 6);
+  // Stale references must not turn incidental prose into a different card.
+  const rows = (selection?.length ? selected : fallback).slice(0, limit);
   if (!rows.length) return;
   const query = rows[0].catalogQuery;
   return {

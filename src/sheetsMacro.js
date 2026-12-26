@@ -109,7 +109,7 @@ export function memberTitle(id, event = "C109") {
     .trim();
   if (!/^[\p{L}\p{N}_.-]{1,32}$/u.test(name))
     throw Error(
-      "请给自己起一个 1–32 字的 ID，可用文字、数字、下划线、点和短横线",
+      "请填写 1–32 字的成员 ID，可用文字、数字、下划线、点和短横线",
     );
   return (event === "C109" ? "CM·" : "CM·" + event + "·") + name;
 }

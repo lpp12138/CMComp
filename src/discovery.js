@@ -4,7 +4,8 @@ import { events, activeEvent } from "./events.js";
 // Normalize kana and text for free text only. A, a, ア and あ are four
 // independent hall blocks, so location tokens have a separate parser.
 function fold(value) {
-  return String(value ?? "")
+  if (value == null || value === "") return "";
+  return String(value)
     .normalize("NFKC")
     .replaceAll("東", "东")
     .toLowerCase()
@@ -13,10 +14,13 @@ function fold(value) {
 }
 
 function location(value) {
-  return String(value ?? "")
+  const input = String(value ?? "")
     .normalize("NFKC")
     .replace(/東/g, "东")
-    .replace(/ホール|[馆館区區]|[\s「」『』‐ー–—−·・-]/gu, "");
+    .replace(/ホール|[馆館区區\s「」『』·・]/gu, "");
+  // A-13 is a table, but A1-3 must not become A13.
+  if (/\d[‐ー–—−-]+\d/u.test(input)) return input;
+  return input.replace(/[‐ー–—−-]/gu, "");
 }
 
 function desk(value) {
@@ -102,22 +106,53 @@ function deskToken(desk, value) {
   // A bare "B2" can refer to either a table or an item size.
   return { desk, text: /^[a-z]\d{1,2}$/i.test(value) ? fold(value) : "" };
 }
-function queryTokens(query) {
+function queryTokens(query, event) {
   const input = String(query || "")
     .normalize("NFKC")
     .trim();
-  const fullDesk = boothQuery(input);
+  const fullDesk = boothQuery(input, event);
   if (fullDesk) return [deskToken(fullDesk, input)];
-  return input
-    .split(/[\s,、]+/u)
-    .filter(Boolean)
-    .map((part) => {
-      const place = boothQuery(part);
-      if (place) return deskToken(place, part);
-      const hall = location(part);
-      if (/^[东西南][1-9]?$/.test(hall)) return { hall };
-      return { text: fold(part) };
-    });
+  const tokens = [];
+  for (const group of input.split(/[,、]+/u)) {
+    const parts = group.trim().split(/\s+/u);
+    for (let i = 0; i < parts.length; i++) {
+      const part = parts[i];
+      if (!part) continue;
+      // Keep weekday and split block/number together even beside free text.
+      // Bound the scan to e.g. "1日目 土曜日 東 1 ke 15b".
+      let value = part;
+      let place = boothQuery(value, event);
+      for (let j = i + 1; !place && j < parts.length && j < i + 6; j++) {
+        value += " " + parts[j];
+        place = boothQuery(value, event);
+        if (place) i = j;
+      }
+      // A detached side belongs to the desk, even beside another keyword.
+      // Keep a following block/number pair intact ("A12 B 13").
+      if (
+        place &&
+        !place.side &&
+        /^(?:ab?|b)$/i.test(parts[i + 1]) &&
+        !/^\d{1,2}(?:ab?|b)?$/i.test(parts[i + 2])
+      ) {
+        const extended = value + " " + parts[i + 1];
+        const sided = boothQuery(extended, event);
+        if (sided?.side) {
+          place = sided;
+          value = extended;
+          i++;
+        }
+      }
+      if (place) tokens.push(deskToken(place, value));
+      else {
+        const hall = location(part);
+        tokens.push(
+          /^[东西南][1-9]?$/.test(hall) ? { hall } : { text: fold(part) },
+        );
+      }
+    }
+  }
+  return tokens;
 }
 
 export function isTextQuery(query) {
@@ -136,10 +171,14 @@ function phrases(list) {
 
 // Compare each group's star rate against the whole collection. Bulk imports
 // start with every booth starred, which carries no ranking signal.
-function learnStars(booths) {
+function learnStars(booths, normalized, genreOf) {
   const stars = booths.filter((b) => b.marked);
   if (!stars.length || stars.length === booths.length) return null;
-  const authors = new Set(stars.map((b) => fold(b.author)).filter(Boolean));
+  const authors = new Map();
+  for (const b of stars) {
+    const author = normalized(b.author);
+    if (author) authors.set(author, (authors.get(author) || 0) + 1);
+  }
   function favored(key) {
     const rates = new Map();
     for (const b of booths) {
@@ -150,17 +189,17 @@ function learnStars(booths) {
       if (b.marked) group.stars++;
       rates.set(value, group);
     }
-    const result = new Set();
-    for (const [value, group] of rates) {
-      if (group.stars / group.all > stars.length / booths.length)
-        result.add(value);
-    }
-    return result;
+    // Score each marked circle as if its own star had not yet been added.
+    return (value, self) => {
+      const group = rates.get(value);
+      return group && (group.stars - self) / group.all >
+        (stars.length - self) / booths.length;
+    };
   }
   return {
     authors,
     colors: favored((b) => b.color),
-    genres: favored((b) => fold(b.genre)),
+    genres: favored((b) => normalized(genreOf(b))),
   };
 }
 
@@ -169,21 +208,49 @@ export function directoryHall(booth) {
     .normalize("NFKC")
     .trim()
     .replace(/東/g, "东")
-    .replace(/ホール|[馆館]|\s/gu, "");
+    .replace(/ホール|[馆館区區]|\s/gu, "");
   return hall || desk(booth.space)?.hall || "";
 }
 
 // Official rows have already passed the remote keyword/day search. Preserve
 // the site's order and apply the same structured conditions as local search.
-export function matchesDirectory(b, filter) {
+const storedGenre = (booth) => booth.genre;
+export function matchesDirectory(b, filter, genreOf = storedGenre) {
   return (
     (!filter.day || b.day === filter.day) &&
     (!filter.hall || directoryHall(b) === filter.hall) &&
-    (!filter.genre || b.genre === filter.genre) &&
+    (!filter.genre || genreOf(b) === filter.genre) &&
     (!filter.marked || !!b.marked) &&
     (!filter.color || b.color === filter.color) &&
     (!filter.hasMenu || !!(b.menuUrl || b.imageUrl))
   );
+}
+
+// Consecutive pages often read the same catalog objects. Invalidate even
+// in-place edits, and let removed booths be collected. Personal notes,
+// purchases, scoring, and workspace membership are always read afresh.
+const normalizedCards = new WeakMap();
+function cardText(b) {
+  const { name, description } = b;
+  const reading = b.rawRow?.[11];
+  let previous = normalizedCards.get(b);
+  if (
+    !previous ||
+    previous.name !== name ||
+    previous.description !== description ||
+    previous.reading !== reading
+  ) {
+    previous = {
+      name,
+      description,
+      reading,
+      title: fold(name),
+      info: fold(description),
+      phonetic: fold(reading),
+    };
+    normalizedCards.set(b, previous);
+  }
+  return previous;
 }
 
 export function searchCircles(
@@ -193,40 +260,107 @@ export function searchCircles(
   preferences = {},
   aliases = [],
 ) {
-  const queries = [filter.query, ...aliases].map(queryTokens);
+  return searchCirclePage(booths, items, filter, preferences, aliases).rows;
+}
+
+// The caller may need counts across every match but evidence for only one
+// page. Keep stable tie order within score buckets, with aliases ranked last.
+export function searchCirclePage(
+  booths,
+  items,
+  filter,
+  preferences = {},
+  aliases = [],
+  { offset = 0, accept, matchedOnly = false, genreOf = storedGenre } = {},
+) {
+  const limit =
+    Number.isInteger(filter.limit) && filter.limit >= 0
+      ? filter.limit
+      : Infinity;
+  const end = offset + limit;
+  const event = Object.hasOwn(events, filter.event) ? filter.event : undefined;
+  const terms = [filter.query, ...aliases];
+  const queries = terms.map((term) => queryTokens(term, event));
+  const fullNames = new Map();
+  queries.forEach((parts, i) => {
+    if (parts.length > 1 && parts.every((part) => part.text))
+      fullNames.set(parts, fold(terms[i]));
+  });
   const preferred = Boolean(filter.preferred);
   const include = phrases(preferred && preferences.include);
-  const exclude = phrases(preferred && preferences.exclude);
+  const exclude = [
+    ...phrases(preferred && preferences.exclude),
+    ...phrases(filter.exclude),
+  ];
   const colors = new Set(preferences.colors || []);
-  const learned = preferred && preferences.learn && learnStars(booths);
-  const purchases = new Map();
-  for (const item of items) {
-    const list = purchases.get(item.boothId) || [];
-    list.push(item.name);
-    purchases.set(item.boothId, list);
+  if (!preferred && !exclude.length && !queries[0].length) {
+    const rows = [];
+    let total = 0;
+    for (const b of booths) {
+      if (!matchesDirectory(b, filter, genreOf) || (accept && !accept(b)))
+        continue;
+      if (total >= offset && total < end)
+        rows.push({ ...b, score: 0, reasons: [] });
+      total++;
+    }
+    return { rows, total, matchedTotal: 0 };
   }
-  const results = [],
-    additional = [];
+  // Memoize repeated authors, genres and halls within this request only.
+  const normalized = new Map();
+  function canonical(value) {
+    if (value == null || value === "") return "";
+    let text = normalized.get(value);
+    if (text === undefined) {
+      text = fold(value);
+      normalized.set(value, text);
+    }
+    return text;
+  }
+  // Preferences are learned from the entire collection before applying
+  // day, star and other structural constraints.
+  const learned =
+    preferred && preferences.learn && learnStars(booths, canonical, genreOf);
+  const tokens = queries.flat();
+  const needsText =
+    include.length ||
+    exclude.length ||
+    tokens.some((part) => part.text != null && (!part.desk || part.text));
+  const needsDesk = tokens.some((part) => part.desk || part.hall);
+  const purchases = new Map();
+  if (needsText)
+    for (const item of items) {
+      const list = purchases.get(item.boothId) || [];
+      list.push(fold(item.name));
+      purchases.set(item.boothId, list);
+    }
+  const primary = new Map(),
+    additional = new Map();
+  let total = 0,
+    matchedTotal = 0;
   for (const b of booths) {
-    if (!matchesDirectory(b, filter)) continue;
-    const name = fold(b.name);
-    const author = fold(b.author);
-    const genre = fold(b.genre);
-    const fields = [
-      name,
-      author,
-      genre,
-      ...[
-        b.rawRow?.[11],
-        b.description,
-        b.circleNote,
-        b.note,
-        ...(purchases.get(b.id) || []),
-      ].map(fold),
-    ].filter(Boolean);
-    const matches = (term) => fields.some((field) => field.includes(term));
-    const seat = desk(b.space);
-    const hall = location(b.hall || seat?.hall);
+    if (!matchesDirectory(b, filter, genreOf) || (accept && !accept(b)))
+      continue;
+    const card = needsText ? cardText(b) : null;
+    const name = card?.title || "";
+    const author = needsText || learned ? canonical(b.author) : "";
+    const genre = needsText || learned ? canonical(genreOf(b)) : "";
+    const fields = needsText
+      ? [
+          name,
+          author,
+          genre,
+          card.phonetic,
+          card.info,
+          fold(b.circleNote),
+          fold(b.note),
+          ...(purchases.get(b.id) || []),
+        ]
+      : [];
+    const matches = (term) =>
+      fields.some((field) => field && field.includes(term));
+    const seat = needsDesk ? desk(b.space) : null;
+    const hall = needsDesk ? location(b.hall || seat?.hall) : "";
+    let textHall;
     const parts = queries.find((tokens) =>
       tokens.every((part) => {
         if (part.hall) return hall.startsWith(part.hall);
@@ -234,7 +368,7 @@ export function searchCircles(
         if (!d)
           return (
             matches(part.text) ||
-            fold(b.hall).includes(part.text) ||
+            (textHall ??= canonical(b.hall)).includes(part.text) ||
             (/^\d{4}$/.test(part.text) && fold(b.space) === part.text)
           );
         if (part.text && matches(part.text)) return true;
@@ -249,15 +383,18 @@ export function searchCircles(
     if (!parts) continue;
     if (exclude.some(([term]) => matches(term))) continue;
     // Keep exact name and author searches ahead of preference hints.
+    // Score a complete multiword name like an exact match on each token.
+    const fullName = fullNames.get(parts);
+    const exact = fullName && (name === fullName || author === fullName);
     let score = 0;
     const reasons = [];
     for (const { text } of parts) {
       if (!text) continue;
-      if (name === text || author === text) score += 200;
+      if (exact || name === text || author === text) score += 200;
       else if (name.includes(text) || author.includes(text)) score += 100;
     }
+    const hits = include.filter(([term]) => matches(term));
     if (preferred) {
-      const hits = include.filter(([term]) => matches(term));
       if (hits.length) {
         score += Math.min(hits.length, 4) * 16;
         reasons.push(...hits.slice(0, 2).map(([, label]) => label));
@@ -267,35 +404,101 @@ export function searchCircles(
         reasons.push("偏好色 " + b.color);
       }
       if (learned) {
-        if (b.marked) {
-          score += 8;
-          reasons.push("已星标");
-        } else {
-          if (learned.authors.has(author)) {
-            score += 6;
-            reasons.push("星标作者");
-          }
-          if (learned.genres.has(genre)) {
-            score += 5;
-            reasons.push("常标题材 " + b.genre);
-          }
-          if (!colors.has(b.color) && learned.colors.has(b.color)) {
-            score += 3;
-            reasons.push("常标颜色 " + b.color);
-          }
+        const self = b.marked ? 1 : 0;
+        let affinity = 0;
+        if (learned.authors.get(author) > self) {
+          affinity += 6;
+          reasons.push("星标作者");
         }
+        if (learned.genres(genre, self)) {
+          affinity += 5;
+          reasons.push("常标题材 " + genreOf(b));
+        }
+        if (!colors.has(b.color) && learned.colors(b.color, self)) {
+          affinity += 3;
+          reasons.push("常标颜色 " + b.color);
+        }
+        score += b.marked ? Math.max(8, affinity) : affinity;
+        if (b.marked) reasons.push("已星标");
       }
     }
-    (parts === queries[0] ? results : additional).push({
-      ...b,
-      score,
-      reasons,
-    });
+    // A star contributes to the ordinary sort, but alone cannot establish
+    // a preference match, especially when the request already filters stars.
+    const matched = reasons.length > (learned && b.marked ? 1 : 0);
+    if (matchedOnly && !matched) continue;
+    total++;
+    if (matched) matchedTotal++;
+    const buckets = parts === queries[0] ? primary : additional;
+    let group = buckets.get(score);
+    if (!group) {
+      group = [];
+      buckets.set(score, group);
+    }
+    // No item past this point in a tie can appear on the requested page.
+    if (group.length < end)
+      group.push(
+        filter.explain
+          ? { b, reasons, parts, fields, hits }
+          : { ...b, score, reasons },
+      );
   }
-  const byScore = (a, b) => b.score - a.score;
-  results.sort(byScore);
-  for (const hit of additional.sort(byScore)) results.push(hit);
-  return Number.isInteger(filter.limit) && filter.limit >= 0
-    ? results.slice(0, filter.limit)
-    : results;
+  const rows = [];
+  let skip = offset;
+  for (const buckets of [primary, additional]) {
+    for (const score of [...buckets.keys()].sort((a, b) => b - a)) {
+      for (const entry of buckets.get(score)) {
+        if (skip) {
+          skip--;
+          continue;
+        }
+        if (rows.length >= limit) return { rows, total, matchedTotal };
+        if (!filter.explain) {
+          rows.push(entry);
+          continue;
+        }
+        rows.push(explain(entry, score, terms[queries.indexOf(entry.parts)]));
+      }
+    }
+  }
+  return { rows, total, matchedTotal };
+}
+
+function explain(entry, score, query) {
+  const { b, reasons, parts, fields, hits } = entry;
+  const hit = { ...b, score, reasons };
+  // A local note or a requested item is not evidence of a published
+  // work. Report the matching fields without copying their contents.
+  const sources = (term) => {
+    const labels = [
+      "name",
+      "author",
+      "genre",
+      "reading",
+      "description",
+      "circleNote",
+      "note",
+    ];
+    const names = new Set();
+    fields.forEach((value, i) => {
+      if (value && value.includes(term)) names.add(labels[i] || "item");
+    });
+    return [...names];
+  };
+  if (parts.length) {
+    const matchedFields = parts.flatMap(({ text, hall }) => {
+      const found = text && sources(text);
+      if (found?.length) return found;
+      return [hall || (text && fold(b.hall).includes(text)) ? "hall" : "space"];
+    });
+    hit.match = {
+      query,
+      fields: [...new Set(matchedFields)],
+    };
+  }
+  if (hits.length)
+    hit.preferenceMatches = hits.slice(0, 2).map(([term, label]) => ({
+      term: label,
+      fields: sources(term),
+    }));
+  return hit;
 }

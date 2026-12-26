@@ -126,9 +126,13 @@ internal sealed class MainWindow : Form
         catch (Exception ex)
         {
             if (IsDisposed) return;
-            var directory = Directory.CreateDirectory(Path.Combine(
-                Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "CMComp"));
-            File.WriteAllText(Path.Combine(directory.FullName, "startup.log"), ex.ToString());
+            try
+            {
+                var directory = Directory.CreateDirectory(Path.Combine(
+                    Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "CMComp"));
+                File.WriteAllText(Path.Combine(directory.FullName, "startup.log"), ex.ToString());
+            }
+            catch (Exception logError) { Debug.WriteLine(logError); }
             MessageBox.Show(this, ex.Message, "CMComp · WebView2", MessageBoxButtons.OK, MessageBoxIcon.Error);
             Close();
         }
@@ -147,10 +151,10 @@ internal sealed class MainWindow : Form
             // Leave the WebView2 callback before creating a new controller.
             await Task.Yield();
             if (IsDisposed) return;
-            if (request.slot == "list" && request.input.TryGetProperty("action", out var action)
+            if ((request.slot is "list" or "work") && request.input.TryGetProperty("action", out var action)
                 && action.GetString() == "cancel")
             {
-                if (readers.TryGetValue("list", out var current)) current.Cancel(request.id);
+                if (readers.TryGetValue(request.slot, out var current)) current.Cancel(request.id);
                 return;
             }
             if (!readers.TryGetValue(request.slot, out var page) && request.url != null)

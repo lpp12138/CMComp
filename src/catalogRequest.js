@@ -10,6 +10,7 @@ export function mapRequest({
   lookup,
 }) {
   if (![1, 2, 3].includes(day) || !Array.isArray(spaces)) return null;
+  if (typeof block === "string") block = block.normalize("NFKC");
   const desks = new Set(),
     tileSpaces = new Set();
   for (const space of spaces) {

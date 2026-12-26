@@ -84,10 +84,12 @@ export function PrintPreview({
 }) {
   const surface = useRef(null),
     canvas = useRef(null),
-    pointers = useRef(new Map());
+    pointers = useRef(new Map()),
+    cardDrag = useRef(null);
   const current = useRef(rect),
     hits = useRef([]),
     tap = useRef(null);
+  const [pending, setPending] = useState(null);
   const [layout, setLayout] = useState(null);
   const [notice, setNotice] = useState("");
   const [edge, setEdge] = useState(0);
@@ -114,6 +116,8 @@ export function PrintPreview({
   useLayoutEffect(() => {
     current.current = rect;
     setLayout(null);
+    cardDrag.current = null;
+    setPending(null);
     hits.current = [];
     if (!edge || !options) return;
     let stale = false;
@@ -259,23 +263,52 @@ export function PrintPreview({
     node.addEventListener("wheel", wheel, { passive: false });
     return () => node.removeEventListener("wheel", wheel);
   }, [locked, disabled, onChange, options]);
+  // The label identifies the first contact. Capture on the surface so
+  // both contacts stay tracked even when zooming unmounts the labels.
+  function startCard(e, card) {
+    if (disabled || e.button !== 0 || pointers.current.size) return;
+    cardDrag.current = {
+      id: card.id,
+      startX: e.clientX,
+      startY: e.clientY,
+      box: e.currentTarget.parentElement.getBoundingClientRect(),
+      x: (card.left + card.bw / 2) / layout.w,
+      y: (card.top + card.bh / 2) / layout.h,
+    };
+  }
   function down(e) {
-    if (
-      disabled ||
-      e.button !== 0 ||
-      e.target.closest(".print-notes,.print-purchases")
-    )
-      return;
+    if (disabled || e.button !== 0 || e.target.closest(".print-notes")) return;
+    if (pointers.current.size && cardDrag.current) {
+      cardDrag.current = null;
+      setPending(null);
+    }
     tap.current =
-      pointers.current.size === 0 ? { x: e.clientX, y: e.clientY } : null;
-    onBackground?.();
-    e.currentTarget.focus({ preventScroll: true });
+      !pointers.current.size && !cardDrag.current
+        ? { x: e.clientX, y: e.clientY }
+        : null;
+    if (!cardDrag.current) {
+      onBackground?.();
+      e.currentTarget.focus({ preventScroll: true });
+    }
     e.currentTarget.setPointerCapture(e.pointerId);
     pointers.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
   }
   function move(e) {
     const tracked = pointers.current;
     if (!tracked.has(e.pointerId)) return;
+    const d = cardDrag.current;
+    if (d) {
+      tracked.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      const dx = e.clientX - d.startX,
+        dy = e.clientY - d.startY;
+      if (!d.next && Math.hypot(dx, dy) < 2) return;
+      d.next = {
+        ...positions,
+        [d.id]: { x: d.x + dx / d.box.width, y: d.y + dy / d.box.height },
+      };
+      setPending(d.next);
+      return;
+    }
     if (
       tap.current &&
       Math.hypot(e.clientX - tap.current.x, e.clientY - tap.current.y) < 5
@@ -289,6 +322,13 @@ export function PrintPreview({
   }
   function up(e) {
     if (!pointers.current.delete(e.pointerId)) return;
+    const d = cardDrag.current;
+    if (d) {
+      cardDrag.current = null;
+      setPending(null);
+      if (e.type === "pointerup" && d.next && !disabled) onMoveCards(d.next);
+      return;
+    }
     const start = tap.current;
     tap.current = null;
     if (
@@ -366,7 +406,8 @@ export function PrintPreview({
           {layout && (
             <PrintPurchases
               layout={layout}
-              positions={positions}
+              positions={pending || positions}
+              onDragStart={startCard}
               onMove={onMoveCards}
               disabled={disabled}
             />

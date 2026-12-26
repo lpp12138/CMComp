@@ -22,7 +22,9 @@ export const emptyRoute = {
   start: "main",
   end: "",
   via: [],
+  autoStops: [],
   mode: "short",
+  accessible: false,
   closed: [],
   avoid: [],
   barriers: [],
@@ -69,12 +71,51 @@ export function mapBooths(booths, detail, todo) {
       );
   return { marked, destinations, pending };
 }
-export function routePoints(destinations, settings, detail, day, target) {
+// Older routes have no source metadata. Keep their stops as manual choices.
+export function replanPending({ start, end, via, autoStops = [] }, pending) {
+  const automatic = new Set(autoStops);
+  const manual = new Set(via.filter((id) => !automatic.has(id) && id !== start));
+  const fixedEnd = automatic.has(end) ? "" : end;
+  manual.delete(fixedEnd);
+  const remaining = new Set();
+  for (const { id } of pending) {
+    if (id !== start && id !== fixedEnd && !manual.has(id)) remaining.add(id);
+  }
+  const added = [...remaining];
+  const nextEnd = fixedEnd || added.at(-1) || "";
+  remaining.delete(nextEnd);
+  return { via: [...manual, ...remaining], end: nextEnd, autoStops: added };
+}
+
+export function manualStop({ start, end, via, autoStops = [] }, role, id) {
+  const next = new Set(via);
+  if (role === "via" && id !== start && id !== end) next.add(id);
+  else next.delete(id);
+  return {
+    ...(role === "via" ? {} : { [role]: id }),
+    via: [...next],
+    autoStops: autoStops.filter((v) =>
+      v === end ? role !== "end" : v !== id,
+    ),
+  };
+}
+
+export function indexRoutePoints(points) {
+  const index = new Map();
+  for (const point of points) {
+    const { id } = point;
+    if (!index.has(id)) index.set(id, point);
+  }
+  return index;
+}
+
+export function indexedRoutePoints(destinations, settings, detail, day, target) {
   const list = [
     ...destinations,
     ...Object.values(stops),
     ...(detail ? eventNodes.filter((p) => p.group) : []),
   ];
+  const pointsById = indexRoutePoints(list);
   if (detail) {
     for (const id of [
       settings.start,
@@ -82,15 +123,34 @@ export function routePoints(destinations, settings, detail, day, target) {
       ...settings.via,
       target?.id,
     ]) {
-      if (!id?.startsWith("t:") || list.some((v) => v.id === id)) continue;
+      if (!id?.startsWith("t:") || pointsById.has(id)) continue;
       const c = resolveSpace(id.slice(2), day);
-      if (c) list.push(desks.get(c.code));
+      const desk = c && desks.get(c.code);
+      if (desk && !pointsById.has(desk.id)) {
+        list.push(desk);
+        pointsById.set(desk.id, desk);
+      }
     }
   }
-  return list;
+  return { points: list, pointsById };
 }
+
+export function routePoints(...args) {
+  return indexedRoutePoints(...args).points;
+}
+
+export function routeCacheKey(pointsById, settings) {
+  return JSON.stringify(
+    [settings.start, settings.end, ...settings.via].map((id) => {
+      const p = pointsById.get(id);
+      return p ? [p.id, p.x, p.y, p.name, p.priority] : null;
+    }),
+  );
+}
+
 export function walkingRoute(points, settings, detail, day) {
-  const find = (id) => points.find((p) => p.id === id);
+  const index = Array.isArray(points) ? indexRoutePoints(points) : points;
+  const find = (id) => index.get(id);
   return itinerary({
     ...settings,
     start: find(settings.start),

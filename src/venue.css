@@ -765,7 +765,11 @@ button.cv-pin {
   border: 2px solid #d8def7;
   border-top-color: #5552df;
   border-radius: 50%;
-  animation: cut-spin 0.8s linear infinite;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .cut-spinner {
+    animation: cut-spin 0.8s linear infinite;
+  }
 }
 @keyframes cut-spin {
   to {
@@ -1033,4 +1037,23 @@ button.cv-pin {
   max-height: 55%;
   overflow-y: auto;
   border-radius: 12px;
+}
+.cv-pin[aria-haspopup="dialog"] {
+  --pin-color: #16746e;
+}
+.cv-pin-choices[open] {
+  display: grid;
+  gap: 8px;
+  max-height: 80dvh;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.cv-pin-choices button {
+  min-height: 44px;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.cv-pin-choices button:not(:last-child) {
+  display: block;
+  text-align: left;
 }

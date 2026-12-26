@@ -1,15 +1,21 @@
-import { menuPatch } from "./menuDecision.js";
+import { listItems, rosterLookup } from "./mcpItems.js";
+import { catalogScreen } from "./mcpCatalog.js";
+import { runMenuScan } from "./mcpScan.js";
 import { cacheMenuImage } from "./menuCache.js";
-import { menuSearch } from "../agent/menuSearch.js";
+import { menuSearch, verifyPosts } from "../agent/menuSearch.js";
 import { listModels } from "../agent/modelList.js";
-import { searchWeb, supportsWebSearch } from "../agent/webSearch.js";
+import {
+  searchWeb,
+  supportsWebSearch,
+  fetchMenuPage,
+} from "../agent/webSearch.js";
 import { missingCompanies } from "./companies.js";
 import { socialLinks } from "./social.js";
-import { browserRequest } from "./browserTools.js";
-import { desktop, mobile, modelProxy } from "./runtime.js";
+import { browserRequest, menuPostReader } from "./browserTools.js";
+import { desktop, mobile, modelProxy, modelTransportReady } from "./runtime.js";
 import { complete } from "../agent/model.js";
 import { listBooths } from "./library.js";
-import { searchCircles } from "./discovery.js";
+import { directoryHall, searchCirclePage } from "./discovery.js";
 import { tools, valid } from "../agent/tools.js";
 import genres from "./genres.json" with { type: "json" };
 
@@ -66,7 +72,9 @@ export function saveSettings(value) {
 export async function agentRequest(route, body, signal) {
   if (
     globalThis.cmcompNativeLinks &&
-    ["webcatalog", "scan", "x", "menus", "profile-links"].includes(route)
+    ["webcatalog", "scan", "x", "menus", "timeline", "menu-post", "profile-links"].includes(
+      route,
+    )
   ) {
     const { macRequest } = await import("./macSession.js");
     return macRequest(route, body, signal);
@@ -78,13 +86,25 @@ export async function agentRequest(route, body, signal) {
       signal,
     );
   }
-  if (route === "menus" && !modelProxy) return menuSearch(body, signal);
+  if (
+    modelTransportReady &&
+    ["menus", "models", "webfetch", "websearch", "chat"].includes(route)
+  ) {
+    await modelTransportReady;
+    signal?.throwIfAborted();
+  }
+  if (route === "menus" && (!modelProxy || Array.isArray(body.links))) {
+    const read = await menuPostReader(signal);
+    if (!modelProxy || read) return menuSearch(body, signal, read);
+  }
   if (route === "models" && !modelProxy) return listModels(body, signal);
+  if (route === "webfetch" && !modelProxy) return fetchMenuPage(body, signal);
   if (route === "websearch" && !modelProxy) return searchWeb(body, signal);
   if (route === "chat" && !modelProxy) return complete(body, signal);
   if (
     !desktop ||
-    (typeof window !== "undefined" && ["scan", "webcatalog", "x"].includes(route))
+    (typeof window !== "undefined" &&
+      ["scan", "webcatalog", "x"].includes(route))
   ) {
     return browserRequest(route, body, signal);
   }
@@ -101,15 +121,39 @@ export async function agentRequest(route, body, signal) {
   const result = await response.json().catch(() => null);
   if (!response.ok || !result)
     throw Error(result?.error || "请在本机服务打开 CMComp");
+  const posts = body?.target ? result.posts : result;
+  if (route === "menus" && Array.isArray(posts)) {
+    const missing = posts.filter((p) => p.handle && !p.images?.length);
+    const read = missing.length && (await menuPostReader(signal));
+    if (read) {
+      const originals = await verifyPosts(missing, signal, read, {
+        publicLookup: false,
+      });
+      const byUrl = new Map(
+        originals.filter((p) => p.verified).map((p) => [p.menuUrl, p]),
+      );
+      const checked = posts.map((p) => byUrl.get(p.menuUrl) ?? p);
+      return body?.target ? { ...result, posts: checked } : checked;
+    }
+  }
   return result;
 }
 export const linked = (b) => !!(b?.webId || b?.sourceId);
-export async function syncFavorite(api, b, patch, signal) {
+function validWebId(id) {
+  return typeof id === "string"
+    ? /^\d+$/.test(id) && /[1-9]/.test(id)
+    : Number.isSafeInteger(id) && id > 0;
+}
+export async function syncFavorite(api, b, patch, signal, refresh) {
+  const { id, webId, favoritePending } = b;
+  const revision = favoritePending?.revision;
+  if (webId != null && !validWebId(webId))
+    throw Error("请选择个人库中的 Circle 收藏");
   const data = await agentRequest(
     "webcatalog",
     {
       action: "favorite",
-      webId: b.webId,
+      webId,
       name: b.rawRow?.[10] || b.name,
       day: b.day,
       space: b.space,
@@ -118,22 +162,45 @@ export async function syncFavorite(api, b, patch, signal) {
     signal,
   );
   if (
-    !data.webId ||
+    data?.error ||
+    !validWebId(data?.webId) ||
+    (webId != null && String(webId) !== String(data.webId)) ||
     typeof data.marked !== "boolean" ||
-    (b.webId && String(b.webId) !== String(data.webId)) ||
+    // A confirmation replaces the entire official record, including fields
+    // the user didn't edit. Missing fields must never clear local data.
+    typeof data.circleNote !== "string" ||
+    !Number.isInteger(data.color) ||
+    (data.marked
+      ? data.color < 1 || data.color > 18
+      : data.color !== 0 || data.circleNote !== "") ||
     (patch.marked != null && patch.marked !== data.marked) ||
     (patch.color != null && patch.color !== data.color) ||
     (patch.circleNote != null &&
       patch.circleNote.replace(/\r\n?/g, "\n") !==
-        data.circleNote?.replace(/\r\n?/g, "\n"))
+        data.circleNote.replace(/\r\n?/g, "\n"))
   )
     throw Error("官网回读与本次修改不一致，请核对 Circle.ms 收藏");
   if (!patch.inspect) {
-    const result = await api("confirmed/" + b.id, "PATCH", {
-      ...data,
-      revision: b.favoritePending?.revision,
-    });
-    if (result?.favoritePending) throw Error("收藏已再次修改，请核对最新状态");
+    try {
+      const result = await api("confirmed/" + id, "PATCH", {
+        webId: String(data.webId),
+        marked: data.marked,
+        color: data.color,
+        circleNote: data.circleNote,
+        revision,
+      });
+      if (result?.favoritePending) throw Error("收藏已再次修改，请核对最新状态");
+    } catch (cause) {
+      // A refresh failure must not obscure an already verified remote write.
+      try {
+        await refresh?.();
+      } catch {}
+      throw new Error(
+        "Circle.ms 官网已确认修改，本地同步未完成，请核对清单，勿重复提交。" +
+          (cause?.message || ""),
+        { cause },
+      );
+    }
   }
   return data;
 }
@@ -195,13 +262,15 @@ export async function applyMenus(rows, { api, viewGit, load, t }, signal) {
   if (viewGit) throw Error("合并地图只读，请返回个人版");
   const current = await api("team");
   if (current.id !== t.id) throw Error("当前清单已切换");
+  const beforeById = rosterLookup(t.booths, rows.length);
+  const currentById = rosterLookup(current.booths, rows.length);
   let count = 0,
     virtual;
   try {
     for (const row of rows) {
       signal?.throwIfAborted();
-      const before = t.booths.find((v) => v.id === row.id);
-      let b = current.booths.find((v) => v.id === row.id);
+      const before = beforeById(row.id);
+      let b = currentById(row.id);
       // A first menu can be the first write for a company. Check the latest
       // roster so a separately added booth at the same desk wins.
       if (!b && before?.corporate && current.event === "C109") {
@@ -247,7 +316,7 @@ export async function applyMenus(rows, { api, viewGit, load, t }, signal) {
   return count;
 }
 export async function dispatchTool(name, args = {}, ctx, signal) {
-  const { t, preferences, showOnMap, api, load, isLocal, viewGit, scan } = ctx;
+  const { t, preferences, showOnMap, api, load, isLocal, viewGit } = ctx;
   const tool = tools.find((v) => v.name === name);
   if (!tool) throw Error("未知工具");
   const booth = (id) => {
@@ -264,63 +333,85 @@ export async function dispatchTool(name, args = {}, ctx, signal) {
   if (!valid(args, tool.inputSchema))
     throw Error("工具参数不正确，请核对字段和类型");
   signal?.throwIfAborted();
+  // An agent must never acknowledge a manual edit it did not send.
+  if (
+    isLocal &&
+    (name === "set_mark" || name === "edit_favorite") &&
+    booth(args.id).favoritePending
+  )
+    throw Error("该社团有待同步的收藏修改，请先完成同步");
   if (name === "web_search") {
     const { base, key, model, searchMode } = ctx.modelSettings?.() ?? {};
     if (!supportsWebSearch({ base, key, model, searchMode }))
       throw Error("当前接口未启用联网搜索");
     return agentRequest(
       "websearch",
-      { base, key, model, searchMode, query: args.query },
+      searchMode === "exa"
+        ? { searchMode, query: args.query }
+        : { base, key, model, searchMode, query: args.query },
       signal,
     );
   }
   if (name === "web_catalog") {
     if (!isLocal) throw Error("请在个人版使用网页目录");
-    const query = args.query?.trim();
-    const { rows, message } = await agentRequest(
-      "webcatalog",
-      query || args.day
-        ? { action: "search", query, day: args.day, chat: true }
-        : { action: "read" },
-      signal,
-    );
     signal?.throwIfAborted();
-    const saved =
-      args.apply && rows.length
-        ? await api("webcatalog", "POST", { rows })
-        : null;
-    if (saved) await load();
-    return {
-      message,
-      saved,
-      results: rows.map(({ images, ...row }) => ({
-        ...row,
-        cuts: images?.length || 0,
-      })),
-    };
+    return catalogScreen(args, ctx, signal, agentRequest);
   }
   if (name === "search_circles" || name === "recommend_circles") {
-    const { limit, ...params } = args;
-    const options =
-      name === "recommend_circles" ? { ...params, preferred: true } : params;
-    const found = searchCircles(
+    const { limit = 30, offset = 0, aliases = [], ...params } = args;
+    const preferred = name === "recommend_circles" || !!args.preferred;
+    const terms = [args.query, ...aliases].filter((term) => term?.trim());
+    // An empty alias would otherwise match every booth.
+    if (terms.some((term) => !/[^\s,、・·]/u.test(term.normalize("NFKC"))))
+      throw Error("请为每个查询提供有效关键词");
+    const options = {
+      ...params,
+      preferred,
+      query: terms[0],
+      event: t.event,
+      explain: true,
+    };
+    const hall = directoryHall({ hall: args.hall });
+    if (args.hall && !hall) throw Error("请指定展馆，如东7");
+    const side = /^[东西南]$/.test(hall);
+    options.hall = side ? "" : hall;
+    const genreOf = (b) => b.genre || genres[b.rawRow?.[9]] || "";
+    const { rows: page, total, matchedTotal } = searchCirclePage(
       listBooths(t, isLocal),
       t.items,
-      options,
+      { ...options, limit },
       preferences,
-    ).filter(
-      (b) =>
-        (args.marked !== false || !b.marked) &&
-        (args.hasMenu !== false || !(b.imageUrl || b.menuUrl)),
+      terms.slice(1),
+      {
+        offset,
+        matchedOnly: args.matchedOnly,
+        genreOf,
+        accept: (b) =>
+          (!ctx.libraryFilter || ctx.libraryFilter(b, genreOf(b))) &&
+          (args.marked !== false || !b.marked) &&
+          (args.hasMenu !== false || !(b.imageUrl || b.menuUrl)) &&
+          (args.hasImage == null || !!b.imageUrl === args.hasImage) &&
+          (args.priority == null || (b.priority || 0) === args.priority) &&
+          (!args.progress || (b.progress || "pending") === args.progress) &&
+          (!side || directoryHall(b).startsWith(hall)),
+      },
     );
-    const offset = Math.max(0, Number(args.offset) || 0);
     return {
       scope: t.name,
       event: t.event,
-      total: found.length,
-      results: found
-        .slice(offset, offset + Math.min(100, limit || 30))
-        .map(brief),
+      total,
+      ...(preferred && { matchedTotal }),
+      offset,
+      nextOffset: offset + page.length < total ? offset + page.length : null,
+      results: page.map((b) => ({
+        ...brief(b),
+        genre: genreOf(b),
+        priority: b.priority || 0,
+        hasImage: !!b.imageUrl,
+        ...(web(b.menuUrl) && { menuUrl: b.menuUrl }),
+        ...(b.match && { match: b.match }),
+        ...(b.preferenceMatches && { preferenceMatches: b.preferenceMatches }),
+      })),
     };
   }
   if (name === "get_circle") {
@@ -337,49 +428,14 @@ export async function dispatchTool(name, args = {}, ctx, signal) {
       imageUrl: web(b.imageUrl),
     };
   }
-  if (name === "list_items")
-    return t.items
-      .filter((i) => !args.boothId || i.boothId === args.boothId)
-      .map((i) => {
-        const {
-          progress = "pending",
-          progressNote,
-          progressBy,
-          progressAt,
-        } = t.booths.find((b) => b.id === i.boothId) ?? {};
-        return { ...i, progress, progressNote, progressBy, progressAt };
-      });
+  if (name === "list_items") return listItems(t, args);
   if (name === "locate_circle") {
     const b = booth(args.id);
     showOnMap(b);
     return brief(b);
   }
-  if (name === "scan_menus") {
-    const targets = args.ids
-      ? [...new Set(args.ids)].map(booth)
-      : t.booths.filter((b) => b.marked);
-    const results = await scan(targets, signal);
-    const batch = [];
-    if (args.apply)
-      for (const r of results) {
-        const b = booth(r.id);
-        const patch = menuPatch(b, r.candidates);
-        if (b.marked && patch) batch.push(patch);
-      }
-    if (batch.length && ctx.approveMenus) await ctx.approveMenus(batch);
-    const updated = await applyMenus(batch, ctx, signal);
-    return {
-      updated,
-      results: results.map((r) => ({
-        ...r,
-        candidates: r.candidates.slice(0, 3).map((c) => ({
-          ...c,
-          text: c.text.slice(0, 300),
-          images: c.images.slice(0, 4),
-        })),
-      })),
-    };
-  }
+  if (name === "scan_menus")
+    return runMenuScan(args, ctx, signal, applyMenus);
   if (name === "update_menu")
     return { updated: await applyMenus([args], ctx, signal) };
   if (name === "add_items") {
@@ -409,6 +465,7 @@ export async function dispatchTool(name, args = {}, ctx, signal) {
       booth(args.id),
       { marked: true, color: args.color, circleNote: args.circleNote },
       signal,
+      load,
     );
   } else if (name === "set_mark") {
     if (typeof args.marked !== "boolean") throw Error("请指定星标状态");
@@ -416,7 +473,7 @@ export async function dispatchTool(name, args = {}, ctx, signal) {
     if (isLocal && linked(target)) {
       if (ctx.capabilities?.catalog === false)
         throw Error("请连接 Circle.ms 后重试");
-      await syncFavorite(api, target, { marked: args.marked }, signal);
+      await syncFavorite(api, target, { marked: args.marked }, signal, load);
     } else await api("booths/" + target.id, "PATCH", { marked: args.marked });
   }
   await load();

@@ -1,3 +1,4 @@
+import { menuScope } from "./menuSearch.js";
 import { usePreview } from "./ImagePreview.jsx";
 import { menuPatch, samePost } from "./menuDecision.js";
 import { useMenuImage } from "./menuCache.js";
@@ -9,6 +10,7 @@ import { ExternalLink, Sparkles, Settings2 } from "lucide-react";
 import "./scan.css";
 
 const labels = {
+  incomplete: "搜索未完成",
   missing: "未填社交主页",
   unsupported: "请手动查看主页",
   "x-login": "需登录 X",
@@ -66,10 +68,20 @@ function Saved({ b, post }) {
   );
 }
 
-function Candidate({ post, b, save, busy }) {
-  const [image, choose] = useState(
+function Candidate({ post, b, save, busy, pendingItem, changePhoto }) {
+  const [localImage, setLocalImage] = useState(
     post.images.length === 1 || post.confident ? post.images[0] : "",
   );
+  const staged =
+    post.images.length > 1 &&
+    post.confident &&
+    post.verified !== false &&
+    samePost(pendingItem?.menuUrl, post.menuUrl);
+  const image = staged ? pendingItem.imageUrl : localImage;
+  function choose(url) {
+    if (staged) changePhoto(pendingItem, url);
+    else setLocalImage(url);
+  }
   const [failed, setFailed] = useState([]);
   const keep = uploaded(b.imageUrl);
   return (
@@ -78,7 +90,16 @@ function Candidate({ post, b, save, busy }) {
         查看原帖 {post.date?.slice(0, 10)} <ExternalLink size={14} />
       </a>
       <p>{post.text}</p>
-      <small>{tr(post.reason)}</small>
+      <small>
+        {tr(post.reason)}
+        {post.evidence && " · " + post.evidence}
+      </small>
+      {!keep &&
+        post.images.length > 1 &&
+        post.confident &&
+        image === post.images[0] && (
+          <small>{tr("默认选中首图，可点击其他图片改选。")}</small>
+        )}
       {!keep && post.images.length > 0 && (
         <div className="ms-photos">
           {post.images.map((src, i) =>
@@ -90,7 +111,8 @@ function Candidate({ post, b, save, busy }) {
               <button
                 type="button"
                 key={src}
-                title={"选择配图 " + (i + 1)}
+                disabled={busy}
+                title={tr("选择配图") + " " + (i + 1)}
                 aria-pressed={image === src}
                 onClick={() => choose(image === src ? "" : src)}
               >
@@ -100,7 +122,7 @@ function Candidate({ post, b, save, busy }) {
                   loading="lazy"
                   onError={() => {
                     setFailed((old) => [...old, src]);
-                    choose((old) => (old === src ? "" : old));
+                    if (image === src) choose("");
                   }}
                   referrerPolicy="no-referrer"
                 />
@@ -143,6 +165,7 @@ export default function MenusScan({
   const [source, setSource] = useState("auto");
   const canSearch = provider && provider !== "reader";
   const online = canSearch && source !== "reader";
+  const explore = online && ["explore", "tools"].includes(source);
   const [group, show] = useState("");
   const [pending, stage] = useState([]);
   const [circleId, selectCircle] = useState("");
@@ -156,13 +179,7 @@ export default function MenusScan({
   const [error, fail] = useState("");
   const controller = useRef(null);
   useEffect(() => () => controller.current?.abort(), []);
-  const targets = booths.filter(
-    (b) => (!marked || b.marked) && (!missing || !b.imageUrl),
-  );
-  const selected = targets.find((b) => String(b.id) === circleId);
-  const scope = circleId
-    ? targets.filter((b) => String(b.id) === circleId)
-    : targets;
+  const { targets, scope } = menuScope(booths, { marked, missing, circleId });
   const byId = new Map(booths.map((b) => [b.id, b]));
   const counts = {};
   for (const row of rows) counts[row.status] = (counts[row.status] || 0) + 1;
@@ -176,6 +193,16 @@ export default function MenusScan({
     );
   });
   const available = new Set(actionable.map((b) => b.id));
+  const pendingById = new Map(pending.map((item) => [item.id, item]));
+  function changePhoto(item, imageUrl) {
+    stage((batch) =>
+      batch.map((patch) => {
+        if (patch !== item) return patch;
+        const { id, menuUrl } = patch;
+        return imageUrl ? { ...patch, imageUrl } : { id, menuUrl };
+      }),
+    );
+  }
   const groups = { fill: [], saved: [], review: [], other: [] };
   for (const row of rows) {
     if (!byId.has(row.id)) continue;
@@ -214,7 +241,8 @@ export default function MenusScan({
     fail("");
   }
 
-  async function save(batch) {
+  async function save(batch, request = null) {
+    if (controller.current !== request) return;
     setPhase("写入中…");
     fail("");
     try {
@@ -228,29 +256,52 @@ export default function MenusScan({
     }
   }
   const lastMode = useRef(false);
-  async function run(auto) {
+  const singles = useRef(new Map());
+  async function run(auto, target) {
+    if (busy || controller.current) return;
     lastMode.current = auto;
     const request = new AbortController();
     controller.current = request;
-    reset();
+    fail("");
+    say("");
     setPhase("正在寻找品书…");
     try {
       const results = await scan(
-        scope,
+        target ? [target] : scope,
         request.signal,
-        online ? source : "reader",
+        target ? "name" : online ? source : "reader",
         setPhase,
       );
       request.signal.throwIfAborted();
-      setRows(results);
+      if (target) {
+        const match = results.find((row) => row.id === target.id);
+        if (!match?.candidates.length) {
+          say(labels.empty);
+          return;
+        }
+        singles.current.set(target.id, match);
+        setRows((old) => [match, ...old.filter((row) => row.id !== target.id)]);
+        show("review");
+        say("已完成预览，未写入。");
+        return;
+      }
+      const nextRows = results.map((row) =>
+        source === "auto" &&
+        ["empty", "incomplete"].includes(row.status) &&
+        singles.current.has(row.id)
+          ? singles.current.get(row.id)
+          : row,
+      );
       const batch = [];
       for (const { id, candidates } of results) {
         const b = byId.get(id);
         const patch = menuPatch(b, candidates);
         if (patch) batch.push(patch);
       }
+      setRows(nextRows);
       stage(batch);
-      if (auto && batch.length) await save(batch);
+      show("");
+      if (auto && batch.length) await save(batch, request);
       else
         say(
           auto
@@ -300,7 +351,6 @@ export default function MenusScan({
             checked={marked}
             onChange={(e) => {
               only(e.target.checked);
-              selectCircle("");
               reset();
             }}
           />
@@ -313,7 +363,6 @@ export default function MenusScan({
             checked={missing}
             onChange={(e) => {
               emptyOnly(e.target.checked);
-              selectCircle("");
               reset();
             }}
           />
@@ -331,8 +380,10 @@ export default function MenusScan({
           }}
         >
           <option value="">{tr("全部符合条件的摊位")}</option>
-          {circleId && !selected && (
-            <option value={circleId}>{tr("已关联")}</option>
+          {circleId && !scope.length && (
+            <option disabled value={circleId}>
+              {tr("没有匹配的社团，试试移除条件。")}
+            </option>
           )}
           {targets.map((b) => (
             <option key={b.id} value={b.id}>
@@ -346,6 +397,10 @@ export default function MenusScan({
           {Object.entries({
             auto: "自动查找",
             name: "按社团名",
+            ...(provider === "xai" ? { explore: "Agent 自主查找" } : {}),
+            ...(globalThis.cmcompNativeLinks
+              ? { tools: "Agent 工具查找" }
+              : {}),
             reader: "社交主页",
           }).map(([value, label]) => (
             <button
@@ -363,7 +418,7 @@ export default function MenusScan({
           ))}
         </div>
       )}
-      {provider && (
+      {provider && !explore && (
         <small>
           {tr(
             "仅发送届次、社团名、摊位号、公开账号和候选帖摘要。搜索和核对可能计费。",
@@ -373,16 +428,20 @@ export default function MenusScan({
       {provider && (
         <small>
           {tr(
-            online && source === "name"
-              ? "按社团名匹配，请核对账号和摊位"
-              : "高置信度品书自动保存到本机，保留已有图片。",
+            source === "tools"
+              ? "选择一个社团。模型可联网搜索、读取已登录的 X 时间线，接收社团资料、原帖和所选图片。仅预览，可能计费。"
+              : explore
+                ? "请选择一个社团。发送社团名、作者、届次、摊位及公开账号，多轮查找 X 和 Pixiv，仅预览，可能计费。"
+                : online && source === "name"
+                  ? "按社团名匹配，请核对账号和摊位"
+                  : "高置信度品书自动保存到本机，保留已有图片。",
           )}
         </small>
       )}
       {!busy && (
         <div className="ms-actions">
           {online &&
-          source === "name" &&
+          (source === "name" || explore) &&
           !actionable.length ? null : !provider ? (
             <button className="primary" type="button" onClick={onSettings}>
               {tr("接口设置")}
@@ -409,8 +468,10 @@ export default function MenusScan({
           )}
           <button
             type="button"
-            className={online && source === "name" ? "primary" : undefined}
-            disabled={!scope.length}
+            className={
+              online && (source === "name" || explore) ? "primary" : undefined
+            }
+            disabled={!scope.length || (explore && scope.length !== 1)}
             onClick={() => run(false)}
           >
             {tr(counts.deferred ? "预览下一批" : "仅预览")}
@@ -432,6 +493,28 @@ export default function MenusScan({
       )}
       {error && <p role="alert">{tr(error)}</p>}
       {message && <p role="status">{tr(message)}</p>}
+      {source === "tools" && rows[0]?.counts && (
+        <small>
+          {Object.entries(rows[0].counts)
+            .map(([k, n]) => k + " × " + n)
+            .join(" · ")}
+          {" · "}
+          {rows[0].reason}
+          {rows[0].errors.map(({ tool, error }, i) => (
+            <span key={i}>
+              {" "}
+              · {tool} {tr(labels[error] || error)}
+            </span>
+          ))}
+        </small>
+      )}
+      {explore &&
+        rows[0]?.accounts?.map((url) => (
+          <a key={url} href={url} target="_blank" rel="noreferrer">
+            {tr("候选账号")} · {url.replace(/^https:\/\/(www\.)?/, "")}{" "}
+            <ExternalLink size={14} />
+          </a>
+        ))}
       {!!rows.length && (
         <div className="ms-groups">
           {Object.entries({
@@ -464,6 +547,9 @@ export default function MenusScan({
         <XConnection disabled={busy} resume={() => run(lastMode.current)} />
       )}
       {!!counts.missing && <p>未填主页的摊位可在摊位详情补充社交链接。</p>}
+      {!!counts.incomplete && source !== "tools" && (
+        <p role="alert">{tr("查找未完成，请重新搜索")}</p>
+      )}
       {!!counts.blocked && (
         <p>平台限制或接口异常，请稍后重试。已完成的账号会使用缓存。</p>
       )}
@@ -489,9 +575,11 @@ export default function MenusScan({
               ) : (
                 r.candidates.map((p) => (
                   <Candidate
-                    key={p.menuUrl}
+                    key={p.menuUrl + (p.images[0] || "")}
                     b={b}
                     post={p}
+                    pendingItem={pendingById.get(b.id)}
+                    changePhoto={changePhoto}
                     busy={busy}
                     save={save}
                   />
@@ -510,6 +598,19 @@ export default function MenusScan({
               return (
                 <p key={r.id}>
                   {b.space} · {b.name} · {tr(labels[r.status] || r.status)}{" "}
+                  {online &&
+                    provider === "xai" &&
+                    source === "auto" &&
+                    ["empty", "incomplete"].includes(r.status) &&
+                    b.name && (
+                      <button
+                        type="button"
+                        disabled={busy}
+                        onClick={() => run(false, b)}
+                      >
+                        {tr("单独核对社团和摊位")}
+                      </button>
+                    )}
                   {b.socialUrl && (
                     <a href={b.socialUrl} target="_blank" rel="noreferrer">
                       主页

@@ -38,14 +38,32 @@ async function waitForPage(id, signal) {
   }
 }
 
-async function read(handle, signal) {
-  if (typeof handle !== "string" || !/^\w{1,15}$/.test(handle))
+async function read(handle, signal, status = null) {
+  const thread = status !== null;
+  if (
+    thread
+      ? typeof status !== "string" || !/^\d{1,20}$/.test(status)
+      : typeof handle !== "string" || !/^\w{1,15}$/.test(handle)
+  )
     return { error: "x-unavailable" };
   const tab = await chrome.tabs.create({
     active: false,
-    url: "https://x.com/" + handle,
+    url: "https://x.com/" + (thread ? "i/status/" + status : handle),
   });
-  const close = () => chrome.tabs.remove(tab.id).catch(() => {});
+  async function closeReader() {
+    const current = await chrome.tabs.get(tab.id).catch(() => null);
+    if (!current || current.active) return;
+    const url = URL.parse(current.pendingUrl || current.url);
+    if (url?.origin !== "https://x.com") return;
+    // X redirects /i/status/<id> to /<author>/status/<id>.
+    const matches = thread
+      ? /^\/\w{1,15}\/status\/(\d+)\/?$/.exec(url.pathname)?.[1] === status
+      : url.pathname.replace(/\/$/, "").toLowerCase() === "/" + handle.toLowerCase();
+    if (matches) await chrome.tabs.remove(tab.id).catch(() => {});
+  }
+  // Abort and finally must share the same ownership check.
+  let closing;
+  const close = () => (closing ??= closeReader());
   signal.addEventListener("abort", close, { once: true });
   try {
     await waitForPage(tab.id, signal);
@@ -55,13 +73,14 @@ async function read(handle, signal) {
       func: (name) => {
         globalThis.cmcompTarget = name;
       },
-      args: [handle],
+      args: [thread ? { status } : handle],
     });
     signal.throwIfAborted();
     const [{ result }] = await chrome.scripting.executeScript({
       target: { tabId: tab.id },
       files: ["reader.js"],
     });
+    if (thread && result?.post !== undefined) return { post: result.post };
     if (Array.isArray(result?.feed)) return { feed: result.feed };
     return { error: result?.error || "blocked" };
   } catch {
@@ -208,7 +227,7 @@ async function fromSite(request, sender) {
   const enabled =
     (await chrome.storage.session.get(key))[key] === new URL(sender.url).origin;
   if (request.action === "status")
-    return { enabled, canConnect: true, reusableMap: true, companies: true, directoryPages: true, chatReader: true };
+    return { enabled, canConnect: true, menuPost: true, reusableMap: true, companies: true, directoryPages: true, chatReader: true };
   if (request.action === "connect")
     return enabled ? { enabled } : askToConnect(sender, request.language);
   if (request.action === "disconnect") {
@@ -224,6 +243,8 @@ async function fromSite(request, sender) {
       if (grants.get(id) !== grant) throw Error("CMComp 已断开连接");
     });
   }
+  if (request.action === "post")
+    return read(null, AbortSignal.timeout(12000), request.status);
   if (request.action === "read")
     return read(request.handle, AbortSignal.timeout(30000));
   throw Error("不支持此操作");

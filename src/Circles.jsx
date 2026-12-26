@@ -5,22 +5,487 @@ import { activeEvent, eventKey, dayNumbers } from "./events.js";
 import React, { useState, useLayoutEffect, useRef } from "react";
 import { X, Star, MapPin, ShoppingBag, BookOpen, Plug } from "lucide-react";
 import CatalogGrid from "./CatalogGrid.jsx";
+import VirtualDetails from "./VirtualDetails.jsx";
 import WebCatalog, { Countdown, useEndScroll } from "./WebCatalog.jsx";
 import Discovery from "./Discovery.jsx";
 import { swatches } from "./circle.js";
 import "./circles.css";
 import "./catalog-mobile.css";
 
-const directoryPositions = new Map();
+const progressKey = "cmcomp.directory.positions";
+
+// Keep only unsaved keys in memory. A sibling tab may have made progress
+// while this tab was over quota, so merge against a fresh read on retry.
+let unsaved = [];
+function readPositions(writing = false) {
+  let raw;
+  try {
+    raw = localStorage.getItem(progressKey);
+  } catch (error) {
+    if (writing) throw error;
+    return unsaved;
+  }
+  try {
+    const entries = JSON.parse(raw);
+    if (Array.isArray(entries)) {
+      const merged = new Map(unsaved.map((entry) => [entry.key, entry]));
+      for (const entry of entries) {
+        if (
+          typeof entry?.key !== "string" ||
+          !Number.isSafeInteger(entry.count) ||
+          entry.count <= 0 ||
+          (entry.id && !Number.isFinite(entry.offset))
+        )
+          continue;
+        // Compare when the row was viewed, not when the tab managed to
+        // flush it. A late pagehide must not rewind a newer sibling tab.
+        const local = merged.get(entry.key);
+        if (!local || (entry.viewedAt || 0) > (local.viewedAt || 0))
+          merged.set(entry.key, entry);
+      }
+      return [...merged.values()]
+        .sort((a, b) => (b.viewedAt || 0) - (a.viewedAt || 0))
+        .slice(0, 24);
+    }
+  } catch {}
+  return unsaved;
+}
+
+function savePosition(key, value) {
+  unsaved = [
+    { key, ...value },
+    ...unsaved.filter((entry) => entry.key !== key),
+  ].slice(0, 24);
+  try {
+    const next = readPositions(true);
+    localStorage.setItem(progressKey, JSON.stringify(next));
+    unsaved = [];
+  } catch {}
+}
+
+function directoryInset() {
+  const header = document.querySelector(".directory-header");
+  return header && getComputedStyle(header).position === "sticky"
+    ? Math.max(0, header.getBoundingClientRect().bottom)
+    : 0;
+}
+
+// Native focus scrolling does not account for sticky navigation or the
+// floating assistant. Only correct keyboard focus that would be obscured.
+export function revealDirectoryFocus(event) {
+  const target = event.target;
+  if (!target.matches(":focus-visible") || !target.closest(".directory, .days"))
+    return;
+  requestAnimationFrame(() => {
+    if (document.activeElement !== target || !target.isConnected) return;
+    const rect = target.getBoundingClientRect();
+    const top = directoryInset() + 6;
+    const nav = document.querySelector(".directory-header nav");
+    let bottom =
+      nav && getComputedStyle(nav).position === "fixed"
+        ? nav.getBoundingClientRect().top
+        : innerHeight;
+    const chat = document.querySelector(".ac-launch")?.getBoundingClientRect();
+    if (
+      chat &&
+      rect.right > chat.left &&
+      rect.left < chat.right &&
+      rect.top < chat.bottom &&
+      rect.bottom > chat.top
+    )
+      bottom = Math.min(bottom, chat.top);
+    bottom -= 6;
+    if (rect.height > bottom - top) return;
+    const delta =
+      rect.top < top
+        ? rect.top - top
+        : rect.bottom > bottom
+          ? rect.bottom - bottom
+          : 0;
+    if (delta) window.scrollBy({ top: delta, behavior: "instant" });
+  });
+}
+
+function visibleCard(root, layout, rows, preferred) {
+  const inset = directoryInset();
+  const cards = root.getElementsByClassName("cg-booth");
+  let lo = 0,
+    hi = cards.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >>> 1;
+    if (cards[mid].getBoundingClientRect().bottom <= inset) lo = mid + 1;
+    else hi = mid;
+  }
+  const card = cards[lo];
+  if (card) {
+    const offset = card.getBoundingClientRect().top;
+    if (offset < innerHeight) {
+      // Rotation can put earlier booths on the anchor's line, or occupy a
+      // preceding PR-only line. Keep the chosen booth until the user moves.
+      if (preferred?.id && preferred.id !== card.dataset.cutId) {
+        const prior = mountedCard(root, preferred.id)?.getBoundingClientRect();
+        if (prior && prior.bottom > inset && prior.top < innerHeight)
+          return {
+            id: preferred.id,
+            webId: preferred.webId,
+            offset: prior.top,
+            inset,
+          };
+      }
+      return {
+        id: card.dataset.cutId,
+        webId: card.dataset.webId,
+        offset,
+        inset,
+      };
+    }
+  }
+  // A scrollbar jump can move the entire mounted window off screen before
+  // React commits its replacement. Capture the new anchor even if the reader
+  // immediately leaves the directory or changes the current filter.
+  if (!layout) return;
+  lo = 0;
+  hi = rows.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >>> 1;
+    const rect = layout.rect(mid);
+    if (!rect) return;
+    if (rect.top + rect.height <= inset) lo = mid + 1;
+    else hi = mid;
+  }
+  const row = rows[lo];
+  if (!row) return;
+  const offset = layout.rect(lo)?.top;
+  if (offset < innerHeight)
+    return {
+      id: String(row.id),
+      webId: row.webId == null ? undefined : String(row.webId),
+      offset,
+      inset,
+    };
+}
+
+function mountedCard(root, id) {
+  return root.querySelector(
+    '.cg-booth[data-cut-id="' + CSS.escape(String(id)) + '"]',
+  );
+}
+
+function anchorTop(rect, target) {
+  const inset = directoryInset();
+  const relative =
+    target.offset - (Number.isFinite(target.inset) ? target.inset : inset);
+  const top = window.scrollY + rect.top - inset;
+  // Preserve fractional slivers instead of rounding the anchor off screen.
+  // If a shorter row no longer spans the saved point, align it to the header.
+  if (rect.height + relative <= 0 || relative + inset >= innerHeight)
+    return Math.ceil(top);
+  if (rect.height + relative < 1) return Math.floor(top - relative);
+  return relative === 0 ? Math.ceil(top) : top - relative;
+}
+
+function useDirectoryPosition(key, results, paged, feed) {
+  const root = useRef(null);
+  const positionRef = useRef(null);
+  const saved = React.useMemo(
+    () => readPositions().find((entry) => entry?.key === key),
+    [key],
+  );
+  const [count, show] = useState(() => saved?.count || 40);
+  const shown = React.useMemo(
+    () =>
+      paged || count >= results.length ? results : results.slice(0, count),
+    [results, paged, count],
+  );
+  const mountedRows = useRef(shown);
+  const [resizeVersion, resized] = React.useReducer((n) => n + 1, 0);
+  const limit = useRef(count);
+  const pending = useRef();
+  const lastY = useRef(0);
+  const lastCard = useRef(null);
+  const onLeave = useRef();
+  useLayoutEffect(() => () => onLeave.current?.(), []);
+  useLayoutEffect(() => {
+    limit.current = count;
+    mountedRows.current = shown;
+  }, [count, shown]);
+  useLayoutEffect(() => {
+    const el = root.current;
+    pending.current = saved?.id ? { ...saved } : null;
+    lastCard.current = null;
+    show(saved?.count || 40);
+    lastY.current = 0;
+    let timer, snapshot, resizeFrame, beforeDayJump;
+    const currentCard = () =>
+      visibleCard(
+        el,
+        positionRef.current,
+        mountedRows.current,
+        lastY.current === window.scrollY ? lastCard.current : null,
+      );
+    let choosingDay = false;
+    let explicitScroll = false;
+    function onKey(event) {
+      // Tabbing through the dates can scroll the document back to the
+      // header. Save the reading position before the browser moves focus.
+      if (
+        event.key === "Tab" &&
+        event.target.closest?.(".days") &&
+        window.scrollY > 0
+      ) {
+        store();
+        choosingDay = !!lastCard.current;
+      } else if (
+        ["Home", "End", "PageUp", "PageDown", "ArrowUp", "ArrowDown"].includes(
+          event.key,
+        )
+      ) {
+        // Editing keys move the caret or selection, not the directory.
+        if (
+          event.target.isContentEditable ||
+          event.target.closest?.("input, textarea, select, [role='textbox']")
+        )
+          return;
+        cancel();
+      }
+    }
+    function onFocus(event) {
+      if (!event.target.closest?.(".days")) choosingDay = false;
+    }
+    function onDayClick(event) {
+      // Bringing an offscreen day button into view can dispatch a scroll
+      // before its click. Don't commit that transient jump as a new position.
+      if (!beforeDayJump || !event.target.closest?.(".days button")) return;
+      clearTimeout(timer);
+      choosingDay = true;
+      snapshot = beforeDayJump;
+    }
+    let viewedAt = saved?.viewedAt ?? Date.now();
+    function store() {
+      // Focus and header changes can shift scrollY between scroll events.
+      const y = window.scrollY;
+      clearTimeout(timer);
+      if (choosingDay || pending.current || !el.querySelector("[data-cut-id]"))
+        return;
+      const card = y > 0 && currentCard();
+      if (y > 0 && !card) return;
+      lastY.current = y;
+      lastCard.current = card || null;
+      beforeDayJump = undefined;
+      snapshot = undefined;
+      savePosition(key, { count: limit.current, viewedAt, ...card });
+    }
+    function scroll() {
+      // A scrollbar drag or programmatic jump can move away from the
+      // focused day control without a wheel, key or touch event.
+      if (
+        choosingDay &&
+        document.activeElement?.getBoundingClientRect().bottom <= 0
+      )
+        choosingDay = false;
+      if (choosingDay || !el.getElementsByClassName("cg-booth").length) return;
+      const y = window.scrollY;
+      if (y) beforeDayJump = undefined;
+      else if (
+        !explicitScroll &&
+        lastY.current > innerHeight &&
+        lastCard.current
+      )
+        beforeDayJump = { count: limit.current, viewedAt, ...lastCard.current };
+      explicitScroll = false;
+      if (y && pending.current && !pending.current.aligning)
+        pending.current = null;
+      if (!pending.current) viewedAt = Date.now();
+      // A filter change can replace the cards before the delayed write.
+      const card = y && !pending.current && currentCard();
+      lastY.current = y;
+      if (!pending.current) lastCard.current = card || null;
+      snapshot =
+        !pending.current && (card || !lastY.current)
+          ? { count: limit.current, viewedAt, ...card }
+          : undefined;
+      clearTimeout(timer);
+      timer = setTimeout(store, 240);
+    }
+    function hide() {
+      if (document.hidden) store();
+    }
+    function cancel() {
+      choosingDay = false;
+      explicitScroll = true;
+      pending.current = null;
+    }
+    function resize() {
+      if (choosingDay || !lastCard.current) return;
+      // Freeze the pre-rotation anchor before the viewport clamps scrollY.
+      // Let the grid remeasure its tracks before aligning against the new
+      // sticky header and the new number of cards per row.
+      pending.current ??= { ...lastCard.current, aligning: true };
+      cancelAnimationFrame(resizeFrame);
+      resizeFrame = requestAnimationFrame(() => {
+        if (pending.current) resized();
+      });
+    }
+    // Capture before the header changes or navigation resets the scroll.
+    // An image or a status line can reflow between the last scroll and click.
+    const header = document.querySelector(".directory-header");
+    header?.addEventListener("click", store, true);
+    document.addEventListener("keydown", onKey, true);
+    document.addEventListener("focusin", onFocus, true);
+    document.addEventListener("click", onDayClick, true);
+    onLeave.current = () => {
+      // Navigation scrolls to zero before React unmounts the directory.
+      // A status line may have resized since the last scroll event, so
+      // measuring the now-hidden row at the old scrollY can pick its neighbor.
+      if (
+        !pending.current &&
+        !window.scrollY &&
+        lastY.current &&
+        lastCard.current
+      ) {
+        clearTimeout(timer);
+        snapshot = undefined;
+        savePosition(key, {
+          count: limit.current,
+          viewedAt,
+          ...lastCard.current,
+        });
+      } else {
+        store();
+      }
+    };
+    window.addEventListener("wheel", cancel, { passive: true });
+    window.addEventListener("touchmove", cancel, { passive: true });
+    window.scrollTo({ top: 0, behavior: "instant" });
+    window.addEventListener("scroll", scroll, { passive: true });
+    window.addEventListener("resize", resize);
+    window.addEventListener("pagehide", store);
+    document.addEventListener("visibilitychange", hide);
+    return () => {
+      header?.removeEventListener("click", store, true);
+      document.removeEventListener("keydown", onKey, true);
+      document.removeEventListener("focusin", onFocus, true);
+      document.removeEventListener("click", onDayClick, true);
+      window.removeEventListener("wheel", cancel);
+      window.removeEventListener("touchmove", cancel);
+      window.removeEventListener("scroll", scroll);
+      window.removeEventListener("resize", resize);
+      cancelAnimationFrame(resizeFrame);
+      window.removeEventListener("pagehide", store);
+      document.removeEventListener("visibilitychange", hide);
+      clearTimeout(timer);
+      if (snapshot) savePosition(key, snapshot);
+    };
+  }, [key]);
+
+  useLayoutEffect(() => {
+    // Virtual windows opt out of native scroll anchoring. A Circle.ms
+    // status message can appear or disappear above the grid after resume.
+    const target = lastCard.current;
+    if (!target || pending.current || window.scrollY !== lastY.current) return;
+    const card = mountedCard(root.current, target.id);
+    if (!card) return;
+    const top = anchorTop(card.getBoundingClientRect(), target);
+    if (top !== window.scrollY) window.scrollTo({ top, behavior: "instant" });
+  }, [key, feed.message, feed.until, feed.retryList]);
+
+  useLayoutEffect(() => {
+    // Empty responses temporarily shrink the document and reset scrollY.
+    // Resume only within the current filter, using its last visible card.
+    if (!results.length) {
+      if (!pending.current && lastCard.current)
+        pending.current = { ...lastCard.current };
+      return;
+    }
+    const target = pending.current;
+    if (!target) return;
+    const index = results.findIndex((b) =>
+      target.webId
+        ? String(b.webId) === target.webId
+        : String(b.id) === target.id,
+    );
+    if (index < 0) {
+      if (paged && target.webId && feed.revealCached?.(target.webId)) return;
+      // A deleted booth must not pin future renders to an obsolete position.
+      if (!feed.busy && !feed.waiting) {
+        pending.current = null;
+        lastCard.current = null;
+      }
+      return;
+    }
+    if (index >= count && !paged) {
+      // A filter switch can queue its saved count in the same commit.
+      show((n) => Math.max(n, Math.ceil((index + 1) / 40) * 40));
+      return;
+    }
+    // The target can be thousands of rows outside the current DOM window.
+    // Seek by logical index, then use the mounted card's real dimensions.
+    const align = () => {
+      const rect =
+        mountedCard(root.current, results[index].id)?.getBoundingClientRect() ??
+        positionRef.current?.rect(index);
+      if (!rect) return;
+      const top = anchorTop(rect, target);
+      window.scrollTo({ top, behavior: "instant" });
+      lastY.current = window.scrollY;
+      return top - window.scrollY;
+    };
+    target.aligning = true;
+    if (align() === undefined) return;
+    // The virtualizer may not have committed its new window by the second
+    // frame. Wait briefly for measured rows before finishing the restore.
+    let retries = 0;
+    let frame = requestAnimationFrame(() => {
+      frame = requestAnimationFrame(function confirm() {
+        if (pending.current !== target) return;
+        // At a page boundary the viewport can extend into the next page.
+        // Only expand already cached rows, never request a network page here.
+        if (align() > 1) {
+          if (paged && feed.revealMoreCached?.()) return;
+          if (!paged && count < results.length) {
+            show((n) => n + 40);
+            return;
+          }
+        }
+        if (
+          positionRef.current &&
+          !mountedCard(root.current, results[index].id) &&
+          retries++ < 6
+        ) {
+          frame = requestAnimationFrame(confirm);
+          return;
+        }
+        lastCard.current = visibleCard(
+          root.current,
+          positionRef.current,
+          shown,
+          target,
+        );
+        pending.current = null;
+      });
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [key, results, count, paged, feed, shown, resizeVersion]);
+  function preserveLayout() {
+    if (!window.scrollY || pending.current || !lastCard.current) return;
+    pending.current = { ...lastCard.current, aligning: true };
+    resized();
+  }
+  return { root, positionRef, count, show, shown, preserveLayout };
+}
 
 export function Circles({ scope = "personal", ...params }) {
-  const { online, feed, filter } = params;
+  const { online, cachedDirectory, feed, filter } = params;
+  const official = online || cachedDirectory;
   const key = JSON.stringify([
     activeEvent(),
     scope,
-    online && feed.url,
-    online && feed.keyword,
-    filter,
+    official ? "official" : "local",
+    (official ? feed.day : filter.day) || 0,
+    online ? (feed.applied ?? feed.keyword).trim() : filter.query?.trim() || "",
+    Object.entries(filter)
+      .filter(([k, v]) => v && k !== "day" && k !== "query")
+      .sort(),
   ]);
   return <Directory key={scope} positionKey={key} scope={scope} {...params} />;
 }
@@ -42,6 +507,7 @@ function Directory({
   expansionStatus,
   onQuery,
   prefs,
+  prefsUnsaved,
   setPrefs,
   onOpen,
   onLocate,
@@ -50,25 +516,24 @@ function Directory({
   Art,
   readOnly,
 }) {
-  const [count, show] = useState(
-    () => directoryPositions.get(positionKey)?.count || 40,
-  );
+  const paged = (online || cachedDirectory) && feed.pageSize;
+  const { root, positionRef, count, show, shown, preserveLayout } =
+    useDirectoryPosition(positionKey, results, paged, feed);
   const [size, resize] = useState(
     () => localStorage["cmcomp.cards"] || "large",
   );
   const [prCount, setPr] = useState(() =>
     Number(localStorage["cmcomp.pr"] ?? 3),
   );
-  const rendered = (online || cachedDirectory) && feed.pageSize ? results.length : count;
-  const shown = results.slice(0, rendered);
-  const nextPage = online ? feed.more : cachedDirectory && feed.cachedNext;
+  const rendered = paged ? results.length : count;
+  const nextPage = online ? feed.more : cachedDirectory && feed.hasMoreCached();
   const more = nextPage || rendered < results.length;
-  const edge = nextPage && rendered >= results.length
-    ? results.at(-1)?.id
-    : null;
+  const edge =
+    nextPage && rendered >= results.length ? results.at(-1)?.id : null;
   function next(lead) {
     if (rendered < results.length) show((n) => n + 40);
-    else if (nextPage) feed.next(lead);
+    else if (nextPage && online) feed.next(lead);
+    else if (nextPage) feed.revealMoreCached();
   }
   const loading =
     online &&
@@ -86,21 +551,37 @@ function Directory({
   useLayoutEffect(() => {
     if (online) {
       try {
-        sessionStorage.setItem(
-          filterKey,
-          JSON.stringify({ ...filter, query: feed.keyword, day: feed.day }),
-        );
+        if (
+          feed.url &&
+          feed.applied === feed.keyword.trim() &&
+          !feed.busy &&
+          !feed.waiting
+        ) {
+          const encoded = JSON.stringify({
+            ...filter,
+            query: feed.applied,
+            day: feed.day,
+          });
+          sessionStorage.setItem(filterKey, encoded);
+          localStorage.setItem(filterKey, encoded);
+        }
       } catch {}
       restored.current = "online";
       return;
     }
     if (restored.current !== true) {
-      const disconnected = restored.current === "online";
       restored.current = true;
-      if (disconnected || !Object.keys(filter).length)
+      if (!Object.keys(filter).length)
         try {
-          const value = JSON.parse(sessionStorage.getItem(filterKey));
-          if (value && Object.keys(value).length) {
+          const value = JSON.parse(
+            sessionStorage.getItem(filterKey) ??
+              localStorage.getItem(filterKey),
+          );
+          if (
+            value &&
+            typeof value === "object" &&
+            Object.values(value).some(Boolean)
+          ) {
             if (!dayNumbers(activeEvent()).includes(value.day))
               delete value.day;
             change(value);
@@ -109,30 +590,23 @@ function Directory({
         } catch {}
     }
     try {
-      sessionStorage.setItem(filterKey, JSON.stringify(filter));
+      const encoded = JSON.stringify(filter);
+      sessionStorage.setItem(filterKey, encoded);
+      if (Object.values(filter).some(Boolean))
+        localStorage.setItem(filterKey, encoded);
+      else localStorage.removeItem(filterKey);
     } catch {}
-  }, [filterKey, online, filter, feed.keyword, feed.day]);
-  const limit = useRef(count);
-  limit.current = count;
-  useLayoutEffect(() => {
-    const saved = directoryPositions.get(positionKey);
-    let y = saved?.y || 0;
-    const scroll = () => {
-      y = window.scrollY;
-    };
-    show(saved?.count || 40);
-    const frame = requestAnimationFrame(() => {
-      window.scrollTo({ top: y, behavior: "instant" });
-      window.addEventListener("scroll", scroll, { passive: true });
-    });
-    return () => {
-      cancelAnimationFrame(frame);
-      window.removeEventListener("scroll", scroll);
-      directoryPositions.set(positionKey, { y, count: limit.current });
-      if (directoryPositions.size > 24)
-        directoryPositions.delete(directoryPositions.keys().next().value);
-    };
-  }, [positionKey]);
+  }, [
+    filterKey,
+    online,
+    filter,
+    feed.keyword,
+    feed.day,
+    feed.applied,
+    feed.url,
+    feed.busy,
+    feed.waiting,
+  ]);
   const byBooth = new Map();
   for (const i of items)
     byBooth.set(i.boothId, (byBooth.get(i.boothId) || 0) + 1);
@@ -152,6 +626,15 @@ function Directory({
     ["color", filter.color ? tr("色号") + " " + filter.color : ""],
     ["preferred", filter.preferred && tr("偏好优先")],
   ].filter(([, label]) => label);
+  const emptyScreen =
+    online &&
+    !loading &&
+    !results.length &&
+    !feed.waiting &&
+    !feed.until &&
+    !feed.retryList &&
+    !address &&
+    (!feed.message || feed.message === tr("当前屏幕没有社团"));
   const remote = (key) =>
     online && (key === "query" || key === "day" || (!key && (applied || day)));
   function remove(key) {
@@ -172,7 +655,7 @@ function Directory({
     }
   }
   return (
-    <section className="panel directory">
+    <section ref={root} className="panel directory">
       <div className="wc-tabs">
         {onConnect && (
           <button onClick={onConnect}>
@@ -186,6 +669,7 @@ function Directory({
             aria-label="展示方式"
             value={size}
             onChange={(e) => {
+              preserveLayout();
               resize(e.target.value);
               localStorage["cmcomp.cards"] = e.target.value;
             }}
@@ -199,6 +683,7 @@ function Directory({
               aria-label="社团 PR 数量"
               value={prCount}
               onChange={(e) => {
+                preserveLayout();
                 setPr(Number(e.target.value));
                 localStorage["cmcomp.pr"] = e.target.value;
               }}
@@ -240,11 +725,14 @@ function Directory({
           </div>
         )
       )}
-      {online && (feed.until || feed.message) && (
+      {online && !emptyScreen && (feed.until || feed.message) && (
         <div className="wc-status" role="status">
           {feed.until ? <Countdown until={feed.until} /> : feed.message}
           {feed.retryList && (
-            <button type="button" onClick={() => feed.searchDirectory("", feed.day)}>
+            <button
+              type="button"
+              onClick={feed.retryDirectory}
+            >
               {tr("重试")}
             </button>
           )}
@@ -265,6 +753,11 @@ function Directory({
           preferences={prefs}
           onPreferences={setPrefs}
         />
+      )}
+      {!online && prefsUnsaved && (
+        <div className="wc-status" role="status">
+          {tr("社团偏好尚未保存，本次修改仅在当前页面生效。")}
+        </div>
       )}
       <div className="dir-summary">
         {online ? (
@@ -291,15 +784,13 @@ function Directory({
             </select>
           </>
         )}
-        {(online || results.length > 0) && (chips.length > 0 || (online && feed.keyword)) && (
-          <button
-            type="button"
-            className="flat"
-            onClick={() => remove()}
-          >
-            {tr(online ? "清空" : "清除筛选")}
-          </button>
-        )}
+        {!emptyScreen &&
+          (online || more || results.length > 0) &&
+          (chips.length > 0 || (online && feed.keyword)) && (
+            <button type="button" className="flat" onClick={() => remove()}>
+              {tr(online ? "清空" : "清除筛选")}
+            </button>
+          )}
       </div>
       {chips.length > 0 && (
         <div className="dir-chips" role="group" aria-label={tr("已选条件")}>
@@ -334,18 +825,19 @@ function Directory({
           }}
         />
       )}
-      {online &&
-        !loading &&
-        !results.length &&
-        !feed.message &&
-        !feed.waiting &&
-        !address && (
-          <p className="wc-status" role="status">
-            {tr("当前屏幕没有社团")}
-          </p>
-        )}
+      {emptyScreen && (
+        <div className="wc-status" role="status">
+          {tr(more ? "本屏无匹配，可继续加载下一屏" : "已无匹配的社团")}
+          {!!(chips.length || feed.keyword) && (
+            <button type="button" onClick={() => remove()}>
+              {tr("清除筛选")}
+            </button>
+          )}
+        </div>
+      )}
       {size !== "list" ? (
         <CatalogGrid
+          positionRef={positionRef}
           rows={shown}
           edge={edge}
           pendingAt={
@@ -370,14 +862,17 @@ function Directory({
           prCount={prCount}
         />
       ) : (
-        <div className="dir-rows">
-          {shown.map((b) => (
+        <VirtualDetails
+          positionRef={positionRef}
+          getInset={directoryInset}
+          rows={shown}
+          renderRow={(b) => (
             <article
               key={b.id}
               data-cut-id={b.id}
               data-web-id={b.webId}
               data-feed-edge={b.id === edge || undefined}
-              className="dir-row"
+              className="dir-row cg-booth"
             >
               <button className="dir-main flat" onClick={() => onOpen(b)}>
                 <Art b={b} />
@@ -431,30 +926,36 @@ function Directory({
                     </button>
                     <button
                       aria-label={(b.marked ? "取消星标 " : "星标 ") + b.name}
-                      aria-pressed={b.marked}
+                      aria-busy={!!b.syncing}
+                      aria-pressed={!!b.marked}
                       onClick={() => star(b)}
                     >
-                      <Star
-                        size={18}
-                        fill={b.marked ? "#ffc040" : "none"}
-                        color={b.marked ? "#eba321" : "#8791a4"}
-                      />
+                      {b.syncing ? (
+                        "…"
+                      ) : (
+                        <Star
+                          size={18}
+                          fill={b.marked ? "#ffc040" : "none"}
+                          color={b.marked ? "#eba321" : "#8791a4"}
+                        />
+                      )}
                     </button>
                   </>
                 )}
               </div>
             </article>
-          ))}
-        </div>
+          )}
+        />
       )}
       <div ref={end} className="wc-end">
+        {online && shown.length > 40 && (feed.until || feed.message) ? (
+          <div className="wc-status">
+            {feed.until ? <Countdown until={feed.until} /> : feed.message}
+          </div>
+        ) : null}
         {more ? (
           <button type="button" disabled={loading} onClick={() => next()}>
-            {loading
-              ? "正在加载下一屏…"
-              : online && !results.length
-                ? tr("加载下一屏")
-                : "继续向下滑动加载"}
+            {loading ? "正在加载下一屏…" : tr("加载下一屏")}
           </button>
         ) : results.length > 0 && !(online && feed.preview) ? (
           "已到底"
@@ -462,11 +963,13 @@ function Directory({
           ""
         )}
       </div>
-      {!online && !results.length && (
+      {!online && !results.length && !more && (
         <div className="empty">
           {!address && (
             <>
-              <h3>{booths.length ? "本地没有匹配的社团" : "当前清单还没有社团"}</h3>
+              <h3>
+                {booths.length ? "本地没有匹配的社团" : "当前清单还没有社团"}
+              </h3>
               <p>
                 {booths.length
                   ? "试试社团名、作者、题材或摊位号。"
@@ -475,10 +978,14 @@ function Directory({
             </>
           )}
           {!!chips.length && (
-            <button type="button" onClick={() => remove()}>清除筛选</button>
+            <button type="button" onClick={() => remove()}>
+              清除筛选
+            </button>
           )}
           {onManual && (
-            <button type="button" onClick={onManual}>添加摊位</button>
+            <button type="button" onClick={onManual}>
+              添加摊位
+            </button>
           )}
         </div>
       )}

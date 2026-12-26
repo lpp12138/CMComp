@@ -42,8 +42,24 @@ internal sealed class CatalogWindow : Form
         core.NewWindowRequested += (_, e) =>
         {
             e.Handled = true;
-            if (Visible && e.Uri.StartsWith("https://", StringComparison.OrdinalIgnoreCase))
-                core.Navigate(e.Uri);
+            if (!Visible || !e.IsUserInitiated || !Uri.TryCreate(e.Uri, UriKind.Absolute, out var uri)
+                || uri.Scheme != Uri.UriSchemeHttps) return;
+            // Leave the WebView2 callback before creating another controller.
+            BeginInvoke(() =>
+            {
+                if (IsDisposed || !Visible) return;
+                var window = new Form
+                {
+                    Text = "CMComp",
+                    Icon = Icon,
+                    StartPosition = FormStartPosition.CenterParent,
+                    ClientSize = ClientSize
+                };
+                var reader = new LinkPanel(environment, window.Close);
+                window.Controls.Add(reader);
+                window.Show(this);
+                reader.Open(uri);
+            });
         };
         core.NavigationStarting += (_, e) =>
         {
@@ -111,9 +127,12 @@ internal sealed class CatalogWindow : Form
 
     public void Cancel(string id)
     {
-        if (Visible || request?.id != id) return;
+        if (Visible || request == null || request.id != id) return;
+        bool work = request.slot == "work";
+        if (work && (!request.input.TryGetProperty("action", out var action)
+            || action.GetString() is not ("mapCuts" or "tiles"))) return;
         Status("idle");
-        if (loading) Close();
+        if (work || loading) Close();
     }
 
     public async Task<JsonElement> Read(Call call)

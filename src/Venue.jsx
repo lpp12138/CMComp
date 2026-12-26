@@ -1,3 +1,7 @@
+import { useWalkingRoute } from "./useWalkingRoute.js";
+import CustomPins from "./CustomPins.jsx";
+import { useMenuImage } from "./menuCache.js";
+import { routeStep } from "./routeStep.js";
 import { genreLayer, genreColor } from "./venueGenres.js";
 import { boothQuery } from "./discovery.js";
 import { SearchHistory, saveSearch } from "./SearchHistory.jsx";
@@ -48,7 +52,7 @@ import { swatches } from "./circle";
 import { SocialLinks } from "./MenuReader.jsx";
 import { Progress, progressIcons } from "./Progress.jsx";
 import { progressLabels } from "./progress.js";
-import { tr } from "./i18n.js";
+import { language, tr } from "./i18n.js";
 import { isPrintMark } from "./printMarks.js";
 import { paintPurchases } from "./purchaseLabels.js";
 import { purchaseAnchors } from "./purchaseAnchors.js";
@@ -56,12 +60,12 @@ import {
   atlasKey,
   initialLayers,
   emptyRoute,
+  manualStop,
   read,
   world,
   floorBounds,
   mapBooths,
-  routePoints,
-  walkingRoute,
+  indexedRoutePoints,
 } from "./mapScene.js";
 import { islandView } from "./mapIslands.js";
 import { draw } from "./draw";
@@ -101,16 +105,20 @@ function save(key, value) {
     localStorage[key] = JSON.stringify(value);
   } catch {}
 }
+const minZoom = 0.13;
 function fit(box, size, floor = box.floor) {
   return {
     x: box.x + box.w / 2,
     y: box.y + box.h / 2,
-    k: Math.max(0.13, Math.min((size.w - 24) / box.w, (size.h - 114) / box.h)),
+    k: Math.max(
+      minZoom,
+      Math.min((size.w - 24) / box.w, (size.h - 114) / box.h),
+    ),
     floor,
   };
 }
 function zoom(view, factor, x = 0, y = 0) {
-  const k = Math.min(150, Math.max(0.15, view.k * factor));
+  const k = Math.min(150, Math.max(minZoom, view.k * factor));
   return {
     ...view,
     k,
@@ -127,12 +135,13 @@ function gesture(points, rect) {
   };
 }
 function Cut({ src, row, missing, onBroken }) {
+  const image = useMenuImage(src, undefined, src === row.imageUrl);
   const [failed, setFailed] = useState(false);
   if (!src || failed)
     return <span className="atlas-placeholder">{missing}</span>;
   return (
     <img
-      src={src}
+      src={image}
       alt={row.name}
       data-space={row.space}
       data-web-id={row.webId}
@@ -450,6 +459,7 @@ function Atlas({
   selectedId,
   onSelect,
   onInspect,
+  updatingId,
   renderFieldActions,
   onAdd,
   onFavorite,
@@ -468,15 +478,23 @@ function Atlas({
   scope,
   team,
 }) {
+  const background = useMenuImage(imageUrl, undefined, false);
   const detail = c109(event),
     key = atlasKey(event, day, team, scope);
   const [options, configure] = useState(() =>
     read("cmcomp.layers.v2", initialLayers),
   );
   const layers = options.layers;
-  const [settings, changePlan] = useState(() =>
-    read(key + ".walk", emptyRoute),
-  );
+  const [plan, changePlan] = useState(() => {
+    const saved = read(key + ".walk", emptyRoute);
+    return {
+      settings:
+        saved.mode === "accessible"
+          ? { ...saved, mode: "short", accessible: true }
+          : saved,
+    };
+  });
+  const { settings } = plan;
   const [camera, move] = useState(() => read(key, null));
   const lastCamera = useRef();
   if (camera?.floor) lastCamera.current = camera;
@@ -546,10 +564,13 @@ function Atlas({
     const next = { ...layers, ...patch };
     saveLayers({ ...options, layers: next, preset: "custom", custom: next });
   }
+  function applyStep(action) {
+    const next = routeStep(plan, action);
+    changePlan(next);
+    save(key + ".walk", next.settings);
+  }
   function update(patch) {
-    const value = { ...settings, ...patch };
-    changePlan(value);
-    save(key + ".walk", value);
+    applyStep({ patch });
   }
   function navigate(next) {
     if (ready && next !== view) remember(view);
@@ -611,8 +632,10 @@ function Atlas({
     if (pending) {
       pendingSearch.current = null;
       if (pending.day === day) {
-        input(pending.term);
-        locateAddress(pending.targets, pending.similar);
+        if (pending.targets) {
+          input(pending.term);
+          locateAddress(pending.targets, pending.similar);
+        } else find(pending.term, day);
         return;
       }
     }
@@ -657,6 +680,7 @@ function Atlas({
     function pan(e) {
       const direction = arrowPan[e.key];
       if (
+        e.target !== node ||
         !direction ||
         e.defaultPrevented ||
         e.altKey ||
@@ -666,14 +690,6 @@ function Atlas({
         panel ||
         pointers.current.size ||
         document.querySelector("dialog[open]")
-      )
-        return;
-      if (
-        e.target !== document.body &&
-        (!node.closest(".canvas")?.contains(e.target) ||
-          e.target.closest(
-            "input, textarea, select, [contenteditable], [role=slider], [role=combobox]",
-          ))
       )
         return;
       e.preventDefault();
@@ -687,8 +703,8 @@ function Atlas({
         return { ...v, x: v.x + dx * step, y: v.y + dy * step };
       });
     }
-    window.addEventListener("keydown", pan);
-    return () => window.removeEventListener("keydown", pan);
+    node.addEventListener("keydown", pan);
+    return () => node.removeEventListener("keydown", pan);
   }, [size, custom, ratio, panel]);
   useEffect(() => {
     const node = port.current;
@@ -714,20 +730,12 @@ function Atlas({
     () => mapBooths(booths, detail, layers.todo),
     [booths, detail, layers.todo],
   );
-  const points = useMemo(
-    () => routePoints(destinations, settings, detail, day, target),
+  const { points, pointsById } = useMemo(
+    () => indexedRoutePoints(destinations, settings, detail, day, target),
     [destinations, settings, target, detail, day],
   );
-  const routeKey = JSON.stringify(
-    [settings.start, settings.end, ...settings.via].map((id) => {
-      const p = points.find((v) => v.id === id);
-      return p ? [p.id, p.x, p.y, p.name, p.priority] : null;
-    }),
-  );
-  const route = useMemo(
-    () => walkingRoute(points, settings, detail, day),
-    [settings, routeKey, day, detail],
-  );
+  const route = useWalkingRoute(pointsById, settings, detail, day);
+  const nextStop = route && !route.failed && route.order[1];
   useLayoutEffect(() => {
     if (ready && !placing && printView)
       printView.current = { key, rect, floor };
@@ -748,6 +756,9 @@ function Atlas({
     () => (layers.genre && detail && !custom ? genreLayer(day, tables) : null),
     [layers.genre, detail, custom, day, tables],
   );
+  // Text input and panel state must not clear the map or restart the
+  // delayed purchase labels. The initial fitted view is recreated on render.
+  const purchaseRows = layers.purchases ? purchases : null;
   useLayoutEffect(() => {
     if (!ready || custom) return;
     let timer;
@@ -767,7 +778,7 @@ function Atlas({
         closed: settings.closed,
         tr,
       });
-      if (layers.purchases && purchases.length)
+      if (purchaseRows?.length)
         timer = setTimeout(() => {
           const pixelRatio = canvas.current.width / size.w;
           const anchors = purchaseAnchors({
@@ -776,7 +787,7 @@ function Atlas({
             tables,
             marked,
             layers,
-            rows: purchases,
+            rows: purchaseRows,
           });
           if (anchors.length)
             paintPurchases(canvas.current, anchors, { pixelRatio });
@@ -786,7 +797,24 @@ function Atlas({
       cancelAnimationFrame(id);
       clearTimeout(timer);
     };
-  });
+  }, [
+    ready,
+    custom,
+    size,
+    camera,
+    day,
+    detail,
+    marked,
+    tables,
+    layers,
+    islands,
+    target,
+    route,
+    settings,
+    purchaseRows,
+    language,
+    window.devicePixelRatio,
+  ]);
   const queue = useMemo(
     () => createCutQueue((args) => onViewport({ day, ...args }), setCutState),
     [day, onViewport, team, scope, restricted, hallFilter, layers.todo],
@@ -820,18 +848,21 @@ function Atlas({
         : "",
     [tables, k, hallFilter, layers.thumbnails, custom, connecting, onViewport],
   );
-  const membership =
-    team || restricted || layers.todo
-      ? visible
-          .split(",")
-          .map((code) =>
-            marked
-              .get(code)
-              ?.map((b) => b.id)
-              .join("|"),
-          )
-          .join(",")
-      : "";
+  const membership = useMemo(
+    () =>
+      team || restricted || layers.todo
+        ? visible
+            .split(",")
+            .map((code) =>
+              marked
+                .get(code)
+                ?.map((b) => b.id)
+                .join("|"),
+            )
+            .join(",")
+        : "",
+    [team, restricted, layers.todo, visible, marked],
+  );
   useEffect(() => {
     if (!visible) {
       queue.update([]);
@@ -923,42 +954,39 @@ function Atlas({
     : atTarget;
   // A tapped desk may appear before its cuts, or with thumbnails disabled.
   // Only inspect the visible desk, never every circle inside the viewport.
-  const queued = visible.split(",").includes(target?.code);
-  const matchIds = matches.map((b) => b.webId || b.id).join(",");
+  // Panning can change the viewport queue while a desk is being read. It
+  // only matters for the fallback that first discovers an empty desk.
+  const readMissing =
+    !matches.length &&
+    !restricted &&
+    !layers.todo &&
+    !visible.split(",").includes(target?.code)
+      ? onViewport
+      : null;
+  const matchIds = JSON.stringify(
+    matches.map((b) => [b.id, b.webId, b.day, b.space]),
+  );
   useEffect(() => {
     if (!onInspect || !target?.cell || target.cell.corporate || custom || panel)
       return;
     const ctrl = new AbortController();
     const { signal } = ctrl;
     async function inspectTarget() {
-      if (
-        !matches.length &&
-        !queued &&
-        !restricted &&
-        !layers.todo &&
-        onViewport
-      ) {
-        await onViewport({ day, codes: [target.code], signal });
-      }
+      if (readMissing)
+        await readMissing({ day, codes: [target.code], signal });
+      // When closing the sheet on a shared desk, reclaim its active read
+      // before starting another lookup for the neighbouring half.
+      const selected = matches.find((b) => b.id === selectedId);
+      if (selected) await onInspect(selected, signal);
       for (const booth of matches) {
         if (signal.aborted) break;
+        if (booth === selected) continue;
         await onInspect(booth, signal);
       }
     }
     inspectTarget().catch(() => {});
     return () => ctrl.abort();
-  }, [
-    day,
-    target,
-    matchIds,
-    onInspect,
-    onViewport,
-    custom,
-    panel,
-    restricted,
-    layers.todo,
-    queued,
-  ]);
+  }, [day, target, matchIds, selectedId, onInspect, readMissing, custom, panel]);
   function locateAddress(targets, similar, index = 0) {
     const { code, side } = targets[index];
     const point = sidePoint(desks.get(code), side);
@@ -994,6 +1022,11 @@ function Atlas({
         onDay(date);
       } else if (date === day) locateAddress(targets, similar);
       else say("该摊位在当天的配置图上没有匹配位置");
+      return;
+    }
+    if (selectedDay && selectedDay !== day && onDay && !placing) {
+      pendingSearch.current = { day: selectedDay, term };
+      onDay(selectedDay);
       return;
     }
     const cell = detail && resolveSpace(term, day);
@@ -1146,13 +1179,7 @@ function Atlas({
     return true;
   }
   function beginRoute(role) {
-    if (role === "via")
-      update({ via: [...new Set([...settings.via, target.id])] });
-    else
-      update({
-        [role]: target.id,
-        via: settings.via.filter((id) => id !== target.id),
-      });
+    update(manualStop(settings, role, target.id));
     pick(null);
     show("route");
   }
@@ -1169,7 +1196,7 @@ function Atlas({
   }
   const step =
     [0.2, 0.5, 1, 2, 5, 10, 20, 50, 100, 200].find((s) => s * k >= 38) || 200;
-  const scales = [0.25, 0.5, 1, 2, 4, 8, 16, 32, 64, 128, 150];
+  const scales = [minZoom, 0.25, 0.5, 1, 2, 4, 8, 16, 32, 64, 128, 150];
   function zoomButton(inward) {
     const next = inward
       ? scales.find((x) => x > k + 0.001)
@@ -1226,6 +1253,7 @@ function Atlas({
             if (onFavorite) {
               e.preventDefault();
               tap.current = null;
+              if (placing || blocking) return;
               hit(e, true);
             }
           }}
@@ -1240,7 +1268,7 @@ function Atlas({
               }}
             >
               <img
-                src={imageUrl}
+                src={background}
                 onLoad={({ currentTarget: img }) => {
                   const ratio = img.naturalWidth / img.naturalHeight;
                   setRatio(ratio);
@@ -1251,22 +1279,12 @@ function Atlas({
                 alt="本地底图"
                 draggable={false}
               />
-              {booths
-                .filter((b) => b.x != null && b.y != null)
-                .map((b) => (
-                  <button
-                    key={b.id}
-                    className="cv-pin"
-                    style={{ left: b.x + "%", top: b.y + "%" }}
-                    disabled={placing}
-                    onPointerDown={(e) => e.stopPropagation()}
-                    onClick={() => inspect(b)}
-                    aria-label={b.name}
-                  >
-                    <span>{b.space}</span>
-                    <strong>{b.name}</strong>
-                  </button>
-                ))}
+              <CustomPins
+                booths={booths}
+                placing={placing}
+                onSelect={onSelect}
+                label={tr("此位置的摊位")}
+              />
             </div>
           ) : (
             <>
@@ -1457,10 +1475,14 @@ function Atlas({
             )}
           </LayerPanel>
         )}
+        {panel === "route" && route === undefined && (
+          <span role="status">{tr("正在计算路线…")}</span>
+        )}
         {panel === "route" && (
           <WalkPanel
             day={day}
             points={points}
+            pointsById={pointsById}
             pending={pending}
             settings={settings}
             update={update}
@@ -1488,7 +1510,7 @@ function Atlas({
           <button
             title="缩小"
             onClick={() => zoomButton(false)}
-            disabled={k <= 0.25}
+            disabled={k <= minZoom}
           >
             <Minus />
           </button>
@@ -1583,22 +1605,25 @@ function Atlas({
                 场馆资料 ↗
               </a>
             </div>
-            {layers.next && route && !route.failed && (
+            {layers.next && (nextStop || plan.previous) && (
               <div className="atlas-next">
-                <button onClick={() => jump(route.order[1])}>
-                  <Navigation size={14} /> {pointName(route.order[1])} · ≈{" "}
-                  {Math.round(route.legs[0].metres)} m
-                </button>
-                {route.order.length > 2 && (
+                {nextStop && (
+                  <button onClick={() => jump(nextStop)}>
+                    <Navigation size={14} /> {pointName(nextStop)} · ≈{" "}
+                    {Math.round(route.legs[0].metres)} m
+                  </button>
+                )}
+                {nextStop && route.order.length > 2 && (
+                  <button onClick={() => applyStep({ route })}>
+                    {tr("已到站，继续")}
+                  </button>
+                )}
+                {plan.previous && (
                   <button
-                    onClick={() =>
-                      update({
-                        start: route.order[1].id,
-                        via: route.order.slice(2, -1).map((p) => p.id),
-                      })
-                    }
+                    aria-label={tr("撤销到站")}
+                    onClick={() => applyStep({ undo: true })}
                   >
-                    下一站
+                    {tr("撤销")}
                   </button>
                 )}
               </div>
@@ -1660,6 +1685,7 @@ function Atlas({
                     收藏色
                   </button>
                 )}
+                {updatingId === b.id && <small role="status">{tr("正在更新")}</small>}
                 <SocialLinks b={b} includeMenu includeCircle />
                 {renderFieldActions?.(b)}
               </div>

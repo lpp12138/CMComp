@@ -334,15 +334,28 @@ async function pngUrl(blob) {
   return "data:image/png;base64," + chunks.join("");
 }
 
+function scriptJson(value) {
+  return JSON.stringify(value).replaceAll("<", "\\u003c");
+}
+
 export async function printHtml(pages, { event, day, language = "zh-CN" }) {
   const lang = Object.hasOwn(strings, language) ? language : "zh-CN";
-  const data = {
+  const metadata = scriptJson({
     title: day ? event + " · Day " + day : event,
     labels: strings[lang],
-    pages: [],
-  };
-  for (const { title, blob, marks = [] } of pages)
-    data.pages.push({
+  });
+  const parts = [
+    '<!doctype html><html lang="' + lang + '">',
+    template,
+    "<script>(",
+    viewer.toString(),
+    ")(",
+    metadata.slice(0, -1),
+    ',"pages":[',
+  ];
+  let separator = "";
+  for (const { title, blob, marks = [] } of pages) {
+    const page = {
       title,
       src: await pngUrl(blob),
       marks: marks.map(({ x, y, title, lines = [] }) => ({
@@ -351,17 +364,11 @@ export async function printHtml(pages, { event, day, language = "zh-CN" }) {
         title,
         lines,
       })),
-    });
-  return new Blob(
-    [
-      '<!doctype html><html lang="' + lang + '">',
-      template,
-      "<script>(",
-      viewer.toString(),
-      ")(",
-      JSON.stringify(data).replaceAll("<", "\\u003c"),
-      ")</script></html>",
-    ],
-    { type: "text/html;charset=utf-8" },
-  );
+    };
+    // Release each page's base64 string before encoding the next image.
+    parts.push(new Blob([separator, scriptJson(page)]));
+    separator = ",";
+  }
+  parts.push("]})</script></html>");
+  return new Blob(parts, { type: "text/html;charset=utf-8" });
 }

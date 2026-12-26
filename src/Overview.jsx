@@ -1,4 +1,5 @@
 import { resolveSpace } from "./layout.js";
+import { indexRoutePoints, manualStop, replanPending } from "./mapScene.js";
 import React, { useState } from "react";
 import {
   MapPin,
@@ -101,7 +102,7 @@ export function LayerPanel({
   );
 }
 export function pointName(p) {
-  if (p.code) return p.name;
+  if (p.code) return p.names?.join(" / ") ?? p.name;
   const name = tr(p.name);
   if (name === p.name && p.id.startsWith("wc-"))
     return (
@@ -137,6 +138,9 @@ function Destination({ name, point, options, set, day }) {
           value={text ?? (point ? pointName(point) : "")}
           placeholder="搜索摊位或设施"
           onFocus={() => type("")}
+          onClick={() => {
+            if (text === null) type("");
+          }}
           onBlur={() => type(null)}
           onChange={(e) => type(e.target.value)}
           onKeyDown={(e) => {
@@ -176,6 +180,7 @@ function Destination({ name, point, options, set, day }) {
 export function WalkPanel({
   day,
   points,
+  pointsById = indexRoutePoints(points),
   route,
   settings,
   update,
@@ -189,13 +194,18 @@ export function WalkPanel({
 }) {
   const [adding, add] = useState(false);
   const { mode, start, end, via, closed, avoid, barriers } = settings;
-  const get = (id) => points.find((p) => p.id === id);
-  const options = points.filter(
-    (p) => p !== get(start) && p !== get(end) && !via.includes(p.id),
+  const autoStops = settings.autoStops || [];
+  const get = (id) => pointsById.get(id);
+  const viaIds = adding && new Set(via);
+  const options = adding && points.filter(
+    (p) => p !== get(start) && p !== get(end) && !viaIds.has(p.id),
   );
   const toggle = (arr, v) =>
     arr.includes(v) ? arr.filter((x) => x !== v) : [...arr, v];
   const scope = detail ? ["e123", "e7", "w12", "s12", "w34", "s34"] : [];
+  const conflicts = avoid.filter((group) =>
+    route?.failed?.some((point) => point.group === group),
+  );
   return (
     <section className="atlas-panel atlas-walk" aria-label="路线设置">
       <div className="atlas-header">
@@ -215,21 +225,24 @@ export function WalkPanel({
             day={detail ? day : null}
             name="起点"
             point={get(start)}
-            set={(p) => update({ start: p.id })}
+            set={(p) => update(manualStop(settings, "start", p.id))}
             options={points}
           />
           <Destination
             day={detail ? day : null}
             name="终点"
             point={get(end)}
-            set={(p) => update({ end: p.id })}
+            set={(p) => update(manualStop(settings, "end", p.id))}
             options={points}
           />
         </div>
         <button
           title="交换起终点"
           onClick={() =>
-            update({ start: end, end: start, via: [...via].reverse() })
+            update({
+              start: end, end: start, via: [...via].reverse(),
+              autoStops: autoStops.filter((id) => id !== end),
+            })
           }
         >
           <ArrowRightLeft />
@@ -238,18 +251,10 @@ export function WalkPanel({
       <div className="atlas-quick">
         <button onClick={() => add(!adding)}>添加必经点</button>
         <button
-          disabled={!pending.length}
-          onClick={() => {
-            const ids = pending.filter((p) => p.id !== start).map((p) => p.id);
-            update({
-              via: [...new Set([...via, ...ids])].filter(
-                (id) => id !== (end || ids.at(-1)),
-              ),
-              end: end || ids.at(-1),
-            });
-          }}
+          disabled={!pending.length && !autoStops.length}
+          onClick={() => update(replanPending(settings, pending))}
         >
-          加入待购摊位 · {pending.length}
+          {autoStops.length ? tr("重算剩余待购 ·") : tr("加入待购摊位 ·")} {pending.length}
         </button>
       </div>
       {adding && (
@@ -257,7 +262,7 @@ export function WalkPanel({
           day={detail ? day : null}
           name="途经"
           set={(p) => {
-            update({ via: [...new Set([...via, p.id])] });
+            update(manualStop(settings, "via", p.id));
             add(false);
           }}
           options={options}
@@ -267,7 +272,10 @@ export function WalkPanel({
         <div className="atlas-via" key={id}>
           <span>{get(id) ? pointName(get(id)) : tr("位置已失效")}</span>
           <button
-            onClick={() => update({ via: toggle(via, id) })}
+            onClick={() => update({
+              via: toggle(via, id),
+              autoStops: autoStops.filter((v) => v !== id),
+            })}
             aria-label="移除必经点"
           >
             <X size={15} />
@@ -277,12 +285,20 @@ export function WalkPanel({
       <label className="atlas-strategy">
         规划方式
         <select value={mode} onChange={(e) => update({ mode: e.target.value })}>
-          <option value="short">最短距离</option>
+          <option value="short">按估算距离排序</option>
           <option value="manual">按添加顺序</option>
           <option value="priority">优先高优先级摊位</option>
           <option value="halls">减少跨馆</option>
-          <option value="accessible">无障碍 · 避开楼梯和扶梯</option>
         </select>
+      </label>
+      <label className="check">
+        <input
+          type="checkbox"
+          name="accessible"
+          checked={!!settings.accessible}
+          onChange={(e) => update({ accessible: e.target.checked })}
+        />
+        无障碍 · 避开楼梯和扶梯
       </label>
       <details>
         <summary>
@@ -341,8 +357,26 @@ export function WalkPanel({
       </details>
       {route?.failed ? (
         <p role="alert">
-          {pointName(route.failed[0])} → {pointName(route.failed[1])} ·
-          暂无已确认的可行路线
+          {pointName(route.failed[0])} → {pointName(route.failed[1])}{" "}
+          {conflicts.length ? (
+            <>
+              {"· "}路线点位于已避开的场馆{" "}
+              {conflicts
+                .map((group) => tr(hallBoxes[group]?.name ?? group))
+                .join(" / ")}
+              <button
+                onClick={() =>
+                  update({
+                    avoid: avoid.filter((group) => !conflicts.includes(group)),
+                  })
+                }
+              >
+                取消避开冲突场馆
+              </button>
+            </>
+          ) : (
+            "·暂无已确认的可行路线"
+          )}
         </p>
       ) : (
         route && (

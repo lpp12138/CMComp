@@ -6,6 +6,7 @@ final class CatalogViewController: CAPBridgeViewController {
     override func capacitorDidLoad() {
         super.capacitorDidLoad()
         bridge?.registerPluginInstance(CircleSession())
+        bridge?.registerPluginInstance(CMCompFiles())
     }
 }
 
@@ -33,7 +34,10 @@ final class CircleSession: CAPPlugin, CAPBridgedPlugin {
 
     @objc func cancel(_ call: CAPPluginCall) {
         DispatchQueue.main.async {
-            if let id = call.getString("requestId") { self.pages["list"]?.interrupt(id) }
+            let slot = call.getString("slot") ?? "list"
+            if ["list", "work"].contains(slot), let id = call.getString("requestId") {
+                self.pages[slot]?.interrupt(id)
+            }
             call.resolve()
         }
     }
@@ -98,6 +102,7 @@ private final class CatalogPage: NSObject, WKNavigationDelegate, WKUIDelegate {
     private let web = WKWebView(frame: .zero)
     private var sheet: UINavigationController?
     private var pending: CAPPluginCall?
+    private var loginLimited = false
     private var body = ""
     private var input: [String: Any] = [:]
     private var timeout: DispatchWorkItem?
@@ -130,6 +135,11 @@ private final class CatalogPage: NSObject, WKNavigationDelegate, WKUIDelegate {
             return
         }
         pending = call
+        // A login redirect can be rate-limited between two JS polls.
+        if loginLimited {
+            loginLimited = false
+            if url == nil { return finish(["status": "limited"]) }
+        }
         body = script
         self.input = input
         let timer = DispatchWorkItem { [weak self, weak call] in
@@ -220,7 +230,9 @@ private final class CatalogPage: NSObject, WKNavigationDelegate, WKUIDelegate {
 
     func interrupt(_ id: String) {
         guard sheet == nil, pending?.getString("requestId") == id else { return }
-        if web.isLoading { cancel() }
+        let work = pending?.getString("slot") == "work"
+        if work && !["mapCuts", "tiles"].contains(input["action"] as? String ?? "") { return }
+        if work || web.isLoading { cancel() }
         else { finish(["status": "idle"]) }
     }
 
@@ -240,9 +252,15 @@ private final class CatalogPage: NSObject, WKNavigationDelegate, WKUIDelegate {
     func webView(_ webView: WKWebView, decidePolicyFor response: WKNavigationResponse,
                  decisionHandler: @escaping (WKNavigationResponsePolicy) -> Void) {
         if response.isForMainFrame, (response.response as? HTTPURLResponse)?.statusCode == 429 {
-            finish(["status": "limited"])
+            sheet?.topViewController?.navigationItem.prompt = "Circle.ms 已限流，请稍后再试"
+            if pending == nil {
+                loginLimited = sheet != nil
+            } else {
+                finish(["status": "limited"])
+            }
             decisionHandler(.cancel)
         } else {
+            if response.isForMainFrame { sheet?.topViewController?.navigationItem.prompt = nil }
             decisionHandler(.allow)
         }
     }
@@ -289,6 +307,8 @@ private func webLink(_ url: URL?) -> Bool {
 private final class LinkReader: UIViewController, WKNavigationDelegate, WKUIDelegate {
     private let web = WKWebView(frame: .zero)
 
+    private var historyObservers: [NSKeyValueObservation] = []
+
     static func panel(_ url: URL) -> UINavigationController {
         let reader = LinkReader()
         reader.loadViewIfNeeded()
@@ -303,10 +323,19 @@ private final class LinkReader: UIViewController, WKNavigationDelegate, WKUIDele
         web.uiDelegate = self
         web.allowsBackForwardNavigationGestures = true
         navigationItem.leftBarButtonItem = UIBarButtonItem(barButtonSystemItem: .close, target: self, action: #selector(close))
+        let forward = UIBarButtonItem(image: UIImage(systemName: "chevron.right"), style: .plain, target: web, action: #selector(WKWebView.goForward))
+        let back = UIBarButtonItem(image: UIImage(systemName: "chevron.left"), style: .plain, target: web, action: #selector(WKWebView.goBack))
         navigationItem.rightBarButtonItems = [
             UIBarButtonItem(barButtonSystemItem: .refresh, target: web, action: #selector(WKWebView.reload)),
-            UIBarButtonItem(image: UIImage(systemName: "chevron.right"), style: .plain, target: web, action: #selector(WKWebView.goForward)),
-            UIBarButtonItem(image: UIImage(systemName: "chevron.left"), style: .plain, target: web, action: #selector(WKWebView.goBack))
+            forward, back
+        ]
+        historyObservers = [
+            web.observe(\.canGoBack, options: [.initial, .new]) { [weak back] web, _ in
+                back?.isEnabled = web.canGoBack
+            },
+            web.observe(\.canGoForward, options: [.initial, .new]) { [weak forward] web, _ in
+                forward?.isEnabled = web.canGoForward
+            }
         ]
     }
 
@@ -325,5 +354,73 @@ private final class LinkReader: UIViewController, WKNavigationDelegate, WKUIDele
                  for action: WKNavigationAction, windowFeatures: WKWindowFeatures) -> WKWebView? {
         if action.targetFrame == nil, webLink(action.request.url) { webView.load(action.request) }
         return nil
+    }
+}
+
+// The picker owns the copy. Keep the private source until its delegate returns.
+@objc(CMCompFiles)
+final class CMCompFiles: CAPPlugin, CAPBridgedPlugin, UIDocumentPickerDelegate, UIAdaptivePresentationControllerDelegate {
+    let identifier = "CMCompFiles"
+    let jsName = "CMCompFiles"
+    let pluginMethods: [CAPPluginMethod] = [CAPPluginMethod(name: "save", returnType: CAPPluginReturnPromise)]
+    private var pending: (picker: UIDocumentPickerViewController, call: CAPPluginCall, directory: URL)?
+
+    @objc func save(_ call: CAPPluginCall) {
+        DispatchQueue.main.async {
+            guard self.pending == nil, let bridge = self.bridge,
+                  let caller = bridge.webView?.url,
+                  caller.scheme == bridge.config.localURL.scheme,
+                  caller.host == bridge.config.localURL.host,
+                  caller.port == bridge.config.localURL.port,
+                  let host = bridge.viewController, host.viewIfLoaded?.window != nil,
+                  host.presentedViewController == nil,
+                  let name = call.getString("name"),
+                  name.range(of: #"^CMComp-personal-[0-9]{4}-[0-9]{2}-[0-9]{2}\.json$"#,
+                             options: .regularExpression) != nil,
+                  call.getString("mimeType") == "application/json",
+                  let text = call.getString("text") else {
+                call.reject("Cannot export backup")
+                return
+            }
+            let files = FileManager.default
+            let directory = files.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+            let url = directory.appendingPathComponent(name)
+            do {
+                try files.createDirectory(at: directory, withIntermediateDirectories: false)
+                try Data(text.utf8).write(to: url, options: [.atomic, .completeFileProtection])
+            } catch {
+                try? files.removeItem(at: directory)
+                call.reject("Cannot write backup")
+                return
+            }
+            let picker = UIDocumentPickerViewController(forExporting: [url], asCopy: true)
+            self.pending = (picker, call, directory)
+            picker.delegate = self
+            host.present(picker, animated: true)
+            picker.presentationController?.delegate = self
+        }
+    }
+
+    private func finish(_ picker: UIViewController, status: String?) {
+        guard let export = pending, picker === export.picker else { return }
+        pending = nil
+        try? FileManager.default.removeItem(at: export.directory)
+        if let status {
+            export.call.resolve(["status": status])
+        } else {
+            export.call.reject("No exported document")
+        }
+    }
+
+    func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) {
+        finish(controller, status: urls.isEmpty ? nil : "saved")
+    }
+
+    func documentPickerWasCancelled(_ controller: UIDocumentPickerViewController) {
+        finish(controller, status: "cancelled")
+    }
+
+    func presentationControllerDidDismiss(_ presentationController: UIPresentationController) {
+        finish(presentationController.presentedViewController, status: "cancelled")
     }
 }

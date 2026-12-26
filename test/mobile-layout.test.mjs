@@ -20,7 +20,13 @@ test("phone layouts keep localized controls, long links and item fields usable",
   const browser = await chromium.launch();
   t.after(() => browser.close());
   const origin = server.resolvedUrls.local[0];
-  for (const locale of ["en", "ja", "zh-CN", "zh-TW", "ko"]) {
+  for (const [locale, circles, menus, shopping] of [
+    ["en", "Circles", "Menus", "Shopping"],
+    ["ja", "サークル一覧", "お品書き", "買い物"],
+    ["zh-CN", "社团列表", "品书库", "购买清单"],
+    ["zh-TW", "社團列表", "品書庫", "購買清單"],
+    ["ko", "서클 목록", "메뉴판", "구매 목록"],
+  ]) {
     const page = await browser.newPage({
       locale,
       viewport: { width: 320, height: 680 },
@@ -53,8 +59,12 @@ test("phone layouts keep localized controls, long links and item fields usable",
     await page.locator(".bar .connect").tap();
     await fit("dialog[open] .search button");
     await page.locator("dialog .dialogtitle button").tap();
-    const tabs = page.locator(".bar nav button:visible");
-    await tabs.nth(1).tap();
+    const nav = page.locator(".bar nav");
+    const tab = (name) => nav.getByRole("button", { name, exact: true });
+    await tab(circles).tap();
+    await page.locator(".directory").waitFor();
+    assert.equal(await page.locator("dialog[open]").count(), 0, locale);
+    await tab(menus).tap();
     await page.locator(".top .actions > .primary").tap();
     const dialog = page.locator("dialog[open]");
     await dialog.locator('[name="name"]').fill("Test Circle");
@@ -66,7 +76,7 @@ test("phone layouts keep localized controls, long links and item fields usable",
     await fit(".gallery .entry");
     await fit(".gallery .mr-links a");
     await fit(".filterbar button");
-    await tabs.nth(3).tap();
+    await tab(shopping).tap();
     await page.locator(".top .actions > .primary").tap();
     await dialog.locator(".batch-name input").first().fill("Book");
     await dialog.locator(".batch-total button").tap();

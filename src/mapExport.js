@@ -2,7 +2,7 @@ import { isPrintMark } from "./printMarks.js";
 import { overviewMarks } from "./overviewMarks.js";
 import { markColor, markInk } from "./markColor.js";
 import { paintCards, placeCards, paintPurchases } from "./purchaseLabels.js";
-import { purchaseAnchors } from "./purchaseAnchors.js";
+import { projectAnchor, purchaseAnchors } from "./purchaseAnchors.js";
 import { draw } from "./draw.js";
 import { paintBooths } from "./exportBooths.js";
 import { visibleTables } from "./venueData.js";
@@ -18,7 +18,8 @@ export function exportFrame(rect, floor, edge) {
   };
 }
 
-function captions(c, { size, camera, enabled, pointName, layers, tr, paper }) {
+function captions(c, options) {
+  const { size, camera, enabled, pointName, layers, tr, paper } = options;
   const { k, x, y, floor } = camera;
   c.setTransform(1, 0, 0, 1, 0, 0);
   c.font = "bold 16px system-ui";
@@ -47,6 +48,8 @@ function captions(c, { size, camera, enabled, pointName, layers, tr, paper }) {
   if (paper) {
     for (const b of paper.booths) {
       if (b.x == null || b.y == null) continue;
+      const point = projectAnchor(options, b.x, b.y / paper.ratio);
+      if (!point) continue;
       tag(
         [
           layers.numbers &&
@@ -56,8 +59,8 @@ function captions(c, { size, camera, enabled, pointName, layers, tr, paper }) {
         ]
           .filter(Boolean)
           .join(" ") || "●",
-        (b.x - x) * k + size.w / 2,
-        (b.y / paper.ratio - y) * k + size.h / 2,
+        point.x,
+        point.y,
         markColor(b, layers),
         b,
       );
@@ -235,12 +238,12 @@ export async function renderMap(
           p.y <= clip.y + clip.h,
       )
     : options.enabled;
-  tags = captions(c, { ...options, enabled, camera, size }) || tags;
+  tags = captions(c, { ...options, enabled, camera, size, rect }) || tags;
   c.globalCompositeOperation = "destination-over";
   c.fillStyle = clip ? "white" : "#f5f8fc";
   c.fillRect(0, 0, size.w, size.h);
   const anchors = options.layers.purchases
-    ? purchaseAnchors({ ...options, camera, size, tables })
+    ? purchaseAnchors({ ...options, camera, size, tables, rect })
     : [];
   const unplaced = [],
     cards = [];
@@ -275,6 +278,7 @@ export async function renderMap(
         camera,
         size,
         tables,
+        rect,
         interactive: true,
       }).map(({ x, y, ...rest }) => ({
         ...rest,

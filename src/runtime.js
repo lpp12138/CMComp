@@ -16,7 +16,11 @@ export const inviteBase = () =>
     : location.origin + basePath;
 
 export let modelProxy = desktop;
-export async function discoverModelTransport() {
+export let modelTransportReady;
+export function discoverModelTransport() {
+  return (modelTransportReady ??= probeModelTransport());
+}
+async function probeModelTransport() {
   if (!desktop) return;
   // The web client can run without a local companion.
   try {

@@ -103,10 +103,16 @@ public class CircleSession extends Plugin {
     public void cancel(PluginCall call) {
         ui.post(() -> {
             String id = call.getString("requestId");
-            Reader reader = readers.get("list");
+            boolean work = "work".equals(call.getString("slot"));
+            Reader reader = readers.get(work ? "work" : "list");
             if (!destroyed && localPage() && id != null && reader != null && reader.login == null
                     && reader.pending != null && id.equals(reader.pending.getString("requestId"))) {
-                if (reader.loading) reader.cancel();
+                String action = reader.pending.getObject("input").optString("action");
+                if (work && !"mapCuts".equals(action) && !"tiles".equals(action)) {
+                    call.resolve();
+                    return;
+                }
+                if (work || reader.loading) reader.cancel();
                 else reader.finish(status("idle"));
             }
             call.resolve();
@@ -151,9 +157,11 @@ public class CircleSession extends Plugin {
     private final class Reader extends WebViewClient {
         final String slot;
         final WebView page = new WebView(getActivity());
-        final Runnable timeout = () -> fail("官网加载超时，请在目录窗口查看");
         PluginCall pending;
         AlertDialog login;
+        final Runnable timeout = () -> fail(login != null && login.isShowing()
+            ? "官网加载超时，请在目录窗口查看"
+            : "官网加载超时，请检查网络后重试");
         boolean loading;
         boolean evaluating;
         boolean closed;

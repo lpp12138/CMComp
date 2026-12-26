@@ -10,13 +10,23 @@ export function legacyProgress(items) {
     .map((i) => i.name);
   if (missing.length)
     return { progress: "other", progressNote: "完售：" + missing.join("、") };
+  const claimed = items.filter((i) => i.status === "claimed");
+  if (claimed.length) {
+    const buyers = new Set();
+    for (const { buyerId } of claimed)
+      if (typeof buyerId === "string" && buyerId.trim())
+        buyers.add(buyerId.trim());
+    return {
+      progress: "queued",
+      progressNote: "",
+      ...(buyers.size ? { progressBy: [...buyers].sort().join("、") } : {}),
+    };
+  }
   return {
     progress:
       items.length && items.every((i) => i.status === "bought")
         ? "bought"
-        : items.some((i) => i.status === "claimed")
-          ? "queued"
-          : "pending",
+        : "pending",
     progressNote: "",
   };
 }
@@ -30,7 +40,8 @@ export function migrateProgress(state) {
   for (const i of state.items) {
     if ("status" in i) {
       if (!grouped.has(i.boothId)) grouped.set(i.boothId, []);
-      grouped.get(i.boothId).push({ name: i.name, status: i.status });
+      const { name, status, buyerId } = i;
+      grouped.get(i.boothId).push({ name, status, buyerId });
       if (i.status === "bought") i.purchased = legacyPurchased(i);
       delete i.status;
     }

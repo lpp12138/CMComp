@@ -71,13 +71,38 @@ final class LinkReader: NSView, WKUIDelegate, WKNavigationDelegate {
     private let back = NSButton()
     private let forward = NSButton()
     private let controls = NSStackView()
-    private var requested: URL?
+    private let retry = NSButton(title: "", target: nil, action: nil)
+    private(set) var retryURL: URL? {
+        didSet {
+            retry.isHidden = retryURL == nil
+            retry.title = retryURL.map { "加载失败，重试 " + $0.absoluteString } ?? ""
+            retry.toolTip = retryURL?.absoluteString
+            needsLayout = true
+        }
+    }
+    private var urlObservation: NSKeyValueObservation?
+    private var loadingObservation: NSKeyValueObservation?
+    // A provisional load may fail while the previous document stays visible.
+    private(set) var committedURL: URL? {
+        didSet {
+            host.stringValue = committedURL?.host ?? "CMComp"
+            host.toolTip = committedURL?.absoluteString
+        }
+    }
 
     init() {
         super.init(frame: .zero)
         page.navigationDelegate = self
         page.uiDelegate = self
         page.allowsBackForwardNavigationGestures = true
+        // History API and fragment changes skip didCommit. A fragment opened
+        // through load(_:) can update url before the history item changes.
+        urlObservation = page.observe(\.url) { [weak self] _, _ in
+            MainActor.assumeIsolated { self?.syncHistory() }
+        }
+        loadingObservation = page.observe(\.isLoading) { [weak self] _, _ in
+            MainActor.assumeIsolated { self?.syncHistory() }
+        }
         host.lineBreakMode = .byTruncatingMiddle
         host.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         host.setContentHuggingPriority(.defaultLow, for: .horizontal)
@@ -100,6 +125,11 @@ final class LinkReader: NSView, WKUIDelegate, WKNavigationDelegate {
         }
         back.isEnabled = false
         forward.isEnabled = false
+        retry.target = self
+        retry.action = #selector(retryFailedPage)
+        retry.lineBreakMode = .byTruncatingMiddle
+        retry.isHidden = true
+        addSubview(retry)
         addSubview(controls)
         addSubview(page)
     }
@@ -107,33 +137,62 @@ final class LinkReader: NSView, WKUIDelegate, WKNavigationDelegate {
     override func layout() {
         super.layout()
         controls.frame = NSRect(x: 0, y: bounds.height - 40, width: bounds.width, height: 40)
-        page.frame = NSRect(x: 0, y: 0, width: bounds.width, height: max(0, bounds.height - 40))
+        let height = max(0, bounds.height - 40 - (retry.isHidden ? 0 : 30))
+        retry.frame = NSRect(x: 6, y: height, width: max(0, bounds.width - 12), height: 30)
+        page.frame = NSRect(x: 0, y: 0, width: bounds.width, height: height)
     }
     func show(_ url: URL) {
-        requested = url
-        host.stringValue = url.host ?? "CMComp"
-        host.toolTip = url.absoluteString
+        retryURL = nil
         page.load(URLRequest(url: url))
     }
     @objc private func goBack() { page.goBack() }
     @objc private func goForward() { page.goForward() }
     @objc func reloadPage() {
-        if let requested { show(requested) } else { page.reload() }
+        if committedURL == nil, retryURL != nil { retryFailedPage() } else { page.reload() }
+    }
+    @objc func retryFailedPage() {
+        if let retryURL { show(retryURL) }
     }
     @objc func close() { onClose?() }
     @objc private func copyURL() {
-        guard let url = requested ?? page.url else { return }
-        NSPasteboard.general.clearContents()
-        NSPasteboard.general.setString(url.absoluteString, forType: .string)
+        copyLink(to: .general)
+    }
+    func copyLink(to pasteboard: NSPasteboard) {
+        guard let url = committedURL else { return }
+        pasteboard.clearContents()
+        pasteboard.setString(url.absoluteString, forType: .string)
     }
     func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction,
                  decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
         decisionHandler(Bridge.allowedNavigation(action.request.url) ? .allow : .cancel)
     }
     func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
-        requested = nil
-        host.stringValue = page.url?.host ?? "CMComp"
-        host.toolTip = page.url?.absoluteString
+        retryURL = nil
+        updateLocation(page.url)
+    }
+    func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!,
+                 withError error: Error) {
+        showFailure(error, fallback: nil)
+    }
+    func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
+        showFailure(error, fallback: committedURL)
+    }
+    private func showFailure(_ error: Error, fallback: URL?) {
+        let failure = error as NSError
+        guard !(failure.domain == NSURLErrorDomain && failure.code == NSURLErrorCancelled),
+              let url = failure.userInfo[NSURLErrorFailingURLErrorKey] as? URL ?? fallback,
+              ["https", "http"].contains(url.scheme) else { return }
+        retryURL = url
+    }
+    private func syncHistory() {
+        // A provisional URL can appear in page.url even for a rejected load.
+        guard committedURL != nil, !page.isLoading,
+              let url = page.backForwardList.currentItem?.url, url == page.url else { return }
+        if url != committedURL { retryURL = nil }
+        updateLocation(url)
+    }
+    private func updateLocation(_ url: URL?) {
+        committedURL = url
         back.isEnabled = page.canGoBack
         forward.isEnabled = page.canGoForward
     }

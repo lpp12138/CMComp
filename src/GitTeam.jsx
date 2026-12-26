@@ -1,13 +1,13 @@
-import { tr } from "./i18n.js";
+import { locale, tr } from "./i18n.js";
 import { GasInvite } from "./GasTeam.jsx";
 import React, { useState } from "react";
 import { connectGithub, offlineGithub } from "./github";
 import { preserveSheetProgress, refreshed } from "./gitSync";
 export { useGitSync } from "./useGitSync";
-import { combined, makeTable, rowKey } from "./tables";
+import { combined, makeTable, rowKey, TeamItemConflict } from "./tables";
 import { personalApi } from "./personal";
 import { inLibrary } from "./library.js";
-import { boothMatches } from "./layout";
+import { boothMatcher } from "./layout";
 import { RefreshCw, Upload } from "lucide-react";
 
 export async function githubSession(values) {
@@ -107,13 +107,14 @@ export function GitPublish({ connection, run, done }) {
   const remote = (mine?.table.booths || []).filter(
     (b) => !localKeys.has(rowKey(b)),
   );
-  const visible = [...personal.booths, ...remote].filter((b) =>
-    boothMatches(b, filter),
-  );
-  const table = preserveSheetProgress(
-    connection,
-    makeTable(personal, selected, mine?.table, notes),
-  );
+  const visible = [...personal.booths, ...remote].filter(boothMatcher(filter));
+  let table, conflict;
+  try {
+    table = makeTable(personal, selected, mine?.table, notes);
+  } catch (error) {
+    if (!(error instanceof TeamItemConflict)) throw error;
+    conflict = error.message;
+  }
   function toggle(rows, checked) {
     const next = new Set(selected);
     for (const r of rows)
@@ -145,7 +146,7 @@ export function GitPublish({ connection, run, done }) {
       </div>
       <div className="publish-list">
         {visible.map((b) => (
-          <label key={rowKey(b)} className="check">
+          <label key={b.id} className="check">
             <input
               type="checkbox"
               checked={selected.has(rowKey(b))}
@@ -164,6 +165,11 @@ export function GitPublish({ connection, run, done }) {
         />
         同时分享本机所选摊位的备注
       </label>
+      {remote.some((b) => selected.has(rowKey(b)) && b.note) && (
+        <small>
+          关闭此选项仍会保留仅远端摊位的已分享备注。取消勾选该摊位可将整行移出共享表格。
+        </small>
+      )}
       {sheets ? (
         <small>
           仅远端的行会保留。发布到 Google 表格后，协作者可直接查看和编辑。
@@ -187,9 +193,10 @@ export function GitPublish({ connection, run, done }) {
           </small>
         </>
       )}
+      {conflict && <p role="alert">{conflict}</p>}
       <button
         className="primary"
-        disabled={!mine && !selected.size}
+        disabled={!!conflict || (!mine && !selected.size)}
         type="button"
         onClick={() =>
           run(async (latest = connection) => {
@@ -240,8 +247,10 @@ export function GitPublish({ connection, run, done }) {
         }
       >
         <Upload />
-        {sheets ? "发布到个人分页" : "加密发布"} · {table.booths.length} 摊 /{" "}
-        {table.items.length} 项
+        {sheets ? "发布到个人分页" : "加密发布"}
+        {table && (
+          <> · {table.booths.length} 摊 / {table.items.length} 项</>
+        )}
       </button>
     </>
   );
@@ -276,7 +285,7 @@ export function GitManage({
           {deleted
             ? "本机快照已移除"
             : client.cachedAt
-              ? "离线快照 · " + new Date(client.cachedAt).toLocaleString()
+              ? "离线快照 · " + new Date(client.cachedAt).toLocaleString(locale)
               : "本次未能保存离线快照"}
         </small>
       )}

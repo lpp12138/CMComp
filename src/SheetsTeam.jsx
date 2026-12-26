@@ -120,11 +120,13 @@ export function SheetsFields({ run, done, event = "C109", onSettings }) {
     };
   }, [client, attempt]);
   const [setup, promptSetup] = useState("");
+  const [preview, setPreview] = useState(null);
   const [checking, setChecking] = useState(false);
   const [needsClient, showSetup] = useState(false);
   const pending = React.useRef(null);
   function clearCheck() {
     promptSetup("");
+    setPreview(null);
     showSetup(false);
     pending.current = null;
   }
@@ -140,11 +142,16 @@ export function SheetsFields({ run, done, event = "C109", onSettings }) {
       setChecking(true);
       const identity = JSON.stringify([client, event, key, id, native]);
       const cached = pending.current?.identity === identity && pending.current;
+      const confirmationKey = localKey + "." + key + ".confirmed";
+      const approved =
+        confirm && cached ? cached.memberIdentity : localStorage[confirmationKey];
       const mode =
         confirm && cached
-          ? setup === "macro"
-            ? "install"
-            : "initialize"
+          ? setup === "existing"
+            ? "add"
+            : setup === "macro"
+              ? "install"
+              : "initialize"
           : "add";
       try {
         const token = cached?.token || (await authorize(client, native));
@@ -155,16 +162,23 @@ export function SheetsFields({ run, done, event = "C109", onSettings }) {
           native,
           event,
           mode,
+          isConfirmedMember: (value) => value === approved,
         });
         if (session.setup) {
           if (!form.isConnected) return;
-          pending.current = { identity, token };
+          pending.current = {
+            identity,
+            token,
+            memberIdentity: session.memberIdentity || approved,
+          };
+          setPreview(session.setup === "existing" ? session : null);
           promptSetup(session.setup);
           return;
         }
         clearCheck();
         localStorage[localKey] = session.url;
         localStorage[localKey + "." + key] = id;
+        localStorage[confirmationKey] = session.memberIdentity;
         done(session);
       } catch (error) {
         clearCheck();
@@ -260,7 +274,19 @@ export function SheetsFields({ run, done, event = "C109", onSettings }) {
               {setup && (
                 <div className="sheet-setup" role="status">
                   <span>
-                    {setup === "member"
+                    {setup === "existing" ? (
+                      <>
+                        <strong>已有同名分页</strong>
+                        <br />
+                        {preview?.repo} · {preview?.branch}
+                        <br />
+                        <span>非空数据行</span> · {preview?.rowCount}
+                        <br />
+                        <span>
+                          连接后，发布清单会覆盖此分页。若是队友的分页，请改用其他昵称。
+                        </span>
+                      </>
+                    ) : setup === "member"
                       ? "表格格式正确，还没有你的分页。创建后会更新总表公式。"
                       : setup === "macro"
                         ? "表格格式正确。你选择了原生宏，安装后将连接队伍。"
@@ -276,11 +302,13 @@ export function SheetsFields({ run, done, event = "C109", onSettings }) {
                   >
                     {checking
                       ? "正在连接…"
-                      : setup === "member"
-                        ? "创建个人分页"
-                        : setup === "macro"
-                          ? "安装原生宏"
-                          : "初始化表格"}
+                      : setup === "existing"
+                        ? "确认这是我的分页"
+                        : setup === "member"
+                          ? "创建个人分页"
+                          : setup === "macro"
+                            ? "安装原生宏"
+                            : "初始化表格"}
                   </button>
                 </div>
               )}

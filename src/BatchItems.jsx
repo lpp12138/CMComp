@@ -1,6 +1,5 @@
-import { asImage } from "./agentChat.js";
 import { chatCompletion } from "./model.js";
-import { recognizedRows } from "./shopping.js";
+import { batchPrices, recognizedRows } from "./shopping.js";
 import { language, tr } from "./i18n.js";
 import React, { useRef, useState } from "react";
 import { Plus, Sparkles, Trash2 } from "lucide-react";
@@ -8,8 +7,59 @@ import Papa from "papaparse";
 import { yen } from "./client";
 import "./batch-items.css";
 
+async function asImage(...args) {
+  const agent = await import("./agentChat.js");
+  return agent.asImage(...args);
+}
+
 function blank(id) {
   return { id, name: "", quantity: "1", price: "0" };
+}
+
+function isBlank(row) {
+  return (
+    !row.name.trim() &&
+    row.quantity === "1" &&
+    row.price === "0" &&
+    !row.bundle &&
+    !row.limit
+  );
+}
+
+// Quantity belongs to the buyer and is never part of an OCR product identity.
+function productKey({ name, price, limit, bundle }) {
+  return JSON.stringify([
+    name.trim(),
+    price === "" ? null : Number(price),
+    Number(limit) || 0,
+    bundle?.trim() || "",
+  ]);
+}
+
+function newProducts(kept, incoming, boothId) {
+  const candidates = new Map();
+  for (const row of kept) {
+    if (!row.source || row.boothId !== boothId) continue;
+    for (const key of new Set([row.source, productKey(row)])) {
+      if (!candidates.has(key)) candidates.set(key, []);
+      candidates.get(key).push(row);
+    }
+  }
+  // One draft can cover only one result. If the draft is already taken,
+  // try moving its previous match to another draft with the same key.
+  const assigned = new Map();
+  function match(key, seen) {
+    if (seen.has(key)) return false;
+    seen.add(key);
+    for (const row of candidates.get(key) || []) {
+      if (!assigned.has(row) || match(assigned.get(row), seen)) {
+        assigned.set(row, key);
+        return true;
+      }
+    }
+    return false;
+  }
+  return incoming.filter((row) => !match(row.source, new Set()));
 }
 
 function table(text) {
@@ -19,10 +69,20 @@ function table(text) {
   });
   if (errors.length) throw Error("表格格式有误，请检查引号或分列");
   if (
-    /^(物品名称|名称|品名|物品名|商品名|name)$/i.test(data[0]?.[0].trim()) &&
-    data[0].length > 1
+    /^(物品名称|物品名稱|名称|名稱|品名|物品名|商品名|상품명|item name|name)$/i.test(
+      data[0]?.[0].trim(),
+    ) &&
+    (data[0].length > 1 ||
+      (data.length > 1 && data.every((row) => row.length === 1)))
   ) {
-    if (!/^(数量|個数|quantity)$/i.test(data[0][1].trim()))
+    if (
+      (data[0].length > 1 &&
+        !/^(数量|數量|個数|수량|quantity)$/i.test(data[0][1].trim())) ||
+      (data[0].length > 2 &&
+        !/^(单价|單價|単価|단가|unit price|price)(\s*\((円|엔|¥|yen|jpy)\))?$/i.test(
+          data[0][2].normalize("NFKC").trim(),
+        ))
+    )
       throw Error("请按物品名称、数量、单价的顺序复制");
     data.shift();
   }
@@ -33,7 +93,7 @@ function table(text) {
       p
         .normalize("NFKC")
         .trim()
-        .replace(/^¥\s*|\s*円$/g, "") || "0";
+        .replace(/^¥\s*|\s*[円엔]$/g, "") || "0";
     if (!name.trim() || extra.some((v) => v.trim()))
       throw Error("第 " + (i + 1) + " 行请填写名称，最多三列");
     if (!/^\d+$/.test(quantity) || +quantity < 1 || +quantity > 9999)
@@ -50,11 +110,31 @@ function table(text) {
 export default function BatchItems({ booth, options }) {
   const next = useRef(1);
   const list = useRef(null);
-  const [rows, setRows] = useState(() => [blank(0)]);
+  const [draft, setDraft] = useState([]);
+  // Typed and pasted lines follow the buyer. Only mount recognized fields for
+  // the selected booth so FormData cannot submit another booth's products.
+  const visible = (row) => !row.source || row.boothId === booth?.id;
+  const all = draft.some(visible) ? draft : [...draft, blank(0)];
+  const rows = all.filter(visible);
   const [message, report] = useState("");
   const [scanning, scan] = useState(false);
   const controller = useRef();
-  React.useEffect(() => () => controller.current?.abort(), []);
+  // The dialog stays mounted when the buyer changes the selected booth.
+  // Preserve typed lines, but discard any late results for the old menu.
+  React.useLayoutEffect(() => {
+    scan(false);
+    report("");
+    return () => {
+      controller.current?.abort();
+      controller.current = null;
+    };
+  }, [booth?.id, booth?.imageUrl]);
+  function stop() {
+    controller.current?.abort();
+    controller.current = null;
+    scan(false);
+    report("已停止");
+  }
   async function recognize() {
     if (!options?.base || !options.model)
       return report("请先在本地设置配置视觉模型");
@@ -71,6 +151,7 @@ export default function BatchItems({ booth, options }) {
         6 * 1024 * 1024,
         abort.signal,
       );
+      abort.signal.throwIfAborted();
       const reply = await chatCompletion(
         options,
         {
@@ -89,21 +170,27 @@ export default function BatchItems({ booth, options }) {
         },
         abort.signal,
       );
+      abort.signal.throwIfAborted();
+      // Preserve manual edits when the same menu is recognized again.
+      // Identical entries within one response are still separate rows.
       const incoming = recognizedRows(reply.content).map((row) => ({
         ...row,
         id: next.current++,
+        boothId: booth.id,
+        source: productKey(row),
       }));
-      setRows((prev) => [
-        ...prev.filter(
-          (v) => v.name.trim() || v.price !== "0" || v.bundle || v.limit,
-        ),
-        ...incoming,
-      ]);
+      setDraft((prev) => {
+        const kept = prev.filter((row) => !visible(row) || !isBlank(row));
+        return [...kept, ...newProducts(kept, incoming, booth.id)];
+      });
       report("识别结果尚未保存，请核对名称、价格和限购数量");
     } catch (e) {
-      report(abort.signal.aborted ? "已停止" : e.message);
+      if (controller.current === abort) report(e.message);
     } finally {
-      scan(false);
+      if (controller.current === abort) {
+        controller.current = null;
+        scan(false);
+      }
     }
   }
   // Focus newly inserted fields as soon as React mounts them. A later frame
@@ -122,13 +209,13 @@ export default function BatchItems({ booth, options }) {
   }, [rows]);
   function add() {
     const row = blank(next.current++);
-    setRows([...rows, row]);
+    setDraft([...all, row]);
     report("");
     focus(row.id);
   }
   function remove(i) {
     const rest = rows.filter((_, index) => i !== index);
-    setRows(rest);
+    setDraft(all.filter((row) => row !== rows[i]));
     report("");
     focus((rest[i] || rest.at(-1)).id);
   }
@@ -137,30 +224,33 @@ export default function BatchItems({ booth, options }) {
     if (!/[\t\r\n]/.test(text)) return;
     e.preventDefault();
     try {
-      const incoming = table(text).map((v) => ({ ...v, id: next.current++ }));
-      const current = rows[i];
-      const empty =
-        !current.name.trim() &&
-        current.quantity === "1" &&
-        current.price === "0";
-      const updated = rows.slice();
-      updated.splice(i + (empty ? 0 : 1), empty ? 1 : 0, ...incoming);
-      setRows(updated);
+      const pasteId = next.current;
+      const incoming = table(text).map((v) => ({ ...v, pasteId, id: next.current++ }));
+      const empty = isBlank(rows[i]);
+      const updated = all.slice();
+      const index = all.indexOf(rows[i]);
+      updated.splice(index + (empty ? 0 : 1), empty ? 1 : 0, ...incoming);
+      setDraft(updated);
       report("已粘贴 " + incoming.length + " 种物品");
       focus(incoming.at(-1).id);
     } catch (error) {
       report(error.message);
     }
   }
+  const lastPaste = rows.reduce((id, row) => Math.max(id, row.pasteId || 0), 0);
+  function undoPaste() {
+    const remaining = all.filter((row) => row.pasteId !== lastPaste);
+    setDraft(remaining);
+    report("");
+    focus(remaining.find(visible)?.id ?? 0);
+  }
   const named = rows.filter((r) => r.name.trim());
+  const { total, missing } = batchPrices(named);
   const quantity = named.reduce((s, r) => s + Number(r.quantity), 0);
   return (
     <section className="batch-items" aria-label="物品明细" ref={list}>
       {booth?.imageUrl && (
-        <button
-          type="button"
-          onClick={() => (scanning ? controller.current.abort() : recognize())}
-        >
+        <button type="button" onClick={scanning ? stop : recognize}>
           <Sparkles size={16} />
           {scanning ? "停止识别" : "AI 识别品书商品"}
         </button>
@@ -168,6 +258,13 @@ export default function BatchItems({ booth, options }) {
       <small>
         回车加一行。可在名称栏粘贴多行名称，或按名称、数量、单价三列粘贴表格。
       </small>
+      {lastPaste > 0 && (
+        <div>
+          <button type="button" onClick={undoPaste}>
+            {tr("撤回上次粘贴")}
+          </button>
+        </div>
+      )}
       {rows.map((row, i) => {
         function field(key, label) {
           return {
@@ -177,8 +274,8 @@ export default function BatchItems({ booth, options }) {
             "aria-label": tr("第 ") + (i + 1) + tr(" 行") + tr(label),
             onChange: (e) => {
               report("");
-              setRows(
-                rows.map((r) =>
+              setDraft(
+                all.map((r) =>
                   r === row ? { ...r, [key]: e.target.value } : r,
                 ),
               );
@@ -240,7 +337,8 @@ export default function BatchItems({ booth, options }) {
               />
             </label>
             <div className="batch-sum">
-              小计<b>{yen(row.quantity * row.price)}</b>
+              小计
+              <b>{row.price === "" ? tr("未计价") : yen(row.quantity * row.price)}</b>
             </div>
             {Number(row.limit) > 0 &&
               Number(row.quantity) > Number(row.limit) && (
@@ -283,8 +381,17 @@ export default function BatchItems({ booth, options }) {
             ? `${tr("种物品")} ${named.length} · ${tr("数量")} ${quantity}`
             : `${named.length}${tr("种物品")} · ${quantity}${tr("件")}`}
           <strong>
-            {tr("合计")}{" "}
-            {yen(named.reduce((s, r) => s + r.quantity * r.price, 0))}
+            {total !== null && (
+              <>
+                {missing ? tr("已计价合计") : tr("合计")} {yen(total)}
+              </>
+            )}
+            {missing > 0 && (
+              <>
+                {total !== null && " · "}
+                {tr("未计价")} {missing}
+              </>
+            )}
           </strong>
         </span>
       </div>

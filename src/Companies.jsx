@@ -1,11 +1,13 @@
 import { useEndScroll } from "./WebCatalog.jsx";
 import { Art } from "./Art.jsx";
-import { SocialLinks } from "./MenuReader";
+import { CompanyMapLink, SocialLinks } from "./MenuReader";
+export { CompanyMapLink };
 import { tr } from "./i18n";
 import React, { useState } from "react";
 import { MapPin, Star, ShoppingBag, Search } from "lucide-react";
-import { boothMatches, locate } from "./layout";
+import { boothMatcher, locate } from "./layout";
 import "./companies.css";
+
 export function Companies({
   feed,
   connect,
@@ -28,12 +30,13 @@ export function Companies({
   const busy = status === "busy";
   const end = useEndScroll(!!more, busy, () => feed.read(true), day);
   const hasHalls = booths.some((b) => b.hall);
+  const matches = boothMatcher(q);
   const matched = booths
     .filter(
       (b) =>
-        (!hasHalls || !area || b.hall.startsWith(area)) &&
+        (!hasHalls || !area || b.hall?.startsWith(area)) &&
         (!marked || b.marked) &&
-        boothMatches(b, q),
+        matches(b),
     )
     .sort((a, b) => Number(a.space) - Number(b.space));
   return (
@@ -106,7 +109,7 @@ export function Companies({
       )}
       <div className="company-grid">
         {matched.map((b) => (
-          <article key={b.id}>
+          <article key={b.id} data-settings-id={b.id}>
             {(b.thumbnailUrl || b.imageUrl) && <Art b={b} standalone />}
             <button className="company-name" onClick={() => open(b.id)}>
               <small>
@@ -116,11 +119,13 @@ export function Companies({
               <span>{b.name}</span>
             </button>
             <div>
-              {locate(b) && (
+              {locate(b) ? (
                 <button title="地图定位" onClick={() => map(b)}>
                   <MapPin size={16} />
                   定位
                 </button>
+              ) : (
+                <CompanyMapLink b={b} />
               )}
               {!readOnly && (
                 <button title="添加物品" onClick={() => buy(b.id)}>

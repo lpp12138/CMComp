@@ -1,4 +1,5 @@
 import { paperSizes, paperBox, paperStyle } from "./printPaper.js";
+import { useMenuImage } from "./menuCache.js";
 import React, {
   useEffect,
   useMemo,
@@ -38,6 +39,7 @@ import {
   nextId,
   pageSource,
   orientPage,
+  splitPage,
 } from "./printDocument.js";
 import { exportPlan, paperCanvas, pageRects, fitPage } from "./printPlan.js";
 import { renderMap } from "./mapExport.js";
@@ -98,12 +100,15 @@ function useSource(page, ctx) {
       pictures,
       page.area,
       page.base,
+      page.splitSource,
+      page.splitSource && page.originalRect === page.base,
     ],
   );
 }
 function LocalImage({ url, day, loaded }) {
+  const imageUrl = useMenuImage(url, undefined, false);
   useEffect(() => {
-    if (!url) return;
+    if (!imageUrl) return;
     const image = new Image();
     image.onload = () =>
       loaded(day, {
@@ -112,11 +117,11 @@ function LocalImage({ url, day, loaded }) {
         ratio: image.naturalWidth / image.naturalHeight,
       });
     image.onerror = () => loaded(day, null);
-    image.src = url;
+    image.src = imageUrl;
     return () => {
       image.onload = image.onerror = null;
     };
-  }, [url, day, loaded]);
+  }, [url, imageUrl, day, loaded]);
   return null;
 }
 function StaticPage({
@@ -333,6 +338,7 @@ export function PrintMap({
     const { rect, floor } = views[d][area];
     const next = {
       day: d,
+      splitSource: undefined,
       positions: undefined,
       area,
       orientation: "auto",
@@ -374,6 +380,7 @@ export function PrintMap({
           ...page,
           id: nextId(),
           area: zoom ? "custom" : page.area,
+          splitSource: zoom ? undefined : page.splitSource,
           positions: zoom ? undefined : page.positions,
           originalRect: zoom ? undefined : page.originalRect,
           rect: zoom
@@ -391,16 +398,9 @@ export function PrintMap({
   function split(grid) {
     const [cols, rows] = grid.split("x").map(Number);
     act("replace", {
-      pages: pageRects({ rect, grid: { cols, rows } }).map((rect) => ({
-        ...page,
-        id: nextId(),
-        rect,
-        area: "custom",
-        positions: undefined,
-        base: rect,
-        orientation: "auto",
-        originalRect: rect,
-      })),
+      pages: pageRects({ rect, grid: { cols, rows } }).map((piece) =>
+        splitPage(page, piece),
+      ),
     });
   }
   function title(p) {
@@ -700,8 +700,8 @@ export function PrintMap({
             enlarged={list && enlarged}
             page={page}
             source={source}
-            index={active}
-            count={pages.length}
+            index={current ? 0 : active}
+            count={chosen.length}
             clear={() => selectNote(null)}
           >
             <PrintNotes {...noteProps} />

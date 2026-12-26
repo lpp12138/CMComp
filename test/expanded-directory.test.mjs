@@ -159,7 +159,7 @@ test("manual Circle search tries the original before a Japanese alias, preserves
     } else {
       await page
         .locator(".wc-status")
-        .filter({ hasText: "当前屏幕没有社团" })
+        .filter({ hasText: "已无匹配的社团" })
         .waitFor();
       assert.deepEqual(calls, [[original, 2]]);
       assert.equal(asks.length, 0);
@@ -167,7 +167,7 @@ test("manual Circle search tries the original before a Japanese alias, preserves
     assert.equal(await input.inputValue(), original);
     if (enabled) {
       await input.fill(circle);
-      await page.locator(".wc-status").filter({ hasText: "当前屏幕没有社团" }).waitFor();
+      await page.locator(".wc-status").filter({ hasText: "已无匹配的社团" }).waitFor();
       assert.equal(await page.locator(".cg-name").count(), 0);
       assert.equal(asks.length, 1);
       assert.deepEqual(calls, [[original, 2], [alias, 2], [circle, 2]]);
@@ -261,7 +261,6 @@ test("online directory preserves only official rows and order across four langua
         locale,
       );
     await page.goto(base);
-    await page.locator("nav .more-pages").click();
     await button(entry).click();
     assert.equal(await button(online).count(), 0);
     const names = page.locator(".cg-name");
@@ -363,7 +362,6 @@ test("booth queries search official placements, keep weekday and side, then retu
     });
   });
   await page.goto(app.base);
-  await page.locator("nav .more-pages").click();
   await button("社团列表").click();
   const input = page.locator(".wc-inline input");
   const submit = async (q) => {
@@ -440,7 +438,6 @@ test("K36a retries failed reads, reuses verified days and focuses the exact map 
     return route.fulfill({ json: { status: "ready", rows } });
   });
   await page.goto(app.base);
-  await page.locator("nav .more-pages").tap();
   await page
     .getByRole("button", { name: "社团列表", exact: true })
     .first()
@@ -670,6 +667,11 @@ test("uncached circles load at the live edge, after typing and after clearing a 
   const cut = page.locator('.cg-images img[src$="/cut-delay.svg"]');
   await cut.waitFor();
   assert.match(await cut.getAttribute("class"), /cg-loading/);
+  assert.equal(
+    await cut.evaluate((image) => getComputedStyle(image).animationName),
+    "none",
+    "unloaded thumbnails must not animate while waiting for the viewport",
+  );
   image.resolve();
   await page.locator("img.cg-loading").waitFor({ state: "detached" });
   assert.equal(await page.locator(".cg-placeholder").count(), 0);
@@ -874,7 +876,7 @@ test("date switches isolate cached screens and survive a blank official viewport
     second.resolve();
   }
   await ready();
-  assert.equal(await page.getByText("当前屏幕没有社团").count(), 0);
+  assert.equal(await page.getByText(/当前屏幕没有社团|本屏无匹配|已无匹配/).count(), 0);
   await page.locator(".wc-status button").filter({ hasText: "重试" }).waitFor();
   await page.reload();
   await page
@@ -898,7 +900,7 @@ test("date switches isolate cached screens and survive a blank official viewport
   }
   await ready();
   assert.deepEqual(await names.allTextContents(), ["D1-1", "D1-2"]);
-  assert.equal(await page.getByText("当前屏幕没有社团").count(), 0);
+  assert.equal(await page.getByText(/当前屏幕没有社团|本屏无匹配|已无匹配/).count(), 0);
   await page
     .locator(".wc-status")
     .filter({ hasText: "正在显示缓存" })
@@ -928,6 +930,12 @@ test("slow resume, search and pagination never lock navigation or displace newer
   await mockCatalogExtension(page);
   await page.route("**/api/agent/webcatalog", async (route) => {
     const { action, query, day } = route.request().postDataJSON();
+    // When rendering takes longer than the visible-cut debounce, the
+    // image reader independently asks for the one missing booth picture.
+    if (action === "mapCuts") {
+      assert.deepEqual(route.request().postDataJSON().spaces, ["ア01"]);
+      return route.fulfill({ json: { status: "ready", rows: [] } });
+    }
     if (action === "watch")
       return route.fulfill({ json: { status: "idle", rows: [] } });
     calls.push([action, query, day]);

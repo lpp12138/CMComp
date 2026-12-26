@@ -5,6 +5,9 @@
     flex: 1 1 5.75em;
     min-height: 42px;
   }
+  [data-density="field"] .team-list .team-filters select {
+    min-height: 46px;
+  }
   :root:is([lang="en"], [lang="ja"], [lang="ko"]) .team-list .team-filters select {
     flex-basis: 8.5em;
   }
@@ -41,10 +44,8 @@
   .preferences > .pref-options label {
     flex-basis: 13em;
   }
-  .preferences.pref-language button {
-    min-width: 0;
-    max-width: 100%;
-    white-space: normal;
+  .preferences.pref-language > select {
+    width: 100%;
   }
 }
 

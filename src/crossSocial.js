@@ -1,4 +1,4 @@
-import { modelProxy } from "./runtime.js";
+import { modelProxy, modelTransportReady } from "./runtime.js";
 import { pixivProfileId } from "./social.js";
 
 function handles(links, platform) {
@@ -43,6 +43,10 @@ export async function crossSocial({ links, current, request, signal, force }) {
     directX.size > 1
   )
     return found;
+  if (ids.size === 1 && modelTransportReady) {
+    await modelTransportReady;
+    signal?.throwIfAborted();
+  }
   if (ids.size === 1 && modelProxy) {
     const [pixivId] = ids;
     const result = await request("public-profile", { pixivId }, signal);

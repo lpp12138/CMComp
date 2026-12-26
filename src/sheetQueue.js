@@ -5,18 +5,19 @@ import { itemFields } from "./tables.js";
 
 // Row numbers are provisional IDs until the first successful Sheets write.
 // Compare the original item as well, including its location and purchase count.
-function original(connection, action) {
+function itemSnapshot(connection, action) {
   if (!action.path.startsWith("items/") || action.method === "POST")
     return null;
   const item = connection.team.items.find((i) => i.id === action.path.slice(6));
   return item && itemFields(item);
 }
-function changed(connection, action) {
-  const current = original(connection, action);
-  return (
-    current !== null &&
-    (!current || JSON.stringify(current) !== JSON.stringify(action.original))
-  );
+function replayState(connection, action) {
+  const current = itemSnapshot(connection, action);
+  if (current === null) return "pending";
+  const snapshot = JSON.stringify(current ?? null);
+  if (snapshot === JSON.stringify(action.expectedItem)) return "applied";
+  if (current && snapshot === JSON.stringify(action.original)) return "pending";
+  return "conflict";
 }
 
 // A local commit only waits for IndexedDB. Network operations have their own
@@ -48,6 +49,7 @@ export function sheetQueue({
   let confirmed = initial,
     preview = initial,
     edits,
+    unresolved = [],
     worker,
     manual = false;
   let commits = Promise.resolve();
@@ -60,7 +62,7 @@ export function sheetQueue({
     preview = confirmed;
     for (const action of edits) {
       try {
-        if (changed(preview, action)) continue;
+        if (replayState(preview, action) !== "pending") continue;
         preview = apply(preview, action).next;
       } catch {
         /* The worker checks conflicts against confirmed data. */
@@ -68,10 +70,19 @@ export function sheetQueue({
     }
     if (active()) receive(preview);
   }
+  async function loadConflicts() {
+    unresolved = await store.list(true);
+    conflicts(unresolved);
+  }
+  function shareConflict(source) {
+    return unresolved.find(
+      (row) => row.path === "share" && row.data.source === source,
+    );
+  }
   async function init() {
     if (edits) return;
-    edits = await store.list();
-    conflicts(await store.list(true));
+    ({ pending: edits, conflicts: unresolved } = await store.queues());
+    conflicts(unresolved);
     if (edits.length) draw();
   }
   async function flush(pull) {
@@ -93,31 +104,51 @@ export function sheetQueue({
       let updated,
         failed = false;
       try {
-        if (changed(confirmed, entry)) {
-          // Keep a recoverable copy without blocking unrelated queued operations.
-          entry.conflict = "表格中的物品已变更，离线操作未应用，请核对后重试";
+        const prior = entry.path === "share" && shareConflict(entry.data.source);
+        const state = replayState(confirmed, entry);
+        if (prior) {
+          // A later offline edit can depend on the same rejected snapshot.
+          issue = prior.conflict;
           failed = true;
           updated = confirmed;
-          issue = entry.conflict;
+        } else if (state === "applied") {
+          // The write may have succeeded just before the app quit.
+          updated = confirmed;
+        } else if (state === "conflict") {
+          // Keep a recoverable copy without blocking unrelated queued operations.
+          issue = "表格中的物品已变更，离线操作未应用，请核对后重试";
+          failed = true;
+          updated = confirmed;
         } else ({ updated } = await writeCloud(confirmed, entry));
       } catch (error) {
         if (!rejected(error)) throw error;
         failed = true;
-        issue = error.message;
+        issue = error.message || String(error.status);
         updated = refreshed(confirmed, confirmed.client.rows());
       }
       await local(async () => {
-        if (entry.conflict || (failed && entry.original)) {
+        // New booths and orders have no original. Keep their payloads for
+        // manual recovery, outside the list of operations eligible for replay.
+        if (failed) {
+          // Keep the last private values as the local diff baseline. Otherwise
+          // dismissing the conflict would regenerate it as a new automatic edit.
+          // Never opt a previously unshared booth into following on failure.
+          if (entry.path === "share") {
+            const { previous, ...payload } = entry.data;
+            const key = "follow:" + payload.source;
+            if (payload.remove) await store.remove(key);
+            else if (await store.read(key))
+              await store.put(key, JSON.stringify(payload));
+          }
           await store.put("op:" + entry.id, {
             ...entry,
-            conflict: entry.conflict || issue,
+            conflict: issue,
           });
-          conflicts(await store.list(true));
-        } else if (failed) await store.remove("op:" + entry.id);
-        else await acknowledge(store, entry);
+        } else await acknowledge(store, entry);
         confirmed = updated;
         edits.shift();
         draw();
+        if (failed) await loadConflicts();
       });
     }
     if (active()) report(issue);
@@ -141,19 +172,48 @@ export function sheetQueue({
     return worker;
   }
   return {
-    async dismiss(id) {
-      const key = "op:" + id;
-      if ((await store.read(key))?.conflict) await store.remove(key);
-      conflicts(await store.list(true));
+    dismiss(id) {
+      return local(async () => {
+        const key = "op:" + id;
+        if ((await store.read(key))?.conflict) await store.remove(key);
+        await loadConflicts();
+      });
     },
     refresh: () => launch(true),
     resume: () => launch(),
-    async send(action) {
+    async send(action, expectedFollow) {
       const result = await local(async () => {
         await init();
-        const before = original(preview, action);
-        if (before) action = { ...action, original: before };
+        if (action.path === "share") {
+          const source = action.data.source;
+          const prior = shareConflict(source);
+          if (prior) {
+            // Automatic follows wait silently. A manual toggle must not
+            // appear successful while its source is blocked.
+            if (expectedFollow !== undefined) return;
+            throw Error(prior.conflict);
+          }
+        }
+        if (expectedFollow !== undefined) {
+          const source = action.data.source;
+          const queued = edits.findLast(
+            (row) => row.path === "share" && row.data.source === source,
+          );
+          if (queued) {
+            const { previous, ...payload } = queued.data;
+            if (payload.remove || JSON.stringify(payload) !== expectedFollow) return;
+          } else if ((await store.read("follow:" + source)) !== expectedFollow)
+            return;
+        }
+        const before = itemSnapshot(preview, action);
         const { next, result } = apply(preview, action);
+        if (before) {
+          action = { ...action, original: before };
+          // A provisional row number can identify another product after a sort.
+          const source = before.id.slice(preview.client.login.length + 1);
+          if (source && !/^row-\d+$/.test(source))
+            action.expectedItem = itemSnapshot(next, action) ?? null;
+        }
         await store.put("op:" + action.id, action);
         edits.push(action);
         preview = next;

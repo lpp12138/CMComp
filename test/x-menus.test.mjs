@@ -14,11 +14,16 @@ test("Grok X menus use native X-only filters and reject uncited, conflicting, an
     assert.equal(url.href, "https://api.x.ai/v1/responses");
     const params = JSON.parse(opts.body);
     assert.deepEqual(params.tools, [
-      { type: "x_search", allowed_x_handles: ["alice", "bob"] },
+      {
+        type: "x_search",
+        from_date: "2026-11-14",
+        to_date: "2027-01-08",
+        allowed_x_handles: ["alice", "bob"],
+      },
     ]);
     assert.equal(params.reasoning.effort, "low");
     assert.equal(opts.headers.Authorization, "Bearer test");
-    assert.equal(params.max_turns, 2);
+    assert.equal(params.max_turns, 1);
     assert.ok(opts.signal);
     return Response.json({
       citations: [
@@ -170,8 +175,10 @@ test("Grok batches are bounded, advance on repeated scans, and ignore private fi
 test("circle-name search sends no booth notes and never auto-fills an inferred account", async (t) => {
   t.mock.method(globalThis, "fetch", async (_, init) => {
     const body = JSON.parse(init.body);
-    assert.deepEqual(body.tools, [{ type: "x_search" }]);
-    assert.equal(body.input, "C109 circle: 例");
+    assert.deepEqual(body.tools, [
+      { type: "x_search", from_date: "2026-11-14", to_date: "2027-01-08" },
+    ]);
+    assert.deepEqual(JSON.parse(body.input).targets, ["例"]);
     return Response.json({
       citations: ["https://x.com/i/status/321"],
       output: [

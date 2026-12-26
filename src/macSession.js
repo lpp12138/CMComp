@@ -9,7 +9,7 @@ async function send(request, signal) {
   signal?.throwIfAborted();
   const channel = globalThis.webkit?.messageHandlers?.cmcompSession;
   if (!channel) throw Error("请更新并重新打开 CMComp 以使用内置网页");
-  const id = crypto.randomUUID();
+  const id = request.requestId ?? crypto.randomUUID();
   const cancel = () => channel.postMessage({ cancel: id }).catch(() => {});
   signal?.addEventListener("abort", cancel, { once: true });
   try {
@@ -43,7 +43,20 @@ export async function macRequest(route, body, signal) {
       body.action === "read" ? { ...body, action: "resume" } : body,
       signal,
       {
-        run: async (request) => ({ result: await send(request, signal) }),
+        canResumeDirectory: true,
+        separateProfiles: globalThis.cmcompDetailReader === true,
+        cancel: ({ requestId }) =>
+          globalThis.webkit?.messageHandlers?.cmcompSession?.postMessage({
+            cancel: requestId,
+          }),
+        run: async (request) => ({
+          result: await send(
+            request,
+            request.requestId || body.action === "favorite"
+              ? undefined
+              : signal,
+          ),
+        }),
       },
       { mapRequest },
     );
@@ -55,6 +68,14 @@ export async function macRequest(route, body, signal) {
       { handle: body.handle, timeline: true, profileOnly: true },
       signal,
     );
+  if (route === "timeline")
+    return (
+      await readSlot("profile", { handle: body.handle, timeline: true }, signal)
+    ).feed;
+  if (route === "menu-post")
+    return (
+      await readSlot("post", { status: body.status, includeText: true }, signal)
+    ).post;
   if (route === "scan")
     return browserScan(
       body,
@@ -66,8 +87,7 @@ export async function macRequest(route, body, signal) {
     return menuSearch(
       body,
       signal,
-      async (status, ctrl) =>
-        (await send({ slot: "post", input: { status } }, ctrl)).post,
+      async (status, ctrl) => (await readSlot("post", { status }, ctrl)).post,
     );
   throw Error("不支持的内置网页操作");
 }

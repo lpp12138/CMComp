@@ -299,7 +299,7 @@ aside {
 }
 .tools button[aria-pressed="true"] {
   background: #fff8df;
-  color: orange;
+  color: #945600;
 }
 .sectiontitle,
 footer,
@@ -322,6 +322,10 @@ footer,
 }
 .sectiontitle button {
   font-size: 13px;
+}
+.sectiontitle.list-title {
+  flex-wrap: wrap;
+  gap: 7px;
 }
 .rows {
   overflow: auto;

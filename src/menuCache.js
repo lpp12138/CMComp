@@ -1,4 +1,13 @@
 import { useEffect, useState } from "react";
+import {
+  imageDatabase,
+  packedImage,
+  readTripImage,
+  setReferences,
+  storePackedImage,
+  tripImages,
+  packKeys,
+} from "./offline.js";
 import { eventKey } from "./events.js";
 
 // Keep downloaded menus separate from uploaded originals and team data.
@@ -45,33 +54,66 @@ function remote(value) {
   return url.href;
 }
 
-function transaction(mode, work) {
+const openCache = imageDatabase(
+  database,
+  (db, tx) => {
+    if (!db.objectStoreNames.contains("images")) {
+      db.createObjectStore("images");
+      db.createObjectStore("sizes", { keyPath: "url" });
+    }
+    const sizes = tx.objectStore("sizes");
+    sizes.createIndex("at", "at");
+    const totals = db.createObjectStore("totals");
+    // Count v1 downloads once during upgrade without reading any blobs.
+    const rows = sizes.getAll();
+    rows.onsuccess = () => {
+      totals.put(
+        {
+          bytes: rows.result.reduce((sum, item) => sum + item.bytes, 0),
+          count: rows.result.length,
+        },
+        "usage",
+      );
+    };
+  },
+  2,
+);
+
+async function transaction(mode, work) {
+  const db = await openCache();
   return new Promise((resolve, reject) => {
-    const open = indexedDB.open(database, 1);
-    open.onupgradeneeded = () => {
-      open.result.createObjectStore("images");
-      open.result.createObjectStore("sizes", { keyPath: "url" });
-    };
-    open.onerror = () => reject(open.error);
-    open.onsuccess = () => {
-      const db = open.result;
-      try {
-        const tx = db.transaction(["images", "sizes"], mode);
-        tx.onabort = () => reject(tx.error);
-        const result = work(tx.objectStore("images"), tx.objectStore("sizes"));
-        tx.oncomplete = () => resolve(result?.());
-      } catch (error) {
-        reject(error);
-      } finally {
-        db.close();
-      }
-    };
+    const tx = db.transaction(["images", "sizes", "totals"], mode);
+    tx.onabort = () => reject(tx.error);
+    const result = work(
+      tx.objectStore("images"),
+      tx.objectStore("sizes"),
+      tx.objectStore("totals"),
+    );
+    tx.oncomplete = () => resolve(result?.());
   });
 }
 
-export async function readMenuImage(value) {
+export async function readMenuImage(value, includeAutomatic = true) {
   const url = remote(value);
-  if (!url || !globalThis.indexedDB || !menuCachePolicy().enabled) return;
+  if (!url) return;
+  const pinned = await packedImage(url).catch(() => undefined);
+  if (pinned) return pinned;
+  return readUnpinnedImage(url, includeAutomatic);
+}
+
+async function readUnpinnedImage(url, includeAutomatic) {
+  const cached = includeAutomatic && (await automaticImage(url));
+  if (cached) return cached;
+  // Old worker caches can contain opaque responses. Only use readable,
+  // decodable image bytes, never an empty opaque blob or a login page.
+  try {
+    const old = await readTripImage(url);
+    if (old?.ok) return await verifiedImage(await old.blob());
+  } catch {}
+}
+
+async function automaticImage(url) {
+  if (!globalThis.indexedDB || !menuCachePolicy().enabled) return;
   const signal = generation.signal;
   const blob = await transaction("readonly", (images, sizes) => {
     const metadata = sizes.get(url);
@@ -87,47 +129,58 @@ export async function readMenuImage(value) {
 }
 
 // Trim from metadata only, keeping each blob and its size in one transaction.
-function trim(images, sizes) {
-  const request = sizes.getAll();
-  const kept = [];
+function trim(images, sizes, totals, write, list = false) {
+  const previous = write && sizes.get(write.url);
+  const request = totals.get("usage");
+  let usage, keys;
   request.onsuccess = () => {
+    usage = request.result ?? { count: 0, bytes: 0 };
+    if (write) {
+      if (!previous.result) usage.count++;
+      usage.bytes += write.bytes - (previous.result?.bytes ?? 0);
+      sizes.put(write);
+    }
     const { enabled, maxMB, days } = menuCachePolicy();
     const cutoff = Date.now() - days * 86400000;
-    let remaining = enabled ? maxMB * 1024 * 1024 : 0;
-    for (const item of request.result.sort((a, b) => b.at - a.at)) {
-      if (item.at > cutoff && item.bytes <= remaining) {
-        kept.push(item);
-        remaining -= item.bytes;
-      } else {
-        images.delete(item.url);
-        sizes.delete(item.url);
+    const limit = enabled ? maxMB * 1024 * 1024 : 0;
+    let changed = !!write;
+    const oldest = sizes.index("at").openCursor();
+    oldest.onsuccess = () => {
+      const cursor = oldest.result;
+      if (cursor && (cursor.key <= cutoff || usage.bytes > limit)) {
+        images.delete(cursor.primaryKey);
+        usage.count--;
+        usage.bytes -= cursor.value.bytes;
+        cursor.delete();
+        changed = true;
+        cursor.continue();
+        return;
       }
-    }
+      if (changed) totals.put(usage, "usage");
+      if (list) keys = sizes.getAllKeys();
+    };
   };
-  return () => kept;
-}
-
-async function entries() {
-  return globalThis.indexedDB ? transaction("readwrite", trim) : [];
+  return () => (list ? keys.result : usage);
 }
 
 export async function menuCacheStats() {
-  const items = await entries();
-  return {
-    count: items.length,
-    bytes: items.reduce((sum, item) => sum + item.bytes, 0),
-  };
+  return globalThis.indexedDB
+    ? transaction("readwrite", trim)
+    : { count: 0, bytes: 0 };
 }
 
 // Reclaim expired entries even when no new images are downloaded.
 void menuCacheStats().catch(() => {});
 
 async function store(url, blob, signal) {
-  await transaction("readwrite", (images, sizes) => {
+  await transaction("readwrite", (images, sizes, totals) => {
     signal.throwIfAborted();
     images.put(blob, url);
-    sizes.put({ url, bytes: blob.size, at: Date.now() });
-    return trim(images, sizes);
+    return trim(images, sizes, totals, {
+      url,
+      bytes: blob.size,
+      at: Date.now(),
+    });
   });
 }
 
@@ -141,7 +194,9 @@ async function load(url, signal) {
   else await new Promise((resolve) => waiting.push(resolve));
   try {
     signal.throwIfAborted();
-    return await download(url, signal);
+    const blob = await download(url, signal);
+    if (blob) await store(url, blob, signal);
+    return blob;
   } finally {
     const next = waiting.shift();
     if (next) next();
@@ -149,7 +204,40 @@ async function load(url, signal) {
   }
 }
 
-async function download(url, signal) {
+// Share only the verified bytes. Automatic caching and each pack retain
+// their own cancellation and storage lifetime.
+const downloads = new Map();
+async function download(url, signal, refresh = false) {
+  signal.throwIfAborted();
+  if (refresh) return fetchImage(url, signal, true);
+  let job = downloads.get(url);
+  if (!job) {
+    const controller = new AbortController();
+    job = { controller, users: 0 };
+    downloads.set(url, job);
+    job.promise = fetchImage(url, controller.signal).finally(() => {
+      if (downloads.get(url) === job) downloads.delete(url);
+    });
+  }
+  job.users++;
+  let cancel;
+  try {
+    return await new Promise((resolve, reject) => {
+      cancel = () => reject(signal.reason);
+      signal.addEventListener("abort", cancel, { once: true });
+      job.promise.then(resolve, reject);
+      if (signal.aborted) cancel();
+    });
+  } finally {
+    signal.removeEventListener("abort", cancel);
+    if (--job.users === 0 && downloads.get(url) === job) {
+      downloads.delete(url);
+      job.controller.abort();
+    }
+  }
+}
+
+async function fetchImage(url, signal, refresh = false) {
   const source = new URL(url);
   if (
     source.hostname === "pbs.twimg.com" &&
@@ -158,6 +246,7 @@ async function download(url, signal) {
   )
     source.searchParams.set("name", "large");
   const response = await fetch(source.href, {
+    cache: refresh ? "no-cache" : "default",
     credentials: "omit",
     referrerPolicy: "no-referrer",
     signal: AbortSignal.any([signal, AbortSignal.timeout(20000)]),
@@ -187,7 +276,12 @@ async function download(url, signal) {
     chunks.push(value);
   }
   if (!bytes) return;
-  const blob = new Blob(chunks, { type });
+  return verifiedImage(new Blob(chunks, { type }));
+}
+
+export async function verifiedImage(blob) {
+  if (!blob.size || blob.size > 24 * 1024 * 1024 || !raster.test(blob.type))
+    return;
   if (globalThis.Image?.prototype.decode) {
     const img = new Image();
     img.src = URL.createObjectURL(blob);
@@ -197,13 +291,13 @@ async function download(url, signal) {
       URL.revokeObjectURL(img.src);
     }
   }
-  await store(url, blob, signal);
   return blob;
 }
 
 function ensure(url) {
-  if (!url || !globalThis.indexedDB || !menuCachePolicy().enabled)
-    return Promise.resolve();
+  if (!url) return Promise.resolve();
+  if (!globalThis.indexedDB || !menuCachePolicy().enabled)
+    return readMenuImage(url);
   if (!flight.has(url)) {
     const signal = generation.signal;
     const job = load(url, signal)
@@ -221,23 +315,31 @@ export async function cacheMenuImage(value) {
 }
 
 export async function storedMenuImages() {
-  const items = await entries().catch(() => []);
-  return items.map((item) => item.url).sort();
+  if (!globalThis.indexedDB) return [];
+  return transaction("readwrite", (images, sizes, totals) =>
+    trim(images, sizes, totals, undefined, true),
+  ).catch(() => []);
 }
 export async function clearMenuCache() {
   generation.abort();
   generation = new AbortController();
   flight.clear();
   if (!globalThis.indexedDB) return;
-  await transaction("readwrite", (images, sizes) => {
+  await transaction("readwrite", (images, sizes, totals) => {
     images.clear();
     sizes.clear();
+    totals.clear();
   });
 }
 
 // Pass a DOM ref on long lists. Leave src unset until the local lookup
 // finishes so a broken network cannot race an already stored image.
-export function useMenuImage(value, ref) {
+export function useMenuImage(
+  value,
+  ref,
+  automatic = true,
+  { releaseDistant = false } = {},
+) {
   const url = remote(value);
   const [resolved, set] = useState();
   useEffect(() => {
@@ -246,24 +348,126 @@ export function useMenuImage(value, ref) {
       object,
       observer;
     set(undefined);
+    function watchVisibility() {
+      observer = new IntersectionObserver((entries) => {
+        if (live && entries.at(-1).isIntersecting) display();
+      });
+      observer.observe(ref.current);
+    }
     async function display() {
       observer?.disconnect();
-      const blob = await ensure(url);
+      const blob = await (automatic ? ensure(url) : readMenuImage(url, false));
       if (!live) return;
       if (blob) object = URL.createObjectURL(blob);
       set({ url, src: object || url });
-    }
-    if (ref?.current && globalThis.IntersectionObserver) {
-      observer = new IntersectionObserver((entries) => {
-        if (entries.some((entry) => entry.isIntersecting)) display();
-      });
+      // Only recycle local blobs. Keep remote images and the initial
+      // visibility threshold unchanged, and avoid churn on short scrolls.
+      if (!releaseDistant || !object || !observer || !ref.current) return;
+      observer = new IntersectionObserver(
+        (entries) => {
+          if (!live || entries.at(-1).isIntersecting) return;
+          observer.disconnect();
+          URL.revokeObjectURL(object);
+          object = undefined;
+          set(undefined);
+          if (ref.current) watchVisibility();
+        },
+        { rootMargin: "600px 0px" },
+      );
       observer.observe(ref.current);
-    } else display();
+    }
+    if (ref?.current && globalThis.IntersectionObserver) watchVisibility();
+    else display();
     return () => {
       live = false;
       observer?.disconnect();
       if (object) URL.revokeObjectURL(object);
     };
-  }, [url, ref]);
+  }, [url, ref, automatic, releaseDistant]);
   return url ? (resolved?.url === url ? resolved.src : undefined) : value;
+}
+
+// Resume only missing URLs. A refresh never replaces a working copy with a
+// failed response. Reconcile references only after every worker has stopped.
+export async function updateTrip(
+  workspace,
+  {
+    starred,
+    refresh,
+    signal: caller,
+    progress,
+    onInterrupted,
+    deferPrune,
+    retry,
+    selectedBooths,
+    scopeId,
+  },
+) {
+  const stop = new AbortController();
+  const signal = AbortSignal.any([caller, stop.signal]);
+  const owner = scopeId ?? workspace.id;
+  if (!owner || (scopeId != null && !Array.isArray(selectedBooths)))
+    throw Error("无法读取图片缓存");
+  const selected = tripImages(workspace, starred, selectedBooths);
+  // A saved snapshot owns just its selection. Ordinary workspace updates
+  // keep all current links, including those outside the active filter.
+  const all =
+    scopeId == null && (starred || selectedBooths)
+      ? tripImages(workspace)
+      : selected;
+  const stored = new Set(await packKeys());
+  const targets = retry
+    ? selected.filter((url) => retry.has(url) || !stored.has(url))
+    : selected;
+  const remaining = new Set(
+    refresh || retry ? targets : targets.filter((url) => !stored.has(url)),
+  );
+  const failures = new Set();
+  let done = 0,
+    cursor = 0;
+  async function next() {
+    while (cursor < targets.length) {
+      signal.throwIfAborted();
+      const url = targets[cursor++];
+      try {
+        if (refresh || !stored.has(url)) {
+          const blob =
+            // packKeys already ruled out this pinned image. Do not open
+            // another IndexedDB transaction for each missing thumbnail.
+            (!refresh && (await readUnpinnedImage(url, true))) ||
+            (await download(url, signal, refresh));
+          if (blob) await storePackedImage(url, blob, signal);
+          else failures.add(url);
+        }
+        if (!failures.has(url)) remaining.delete(url);
+      } catch (error) {
+        signal.throwIfAborted();
+        if (error.name === "QuotaExceededError") {
+          stop.abort(error);
+          throw error;
+        }
+        failures.add(url);
+      }
+      done++;
+      if (
+        done === targets.length ||
+        done % Math.ceil(targets.length / 100) === 0
+      )
+        progress?.({ done, total: targets.length, failed: failures.size });
+    }
+  }
+  try {
+    signal.throwIfAborted();
+    await setReferences(owner, all, false);
+    const jobs = await Promise.allSettled([next(), next(), next()]);
+    for (const job of jobs) if (job.status === "rejected") throw job.reason;
+    signal.throwIfAborted();
+    if (!deferPrune) await setReferences(owner, all, true);
+  } catch (error) {
+    // A write already in progress can commit after cancellation. Wait for
+    // every worker before reporting which URLs still need a refresh.
+    onInterrupted?.(remaining);
+    throw error;
+  }
+  return failures;
 }

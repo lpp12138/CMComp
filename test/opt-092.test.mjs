@@ -1,0 +1,130 @@
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import test from "node:test";
+
+const source = readFileSync(
+  new URL("../src/main.jsx", import.meta.url),
+  "utf8",
+);
+function appFunction(name) {
+  const start = source.search(
+    new RegExp("^  (?:async )?function " + name + "\\(", "m"),
+  );
+  assert.ok(start >= 0);
+  return source.slice(start, source.indexOf("\n  }", start) + 4);
+}
+
+// Exercise the real mutation and reload control flow with a failing workspace.
+function workspace() {
+  const state = {
+    writes: 0,
+    reads: 0,
+    warning: false,
+    team: "old",
+    modal: "edit",
+  };
+  const scope = {
+    form: true,
+    modal: "编辑物品",
+    b: { id: "b1", day: 1 },
+    day: 1,
+    edit: { id: "1" },
+    page: 1,
+    FormData: class extends Map {
+      constructor(fields) {
+        super(Object.entries(fields));
+      }
+      getAll(name) {
+        return [this.get(name)];
+      }
+    },
+    notify() {},
+    select() {},
+    isLocal: true,
+    viewGit: false,
+    team: state.team,
+    version: { current: 0 },
+    run: (action) => {
+      state.pending = action();
+    },
+    open: (modal) => {
+      state.modal = modal;
+    },
+    setTeam: (team) => {
+      state.team = team;
+    },
+    setOffline: (value) => {
+      state.offline = value;
+    },
+    setSavedRefreshFailed: (value) => {
+      state.warning = value;
+    },
+    writeWorkspace: async () => {
+      state.writes++;
+      if (state.rejectWrite) throw Error("write failed");
+    },
+    api: async (path) => {
+      assert.equal(path, "team");
+      if (++state.reads <= 2) throw Error("read failed");
+      return "new";
+    },
+  };
+  const code = ["load", "mutate", "submit"].map(appFunction).join("\n");
+  const retry = source.match(/const refreshWarning[\s\S]*?onClick=\{([^}]+)\}/)[1];
+  return Object.assign(
+    state,
+    new Function(
+      ...Object.keys(scope),
+      code + "\nreturn {load, mutate, submit, retry: " + retry + "}",
+    )(...Object.values(scope)),
+  );
+}
+
+test("saved mutation exposes a persistent read-only retry until reload succeeds", async () => {
+  const app = workspace();
+  app.mutate("items/1", "PATCH", { quantity: 2 });
+  await app.pending;
+  assert.equal(app.modal, "");
+  assert.equal(app.warning, true);
+  assert.equal(app.team, "old");
+  app.retry();
+  await app.pending;
+  assert.equal(app.warning, true);
+  app.retry();
+  await app.pending;
+  assert.equal(app.warning, false);
+  assert.equal(app.team, "new");
+  assert.equal(app.reads, 3);
+  assert.equal(app.writes, 1);
+});
+
+test("write failure leaves the editor open without claiming a save", async () => {
+  const app = workspace();
+  app.rejectWrite = true;
+  app.mutate("items/1", "PATCH", { quantity: 2 });
+  await assert.rejects(app.pending, /write failed/);
+  assert.equal(app.warning, false);
+  assert.equal(app.modal, "edit");
+  assert.equal(app.reads, 0);
+});
+
+test("an ordinary read failure does not claim a save", async () => {
+  const app = workspace();
+  await app.load();
+  assert.equal(app.warning, false);
+  assert.equal(app.offline, true);
+});
+
+test("editing an item reports a failed refresh even after returning to booth details", async () => {
+  const app = workspace();
+  app.submit({
+    preventDefault() {},
+    nativeEvent: {},
+    currentTarget: { name: "book", boothId: "b1", quantity: "2", price: "500" },
+  });
+  await app.pending;
+  assert.equal(app.modal, "摊位详情");
+  assert.equal(app.warning, true);
+  assert.equal(app.writes, 1);
+  assert.equal(app.reads, 1);
+});
