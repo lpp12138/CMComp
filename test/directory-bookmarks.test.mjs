@@ -13,7 +13,7 @@ test("bookmarks restore local filters, isolate workspaces and handle missing tar
     import {createRoot} from "react-dom/client";
     import {Circles} from "/src/Circles.jsx";
     const booths = Array.from({length:160}, (_,i) => ({
-      id:"b"+i, name:"Circle "+i, day:i%2+1, hall:"西1", space:"A"+i
+      id:"b"+i, webId:i===4 ? 104 : undefined, name:"Circle "+i, day:i%2+1, hall:"西1", space:"A"+i
     }));
     function App(){
       const [filter,change] = React.useState({day:1});
@@ -68,14 +68,17 @@ test("bookmarks restore local filters, isolate workspaces and handle missing tar
       body: '<!doctype html><div id="app"></div>',
     }),
   );
-  await page.goto("http://library.invalid/");
-  await page.addStyleTag({
-    content: output.find((f) => f.fileName.endsWith(".css")).source,
-  });
-  await page.addScriptTag({
-    type: "module",
-    content: output.find((f) => f.isEntry).code,
-  });
+  async function load(search = "") {
+    await page.goto("http://library.invalid/" + search);
+    await page.addStyleTag({
+      content: output.find((f) => f.fileName.endsWith(".css")).source,
+    });
+    await page.addScriptTag({
+      type: "module",
+      content: output.find((f) => f.isEntry).code,
+    });
+  }
+  await load();
   const add = page.locator(".db-tools button").first();
   const del = page.locator(".db-tools button").last();
   const arrow = page.locator(".db-arrow");
@@ -211,4 +214,109 @@ test("bookmarks restore local filters, isolate workspaces and handle missing tar
   await add.click();
   await page.getByText(/无法保存书签/).waitFor();
   await turn.waitFor();
+
+  // Recreate the page on each load, retaining only browser storage.
+  const legacyKey = "cmcomp.directory.bookmarks.one";
+  const dayKey = legacyKey + ".day.1";
+  const { context, day, filter, query } = initial[0];
+  const legacy = (id) => ({
+    id,
+    day,
+    filter,
+    query,
+    key: JSON.stringify([context, id]),
+  });
+  const original = JSON.stringify([legacy("b0"), legacy("b2")]);
+  await page.evaluate(
+    ([key, data]) => {
+      delete localStorage[key + ".day.1"];
+      localStorage[key] = data;
+    },
+    [legacyKey, original],
+  );
+  await load("?event=C110");
+  await add.waitFor();
+  assert.ok(await del.isDisabled());
+  await page.evaluate(() => scrollTo(0, 900));
+  await add.click();
+  await straight.waitFor();
+  const otherEventKey = legacyKey + ".C110.day.1";
+  const otherEvent = await page.evaluate((k) => localStorage[k], otherEventKey);
+  assert.ok(otherEvent);
+  await load();
+  await straight.waitFor();
+  await del.click();
+  assert.deepEqual(
+    (await saved()).map((m) => m.id),
+    ["b2"],
+  );
+  await load();
+  await straight.waitFor();
+  await del.click();
+  await load();
+  await add.waitFor();
+  assert.ok(await del.isDisabled());
+  assert.deepEqual(await saved(), []);
+  assert.equal(
+    await page.evaluate((k) => localStorage[k], legacyKey),
+    original,
+  );
+
+  assert.equal(
+    await page.evaluate((k) => localStorage[k], otherEventKey),
+    otherEvent,
+  );
+
+  const mixed = [
+    legacy("b0"),
+    { webId: 104, day, filter, query, context, part: 0 },
+    initial[0],
+    {
+      ...legacy("b0"),
+      query: "other",
+      filter: { day, query: "other" },
+      key: JSON.stringify(["other context", "b0"]),
+    },
+  ];
+  await page.evaluate(
+    ([key, data]) => {
+      localStorage[key] = JSON.stringify(data);
+    },
+    [dayKey, mixed],
+  );
+  await load();
+  await straight.waitFor();
+  await drag(590);
+  await page.locator(".db-guide").waitFor({ state: "hidden" });
+  const afterMove = await saved();
+  assert.notEqual(afterMove[0].id, "b0");
+  assert.equal(afterMove.length, 4);
+  await load();
+  await straight.waitFor();
+  assert.equal((await saved())[0].id, "b2");
+  await del.click();
+  assert.equal((await saved())[0].webId, "104");
+  await load();
+  await turn.waitFor();
+  await arrow.click();
+  await straight.waitFor();
+  await del.click();
+  assert.deepEqual(await saved(), afterMove.slice(2));
+  assert.equal((await saved())[1].query, "other");
+  const beforeFailure = await page.evaluate((k) => localStorage[k], dayKey);
+  await page.evaluate(() => {
+    Storage.prototype.setItem = () => {
+      throw new DOMException("full", "QuotaExceededError");
+    };
+  });
+  await del.click();
+  await page.getByText(/无法保存书签/).waitFor();
+  assert.equal(
+    await page.evaluate((k) => localStorage[k], dayKey),
+    beforeFailure,
+  );
+  assert.equal(
+    await page.evaluate((k) => localStorage[k], legacyKey),
+    original,
+  );
 });

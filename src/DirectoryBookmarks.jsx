@@ -8,6 +8,10 @@ const label = (n) =>
 
 const idOf = (mark) =>
   JSON.stringify([mark.context, mark.webId || mark.id, mark.part]);
+const identity = (value) =>
+  typeof value === "string" || Number.isSafeInteger(value)
+    ? String(value)
+    : undefined;
 function read(key, legacyKey, day) {
   // An empty day list is authoritative, even if legacy storage still has
   // entries. Never resurrect a bookmark that the user already deleted.
@@ -23,31 +27,28 @@ function read(key, legacyKey, day) {
       mark.day !== day
     )
       return [];
-    if (
-      Number.isSafeInteger(mark.index) &&
-      mark.index >= 0 &&
-      Number.isInteger(mark.part) &&
-      typeof mark.context === "string"
-    )
-      return [mark];
-    // Keep legacy bookmarks usable without displaying any saved booth details.
-    if (typeof mark.id !== "string" || typeof mark.key !== "string") return [];
-    try {
-      const { id, webId, query, day, filter } = mark;
-      return [
-        {
-          id,
-          webId,
-          query,
-          day,
-          filter,
-          context: JSON.parse(mark.key)[0],
-          part: 0,
-        },
-      ];
-    } catch {
-      return [];
+    const id = identity(mark.id);
+    const webId = identity(mark.webId);
+    if (!id && !webId) return [];
+    let { context, part } = mark;
+    if (typeof context !== "string" || !Number.isInteger(part)) {
+      try {
+        const keyParts = JSON.parse(mark.key);
+        if (!Array.isArray(keyParts) || typeof keyParts[0] !== "string")
+          return [];
+        context = keyParts[0];
+        part = 0;
+      } catch {
+        return [];
+      }
     }
+    // The index is only a hint. Migrated bookmarks resolve by identity
+    // until their own search context is loaded and the user moves them.
+    const { query, filter, index, line } = mark;
+    const saved = { id, webId, query, day, filter, context, part };
+    if (Number.isSafeInteger(index) && index >= 0) saved.index = index;
+    if (Number.isSafeInteger(line) && line > 0) saved.line = line;
+    return [saved];
   });
 }
 
