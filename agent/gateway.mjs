@@ -1,3 +1,4 @@
+import { publicProfile } from "./publicProfile.js";
 import { menuSearch } from "./menuSearch.js";
 import { createExtension, extensionOrigin } from "./x-extension.mjs";
 import { fileURLToPath } from "node:url";
@@ -13,6 +14,7 @@ export function createGateway() {
   const bridge = createBridge();
   const extension = createExtension();
   let scanning = false;
+  let pixivRetry = 0;
   async function handle(req, res, path, json, readBody) {
     const origin = req.headers.origin;
     const extensionRoute = path === "/api/agent/x-extension";
@@ -61,6 +63,25 @@ export function createGateway() {
         if (extension.connected())
           return json(200, { connected: true, open: true, stage: "extension" });
         return json(200, { connected: false, open: false, stage: "offline" });
+      }
+      if (path === "/api/agent/public-profile") {
+        if (
+          !data ||
+          Object.keys(data).length !== 1 ||
+          !Object.hasOwn(data, "pixivId")
+        )
+          return json(400, { error: "请只提供 Pixiv 作者 ID" });
+        if (Date.now() < pixivRetry)
+          return json(429, { error: "Pixiv 限流，请稍后重试" });
+        try {
+          return json(200, await publicProfile(data, ctrl.signal));
+        } catch (error) {
+          if (error.status === 429) {
+            pixivRetry = Date.now() + 60000;
+            return json(429, { error: "Pixiv 限流，请稍后重试" });
+          }
+          throw error;
+        }
       }
       if (path === "/api/agent/menus")
         return json(200, await menuSearch(data, ctrl.signal));

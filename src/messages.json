@@ -1,4 +1,7 @@
 {
+  "刷新链接": ["Refresh links","リンクを更新","重新整理連結","링크 새로고침"],
+  "官网链接已保留，跨平台补全暂不可用": ["Circle.ms links are saved. Cross-platform lookup is temporarily unavailable.","Circle.ms のリンクは保存済みです。他のサービスのリンクは現在取得できません。","官網連結已保留，跨平台補全暫不可用","Circle.ms 링크는 저장되었습니다. 다른 플랫폼의 링크를 지금은 가져올 수 없습니다."],
+  "未能核对官网链接，请重试": ["Could not verify the links on Circle.ms. Please try again.","Circle.ms のリンクを確認できませんでした。もう一度お試しください。","未能核對官網連結，請重試","Circle.ms 링크를 확인하지 못했습니다. 다시 시도해 주세요."],
   "自定义范围": ["Custom area","範囲を調整","自訂範圍","사용자 지정 범위"],
   "取景已锁定，点击摊位编辑详情。": ["View locked. Click a booth to edit it. ","表示範囲は固定中です。スペースを押して編集できます。","範圍已鎖定，點選攤位編輯詳情。","화면이 고정되었습니다. 부스를 눌러 편집하세요. "],
   "拖动购买标注调整位置。": ["Drag purchase labels to move them.","購入ラベルはドラッグで移動できます。","拖曳購買標註調整位置。","구매 라벨을 드래그하여 이동하세요."],

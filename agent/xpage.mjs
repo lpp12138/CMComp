@@ -9,9 +9,11 @@ function failure(code) {
   return Object.assign(new Error(messages[code]), { code });
 }
 
-// Playwright serializes this function into the profile page. Inspect rendered
-// posts only. X replaces older articles in the DOM as its timeline scrolls.
+// Playwright serializes this function into the profile page. Sample the
+// rendered header before X virtualizes it away during a timeline read.
 function screen(target) {
+  const headerOnly = typeof target?.profile === "string";
+  if (headerOnly) target = target.profile;
   const profile =
     typeof target === "string"
       ? target
@@ -45,8 +47,10 @@ function screen(target) {
     )
     .map((n) => n.innerText)
     .join("\n");
+  const loadError = /something went wrong|出错了|問題が発生/i.test(notices);
   if (
-    /rate limit|too many requests|something went wrong|verify you are human|访问频率|超过速率|请求过多|出错了|しばらくしてから|回数制限|問題が発生/i.test(
+    (loadError && !headerOnly) ||
+    /rate limit|too many requests|verify you are human|访问频率|超过速率|请求过多|しばらくしてから|回数制限/i.test(
       notices,
     )
   )
@@ -62,7 +66,7 @@ function screen(target) {
       )
     )
       return { error: "x-login" };
-    return { loading: true };
+    return loadError ? { error: "blocked" } : { loading: true };
   }
   if (location.pathname.split("/")[1]?.toLowerCase() !== profile)
     return { error: "x-unavailable" };
@@ -73,6 +77,67 @@ function screen(target) {
     )
   )
     return { error: "x-unavailable" };
+  function headerLinks() {
+    if (
+      typeof target !== "string" ||
+      location.origin !== "https://x.com" ||
+      location.pathname.toLowerCase().replace(/\/$/, "") !== "/" + profile
+    )
+      return;
+    const column = document.querySelector('[data-testid="primaryColumn"]');
+    if (!column) return;
+    const inHeader = (node) =>
+      !node.closest(
+        'article,aside,[role="dialog"],[data-testid="UserCell"],[data-testid="HoverCard"],[data-testid="placementTracking"]',
+      ) && visible(node);
+    const names = Array.from(
+      column.querySelectorAll('[data-testid="UserName"]'),
+    ).filter(inHeader);
+    // A client-side navigation may change the URL before the old header.
+    // The display name itself can also mention another account.
+    if (names.length !== 1) return;
+    const owner = names[0].innerText
+      .split(/\s+/)
+      .filter((word) => /^@\w{1,15}$/.test(word))
+      .at(-1);
+    if (owner?.slice(1).toLowerCase() !== profile) return;
+    const links = new Set();
+    for (const a of column.querySelectorAll(
+      '[data-testid="UserDescription"] a[href],a[data-testid="UserUrl"][href],[data-testid="UserUrl"] a[href]',
+    )) {
+      if (!inHeader(a)) continue;
+      const short = a.hostname === "t.co";
+      const candidates = short
+        ? [a.getAttribute("data-expanded-url"), a.title, a.innerText]
+        : [a.href];
+      for (const candidate of candidates) {
+        const text = candidate?.trim();
+        if (!text || text.length > 2048 || /\s|…|\.\.\./.test(text)) continue;
+    if (!text) continue;
+        const url = URL.parse(
+          /^https?:\/\//i.test(text) ? text : "https://" + text,
+        );
+        if (
+          !url ||
+          !/^https?:$/.test(url.protocol) ||
+          url.username ||
+          url.password ||
+          !url.hostname.includes(".") ||
+          /(^|\.)(?:x\.com|twitter\.com|t\.co)$/i.test(url.hostname)
+        )
+          continue;
+        links.add(url.href);
+        break;
+      }
+      if (links.size >= 16) break;
+    }
+    return [...links];
+  }
+  const profileLinks = headerLinks();
+  // A timeline can fail independently of its already rendered profile.
+  // Only retain links from a verified owner, never an empty failed read.
+  if (loadError && !profileLinks?.length) return { error: "blocked" };
+  if (headerOnly) return { profileLinks };
   const posts = [];
   const articles = [
     ...document.querySelectorAll('article[data-testid="tweet"]'),
@@ -113,7 +178,6 @@ function screen(target) {
     const text = [...article.querySelectorAll('[data-testid="tweetText"]')]
       .find(main)
       ?.innerText.trim();
-    if (!text) continue;
     const images = new Set();
     for (const img of article.querySelectorAll(
       '[data-testid="tweetPhoto"] img',
@@ -141,6 +205,7 @@ function screen(target) {
     });
   }
   return {
+    profileLinks,
     posts,
     loaded: articles.length > 0,
     empty: has('[data-testid="emptyState"]'),
@@ -166,22 +231,43 @@ export async function readStatus(page, id, signal) {
   }
 }
 
-export async function readX(page, handle, signal) {
+export async function readX(page, handle, signal, options = {}) {
   signal?.throwIfAborted();
   const name = String(handle).replace(/^@/, "").toLowerCase();
   if (!/^\w{1,15}$/.test(name)) throw failure("x-unavailable");
   const deadline = Date.now() + 12000;
   const feed = new Map();
+  const headerOnly = options.profileOnly === true;
+  let profileLinks;
+  const result = () =>
+    headerOnly || options.timeline === true
+      ? { feed: [...feed.values()], profileLinks: profileLinks || [] }
+      : [...feed.values()];
   let steps = 0,
     stuck = 0,
     previous = -1,
     loaded = false;
-  while (Date.now() < deadline) {
+  // A background WebView can resume a timer after the deadline. Inspect
+  // the rendered page one last time before reporting a loading failure.
+  while (true) {
     signal?.throwIfAborted();
-    const view = await page.evaluate(screen, name);
+    const view = await page.evaluate(
+      screen,
+      headerOnly ? { profile: name } : name,
+    );
     signal?.throwIfAborted();
     if (view.error) throw failure(view.error);
-    if (view.empty && !view.loaded) return [...feed.values()];
+    if (view.profileLinks) {
+      // Allow a separate render for the profile's website field.
+      if (
+        headerOnly &&
+        profileLinks &&
+        profileLinks.join("\n") === view.profileLinks.join("\n")
+      )
+        return result();
+      profileLinks = view.profileLinks;
+    }
+    if (view.empty && !view.loaded) return result();
     if (view.loaded) {
       loaded = true;
       const oldSize = feed.size;
@@ -189,11 +275,11 @@ export async function readX(page, handle, signal) {
         const old = feed.get(post.menuUrl);
         if (!old || post.images.length >= old.images.length)
           feed.set(post.menuUrl, post);
-        if (feed.size >= 30) return [...feed.values()];
+        if (feed.size >= 30) return result();
       }
       stuck = previous === view.y && oldSize === feed.size ? stuck + 1 : 0;
       previous = view.y;
-      if (stuck >= 3 || steps >= 22) break;
+      if (stuck >= 3 || steps >= 22 || Date.now() >= deadline) break;
       if (!view.bottom) {
         await page.evaluate(() =>
           window.scrollBy({
@@ -204,10 +290,12 @@ export async function readX(page, handle, signal) {
         steps++;
       }
     }
+    if (Date.now() >= deadline) break;
     await wait(view.bottom ? 300 : 200, undefined, { signal });
   }
+  if (headerOnly && profileLinks) return result();
   if (!loaded) throw failure("blocked");
-  return [...feed.values()];
+  return result();
 }
 
 // The extension runs this as one isolated script. Its final expression resolves
@@ -239,6 +327,7 @@ export function macSocialScript() {
     if(location.origin!=="https://x.com") return {error:"x-login"};
     const page={evaluate:async(fn,arg)=>fn(arg)};
     try {
+      if(input.handle && (input.timeline===true || input.profileOnly===true)) return await readX(page,input.handle,undefined,input);
       if(input.handle) return {feed:await readX(page,input.handle)};
       if(input.status) return {post:await readStatus(page,input.status,new AbortController().signal) || null};
       const connected=!!document.querySelector('a[href="/home"],[data-testid="AppTabBar_Home_Link"],[data-testid="SideNav_AccountSwitcher_Button"]');

@@ -125,3 +125,24 @@ test("X reader on an offline simulated timeline", async (t) => {
     );
   });
 });
+
+test("a late background timer still captures the loaded X profile", async (t) => {
+  let now = 0,
+    reads = 0;
+  t.mock.method(Date, "now", () => now);
+  const post = { menuUrl: "https://x.com/example/status/1", images: [] };
+  const page = {
+    evaluate: async () => {
+      if (++reads === 1) {
+        now = 11999;
+        setTimeout(() => {
+          now = 12500;
+        }, 5);
+        return { loading: true };
+      }
+      return { loaded: true, posts: [post], bottom: true };
+    },
+  };
+  assert.deepEqual(await readX(page, "example"), [post]);
+  assert.equal(reads, 2);
+});

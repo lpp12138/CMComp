@@ -66,7 +66,7 @@ export function saveSettings(value) {
 export async function agentRequest(route, body, signal) {
   if (
     globalThis.cmcompNativeLinks &&
-    ["webcatalog", "scan", "x", "menus"].includes(route)
+    ["webcatalog", "scan", "x", "menus", "profile-links"].includes(route)
   ) {
     const { macRequest } = await import("./macSession.js");
     return macRequest(route, body, signal);

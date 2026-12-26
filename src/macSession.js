@@ -25,6 +25,18 @@ async function send(request, signal) {
   }
 }
 
+// Each native slot has one active navigation. Queue its reads so a
+// parallel lookup never cancels a different circle's request.
+const pending = new Map();
+function readSlot(slot, input, signal) {
+  const prev = pending.get(slot) || Promise.resolve();
+  const task = prev.then(() => send({ slot, input }, signal));
+  const settled = task.catch(() => {});
+  pending.set(slot, settled);
+  return task.finally(() => {
+    if (pending.get(slot) === settled) pending.delete(slot);
+  });
+}
 export async function macRequest(route, body, signal) {
   if (route === "webcatalog")
     return mobileCatalog(
@@ -37,11 +49,17 @@ export async function macRequest(route, body, signal) {
     );
   if (route === "x")
     return send({ slot: "x", input: { action: body.action } }, signal);
+  if (route === "profile-links")
+    return readSlot(
+      "profile",
+      { handle: body.handle, timeline: true, profileOnly: true },
+      signal,
+    );
   if (route === "scan")
     return browserScan(
       body,
       async (handle, ctrl) =>
-        (await send({ slot: "profile", input: { handle } }, ctrl)).feed,
+        (await readSlot("profile", { handle }, ctrl)).feed,
       signal,
     );
   if (route === "menus")

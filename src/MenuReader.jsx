@@ -14,7 +14,7 @@ import {
   BookOpen,
 } from "lucide-react";
 import { fetchVisibleCuts, missingVisibleCut } from "./useVisibleCuts.js";
-import { socialLinks } from "./social.js";
+import { socialLinks, socialDisplayLinks } from "./social.js";
 import { MenuZoom } from "./MenuZoom.jsx";
 import "./menu-reader.css";
 
@@ -52,7 +52,12 @@ function Picture({ src, alt, menu = false }) {
   );
 }
 
-export function SocialLinks({ b, includeMenu = false, includeCircle = false }) {
+export function SocialLinks({
+  b,
+  includeMenu = false,
+  includeCircle = false,
+  children,
+}) {
   const links = socialLinks(b);
   if (includeMenu && publicLink(b.menuUrl))
     links.unshift({ label: tr("品书原帖"), href: b.menuUrl });
@@ -70,12 +75,13 @@ export function SocialLinks({ b, includeMenu = false, includeCircle = false }) {
   if (!links.length) return null;
   return (
     <span className="mr-links">
-      {links.map(({ label, href }) => (
+      {socialDisplayLinks(links).map(({ label, href }) => (
         <a key={href} href={href} target="_blank" title={href} rel="noreferrer">
           {label}
           <ExternalLink size={13} />
         </a>
       ))}
+      {children}
     </span>
   );
 }

@@ -452,11 +452,18 @@ test("profile reader matches only the current official placement and skips PR li
   const target = mapRequest({ day: 1, spaces: ["イ29"], profileId: "456" });
   assert.equal(target.url, "https://webcatalog.circle.ms/circle/456");
   const base = {
+    querySelector: (selector) =>
+      selector === ".circle-name" ? { innerText: " Test Circle " } : null,
     innerText: "配置スペース\n1日目(火)東1イ29ab\n東1ホール",
     closest: () => ({
       querySelectorAll: () => [
         { href: "https://twitter.com/sample", closest: () => null },
         { href: "https://shop.example/circle", closest: () => null },
+        {
+          href: "https://shop.example/menu",
+          innerText: "お品書き",
+          closest: () => null,
+        },
         { href: "https://webcatalog.circle.ms/map", closest: () => null },
         { href: "https://pixiv.net/artworks/1234", closest: () => ({}) },
       ],
@@ -473,6 +480,8 @@ test("profile reader matches only the current official placement and skips PR li
       webId: "456",
       day: 1,
       space: "イ29ab",
+      name: "Test Circle",
+      menuUrl: "https://shop.example/menu",
       socialUrls: ["https://twitter.com/sample", "https://shop.example/circle"],
     },
   ]);
@@ -486,6 +495,38 @@ test("profile reader matches only the current official placement and skips PR li
       (await read({ action: "mapCuts", ...target, ...override })).status,
       "empty",
     );
+});
+
+test("profile reader keeps credit links visible but excludes them from account discovery", async () => {
+  const target = mapRequest({ day: 1, spaces: ["イ29"], profileId: "456" });
+  const credited = "https://www.pixiv.net/users/123";
+  const own = "https://twitter.com/sample";
+  const anchors = [
+    {
+      href: credited,
+      closest: (selector) => selector.includes(".circle-description") ? {} : null,
+    },
+  ];
+  const base = {
+    innerText: "1日目(火)東1イ29ab",
+    closest: () => ({ querySelectorAll: () => anchors }),
+  };
+  const read = runInNewContext("(" + catalogPanel.toString() + ")", {
+    document: { querySelectorAll: () => [], querySelector: () => base },
+    location: new URL(target.url),
+    URL,
+  });
+  const profile = async () =>
+    structuredClone((await read({ action: "mapCuts", ...target })).rows[0]);
+  assert.deepEqual((await profile()).profileUrls, []);
+  anchors.push({ href: own, closest: () => null });
+  const row = await profile();
+  assert.deepEqual(row.socialUrls, [credited, own]);
+  assert.deepEqual(row.profileUrls, [own]);
+  // A repeated URL is eligible if it also has a direct profile button.
+  anchors.push({ href: credited, closest: () => null });
+  const repeated = await profile();
+  assert.deepEqual(repeated.profileUrls ?? repeated.socialUrls, [credited, own]);
 });
 
 test("a 429 with no Retry-After cools down across requests and expires", async () => {

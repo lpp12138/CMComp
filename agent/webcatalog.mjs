@@ -570,11 +570,64 @@ export async function catalogPanel({
     if (profileId) {
       // The list can omit profiles. Let the official detail page resolve
       // them, excluding promotional artwork, adjacent circles and footers.
-      const base = await until(
-        () => document.querySelector(".circle-base-information"),
-        8500,
-      );
+      const findProfile = () =>
+        document.querySelector(".circle-base-information");
+      // Detached WebKit pages throttle polling. Watch the SPA render instead
+      // of waiting for unrelated images or the next background timer tick.
+      let base;
+      if (typeof MutationObserver === "function" && document.readyState) {
+        base = await new Promise((resolve) => {
+          const observer = new MutationObserver(check);
+          let grace, signature;
+          const deadline = setTimeout(() => finish(findProfile()), 8500);
+          function finish(value) {
+            clearTimeout(deadline);
+            clearTimeout(grace);
+            document.removeEventListener("readystatechange", check);
+            observer.disconnect();
+            document.removeEventListener("DOMContentLoaded", check);
+            resolve(value);
+          }
+          function check() {
+            if (document.readyState === "loading") return;
+            const panel = findProfile();
+            if (panel?.innerText?.includes("日目")) {
+              // A placement may mount one render before the link buttons.
+              const group = panel.closest(".circle") || panel;
+              // Platforms may arrive in separate renders. Wait for the
+              // link set to settle, ignoring unrelated carousel mutations.
+              const links = Array.from(group.querySelectorAll("a[href]"))
+                .filter(
+                  (a) =>
+                    !a.closest(".circle-announcement-image") &&
+                    /^https?:$/.test(a.protocol) &&
+                    !/(^|\.)circle\.ms$/.test(a.hostname),
+                )
+                .map((a) => a.href);
+              const next = JSON.stringify(links);
+              if (next === signature) return;
+              signature = next;
+              clearTimeout(grace);
+              grace = setTimeout(
+                () => finish(findProfile()),
+                links.length ? 120 : 400,
+              );
+            } else if (document.readyState === "complete" && signedOut())
+              finish();
+          }
+          observer.observe(document, {
+            attributeFilter: ["href"],
+            childList: true,
+            subtree: true,
+            characterData: true,
+          });
+          document.addEventListener("DOMContentLoaded", check);
+          document.addEventListener("readystatechange", check);
+          check();
+        });
+      } else base = await until(findProfile, 8500);
       if (signedOut()) return { status: "login" };
+      if (wrongEvent()) return { status: "wrongEvent" };
       const empty = { status: "empty", rows: [] };
       if (
         !base ||
@@ -592,25 +645,72 @@ export async function catalogPanel({
       const desk = block + placement[3].padStart(2, "0");
       if (!spaces.includes(desk)) return empty;
       const links = new Set();
+      const profiles = new Set();
       const group = base.closest(".circle") || base;
+      const info = {};
+      for (const [field, selector] of Object.entries({
+        name: ".circle-name",
+        author: ".circle-author,.circle-penname,[data-author]",
+        genre: ".circle-genre,[data-genre]",
+        description: ".circle-description,.circle-comment",
+      })) {
+        const el =
+          base.querySelector?.(selector) || group.querySelector?.(selector);
+        const value = el?.innerText?.trim();
+        if (value && !el.closest?.(".circle-announcement-image"))
+          info[field] = value;
+      }
       for (const anchor of group.querySelectorAll("a[href]")) {
         if (anchor.closest(".circle-announcement-image")) continue;
         const link = URL.parse(anchor.href);
+        const label = [
+          anchor.innerText,
+          anchor.title,
+          anchor.getAttribute?.("aria-label"),
+        ]
+          .join(" ")
+          .trim();
+        if (
+          link &&
+          /^https?:$/.test(link.protocol) &&
+          /お品書き|おしながき|品書|menu$/i.test(label)
+        ) {
+          info.menuUrl = link.href;
+          const image = URL.parse(anchor.querySelector?.("img")?.src);
+          if (
+            image &&
+            /^https?:$/.test(image.protocol) &&
+            !image.pathname.startsWith("/Spa/CachedImage/")
+          )
+            info.imageUrl = image.href;
+          continue;
+        }
         if (
           link &&
           /^https?:$/.test(link.protocol) &&
           !/(^|\.)circle\.ms$/.test(link.hostname)
-        )
+        ) {
           links.add(link.href);
+          // A comment can credit another creator. Preserve the link for
+          // display, but never use that mention to look up more accounts.
+          if (
+            !anchor.closest(
+              ".circle-description,.circle-comment,.favorite-memo,.favorite-comment",
+            )
+          )
+            profiles.add(link.href);
+        }
       }
       return {
         status: "ready",
         rows: [
           {
+            ...info,
             webId: profileId,
             day,
             space: desk + (placement[4] || ""),
             socialUrls: [...links],
+            ...(profiles.size < links.size ? { profileUrls: [...profiles] } : {}),
           },
         ],
       };

@@ -1,3 +1,5 @@
+import { crossSocial } from "./crossSocial.js";
+import { markInk } from "./markColor.js";
 import { boothKey } from "./tables.js";
 import { teamInvitation } from "./teamEndpoint.js";
 import { boothHall, hallForSave } from "./boothHall.js";
@@ -173,7 +175,7 @@ function CircleEdit({ b, onEdit }) {
               <button
                 type="button"
                 key={i}
-                style={{ "--tone": hex }}
+                style={{ "--tone": hex, background: hex, color: markInk(hex) }}
                 aria-label={"收藏色 " + i}
                 aria-pressed={choice === i}
                 onClick={() => {
@@ -1051,14 +1053,65 @@ function App() {
         ? todays.filter((v) => !isLocal || inLibrary(v, entries.has(v.id)))
         : todays,
   );
-  const inspectSocial = React.useCallback(async (booth, signal) => {
+  const [updating, setUpdating] = useState(null);
+  const [socialFailure, setSocialFailure] = useState(null);
+  const [socialRefresh, setSocialRefresh] = useState(0);
+  const lastRefresh = useRef(0);
+  const readSocial = React.useCallback(async (booth, signal, force) => {
+    const failed = (stage) => {
+      if (!signal.aborted) setSocialFailure({ id: booth.id, stage });
+    };
     try {
-      if ((await fetchBoothSocial({ booth, signal })) && !signal.aborted)
-        await currentPersonal.current?.();
+      const changed = await fetchBoothSocial({
+        booth,
+        signal,
+        force,
+        onUnavailable: failed,
+        enrich: crossSocial,
+        onDirect: () => currentPersonal.current?.(),
+        onStart: () => {
+          setSocialFailure(null);
+          setUpdating({ id: booth.id, signal });
+        },
+      });
+      // A committed PATCH can outlive the view. Refresh the local store even
+      // if we switched booths, or reopening can hit a stale one-minute cache.
+      if (changed) await currentPersonal.current?.();
     } catch {
-      // Keep the cached links available when the official session is offline.
+      failed();
+    } finally {
+      setUpdating((current) => current?.signal === signal ? null : current);
     }
   }, []);
+  const socialRead = useRef(null);
+  const inspectSocial = React.useCallback(
+    async (booth, owner, force = false) => {
+      if (owner.aborted) return;
+      const key = JSON.stringify([booth.id, booth.webId, booth.day, booth.space]);
+      let read = socialRead.current;
+      if (read?.key !== key || read.controller.signal.aborted) {
+        read?.controller.abort();
+        const controller = new AbortController();
+        read = { key, controller, task: readSocial(booth, controller.signal, force) };
+        socialRead.current = read;
+      }
+      // Map preview and sheet are mutually exclusive. When React hands the
+      // same booth from one to the other, its cleanup runs before setup.
+      read.owner = owner;
+      const release = () =>
+        queueMicrotask(() => {
+          if (read.owner === owner) read.controller.abort();
+        });
+      owner.addEventListener("abort", release, { once: true });
+      try {
+        await read.task;
+      } finally {
+        owner.removeEventListener("abort", release);
+        if (socialRead.current === read) socialRead.current = null;
+      }
+    },
+    [readSocial],
+  );
   function showOnMap(v) {
     tell("");
     date(v.day);
@@ -1077,11 +1130,22 @@ function App() {
     t.booths.find((v) => v.id === selected) ||
     extra.find((v) => v.id === selected);
   useEffect(() => {
-    if (!canBrowse || modal !== "摊位详情" || !b?.webId) return;
+    if (!canBrowse || modal !== "摊位详情" || !b?.webId || b.corporate) return;
     const ctrl = new AbortController();
-    inspectSocial(b, ctrl.signal);
-    return () => ctrl.abort();
-  }, [canBrowse, modal, b?.id, b?.webId, b?.space, b?.day, inspectSocial]);
+    const start = () => {
+      if (document.hidden) return;
+      document.removeEventListener("visibilitychange", start);
+      const force = lastRefresh.current !== socialRefresh;
+      lastRefresh.current = socialRefresh;
+      inspectSocial(b, ctrl.signal, force);
+    };
+    if (document.hidden) document.addEventListener("visibilitychange", start);
+    else start();
+    return () => {
+      document.removeEventListener("visibilitychange", start);
+      ctrl.abort();
+    };
+  }, [canBrowse, modal, b?.id, b?.webId, b?.space, b?.day, b?.corporate, inspectSocial, socialRefresh]);
   const groups = todays.flatMap((booth) => {
     const rows = (entries.get(booth.id) || []).filter(
       (i) => !mine || i.requesterId === t.me.id,
@@ -2358,7 +2422,11 @@ function App() {
                               key={i}
                               aria-label={i ? "颜色 " + i : "全部颜色"}
                               aria-pressed={color === i}
-                              style={{ "--tone": hex }}
+                              style={
+                                hex
+                                  ? { "--tone": hex, background: hex, color: markInk(hex) }
+                                  : undefined
+                              }
                               onClick={() => setColor(i === color ? 0 : i)}
                             >
                               {i || "全"}
@@ -3239,7 +3307,26 @@ function App() {
                     </button>
                   )}
                 </div>
-                <SocialLinks b={b} includeMenu includeCircle />
+                <SocialLinks b={b} includeMenu includeCircle>
+                  {canBrowse && b.webId && !b.corporate && (
+                    <button
+                      type="button"
+                      className="mr-refresh-links"
+                      disabled={updating?.id === b.id && !updating.signal.aborted}
+                      onClick={() => setSocialRefresh((n) => n + 1)}
+                    >
+                      <RefreshCw />
+                      {tr("刷新链接")}
+                    </button>
+                  )}
+                </SocialLinks>
+                {canBrowse && socialFailure?.id === b.id && (
+                  <small role="status">
+                    {socialFailure.stage === "cross"
+                      ? tr("官网链接已保留，跨平台补全暂不可用")
+                      : tr("未能核对官网链接，请重试")}
+                  </small>
+                )}
                 {progressControl(b)}
                 {(!isLocal || entries.get(b.id)?.length > 1) && (
                   <BoothOrder booth={b} rows={entries.get(b.id)} />

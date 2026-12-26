@@ -25,7 +25,7 @@ final class Companion: NSObject, NSApplicationDelegate, WKNavigationDelegate, WK
         window.center()
 
         local.configuration.userContentController.addUserScript(WKUserScript(
-            source: "Object.defineProperty(window, 'cmcompNativeLinks', {value:true})", injectionTime: .atDocumentStart, forMainFrameOnly: true))
+            source: "Object.defineProperty(window, 'cmcompNativeLinks', {value:true});Object.defineProperty(window, 'cmcompProfileLinks', {value:true})", injectionTime: .atDocumentStart, forMainFrameOnly: true))
         local.navigationDelegate = self
         local.uiDelegate = self
         window.contentView = workspace

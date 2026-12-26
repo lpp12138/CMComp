@@ -327,3 +327,10 @@ button.mr-name {
   min-height: 44px;
   flex-shrink: 0;
 }
+
+.mr-links .mr-refresh-links {
+  margin-inline-start: auto;
+  padding: 5px 8px;
+  font-size: 12px;
+  gap: 5px;
+}

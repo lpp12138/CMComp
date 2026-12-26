@@ -376,7 +376,7 @@ function mutate(state, path, method, data, images, deleted) {
   }
   if (route === "booth-social" && method === "PATCH") {
     // A directory response can race a local edit, move or deletion. Only
-    // fill missing links on the original booth; never import a second row.
+    // update fields that still match the snapshot taken on open.
     const b = state.booths.find((v) => v.id === data.id);
     if (
       !b ||
@@ -385,16 +385,24 @@ function mutate(state, path, method, data, images, deleted) {
       b.space !== data.space
     )
       return { changed: false };
+    // A profile's own description or menu update can change derived links.
+    // Check the stored snapshot before applying any fields from this reply.
+    const before = socialLinks(b).map(({ href }) => href);
     let changed = false;
-    if (!b.menuUrl && data.menuUrl) {
-      b.menuUrl = data.menuUrl;
+    for (const [key, { previous, value }] of Object.entries(data.fields || {})) {
+      const current = key === "genre" ? boothGenre(b) : b[key];
+      if ((current || "") !== previous || current === value) continue;
+      if (key === "name" && b.renamed) continue;
+      if (key === "imageUrl" && b.photoId) continue;
+      if (key.endsWith("Url") && b.personalEntry && b[key]) continue;
+      b[key] = value;
       changed = true;
     }
-    const current = socialLinks(b).map(({ href }) => href);
     if (
       data.links.length &&
-      JSON.stringify(current) === JSON.stringify(data.previousLinks || [])
+      JSON.stringify(before) === JSON.stringify(data.previousLinks || [])
     ) {
+      const current = changed ? socialLinks(b).map(({ href }) => href) : before;
       const merged = socialLinks({
         ...b,
         socialUrls: [...current, ...data.links],
@@ -405,6 +413,8 @@ function mutate(state, path, method, data, images, deleted) {
         changed = true;
       }
     }
+    if (data.returnLinks && JSON.stringify(before) === JSON.stringify(data.previousLinks || []))
+      return { changed, committedLinks: socialLinks(b).map(({href})=>href) };
     return { changed };
   }
   if (route === "webcatalog" && method === "POST") {
