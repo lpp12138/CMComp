@@ -267,6 +267,34 @@ test("3,000 mixed official cards keep a bounded DOM, actions and reading positio
     rect && rect.y + rect.height > 0 && rect.y < 844,
     JSON.stringify(rect),
   );
+  // Explicit bookmarks are independent of automatic per-filter progress.
+  const add = page.getByRole("button", { name: "添加书签", exact: true });
+  const jump = page.getByRole("button", { name: "跳转书签", exact: true });
+  await page.evaluate(() => scrollTo(0, document.documentElement.scrollHeight * .46));
+  await settle();
+  const marked = (await visible()).first;
+  await add.click();
+  await add.click();
+  await jump.click();
+  assert.equal(await page.locator(".db-jump").count(), 1);
+  assert.match(await page.locator(".db-jump").innerText(), new RegExp("Circle " + (Number(marked) - 10000) + "\n"));
+  await page.keyboard.press("Escape");
+  await date("Day 2");
+  await count(600);
+  await page.reload();
+  await enter();
+  await count(600);
+  await jump.click();
+  await page.locator(".db-jump").click();
+  await card(marked).waitFor();
+  await settle();
+  const landed = await card(marked).boundingBox();
+  assert.ok(landed && landed.y >= -1 && landed.y < 200, JSON.stringify(landed));
+  assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth),390);
+  await jump.click();
+  await page.locator(".db-row button").last().click();
+  assert.equal(await page.locator(".db-jump").count(),0);
+  await page.keyboard.press("Escape");
   // Returning to an existing range must not re-request every page.
   assert.deepEqual(reads, [600, 1200, 1800, 2400]);
   assert.deepEqual(errors, []);

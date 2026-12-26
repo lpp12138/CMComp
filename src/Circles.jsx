@@ -1,3 +1,4 @@
+import DirectoryBookmarks from "./DirectoryBookmarks.jsx";
 import PlacementSummary from "./PlacementSummary.jsx";
 import { boothQuery } from "./discovery.js";
 import { tr } from "./i18n.js";
@@ -184,7 +185,7 @@ function anchorTop(rect, target) {
   return relative === 0 ? Math.ceil(top) : top - relative;
 }
 
-function useDirectoryPosition(key, results, paged, feed) {
+function useDirectoryPosition(key, results, paged, feed, jump, finishJump) {
   const root = useRef(null);
   const positionRef = useRef(null);
   const saved = React.useMemo(
@@ -390,6 +391,21 @@ function useDirectoryPosition(key, results, paged, feed) {
   }, [key, feed.message, feed.until, feed.retryList]);
 
   useLayoutEffect(() => {
+    if (jump) {
+      const found = results.find((b) =>
+        jump.webId ? String(b.webId) === jump.webId : String(b.id) === jump.id,
+      );
+      if (found) {
+        pending.current = { id: String(found.id), offset: 0, inset: 0, manual: true };
+        finishJump(true);
+      } else if (paged && jump.webId && feed.revealCached?.(jump.webId)) {
+        return;
+      } else if (!feed.busy && !feed.waiting && !feed.paging) {
+        pending.current = null;
+        finishJump(false);
+        return;
+      } else return;
+    }
     // Empty responses temporarily shrink the document and reset scrollY.
     // Resume only within the current filter, using its last visible card.
     if (!results.length) {
@@ -461,11 +477,15 @@ function useDirectoryPosition(key, results, paged, feed) {
           shown,
           target,
         );
+        if (target.manual) {
+          const card = mountedCard(root.current, target.id);
+          card?.querySelector(".cg-open, .dir-main")?.focus({ preventScroll: true });
+        }
         pending.current = null;
       });
     });
     return () => cancelAnimationFrame(frame);
-  }, [key, results, count, paged, feed, shown, resizeVersion]);
+  }, [key, results, count, paged, feed, shown, resizeVersion, jump]);
   function preserveLayout() {
     if (!window.scrollY || pending.current || !lastCard.current) return;
     pending.current = { ...lastCard.current, aligning: true };
@@ -517,8 +537,46 @@ function Directory({
   readOnly,
 }) {
   const paged = (online || cachedDirectory) && feed.pageSize;
+  const [jump, setJump] = useState(null);
+  const [missing, setMissing] = useState("");
+  React.useEffect(() => {
+    if (!missing) return;
+    const timer = setTimeout(() => setMissing(""), 4500);
+    return () => clearTimeout(timer);
+  }, [missing]);
   const { root, positionRef, count, show, shown, preserveLayout } =
-    useDirectoryPosition(positionKey, results, paged, feed);
+    useDirectoryPosition(positionKey, results, paged, feed, jump, (ok) => {
+      setMissing(ok ? "" : jump.name);
+      setJump(null);
+    });
+  function capture() {
+    const anchor = visibleCard(root.current, positionRef.current, shown);
+    const row = anchor ? shown.find(b => String(b.id) === anchor.id) : shown[0];
+    if (!row) return;
+    const query = (online ? feed.applied ?? feed.keyword : filter.query)?.trim() || "";
+    const day = (online ? feed.day : filter.day) || 0;
+    const webId = row.webId != null ? String(row.webId) : undefined;
+    const id = String(row.id);
+    return {
+      id, webId, key: JSON.stringify([positionKey, webId || id]),
+      name: row.name || row.space || id,
+      location: ["Day " + row.day, row.hall, row.space].filter(Boolean).join(" "),
+      query, day, filter: online ? { query, day } : { ...filter },
+    };
+  }
+  function jumpTo(mark) {
+    setMissing("");
+    if (online) {
+      if (feed.keyword !== mark.query || feed.applied !== mark.query || feed.day !== mark.day) {
+        feed.setKeyword(mark.query);
+        feed.run("search", mark.query, mark.day);
+      }
+    } else {
+      onQuery?.(mark.query);
+      change(mark.filter);
+    }
+    setJump(mark);
+  }
   const [size, resize] = useState(
     () => localStorage["cmcomp.cards"] || "large",
   );
@@ -696,7 +754,19 @@ function Directory({
             </select>
           )}
         </div>
+        <DirectoryBookmarks
+          key={activeEvent() + scope}
+          storageKey={eventKey("cmcomp.directory.bookmarks." + scope)}
+          capture={capture}
+          jump={jumpTo}
+          disabled={!shown.length || !!jump}
+        />
       </div>
+      {missing && (
+        <div className="db-toast" role="status">
+          {tr("当前列表中未找到书签社团")} · {missing}
+        </div>
+      )}
       {expansionStatus && (
         <div className="wc-status" role="status">
           {tr(expansionStatus)}
