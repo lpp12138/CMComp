@@ -155,3 +155,81 @@ test("mobile app reads synthetic Circle pages, retains scroll and verifies favor
   assert.equal(await pages.list.evaluate(() => scrollY), scroll);
   assert.equal((await run("open")).status, "login");
 });
+
+test("background favorites wait for late cards and distinguish a blank timeout", async () => {
+  const read = new Function(
+    "document",
+    "location",
+    "Date",
+    "setTimeout",
+    reader.script +
+      "\neditor = async ({ id }) => ({ value: { webId: id } }); return read;",
+  );
+  for (const delay of [11000, Infinity]) {
+    let now = 0;
+    const card = {
+      getClientRects: () => [{}],
+      getAttribute: () => "43",
+      innerText: "2日目 西「え」17ab\nTest",
+    };
+    const run = read(
+      {
+        body: { innerText: Number.isFinite(delay) ? "WebCatalog" : "" },
+        querySelector: (s) =>
+          s === "[data-webcatalog-wcid]" && now >= delay ? card : null,
+        querySelectorAll: () => (now >= delay ? [card] : []),
+      },
+      { origin: "https://webcatalog.circle.ms" },
+      { now: () => now },
+      (resolve, ms) => {
+        now += ms;
+        resolve();
+      },
+    );
+    const result = await run({
+      action: "favorite",
+      patch: { webId: "43", inspect: true },
+    });
+    if (Number.isFinite(delay)) {
+      assert.equal(result.value?.webId, "43");
+    } else {
+      assert.match(result.error, /尚未加载完成/);
+      assert.ok(now < 22000);
+    }
+  }
+});
+
+test("native readback verifies the first lookup's identity and marked state for CSV targets", async () => {
+  const expected = { webId: "1", marked: true, color: 18, circleNote: "x" };
+  for (const mismatch of [
+    { webId: "2" },
+    { marked: false },
+    { marked: undefined },
+  ]) {
+    const calls = [];
+    const plugin = {
+      async run({ input, slot, show }) {
+        assert.equal(slot, "work");
+        assert.equal(show, false);
+        calls.push(input.patch);
+        return {
+          result: input.patch.inspect
+            ? { value: { ...expected, ...mismatch } }
+            : { value: expected, changed: true },
+        };
+      },
+    };
+    await assert.rejects(
+      mobileCatalog(
+        { action: "favorite", name: "测试", space: "ア16", day: 2, color: 18 },
+        null,
+        plugin,
+        reader,
+      ),
+      /回读/,
+    );
+    assert.equal(calls.length, 2);
+    assert.equal(calls[1].webId, "1");
+    assert.equal(calls[1].inspect, true);
+  }
+});

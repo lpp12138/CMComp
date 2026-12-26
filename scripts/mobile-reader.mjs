@@ -88,13 +88,20 @@ async function read(input) {
       return signedOut() ? login : { status: "redirect" };
     }
     if (["resume", "search", "favorite"].includes(action)) {
-      const end = Date.now() + 8000;
+      // Background WebKit can finish navigation several seconds before
+      // Circle mounts even the shell. A blank document isn't an empty list.
+      // A favorite lookup also needs the cards after the header appears.
+      const start = Date.now();
+      const blank = () => !document.body?.innerText?.trim();
       while (
         !document.querySelector(selector) &&
         !signedOut() &&
-        Date.now() < end
+        Date.now() - start < 21000 &&
+        (action === "favorite" || Date.now() - start < 8000 || blank())
       )
         await wait(90);
+      if (!document.querySelector(selector) && !signedOut() && blank())
+        return { error: "官网社团列表尚未加载完成，请稍后重试" };
     }
     if (!document.querySelector(selector) && signedOut()) return login;
     if (action === "favorite") {

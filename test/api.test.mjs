@@ -559,3 +559,20 @@ test('an unrelated JSON 404 keeps the original operation queued for retry', asyn
   assert.deepEqual(await store.list(), [action])
   assert.deepEqual(await store.list(true), [])
 })
+
+test('a teammate can recover a shared company map ID after a server restart', async t => {
+  const { api, restart } = await setup(t)
+  const { shareAction } = await import('../src/teamCloud.js')
+  const { withCompanyArt } = await import('../src/companyArt.js')
+  const { token: owner } = await api('', 'POST', 'teams', { name: 'Test', nickname: 'A', event: 'C109' })
+  const { code } = await api(owner, 'GET', 'team')
+  const { token: other } = await api('', 'POST', 'join', { code, nickname: 'B' })
+  const b = { id: 'corp-1-ms-987', corporate: true, boothId: '987', name: 'Sample', day: 1, space: '', hall: '' }
+  const payload = shareAction(b, { event: 'C109', items: [] })
+  await api(owner, 'POST', 'share', payload)
+  await restart()
+  const { booths } = await api(other, 'GET', 'team')
+  assert.equal(booths.length, 1)
+  assert.equal(withCompanyArt(booths[0]).corporate, true)
+  assert.equal(withCompanyArt(booths[0]).boothId, '987')
+})

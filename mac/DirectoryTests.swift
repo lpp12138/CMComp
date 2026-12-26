@@ -109,14 +109,71 @@ final class DirectoryTests: NSObject, WKScriptMessageHandlerWithReply {
             }
             until("!!document.querySelector('.bar nav button:nth-child(2)')")
             until("(()=>{const b=document.querySelectorAll('.bar nav button')[1]; if(!b)return false;b.click();return true})()")
-            for n in [100,200,203] {
+            // The second process starts with no live reply. The same visible
+            // card must return from disk without fetching intermediate pages.
+            if cold {
+                until("""
+                (() => {
+                  const saved = JSON.parse(localStorage['cmcomp.directory.positions'])[0];
+                  const card = document.querySelector('[data-web-id="' + saved.webId + '"]');
+                  return Number(saved.webId) > 100 && !!card &&
+                    Math.abs(card.getBoundingClientRect().top - saved.offset) < 3;
+                })()
+                """)
+            }
+            for n in (cold ? [200] : [100,200]) {
                 until("document.querySelectorAll('[data-web-id]').length === \(n)")
                 precondition(evaluate("Array.from(document.querySelectorAll('[data-web-id]')).every((b,i)=>b.dataset.webId===String(i+1))"))
-                if n < 203 {
-                    until("(()=>{let b=document.querySelector('.wc-end button:enabled');if(!b)return false;b.click();return true})()")
-                }
+                until("(()=>{let b=document.querySelector('.wc-end button:enabled');if(!b)return false;b.click();return true})()")
             }
-            until("JSON.parse(localStorage['cmcomp.directoryOrders'])[0].ends.join(',')==='100,200,203'")
+            // The last screen switches to windowed rendering. Verify the full
+            // order on disk and visit every mounted slice with an overlap.
+            until("""
+            (() => {
+              const order = JSON.parse(localStorage['cmcomp.directoryOrders'])[0];
+              return order.ends.join(',') === '100,200,203' &&
+                order.ids.length === 203 && order.ids.every((id,i) => id === String(i+1)) &&
+                JSON.parse(sessionStorage['cmcomp.lastScreen']).through === 203;
+            })()
+            """)
+            precondition(evaluate("window.scrollTo(0,0); window.lastChecked = 0; true"))
+            until("""
+            (() => {
+              const cards = Array.from(document.querySelectorAll('.directory .cg-booth[data-web-id]'));
+              if (!cards.length || cards.length >= 203) return false;
+              const first = Number(cards[0].dataset.webId);
+              if (first > window.lastChecked + 1 ||
+                  !cards.every((card,i) => card.dataset.webId === String(first+i))) return false;
+              const anchor = cards.find(card => card.dataset.webId === '150');
+              if (anchor) window.anchorTop = scrollY + anchor.getBoundingClientRect().top;
+              const last = cards.at(-1);
+              window.lastChecked = Number(last.dataset.webId);
+              if (window.lastChecked === 203) return Number.isFinite(window.anchorTop);
+              last.scrollIntoView({block:'center',behavior:'instant'});
+              return false;
+            })()
+            """)
+            if !cold {
+                precondition(evaluate("window.scrollTo(0, window.anchorTop - 30); true"))
+                until("""
+                (() => {
+                  const card = document.querySelector('[data-web-id="150"]');
+                  if (!card) return false;
+                  window.scrollBy(0,card.getBoundingClientRect().top - 30);
+                  return true;
+                })()
+                """)
+                // The sweep may already have saved a position near the end.
+                // Wait for the new anchor to be persisted before restarting.
+                until("""
+                (() => {
+                  const saved = JSON.parse(localStorage['cmcomp.directory.positions'] || '[]')[0];
+                  const card = document.querySelector('[data-web-id="' + saved?.webId + '"]');
+                  return Number(saved?.webId) > 100 && Number(saved.webId) < 180 &&
+                    !!card && Math.abs(card.getBoundingClientRect().top - saved.offset) < 3;
+                })()
+                """)
+            }
             if cold {
                 let deadline = Date().addingTimeInterval(2)
                 while held == nil && Date() < deadline { RunLoop.main.run(until: Date().addingTimeInterval(0.1)) }

@@ -148,3 +148,48 @@ test("sign-in preserves the last date selected from cache without navigating awa
     [result.url],
   );
 });
+
+test("a sleeping Mac directory silently rechecks its own prefix after release", async (t) => {
+  const { macRequest } = await import("../src/macSession.js");
+  const calls = [];
+  const url = "https://webcatalog.circle.ms/circle/list?day=2&view=web";
+  globalThis.webkit = {
+    messageHandlers: {
+      cmcompSession: {
+        async postMessage(request) {
+          calls.push(request);
+          if (!request.url) return { status: "released" };
+          return { status: "ready", atStart: true, pageSize: 100, url };
+        },
+      },
+    },
+  };
+  t.after(() => delete globalThis.webkit);
+  for (const action of ["watch", "next"]) {
+    const result = await macRequest("webcatalog", {
+      action,
+      directory: true,
+      directoryUrl: url,
+      offset: 2800,
+      focusId: "2899",
+    });
+    assert.equal(result.restarted, true);
+    assert.equal(result.atStart, true);
+    const [check, reload] = calls.splice(0);
+    assert.equal(check.input.canResume, true);
+    assert.equal(check.input.offset, 2800);
+    assert.equal(reload.url, url);
+    assert.equal(reload.input.action, "resume");
+    assert.equal(reload.input.offset, 0);
+    assert.equal(reload.input.focusId, undefined);
+    assert.equal(reload.show, false);
+  }
+  const invalid = await macRequest("webcatalog", {
+    action: "watch",
+    directory: true,
+    directoryUrl: "https://example.com/circle/list",
+  });
+  assert.equal(invalid.status, "idle");
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].url, undefined);
+});

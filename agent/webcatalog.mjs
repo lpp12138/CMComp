@@ -272,7 +272,10 @@ export function readCards({
     // race the removal of the trigger, including during the wait.
     return (async () => {
       const deadline = Date.now() + 8000;
-      if (document.querySelectorAll(selector).length <= pageStart && !exhausted())
+      if (
+        document.querySelectorAll(selector).length <= pageStart &&
+        !exhausted()
+      )
         container.scrollBy({ top: remaining, behavior: "instant" });
       while (Date.now() < deadline) {
         const count = document.querySelectorAll(selector).length;
@@ -484,8 +487,9 @@ export function readCards({
         if (known?.[webId] === revision) return null;
         changed++;
         for (const img of loaded) {
+          let canvas;
           try {
-            const canvas = document.createElement("canvas");
+            canvas = document.createElement("canvas");
             const scale = Math.min(
               1,
               256 / img.naturalWidth,
@@ -499,6 +503,10 @@ export function readCards({
             images.push(canvas.toDataURL("image/jpeg", 0.91));
           } catch {
             /* An unavailable cut should not hide its circle. */
+          } finally {
+            // Drop the backing bitmap before encoding the next cut. WebKit
+            // can otherwise retain thousands of surfaces until a later GC.
+            if (canvas) canvas.width = canvas.height = 0;
           }
         }
         return { webId, text, images, revision, pr, favoriteColor, info };
@@ -1246,7 +1254,8 @@ export function createWebCatalog(
     const target = action === "mapCuts" ? mapRequest(input) : null;
     if (action === "mapCuts" && !target) return idle;
     while (busy) {
-      if (action === "watch" && !input.chat) throw Error("正在读取网页，请稍后再试");
+      if (action === "watch" && !input.chat)
+        throw Error("正在读取网页，请稍后再试");
       await busy.promise;
       signal?.throwIfAborted();
     }
@@ -1539,9 +1548,16 @@ export function createWebCatalog(
         checkLimit();
         chatPage = await context.newPage();
       }
-      const tabs = chat ? [chatPage] : context.pages().filter(
-        (page) => page !== warmMap?.page && page !== companyPage && page !== chatPage,
-      );
+      const tabs = chat
+        ? [chatPage]
+        : context
+            .pages()
+            .filter(
+              (page) =>
+                page !== warmMap?.page &&
+                page !== companyPage &&
+                page !== chatPage,
+            );
       const pages = tabs.filter((page) => !failed.has(page));
       const active = await Promise.all(
         pages.map(async (page) => {
@@ -1592,7 +1608,8 @@ export function createWebCatalog(
           signal?.throwIfAborted();
           throw Error("目录未能加载，可在网页加载完成后读取当前页");
         } finally {
-          if (cancellable) signal?.removeEventListener("abort", cancelNavigation);
+          if (cancellable)
+            signal?.removeEventListener("abort", cancelNavigation);
         }
         if (response?.status() === 429) {
           recordLimit(response);

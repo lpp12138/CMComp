@@ -142,6 +142,8 @@ test("watch stays passive and resume restores the last list without an artificia
 
 test("only next scrolls the inner viewport, exports loaded PR, skips unchanged canvas work and stops at the end", async () => {
   let draws = 0;
+  let canvas;
+  let failEncode = false;
   const waits = [];
   let onWait;
   let loading = false;
@@ -209,14 +211,20 @@ test("only next scrolls the inner viewport, exports loaded PR, skips unchanged c
       scrollingElement: {},
       querySelector: () => cards[0],
       querySelectorAll: () => cards,
-      createElement: () => ({
-        getContext: () => ({
-          drawImage() {
-            draws++;
+      createElement() {
+        canvas = {
+          getContext: () => ({
+            drawImage() {
+              draws++;
+            },
+          }),
+          toDataURL() {
+            if (failEncode) throw Error("image unavailable");
+            return "jpeg";
           },
-        }),
-        toDataURL: () => "jpeg",
-      }),
+        };
+        return canvas;
+      },
     },
   };
   const page = {
@@ -243,6 +251,7 @@ test("only next scrolls the inner viewport, exports loaded PR, skips unchanged c
     () => now,
   );
   const first = await catalog.run({ action: "resume" });
+  assert.deepEqual([canvas.width, canvas.height], [0, 0]);
   assert.deepEqual(first.visibleIds, ["1"]);
   assert.deepEqual(first.rows[0].pr, ["https://images.example/first"]);
   assert.equal(first.more, true);
@@ -251,7 +260,11 @@ test("only next scrolls the inner viewport, exports loaded PR, skips unchanged c
   assert.equal(draws, 1);
   assert.equal(list.scrollTop, 0);
   pr.push(photo("https://images.example/next"));
+  failEncode = true;
   const change = await catalog.run({ action: "watch", known });
+  failEncode = false;
+  assert.equal(draws, 2);
+  assert.deepEqual([canvas.width, canvas.height], [0, 0]);
   assert.equal(change.rows[0].pr.length, 2);
   known["1"] = change.rows[0].revision;
   const next = await catalog.run({ action: "next", known });
