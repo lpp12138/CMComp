@@ -38,7 +38,8 @@ test("serialized booth reader waits for rendered cards, handles one scroll and n
       const req = indexedDB.open("BoothBaseDatabase240");
       req.onupgradeneeded = () =>
         req.result.createObjectStore("boothBase", {
-          keyPath: ["acceptLanguage", "lastModified"],
+          // Allow missing or invalid versions in the fallback cases.
+          autoIncrement: true,
         });
       req.onsuccess = () => resolve(req.result);
       req.onerror = () => reject(req.error);
@@ -103,6 +104,74 @@ test("serialized booth reader waits for rendered cards, handles one scroll and n
     "/Spa/BoothImage/22/5/1234",
     "/booth/list",
   ]);
+  await page.evaluate(() => {
+    document.documentElement.lang = "ja-JP";
+    document.querySelector("main").style.height = "420px";
+    document
+      .querySelector("main")
+      .prepend(document.querySelectorAll("article")[1]);
+  });
+  const source = (lastModified, displayNumber, acceptLanguage = "ja") => ({
+    lastModified,
+    acceptLanguage,
+    boothInfo: {
+      booths: [21, 22].map((boothId) => ({ boothId, displayNumber })),
+    },
+  });
+  async function check(bases, label) {
+    await page.evaluate(async (bases) => {
+      const db = await new Promise((resolve, reject) => {
+        const req = indexedDB.open("BoothBaseDatabase240");
+        req.onsuccess = () => resolve(req.result);
+        req.onerror = () => reject(req.error);
+      });
+      const tx = db.transaction("boothBase", "readwrite");
+      const store = tx.objectStore("boothBase");
+      store.clear();
+      for (const base of bases) store.add(base);
+      await new Promise((resolve, reject) => {
+        tx.oncomplete = resolve;
+        tx.onabort = () => reject(tx.error);
+      });
+      db.close();
+    }, bases);
+    const { rows } = await page.evaluate(readCompanies);
+    assert.deepEqual(
+      rows.map((r) => [r.boothId, r.name, r.space]),
+      [
+        ["22", "Sample B", "902"],
+        ["21", "サンプルＡ", "902"],
+      ],
+      label,
+    );
+  }
+  for (const [older, newer] of [
+    [9, 10],
+    ["99", "100"],
+    [999999999999, 1000000000000],
+    ["9999999999999999999", "10000000000000000000"],
+    ["2025-01-02T00:00:00+09:00", "2025-01-01T23:00:00Z"],
+  ])
+    await check([source(older, 901), source(newer, 902)], String(newer));
+  await check(
+    [
+      ...[null, undefined, "", "  ", "invalid", "2025-13-01", "2025-02-30"].map(
+        (v) => source(v, 901),
+      ),
+      source(0, 902),
+    ],
+    "invalid dates",
+  );
+  await check([source(100, 901, "en"), source(1, 902, "ja-JP")], "language");
+  await check(
+    [
+      { ...source(12, 901), boothInfo: { booths: {} } },
+      { ...source(11, 901), boothInfo: { booths: [null] } },
+      { ...source(10, 901), boothInfo: { booths: [] } },
+      source(9, 902),
+    ],
+    "invalid newer sources",
+  );
   for (const [html, status] of [
     ["<input type=password>", "login"],
     ["429 Too Many Requests", "limited"],

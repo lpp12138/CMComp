@@ -33,7 +33,11 @@ export async function readCompanies({ next = false } = {}) {
     // are separated by an empty band at rows 55–60 on the official map.
     if (booth.area === "c1") {
       const rect = booth.geo?.spaces?.[0] ?? booth.geo?.cut;
-      if (rect?.length === 4 && rect.every(Number.isFinite)) {
+      if (
+        Array.isArray(rect) &&
+        rect.length === 4 &&
+        rect.every(Number.isFinite)
+      ) {
         const [, top, , bottom] = rect;
         if (top >= 0 && bottom > top && bottom <= 58) return "南3·4";
         if (top >= 58 && bottom > top && bottom <= 112) return "西3·4";
@@ -63,19 +67,45 @@ export async function readCompanies({ next = false } = {}) {
         db.transaction("boothBase").objectStore("boothBase").getAll(),
       );
       const lang = document.documentElement.lang.split("-")[0];
-      bases.sort(
-        (a, b) =>
-          Number(b.acceptLanguage?.startsWith(lang)) -
-            Number(a.acceptLanguage?.startsWith(lang)) ||
-          String(b.lastModified).localeCompare(String(a.lastModified)),
-      );
-      for (const { boothInfo } of bases) {
-        if (!boothInfo?.booths) continue;
-        const halls = new Map(
-          (boothInfo.areas || []).map((a) => [String(a.area), a.name]),
-        );
+      function version(value) {
+        if (typeof value === "string") {
+          const text = value.trim();
+          // Decimal version strings can exceed Number.MAX_SAFE_INTEGER.
+          if (/^\d+$/.test(text)) return BigInt(text);
+          // Date.parse silently rolls some impossible dates into March.
+          const iso = text.match(/^(\d{4}-\d{2}-\d{2})(?:T|\s|$)/);
+          if (iso) {
+            const date = new Date(iso[1]);
+            if (
+              !Number.isFinite(+date) ||
+              !date.toISOString().startsWith(iso[1])
+            )
+              return -Infinity;
+          }
+          value = Date.parse(text);
+        } else if (value instanceof Date) value = value.getTime();
+        return Number.isFinite(value) ? value : -Infinity;
+      }
+      const matches = (base) =>
+        typeof base?.acceptLanguage === "string" &&
+        base.acceptLanguage.startsWith(lang);
+      bases.sort((a, b) => {
+        const language = Number(matches(b)) - Number(matches(a));
+        if (language) return language;
+        const left = version(a?.lastModified);
+        const right = version(b?.lastModified);
+        return left < right ? 1 : left > right ? -1 : 0;
+      });
+      for (const base of bases) {
+        const boothInfo = base?.boothInfo;
+        if (!Array.isArray(boothInfo?.booths)) continue;
+        const halls = new Map();
+        if (Array.isArray(boothInfo.areas))
+          for (const area of boothInfo.areas)
+            if (typeof area?.name === "string")
+              halls.set(String(area.area), area.name);
         for (const booth of boothInfo.booths) {
-          const id = String(booth.boothId);
+          const id = String(booth?.boothId);
           if (!found.has(id) || result.has(id)) continue;
           const hall = hallFor(booth, halls.get(String(booth.area)));
           const space = String(booth.displayNumber ?? "")
