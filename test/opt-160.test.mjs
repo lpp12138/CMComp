@@ -33,7 +33,7 @@ test("settings tabs follow layout changes and consume only matching arrows", asy
     "./events.js": 'export const activeEvent=()=>"fixture"',
     "./agent.js":
       "export const agentRequest=()=>{throw Error('Unexpected request')}",
-    "../agent/tools.js": "export const tools=[]",
+    "../agent/mcpTools.js": "export const tools=[]",
     "./OfflinePack.jsx": "export const OfflinePack=()=>null",
     "./ModelPicker.jsx": "export const ModelPicker=()=>null",
     "./XConnection.jsx": "export const XConnection=()=>null",

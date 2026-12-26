@@ -41,7 +41,7 @@ test("model settings reject malformed addresses before saving or opening chat", 
     "./events.js": 'export const activeEvent=()=>"fixture"',
     "./agent.js":
       "export const agentRequest=()=>{throw Error('Unexpected request')}",
-    "../agent/tools.js": "export const tools=[]",
+    "../agent/mcpTools.js": "export const tools=[]",
     "./OfflinePack.jsx": "export const OfflinePack=()=>null",
     "./XConnection.jsx": "export const XConnection=()=>null",
     "./SheetsTeam.jsx": "export const GoogleOAuthSettings=()=>null",

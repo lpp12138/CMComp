@@ -138,6 +138,16 @@ test("X reader on an offline simulated timeline", async (t) => {
       assert.deepEqual(await read(), []);
     },
   );
+  await t.test("retains original image-only posts", async () => {
+    const photo = `<a href="/Example/status/1/photo/1"><div data-testid="tweetPhoto"><img src="${image}"></div></a>`;
+    await page.setContent(
+      home +
+        tweet(1, photo).replace(/<div data-testid="tweetText">.*?<\/div>/, ""),
+    );
+    const [post] = await readX(page, "example");
+    assert.equal(post.text, "");
+    assert.deepEqual(post.images, [image]);
+  });
   await t.test("aborts while waiting for posts", async () => {
     await page.setContent(home);
     await assert.rejects(

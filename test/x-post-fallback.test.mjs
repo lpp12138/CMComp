@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { verifyPosts } from "../agent/menuSearch.js";
 import { createXReader } from "../agent/x.mjs";
-import { readStatus } from "../agent/xpage.mjs";
+import { readStatus, extensionScript } from "../agent/xpage.mjs";
 const lead = {
   handle: "alice",
   menuUrl: "https://x.com/alice/status/123",
@@ -82,8 +82,32 @@ test("rendered X thread uses only target status images, never replies or quoted 
       : route.abort(),
   );
   await page.goto("https://x.com/i/status/123");
+  await page.evaluate(() => {
+    globalThis.cmcompTarget = { status: "123" };
+  });
+  assert.deepEqual((await page.evaluate(extensionScript())).post, post);
   assert.deepEqual(
     await readStatus(page, "123", new AbortController().signal),
     post,
   );
+});
+test("the Mac agent can use an exact text-only original without treating it as an image", async () => {
+  const item = {
+    menuUrl: "https://x.com/alice/status/123",
+    text: "Moved to @news",
+    images: [],
+  };
+  const page = {
+    evaluate: async () => ({
+      empty: true,
+      posts: [{ ...item, menuUrl: "https://x.com/other/status/456" }, item],
+    }),
+  };
+  const signal = new AbortController().signal;
+  assert.equal(await readStatus(page, "123", signal), undefined);
+  assert.equal(await readStatus(page, "999", signal, true), undefined);
+  assert.deepEqual(await readStatus(page, "123", signal, true), {
+    ...item,
+    handle: "alice",
+  });
 });

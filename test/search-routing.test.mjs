@@ -69,3 +69,64 @@ for (const [host, path] of [
     },
   );
 }
+
+test("Ollama repairs a stale Responses setting, but keeps independent and disabled modes", () => {
+  const base = "https://ollama.com/v1";
+  assert.equal(searchProvider({ base, searchMode: "openai" }), "ollama");
+  assert.equal(searchProvider({ base, searchMode: "off" }), undefined);
+  assert.equal(searchProvider({ base, searchMode: "exa" }), "exa");
+  assert.equal(
+    supportsWebSearch({ base: "http://localhost:9999/v1", searchMode: "exa" }),
+    true,
+  );
+});
+
+test("keyless Exa parses MCP JSON or SSE and receives only the public query", async (t) => {
+  let n = 0;
+  t.mock.method(globalThis, "fetch", async (url, init) => {
+    assert.equal(url, "https://mcp.exa.ai/mcp");
+    assert.equal(init.credentials, "omit");
+    assert.equal(init.redirect, "error");
+    assert.doesNotMatch(JSON.stringify(init), /secret|my note|private-model/);
+    assert.deepEqual(JSON.parse(init.body).params, {
+      name: "web_search_exa",
+      arguments: { query: "Vite", numResults: 6 },
+    });
+    const text =
+      "Title: Docs\nURL: https://vite.dev/guide/\nPublished: N/A\nAuthor: N/A\nHighlights:\nBuild\n\nTitle: Other\nURL: https://example.org/\nText: Other result";
+    const msg = JSON.stringify({
+      id: 1,
+      jsonrpc: "2.0",
+      result: { content: [{ type: "text", text }] },
+    });
+    n++;
+    if (n === 3)
+      return Response.json({
+        id: 1,
+        result: {
+          isError: true,
+          content: [{ type: "text", text: "rate limit" }],
+        },
+      });
+    return n === 1
+      ? new Response("event: message\r\ndata: " + msg + "\r\n\r\n", {
+          headers: { "content-type": "text/event-stream" },
+        })
+      : new Response(msg);
+  });
+  const search = () =>
+    searchWeb({
+      base: "https://ollama.com/v1",
+      model: "private-model",
+      key: "secret",
+      messages: ["my note"],
+      searchMode: "exa",
+      query: "Vite",
+    });
+  for (let i = 0; i < 2; i++)
+    assert.deepEqual(
+      (await search()).results.map((r) => r.snippet),
+      ["Build", "Other result"],
+    );
+  await assert.rejects(search(), /Exa/);
+});
