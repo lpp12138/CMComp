@@ -15,6 +15,10 @@ test('WebView2 startup preserves the original error when logging fails', {
 }, t => {
   const dir = mkdtempSync(join(tmpdir(), 'cmcomp-166-'))
   t.after(() => rmSync(dir, { recursive: true, force: true }))
+  // Select the same SDK major checked above even when newer SDKs coexist.
+  writeFileSync(join(dir, 'global.json'), JSON.stringify({
+    sdk: { version: '10.0.100', rollForward: 'latestFeature' }
+  }))
   const source = readFileSync(new URL('../windows/Program.cs', import.meta.url), 'utf8')
   const initialize = source.slice(source.indexOf('async void Initialize('), source.indexOf('async void Receive('))
   // Run the production catch block with real filesystem failures and a headless dialog.

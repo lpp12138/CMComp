@@ -145,8 +145,14 @@ test("bookmarks restore local filters, isolate workspaces and handle missing tar
   const replaced = await saved();
   assert.equal(replaced.length, 1);
   assert.notEqual(replaced[0].id, moved[0].id);
+  // Move offscreen before reloading so restored progress also starts at the top.
   await page.evaluate(() => scrollTo(0, 0));
   await turn.waitFor();
+  await load();
+  await arrow.waitFor();
+  await page.evaluate(() => scrollTo(0, 0));
+  await turn.waitFor();
+  assert.deepEqual(await saved(), replaced);
   await del.tap();
   await arrow.waitFor({ state: "hidden" });
   assert.deepEqual(await saved(), []);
