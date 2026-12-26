@@ -2,6 +2,6 @@
 
 在个人版登录 Circle.ms，点击 Day 1、Day 2、Day 3 旁的「企业摊」。CMComp 使用已连接的浏览器打开[官网企业列表](https://webcatalog.circle.ms/booth/list)，读取当前可见的企业名称和头图。向下滚动或点「加载下一屏」继续。搜索只覆盖已读取的卡片和个人记录。网页版需要 CMComp 扩展 1.3.3 或更高版本。
 
-官网列表以图片展示企业信息。点图片可放大，点 Circle.ms 链接可查看[企业详情](https://docs.circle.ms/webcatalog/ctn/reader/014.html)。列表没有独立的摊位号和展馆文本，CMComp 不会用企业 ID 代替摊位号。
+官网列表以图片展示企业信息。点图片可放大，点 Circle.ms 链接可查看[企业详情](https://docs.circle.ms/webcatalog/ctn/reader/014.html)。CMComp 用可见卡片的企业 ID 匹配详情中的摊位号，再按[官网企业地图](https://webcatalog.circle.ms/mapBooth)的坐标区分西 3·4 和南 3·4。C109 两个馆区共用区域代码 c1。缺少坐标时按本届[会场图](https://www.comiket.co.jp/info-a/C109/C109kigyou/)的编号分区补齐。点击「定位」可打开对应企业的官网地图。已保存的记录只补缺失的摊位号和馆区，不覆盖手动修改。
 
 三天共用同一屏企业资料，星标、备注、购买记录按天保存。官网头图仅用于当前会话的显示，不随个人操作写入队伍，不打包进应用。连接失效并返回登录提示后，未保存的目录卡片和会话头图会清除。个人记录和手动指定的图片保留。

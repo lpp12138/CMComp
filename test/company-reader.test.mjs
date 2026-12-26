@@ -33,7 +33,41 @@ test("serialized booth reader waits for rendered cards, handles one scroll and n
     return route.abort();
   });
   await page.goto(origin + "/booth/list");
-  await page.evaluate(() => {
+  await page.evaluate(async () => {
+    const db = await new Promise((resolve, reject) => {
+      const req = indexedDB.open("BoothBaseDatabase240");
+      req.onupgradeneeded = () =>
+        req.result.createObjectStore("boothBase", {
+          keyPath: ["acceptLanguage", "lastModified"],
+        });
+      req.onsuccess = () => resolve(req.result);
+      req.onerror = () => reject(req.error);
+    });
+    const tx = db.transaction("boothBase", "readwrite");
+    tx.objectStore("boothBase").put({
+      acceptLanguage: "ja",
+      lastModified: 7,
+      boothInfo: {
+        areas: [{ area: "c1", name: "企業ブース" }],
+        booths: [
+          {
+            boothId: 21,
+            displayNumber: 4321,
+            area: "c1",
+            geo: { spaces: [[2, 65, 4, 67]] },
+          },
+          {
+            boothId: 22,
+            displayNumber: "０８０",
+            area: "c1",
+            geo: { cut: [3, 19, 5, 20] },
+          },
+          { boothId: 23, displayNumber: 901, area: "c1" },
+        ],
+      },
+    });
+    await new Promise((resolve) => (tx.oncomplete = resolve));
+    db.close();
     setTimeout(() => {
       document.querySelector("main").innerHTML = `
       <article class="booth-cell"><div><img alt="サンプルＡ" src="/Spa/BoothImage/21/5/1234"></div></article>
@@ -50,8 +84,8 @@ test("serialized booth reader waits for rendered cards, handles one scroll and n
   assert.deepEqual(entry, {
     boothId: "21",
     name: "サンプルＡ",
-    space: "",
-    hall: "",
+    space: "4321",
+    hall: "西3·4",
     circleUrl: origin + "/booth/21",
   });
   const next = await page.evaluate(readCompanies, { next: true });
@@ -59,8 +93,8 @@ test("serialized booth reader waits for rendered cards, handles one scroll and n
   assert.deepEqual(next.rows.at(-1), {
     boothId: "22",
     name: "Sample B",
-    space: "",
-    hall: "",
+    space: "080",
+    hall: "南3·4",
     circleUrl: origin + "/booth/22",
     thumbnailUrl: "",
   });

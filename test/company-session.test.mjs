@@ -35,3 +35,47 @@ test("company images stay in the session, independent of private records and dai
   assert.equal(displayCompany(saved).thumbnailUrl, undefined);
   assert.equal(saved.note, "private");
 });
+
+test("a signed-in screen fills saved positions once across days without persisting previews or changing edits", async () => {
+  await import("fake-indexeddb/auto");
+  const { personalApi: api } = await import("../src/personal.js");
+  const old = { boothId: "55", name: "Sample company" };
+  receiveCompanies([old]);
+  const [first, second, third] = missingCompanies([]);
+  await api("booths/" + first.id, "PATCH", { note: "keep", marked: true });
+  await api("booths/" + second.id, "PATCH", { space: "999", hall: "南3·4" });
+  await api("booths/" + third.id, "PATCH", {
+    hall: "西3·4",
+    thumbnailUrl: "https://example.com/custom.jpg",
+  });
+  const next = {
+    ...old,
+    hall: "西3·4",
+    space: "1450",
+    thumbnailUrl: "data:image/jpeg;base64,AA==",
+  };
+  receiveCompanies([next]);
+  const before = (await api("team")).booths;
+  assert.equal(displayCompany(before[0]).space, "1450");
+  assert.equal(
+    displayCompany(before[2]).thumbnailUrl,
+    "https://example.com/custom.jpg",
+  );
+  assert.deepEqual(await api("company-placements", "PATCH", [next]), {
+    updated: 2,
+  });
+  assert.deepEqual(await api("company-placements", "PATCH", [next]), {
+    updated: 0,
+  });
+  receiveCompanies([]);
+  const saved = (await api("team")).booths;
+  assert.equal(saved.length, 3);
+  assert.equal(saved[0].space, "1450");
+  assert.equal(saved[0].hall, "西3·4");
+  assert.equal(saved[0].note, "keep");
+  assert.equal(saved[0].marked, true);
+  assert.equal(saved[0].thumbnailUrl, undefined);
+  assert.equal(saved[1].space, "999");
+  assert.equal(saved[1].hall, "南3·4");
+  assert.equal(saved[2].space, "1450");
+});
