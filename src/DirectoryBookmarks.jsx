@@ -1,12 +1,5 @@
 import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
-import {
-  Undo2,
-  ArrowRight,
-  BookmarkPlus,
-  Bookmark,
-  Trash2,
-  X,
-} from "lucide-react";
+import { Undo2, ArrowRight, BookmarkPlus, BookmarkMinus } from "lucide-react";
 import { tr } from "./i18n.js";
 import { directoryRows } from "./directoryRows.js";
 
@@ -70,51 +63,25 @@ export default function DirectoryBookmarks({
   view,
   capture,
   jump,
-  back,
   jumping,
   disabled,
 }) {
-  const toolbar = useRef(null),
-    toggle = useRef(null),
-    panel = useRef(null);
   const drag = useRef(null),
-    selected = useRef(null),
     scrollFrame = useRef(0);
-  const [open, setOpen] = useState(false);
-  const [marks, setMarks] = useState([]);
-  const [floating, float] = useState(false);
+  const [mark, setMark] = useState(null);
   const [message, say] = useState("");
   const [error, setError] = useState("");
   const [cursor, setCursor] = useState(null);
   const [dragging, setDragging] = useState(false);
-  const [numbers, setNumbers] = useState([]);
-  // Resolve only when the data changes. Scrolling never scans the catalog.
+  // Re-resolve by identity after reordering, never on each scroll.
   const resolved = React.useMemo(() => {
-    const missing = new Map();
-    const matches = marks.map((mark) => {
-      if (mark.context !== context) return;
-      const identity = mark.webId ? "webId" : "id";
-      if (
-        rows[mark.index] &&
-        String(rows[mark.index][identity]) === mark[identity]
-      )
-        return mark;
-      missing.set(identity + ":" + mark[identity], -1);
-    });
-    if (!missing.size) return matches;
-    rows.forEach((row, i) => {
-      for (const field of ["webId", "id"]) {
-        const key = field + ":" + row[field];
-        if (missing.get(key) === -1) missing.set(key, i);
-      }
-    });
-    return marks.map((mark, i) => {
-      if (mark.context !== context || matches[i]) return matches[i];
-      const field = mark.webId ? "webId" : "id";
-      const index = missing.get(field + ":" + mark[field]);
-      if (index >= 0) return { ...mark, index };
-    });
-  }, [context, marks, rows]);
+    if (!mark || mark.context !== context) return;
+    const field = mark.webId ? "webId" : "id";
+    const matches = (row) => row && String(row[field]) === mark[field];
+    if (matches(rows[mark.index])) return mark;
+    const index = rows.findIndex(matches);
+    if (index >= 0) return { ...mark, index };
+  }, [context, mark, rows]);
   const geometry = () => directoryRows(root.current, positionRef.current);
   const lowest = () => innerHeight - (innerWidth <= 740 ? 84 : 12);
   function point(y) {
@@ -128,69 +95,45 @@ export default function DirectoryBookmarks({
   }
   function refresh() {
     const grid = geometry();
-    if (!grid || !rows.length) {
-      setCursor(null);
-      setNumbers((old) => (old.length ? [] : old));
-      return;
-    }
+    if (!mark) return setCursor(null);
     const start = inset(),
       end = lowest();
-    let line = drag.current
-      ? grid.at(drag.current.y)
-      : selected.current && grid.locate(selected.current);
-    if (!line || line.top + line.height <= start + 5 || line.top >= end - 10) {
-      selected.current = null;
-      line = grid.at(start + 8);
-    }
-    const nums = resolved.map((m) => m && grid.locate(m)?.line);
-    const next =
-      line && line.top < end && line.top + line.height > start
-        ? {
-            ...line,
-            left: grid.left,
-            width: grid.width,
-            marked: nums.includes(line.line),
-            y: Math.max(
-              start + 1,
-              Math.min(end - 42, line.top + Math.min(64, line.height / 2) - 21),
-            ),
-          }
-        : null;
+    const line = drag.current?.moved
+      ? point(drag.current.y)
+      : resolved && grid?.locate(resolved);
+    const above = !line || line.top + line.height <= start;
+    const returning = above || line.top >= end;
+    const left = grid?.left ?? root.current?.getBoundingClientRect().left ?? 0;
+    const bottom = end - 42;
+    const y = returning
+      ? above
+        ? start + 5
+        : bottom
+      : Math.max(start, Math.min(bottom, line.top + line.height / 2 - 21));
+    // Keep the arrow on its row even beside the floating controls.
+    const x = Math.max(y > bottom - 54 ? 112 : 0, left - 40);
+    const next = { ...line, left, x, width: grid?.width, y, returning };
     setCursor((old) =>
-      old?.y === next?.y &&
-      old?.marked === next?.marked &&
-      old?.height === next?.height &&
-      old?.top === next?.top &&
-      old?.line === next?.line &&
-      old?.width === next?.width &&
-      old?.left === next?.left &&
-      old?.index === next?.index &&
-      old?.part === next?.part
+      old &&
+      Object.keys(next).every((k) => old[k] === next[k]) &&
+      old.line === next.line
         ? old
         : next,
     );
-    if (open) {
-      setNumbers((old) =>
-        old.length === nums.length && old.every((v, i) => v === nums[i])
-          ? old
-          : nums,
-      );
-    }
   }
   useLayoutEffect(() => {
-    selected.current = null;
     drag.current = null;
     setDragging(false);
     cancelAnimationFrame(scrollFrame.current);
-  }, [context, view]);
-  useLayoutEffect(() => {
+  }, [context, view, mark, disabled]);
+  useEffect(() => {
     let frame;
     const update = () => {
       cancelAnimationFrame(frame);
       frame = requestAnimationFrame(refresh);
     };
     const observer = new ResizeObserver(update);
-    const directory = toolbar.current.closest(".directory");
+    const directory = root.current;
     observer.observe(directory);
     const grid = directory.querySelector(".dir-rows, .cg-grid");
     if (grid) observer.observe(grid);
@@ -205,11 +148,11 @@ export default function DirectoryBookmarks({
       window.removeEventListener("scroll", update);
       window.visualViewport?.removeEventListener("resize", update);
     };
-  }, [rows, context, view, marks, open]);
+  }, [rows, context, view, mark, disabled]);
   useEffect(() => {
     const load = () => {
       try {
-        setMarks(read(storageKey, legacyKey, day));
+        setMark(read(storageKey, legacyKey, day)[0] ?? null);
         setError("");
       } catch {
         setError(tr("无法读取书签"));
@@ -220,22 +163,8 @@ export default function DirectoryBookmarks({
       if (!e.key || e.key === storageKey || e.key === legacyKey) load();
     };
     window.addEventListener("storage", sync);
-    const node = toolbar.current;
-    const observer = new IntersectionObserver(() => {
-      const away = node.getBoundingClientRect().bottom < 1;
-      if (away) {
-        node.style.width = node.offsetWidth + "px";
-        node.style.height = node.offsetHeight + "px";
-      } else {
-        node.style.width = "";
-        node.style.height = "";
-      }
-      float(away);
-    });
-    observer.observe(node);
     return () => {
       window.removeEventListener("storage", sync);
-      observer.disconnect();
       cancelAnimationFrame(scrollFrame.current);
     };
   }, [storageKey, legacyKey, day]);
@@ -245,52 +174,37 @@ export default function DirectoryBookmarks({
     return () => clearTimeout(timer);
   }, [message]);
   useEffect(() => {
-    if (!open && !dragging) return;
+    if (!dragging) return;
     function escape(e) {
       if (e.key !== "Escape" || e.isComposing || e.defaultPrevented) return;
       e.preventDefault();
-      if (drag.current) cancelDrag();
-      else {
-        setOpen(false);
-        toggle.current?.focus({ preventScroll: true });
-      }
+      cancelDrag();
     }
     document.addEventListener("keydown", escape);
     return () => document.removeEventListener("keydown", escape);
-  }, [open, dragging]);
-  function write(transform) {
+  }, [dragging]);
+  function write(next) {
     try {
-      const next = transform(read(storageKey, legacyKey, day));
-      localStorage.setItem(storageKey, JSON.stringify(next));
-      setMarks(next);
-      setNumbers([]);
+      // Preserve older, inactive entries from versions with a bookmark list.
+      const list = read(storageKey, legacyKey, day).filter(
+        (m) =>
+          (!mark || idOf(m) !== idOf(mark)) &&
+          (!next || idOf(m) !== idOf(next)),
+      );
+      if (next) list.unshift(next);
+      localStorage.setItem(storageKey, JSON.stringify(list));
+      setMark(list[0] ?? null);
       setError("");
-      return true;
+      say("");
     } catch {
       setError(tr("无法保存书签，请检查本机存储"));
-      return false;
     }
   }
   function save(line) {
     if (disabled) return;
-    if (!line) return say(tr("当前没有可添加的行"));
-    const mark = capture(line);
-    if (!mark) return;
-    selected.current = mark;
-    const grid = geometry();
-    const sameRow = new Set(
-      resolved.flatMap((m, i) =>
-        m && grid?.locate(m)?.line === line.line ? [idOf(marks[i])] : [],
-      ),
-    );
-    if (
-      write((list) => [
-        mark,
-        ...list.filter((m) => idOf(m) !== idOf(mark) && !sameRow.has(idOf(m))),
-      ])
-    )
-      say(tr("已添加书签") + " · " + label(mark.line));
-    refresh();
+    const next = line && capture(line);
+    if (!next) return say(tr("当前没有可添加的行"));
+    write(next);
   }
   function cancelDrag() {
     drag.current = null;
@@ -302,15 +216,16 @@ export default function DirectoryBookmarks({
     const current = drag.current;
     if (!current || current.pointer !== e.pointerId) return;
     current.y = Math.min(lowest(), Math.max(inset() + 1, e.clientY));
-    if (Math.abs(e.clientY - current.start) > 4) current.moved = true;
-    refresh();
+    if (Math.abs(e.clientY - current.start) > 4) {
+      current.moved = true;
+      setDragging(true);
+    }
+    if (current.moved) refresh();
   }
   function begin(e) {
     if (e.button !== 0 || drag.current || disabled) return;
-    if (innerWidth <= 740) setOpen(false);
     e.currentTarget.setPointerCapture(e.pointerId);
     drag.current = { pointer: e.pointerId, start: e.clientY, y: e.clientY };
-    setDragging(true);
     function tick() {
       const d = drag.current;
       if (!d) return;
@@ -325,64 +240,38 @@ export default function DirectoryBookmarks({
   function drop(e) {
     const d = drag.current;
     if (!d || d.pointer !== e.pointerId) return;
-    const line = d.moved ? point(e.clientY) : cursor;
+    const line = d.moved && point(e.clientY);
     cancelDrag();
     if (line) save(line);
+    else if (!d.moved && cursor.returning) jump(mark);
   }
-
-  function goBack() {
-    say("");
-    selected.current = null;
-    if (innerWidth <= 740) setOpen(false);
-    jump(back.origin, true);
-  }
+  const returning = cursor?.returning && !dragging;
+  const action = tr(returning ? "跳转书签" : "拖动箭头移动书签");
   return (
     <>
-      <div ref={toolbar} className="db-slot">
-        <div className={"db-tools" + (floating ? " db-floating" : "")}>
-          <button
-            type="button"
-            disabled={disabled}
-            title={tr("添加书签")}
-            aria-label={tr("添加书签")}
-            onClick={() => save(cursor || geometry()?.at(inset() + 1))}
-          >
-            <BookmarkPlus size={18} />
-            <span>{tr("添加书签")}</span>
-          </button>
-          {back && (
-            <button
-              type="button"
-              className="db-return"
-              title={tr("返回跳转前的位置")}
-              aria-label={tr("返回跳转前的位置")}
-              disabled={jumping}
-              onClick={goBack}
-            >
-              <Undo2 size={19} />
-            </button>
-          )}
-          <button
-            type="button"
-            ref={toggle}
-            aria-controls="directory-jumps"
-            aria-expanded={open}
-            title={tr(open ? "隐藏快捷跳转" : "快捷跳转")}
-            aria-label={tr(open ? "隐藏快捷跳转" : "快捷跳转")}
-            onClick={() => {
-              say("");
-              setOpen(!open);
-            }}
-          >
-            <Bookmark size={18} />
-            {!back && <span>{tr("快捷跳转")}</span>}
-            {marks.length > 0 && <small>{marks.length}</small>}
-          </button>
-        </div>
+      <div className="db-tools db-floating">
+        <button
+          type="button"
+          disabled={disabled || dragging}
+          title={tr("添加书签")}
+          aria-label={tr("添加书签")}
+          onClick={() => save(point(innerHeight / 2))}
+        >
+          <BookmarkPlus size={18} />
+        </button>
+        <button
+          type="button"
+          disabled={!mark || jumping || dragging}
+          title={tr("删除书签")}
+          aria-label={tr("删除书签")}
+          onClick={() => write(null)}
+        >
+          <BookmarkMinus size={18} />
+        </button>
       </div>
-      {cursor && !disabled && (
+      {mark && cursor && !jumping && (
         <>
-          {dragging && (
+          {dragging && cursor.line && (
             <div
               aria-hidden="true"
               className="db-guide"
@@ -396,15 +285,15 @@ export default function DirectoryBookmarks({
           )}
           <button
             type="button"
-            aria-keyshortcuts="ArrowUp ArrowDown Enter"
+            aria-keyshortcuts={returning ? "Enter" : "ArrowUp ArrowDown"}
             className={
               "db-arrow" +
-              (dragging ? " dragging" : "") +
-              (cursor.marked ? " marked" : "")
+              (returning ? " db-turn" : "") +
+              (dragging ? " dragging" : "")
             }
-            style={{ left: Math.max(0, cursor.left - 40), top: cursor.y }}
-            title={tr("拖动箭头到目标行，松开添加书签")}
-            aria-label={tr("添加书签") + " · " + label(cursor.line)}
+            style={{ left: cursor.x, top: cursor.y }}
+            title={action}
+            aria-label={action + " · " + label(cursor.line ?? mark.line)}
             onPointerDown={begin}
             onPointerMove={move}
             onPointerUp={drop}
@@ -413,27 +302,33 @@ export default function DirectoryBookmarks({
               if (drag.current) cancelDrag();
             }}
             onClick={(e) => {
-              if (e.detail === 0) save(cursor);
+              if (e.detail === 0 && returning) jump(mark);
             }}
             onKeyDown={(e) => {
-              if (!["ArrowUp", "ArrowDown"].includes(e.key)) return;
+              if (
+                returning ||
+                dragging ||
+                !["ArrowUp", "ArrowDown"].includes(e.key)
+              )
+                return;
               e.preventDefault();
-              const line = geometry()?.at(
-                e.key === "ArrowUp"
-                  ? cursor.top - 3
-                  : cursor.top + cursor.height + 3,
+              const line = geometry()?.byNumber(
+                cursor.line + (e.key === "ArrowUp" ? -1 : 1),
               );
               if (!line) return;
-              selected.current = line;
+              save(line);
               if (line.top < inset() || line.top + 40 > lowest())
                 window.scrollBy({
                   top: line.top - inset() - 6,
                   behavior: "instant",
                 });
-              refresh();
             }}
           >
-            <ArrowRight size={20} strokeWidth={3} />
+            {returning ? (
+              <Undo2 size={23} strokeWidth={2.5} />
+            ) : (
+              <ArrowRight size={20} strokeWidth={3} />
+            )}
             {dragging && <span>{label(cursor.line)}</span>}
           </button>
         </>
@@ -442,85 +337,6 @@ export default function DirectoryBookmarks({
         <div role="status" className="db-toast">
           {error || message}
         </div>
-      )}
-      {open && (
-        <aside
-          id="directory-jumps"
-          ref={panel}
-          className="db-panel"
-          aria-label={tr("快捷跳转")}
-        >
-          <div className="db-title">
-            <strong>{tr("快捷跳转")}</strong>
-            <button
-              type="button"
-              aria-label={tr("隐藏快捷跳转")}
-              onClick={() => {
-                setOpen(false);
-                toggle.current?.focus({ preventScroll: true });
-              }}
-            >
-              <X size={18} />
-            </button>
-          </div>
-          {!marks.length && <p>{tr("拖动箭头到目标行，松开添加书签")}</p>}
-          {marks.map((mark, i) => {
-            const active = back && idOf(back.destination) === idOf(mark);
-            return (
-              <div className="db-row" key={idOf(mark)}>
-                <button
-                  type="button"
-                  className={"db-jump" + (active ? " db-return" : "")}
-                  title={active ? tr("返回跳转前的位置") : undefined}
-                  disabled={jumping}
-                  onClick={() => {
-                    if (active) return goBack();
-                    say("");
-                    if (innerWidth <= 740) setOpen(false);
-                    selected.current = resolved[i] || null;
-                    jump(mark);
-                  }}
-                >
-                  <strong>
-                    {active && <Undo2 size={16} />}{" "}
-                    {label(numbers[i] ?? mark.line)}
-                  </strong>
-                  <small>
-                    {active
-                      ? tr("返回跳转前的位置")
-                      : mark.day
-                        ? "Day " + mark.day
-                        : tr("全部日期")}
-                    {!active &&
-                      (mark.query ||
-                        Object.keys(mark.filter).some(
-                          (k) => k !== "day" && mark.filter[k],
-                        )) &&
-                      " · " + tr("已筛选")}
-                  </small>
-                </button>
-                <button
-                  type="button"
-                  aria-label={tr("删除书签") + " " + label(mark.line)}
-                  onClick={(e) => {
-                    const next =
-                      e.currentTarget.parentElement.nextElementSibling?.querySelector(
-                        "button",
-                      ) || panel.current.querySelector(".db-title button");
-                    if (
-                      write((list) =>
-                        list.filter((m) => idOf(m) !== idOf(mark)),
-                      )
-                    )
-                      next.focus({ preventScroll: true });
-                  }}
-                >
-                  <Trash2 size={16} />
-                </button>
-              </div>
-            );
-          })}
-        </aside>
       )}
     </>
   );

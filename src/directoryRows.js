@@ -18,6 +18,7 @@ export function gridLines(layout, top, pitch, gap) {
     };
   }
   return {
+    byNumber: n => line(n - 1),
     at: (y) =>
       line(Math.max(0, Math.min(count - 1, Math.floor((y - top) / pitch)))),
     locate({ index, part }) {
@@ -69,6 +70,7 @@ export function directoryRows(root, layout) {
   return {
     left,
     width,
+    byNumber: n => lines[n - 1],
     at: (y) => lines.find((row) => row.top + row.height > y) ?? lines.at(-1),
     locate: ({ index, part }) => slots[index]?.[part] ?? slots[index]?.at(-1),
   };

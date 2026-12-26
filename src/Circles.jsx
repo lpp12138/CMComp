@@ -399,13 +399,6 @@ function useDirectoryPosition(key, results, paged, feed, jump, listDay, finishJu
       }
       pending.current = null;
       lastCard.current = null;
-      if (jump.restoreTop != null) {
-        if (feed.busy || feed.waiting) return;
-        window.scrollTo({top:jump.restoreTop,behavior:"instant"});
-        lastY.current = window.scrollY;
-        finishJump(true);
-        return;
-      }
       const index = results.findIndex(b => jump.webId
         ? String(b.webId) === jump.webId
         : String(b.id) === jump.id);
@@ -422,9 +415,7 @@ function useDirectoryPosition(key, results, paged, feed, jump, listDay, finishJu
       const alignLine = () => {
         const row = directoryRows(root.current, positionRef.current)?.locate({...jump,index});
         if (row) {
-          const relative = jump.relative ?? 6;
-          const delta = row.top - directoryInset() -
-            (relative + row.height > 0 ? relative : 0);
+          const delta = row.top - directoryInset() - 6;
           if (Math.abs(delta) > 0.5)
             window.scrollBy({ top: delta, behavior: "instant" });
           lastY.current = window.scrollY;
@@ -569,8 +560,6 @@ function Directory({
   const listDay = (online ? feed.day : filter.day) || 0;
   const legacyKey = eventKey("cmcomp.directory.bookmarks." + scope);
   const bookKey = legacyKey + (listDay ? ".day." + listDay : ".all");
-  const [origins, setOrigins] = useState({});
-  const back = origins[bookKey];
   const [missing, setMissing] = useState("");
   React.useEffect(() => {
     if (!missing) return;
@@ -580,7 +569,6 @@ function Directory({
   const { root, positionRef, count, show, shown, preserveLayout } =
     useDirectoryPosition(positionKey, results, paged, feed, jump, listDay, (ok) => {
       setMissing(ok || jump.day !== listDay ? "" : "missing");
-      if (ok && jump.day === listDay) setOrigins(prev => ({...prev, [bookKey]:jump.returnPoint || null}));
       setJump(null);
     });
   function bookmarkContext() {
@@ -601,23 +589,9 @@ function Directory({
       webId: record.webId == null ? undefined : String(record.webId),
     };
   }
-  function jumpTo(mark, returning = false) {
+  function jumpTo(mark) {
     if (jump || mark.day !== listDay) return;
     setMissing("");
-    // Keep only the most recent origin, in memory. Selecting a different
-    // bookmark replaces it. Returning never creates a second back link.
-    let returnPoint;
-    if (!returning) {
-      const inset = directoryInset();
-      const row = directoryRows(root.current, positionRef.current)?.at(inset + 1);
-      const origin = row && capture(row);
-      returnPoint = {
-        destination: mark,
-        origin: origin && row.top <= inset + 1
-          ? { ...origin, relative: row.top - inset }
-          : { restoreTop: window.scrollY, ...bookmarkContext() },
-      };
-    }
     if (online) {
       if (feed.keyword !== mark.query || feed.applied !== mark.query || feed.day !== mark.day) {
         feed.setKeyword(mark.query);
@@ -627,7 +601,7 @@ function Directory({
       onQuery?.(mark.query);
       change(mark.filter);
     }
-    setJump({...mark,returnPoint});
+    setJump(mark);
   }
   const [size, resize] = useState(
     () => localStorage["cmcomp.cards"] || "large",
@@ -819,7 +793,6 @@ function Directory({
           view={size + prCount}
           capture={capture}
           jump={jumpTo}
-          back={back}
           jumping={!!jump}
           disabled={!shown.length || !!jump}
         />

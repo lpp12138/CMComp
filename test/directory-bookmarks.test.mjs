@@ -77,68 +77,103 @@ test("bookmarks restore local filters, isolate workspaces and handle missing tar
     content: output.find((f) => f.isEntry).code,
   });
   const add = page.locator(".db-tools button").first();
-  const menu = page.locator(".db-tools button").last();
-  const first = page.locator(".db-jump").first();
-  // Drag the arrow using actual Chromium touch input, then tap the
-  // nonmodal quick list. No confirmation, details dialog or favorite write.
+  const del = page.locator(".db-tools button").last();
   const arrow = page.locator(".db-arrow");
-  await arrow.waitFor();
-  const start = await arrow.boundingBox();
+  const turn = arrow.locator(".lucide-undo-2");
+  const straight = arrow.locator(".lucide-arrow-right");
+  const saved = () =>
+    page.evaluate(() =>
+      JSON.parse(localStorage["cmcomp.directory.bookmarks.one.day.1"]),
+    );
+  await add.waitFor();
+  assert.equal(await arrow.count(), 0);
+  assert.ok(await del.isDisabled());
+  await page.evaluate(() => scrollTo(0, 900));
+  await add.tap();
+  await straight.waitFor();
+  const initial = await saved();
+  assert.equal(initial.length, 1);
+  const rect = await page
+    .locator('[data-cut-id="' + initial[0].id + '"]')
+    .first()
+    .boundingBox();
+  assert.ok(rect.y <= 360 && rect.y + rect.height >= 360, JSON.stringify(rect));
+  await arrow.tap();
+  assert.deepEqual(await saved(), initial);
+  await arrow.press("ArrowUp");
+  assert.equal((await saved())[0].line, initial[0].line - 1);
+  await page.waitForFunction(
+    () => document.querySelector(".db-arrow").getBoundingClientRect().top < 260,
+  );
+  await arrow.press("ArrowDown");
+  assert.deepEqual(await saved(), initial);
+  await page.waitForFunction(
+    () =>
+      document.querySelector(".db-arrow").getBoundingClientRect().top >= 260,
+  );
   const client = await page.context().newCDPSession(page);
-  const touch = (type, y) =>
-    client.send("Input.dispatchTouchEvent", {
-      type,
-      touchPoints: y == null ? [] : [{ x: start.x + 16, y }],
-    });
-  await touch("touchStart", start.y + 16);
-  await touch("touchMove", Math.min(610, start.y + 290));
-  await page.locator(".db-guide").waitFor();
-  await touch("touchEnd");
-  await menu.tap();
-  await first.waitFor();
-  assert.doesNotMatch(await first.innerText(), /Circle|西1|A[0-9]/);
-  const beforeTap = await page.evaluate(() => scrollY);
-  await first.tap();
-  assert.equal(await page.locator(".db-panel, dialog[open]").count(), 0);
-  await page.locator(".db-arrow").waitFor();
-  await page.locator(".db-tools .db-return").tap();
-  await page.locator(".db-tools .db-return").waitFor({ state: "hidden" });
-  assert.equal(await page.evaluate(() => scrollY), beforeTap);
-  await menu.tap();
-  await page.locator(".db-row button").last().tap();
-  await page.locator(".db-title button").tap();
+  async function drag(y) {
+    const start = await arrow.boundingBox();
+    const touch = (type, y) =>
+      client.send("Input.dispatchTouchEvent", {
+        type,
+        touchPoints: y == null ? [] : [{ x: start.x + 16, y }],
+      });
+    await touch("touchStart", start.y + 16);
+    await touch("touchMove", y);
+    await page.locator(".db-guide").waitFor();
+    await touch("touchEnd");
+    await straight.waitFor();
+  }
+  await drag(90);
+  const moved = await saved();
+  assert.equal(moved.length, 1);
+  assert.notEqual(moved[0].id, initial[0].id);
+  await page.evaluate(() => scrollBy(0, 1500));
+  await turn.waitFor();
+  await arrow.tap();
+  await straight.waitFor();
+  assert.ok(await page.evaluate(() => scrollY < 1500));
+  await page.evaluate(() => scrollBy(0, 1500));
+  await turn.waitFor();
+  const before = await page.evaluate(() => scrollY);
+  await drag(370);
+  assert.equal(await page.evaluate(() => scrollY), before);
+  const replaced = await saved();
+  assert.equal(replaced.length, 1);
+  assert.notEqual(replaced[0].id, moved[0].id);
   await page.evaluate(() => scrollTo(0, 0));
-  await page.waitForFunction(() => window.scrollY === 0);
+  await turn.waitFor();
+  await del.tap();
+  await arrow.waitFor({ state: "hidden" });
+  assert.deepEqual(await saved(), []);
+  assert.equal(await page.locator(".db-panel, dialog[open]").count(), 0);
   await add.click();
+  await straight.waitFor();
   await page.locator(".wc-view select").first().selectOption("list");
   await page.evaluate(() => change({ day: 2 }));
   await page.locator('[data-cut-id="b1"]').waitFor();
-  await menu.click();
-  assert.equal(await page.locator(".db-jump").count(), 0);
-  await menu.click();
+  assert.equal(await arrow.count(), 0);
   await add.click();
-  await menu.click();
-  assert.equal(await page.locator(".db-jump").count(), 1);
-  await page.locator(".db-jump").last().click();
-  await page.locator(".db-tools .db-return").waitFor();
+  await straight.waitFor();
+  const id = await page.evaluate(
+    () =>
+      JSON.parse(localStorage["cmcomp.directory.bookmarks.one.day.2"])[0].id,
+  );
   await page.evaluate(() => change({ day: 1 }));
   await page.locator('[data-cut-id="b0"] .dir-main').waitFor();
-  assert.equal(await page.locator(".db-return").count(), 0);
-  await menu.click();
-  assert.match(await first.innerText(), /Day 1/);
-  await page.locator(".db-row button").last().click();
+  await arrow.waitFor();
+  await del.click();
   await page.evaluate(() => change({ day: 2 }));
-  await page.locator(".db-tools .db-return").waitFor();
+  await arrow.waitFor();
   await page.evaluate(() => swap("two"));
-  await menu.click();
-  assert.equal(await page.locator(".db-jump").count(), 0);
-  await page.keyboard.press("Escape");
-  await page.evaluate(() => {
+  await arrow.waitFor({ state: "hidden" });
+  await page.evaluate((id) => {
     swap("one");
-    remove("b1");
-  });
-  await menu.click();
-  await first.click();
+    remove(id);
+  }, id);
+  await turn.waitFor();
+  await arrow.click();
   await page.getByText(/当前列表尚未加载到书签位置/).waitFor();
   // Older releases mixed dates under a single key. A deletion in the
   // migrated list must never restore an older entry or erase another day.
@@ -158,17 +193,16 @@ test("bookmarks restore local filters, isolate workspaces and handle missing tar
     );
     swap("old");
   });
-  await menu.click();
-  assert.equal(await page.locator(".db-jump").count(), 1);
-  assert.doesNotMatch(await first.innerText(), /Private|A32/);
-  await page.locator(".db-row button").last().click();
+  await turn.waitFor();
+  assert.doesNotMatch(await arrow.getAttribute("aria-label"), /Private|A32/);
+  await del.click();
+  await arrow.waitFor({ state: "hidden" });
   await page.evaluate(() => change({ day: 1 }));
-  await menu.click();
-  assert.match(await first.innerText(), /Day 1/);
+  await arrow.waitFor();
   await page.evaluate(() => change({ day: 2 }));
-  await menu.click();
-  assert.equal(await page.locator(".db-jump").count(), 0);
+  await arrow.waitFor({ state: "hidden" });
   await page.evaluate(() => swap("one"));
+  await turn.waitFor();
   await page.evaluate(() => {
     Storage.prototype.setItem = () => {
       throw new DOMException("full", "QuotaExceededError");
@@ -176,6 +210,5 @@ test("bookmarks restore local filters, isolate workspaces and handle missing tar
   });
   await add.click();
   await page.getByText(/无法保存书签/).waitFor();
-  await menu.click();
-  assert.equal(await page.locator(".db-jump").count(), 1);
+  await turn.waitFor();
 });
