@@ -4,7 +4,7 @@
 
 從 X 和 Bluesky 找到社團的品書，讓 AI 看圖列出商品與價格，再和朋友分頭採買。出發前，可以把攤位地圖和購買清單一起印出來，或在手機上存一份能搜尋的互動式地圖。
 
-[**開啟網頁版**](https://lpp12138.github.io/CMComp/)　·　[下載安裝檔](https://github.com/lpp12138/CMComp/releases/latest)　·　[新手圖解](docs/wiki/zh-Hant/Getting-Started.md)　·　[Wiki](https://github.com/lpp12138/CMComp/wiki/Home-zh-Hant)
+[**開啟網頁版**](https://lpp12138.github.io/CMComp/)　·　[下載安裝檔](https://github.com/lpp12138/CMComp/releases/latest)　·　[新手圖解](docs/wiki/zh-Hant/Getting-Started.md)　·　[Wiki](https://github.com/lpp12138/CMComp/wiki/Home-zh-Hant) · [MCP 連線指南](docs/wiki/zh-Hant/MCP.md)
 
 | 想做什麼 | 從這裡開始 |
 | --- | --- |

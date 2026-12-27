@@ -4,7 +4,7 @@
 
 X や Bluesky でお品書きを探し、AI で商品名と価格を読み取って、友達と手分けして買い物をしましょう。会場マップと買い物リストをまとめて印刷したり、検索できるマップをスマホに入れて持ち歩いたりできます。
 
-[**ウェブ版を開く**](https://lpp12138.github.io/CMComp/) · [アプリを入手](https://github.com/lpp12138/CMComp/releases/latest) · [図解 はじめての使い方](docs/wiki/ja/Getting-Started.md) · [日本語 Wiki](https://github.com/lpp12138/CMComp/wiki/Home-ja)
+[**ウェブ版を開く**](https://lpp12138.github.io/CMComp/) · [アプリを入手](https://github.com/lpp12138/CMComp/releases/latest) · [図解 はじめての使い方](docs/wiki/ja/Getting-Started.md) · [日本語 Wiki](https://github.com/lpp12138/CMComp/wiki/Home-ja) · [MCP 接続ガイド](docs/wiki/ja/MCP.md)
 
 | やりたいこと | できること |
 | --- | --- |

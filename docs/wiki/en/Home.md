@@ -12,6 +12,7 @@
 | Run a team with one Google spreadsheet | [Apps Script walkthrough](Apps-Script.md) |
 | Record a partial purchase at a booth | [Multiple items and expenses](Shopping.md) |
 | Ask for recommendations or read a menu | [Menu assistant](Assistant.md) |
+| Check your list with an external assistant | [MCP setup guide](MCP.md) |
 | Prepare for poor reception or move to another phone | [Offline access and backups](Offline.md) |
 
 ## Where does a request go?

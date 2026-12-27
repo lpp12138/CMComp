@@ -4,7 +4,7 @@
 
 Find circles’ menus on X and Bluesky, ask AI to read the prices, and split the shopping with friends. Before you go, print your booth map and shopping list together or save a searchable map for your phone.
 
-[**Open the web app**](https://lpp12138.github.io/CMComp/) · [Download the app](https://github.com/lpp12138/CMComp/releases/latest) · [Quick start](docs/wiki/en/Getting-Started.md) · [Wiki](https://github.com/lpp12138/CMComp/wiki/Home-en)
+[**Open the web app**](https://lpp12138.github.io/CMComp/) · [Download the app](https://github.com/lpp12138/CMComp/releases/latest) · [Quick start](docs/wiki/en/Getting-Started.md) · [Wiki](https://github.com/lpp12138/CMComp/wiki/Home-en) · [MCP setup guide](docs/wiki/en/MCP.md)
 
 | What would you like to do? | Start here |
 | --- | --- |
