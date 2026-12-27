@@ -142,8 +142,13 @@ test("circle cards open details before zooming either AB image and dismiss only 
   await sheet.waitFor({ state: "hidden" });
   await page.getByRole("button", { name: "品书库", exact: true }).click();
   await page.locator(".gallery .art img").click();
+  await sheet.waitFor();
+  assert.equal(await zoom.count(), 0);
+  assert.match(await sheet.locator(".detail").innerText(), /Blue Garden/);
+  await sheet.locator(".poster").click();
   await dismissInMargin();
-  assert.equal(await sheet.count(), 0);
+  await page.keyboard.press("Escape");
+  await sheet.waitFor({ state: "hidden" });
   await page
     .locator(".gallery .entry strong")
     .filter({ hasText: "Blue Garden" })

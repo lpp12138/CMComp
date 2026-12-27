@@ -81,6 +81,8 @@ export function changes(connection, personal) {
     auto.notes,
   );
   if (original.table.updates?.length) table.updates = original.table.updates;
+  if (original.table.priorities?.length)
+    table.priorities = original.table.priorities;
   // Team edits (including deletions) take precedence until the user
   // explicitly republishes their personal selection.
   const overrides = new Set(auto.overrides);

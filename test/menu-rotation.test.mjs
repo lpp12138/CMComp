@@ -127,7 +127,7 @@ test("Reader keeps the selected booth through rotation, slow loads and retry", a
     (card) => (card.parentElement.scrollTop = card.offsetTop),
   );
   await aligned();
-  await current.locator(".mr-poster").tap();
+  await current.locator(".mr-enlarge").tap();
   const zoom = page.locator(".mr-zoom[open]");
   const loaded = (alt) =>
     page.waitForFunction((alt) => {

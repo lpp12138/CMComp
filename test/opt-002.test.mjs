@@ -36,3 +36,10 @@ test("manual keeps the first desk occurrence after switching out of priority", (
     checkRoute("manual", via, first, second);
   }
 });
+
+test("team route ranks numbered priorities before distance and keeps the highest on a shared desk", () => {
+  const lower = { ...near, priority: 6 };
+  const middle = { ...far, priority: 3 };
+  checkRoute("priority", [lower, middle], middle, lower);
+  checkRoute("priority", [lower, middle, high], high, lower);
+});

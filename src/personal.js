@@ -5,7 +5,7 @@ import { boothGenre } from "./venueGenres.js";
 import { activeEvent, dayNumbers, carryFavorites } from "./events.js";
 import { migrateProgress, progressLabels } from "./progress.js";
 import { companyById, missingCompanyPlacement } from "./companies.js";
-// Personal records live entirely in this browser. Only the team client uses HTTP.
+import { mergePurchases } from "./personalSync.js";
 import { resolveSpace } from "./layout.js";
 import { socialLinks } from "./social.js";
 import { lookupCircle } from "./circle.js";
@@ -1080,7 +1080,12 @@ export async function personalApi(
       tx.onabort = () => reject(tx.error || Error("未能保存本地数据"));
       const records = tx.objectStore("workspace"),
         images = tx.objectStore("images");
-      const workspaces = restore && records.getAll();
+      // Event keys are strings. Array keys hold device sync baselines.
+      const workspaces =
+        restore && records.getAll(IDBKeyRange.upperBound([], true));
+      const syncing = path === "sync-purchases" && method === "POST";
+      const syncKey = syncing && ["purchases", event, data.scope];
+      const previous = syncing && records.get(syncKey);
       const get = records.get(event);
       get.onsuccess = () => {
         try {
@@ -1092,6 +1097,30 @@ export async function personalApi(
           };
           state.event = event;
           migratePersonalState(state);
+          if (syncing) {
+            if (!data.active()) throw Error("个人清单同步失败");
+            if (data.ack) {
+              if (previous.result?.revision === data.ack.revision - 1)
+                records.put(data.ack, syncKey);
+              result = { ok: true };
+              return;
+            }
+            result = mergePurchases(
+              state,
+              previous.result,
+              data.remote,
+              identity,
+              validBooth,
+              validateItem,
+              data.choice,
+            );
+            if (result.changed) {
+              validateAmounts(state.items);
+              records.put(state, event);
+            }
+            records.put(result.baseline, syncKey);
+            return;
+          }
           if (read && path === "following") return;
           if (read) {
             for (const id of mediaKeys(state)) {
@@ -1105,6 +1134,12 @@ export async function personalApi(
           }
           if (restore) {
             restoreImages(restore, state, workspaces.result, images, deleted);
+            // A local backup omitting a purchase is not a request to delete it
+            // remotely. Start a fresh merge for every identity in this event.
+            const prefix = ["purchases", event];
+            records.delete(
+              IDBKeyRange.bound(prefix, [...prefix, []], false, true),
+            );
             state = migratePersonalState(restore.state);
             result = { ok: true };
           } else if (path === "inherit") {
@@ -1153,6 +1188,8 @@ export async function personalApi(
   if (read && path === "following") return state;
   if (read)
     return path === "backup" ? backup(state, blobs) : render(state, blobs);
+  if (/^(items|booths|restore)(\/|$)/.test(path))
+    globalThis.window?.dispatchEvent?.(new CustomEvent("cmcomp-purchases", { detail: event }));
   if (result.imageId) return { imageUrl: objectUrl(result.imageId, data) };
   return result;
 }

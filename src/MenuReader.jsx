@@ -3,7 +3,6 @@ import { companyId, companyMapUrl } from "./companyArt.js";
 import { hasSeenMenu, loadMenuSeen, menuVersion } from "./menuSeen.js";
 import { locate } from "./layout.js";
 import { publicLink } from "./circle.js";
-import { usePreview } from "./ImagePreview.jsx";
 import { useMenuImage, cacheMenuImage } from "./menuCache.js";
 import { tr } from "./i18n.js";
 import React, {
@@ -23,6 +22,7 @@ import {
   LocateFixed,
   Plus,
   BookOpen,
+  ZoomIn,
 } from "lucide-react";
 import { fetchVisibleCuts, missingVisibleCut } from "./useVisibleCuts.js";
 import { socialDisplayLinks, socialLinks } from "./social.js";
@@ -45,7 +45,7 @@ function store(key, value) {
   }
 }
 
-function Picture({ src, alt, menu = false, side, recoveries, boothId }) {
+function Picture({ src, alt, menu = false, recoveries, boothId }) {
   const ref = useRef(null);
   const poster = useMenuImage(src, ref, menu);
   const [broken, fail] = useState(null);
@@ -64,7 +64,6 @@ function Picture({ src, alt, menu = false, side, recoveries, boothId }) {
     <img
       ref={ref}
       src={poster}
-      data-side={side}
       alt={alt}
       loading="lazy"
       decoding="async"
@@ -145,7 +144,6 @@ const Story = memo(function Story({
   enlarge,
   renderItems,
 }) {
-  const preview = usePreview();
   const cuts = [b.thumbnailUrl, b.secondThumbnailUrl].filter(Boolean);
   const hasMenuLink = publicLink(b.menuUrl);
 
@@ -187,30 +185,8 @@ const Story = memo(function Story({
         <button
           type="button"
           className={b.imageUrl ? "mr-poster" : "mr-cuts"}
-          onClick={(e) => {
-            if (b.imageUrl) enlarge(position);
-            else if (cuts.length)
-              preview(
-                b,
-                cuts,
-                Number(e.target.dataset.side) || 0,
-                b.corporate ? "企业头图" : "社团头图",
-              );
-            else onOpen(b);
-          }}
-          aria-label={
-            tr(
-              b.imageUrl
-                ? "放大品书"
-                : cuts.length
-                  ? b.corporate
-                    ? "放大企业头图"
-                    : "放大社团头图"
-                  : "查看摊位详情",
-            ) +
-            " " +
-            b.name
-          }
+          onClick={() => onOpen(b)}
+          aria-label={tr("查看摊位详情") + " " + b.name}
         >
           {b.imageUrl ? (
             <Picture
@@ -227,7 +203,6 @@ const Story = memo(function Story({
                   {cuts.map((url, i) => (
                     <Picture
                       src={url}
-                      side={i}
                       key={i}
                       alt={b.name + " 社团图 " + (i + 1)}
                     />
@@ -243,6 +218,17 @@ const Story = memo(function Story({
           {b.note && <p className="mr-note">{b.note}</p>}
           {b.description && <p>{b.description}</p>}
           <div className="mr-links">
+            {b.imageUrl && (
+              <button
+                type="button"
+                className="mr-enlarge"
+                onClick={() => enlarge(position)}
+                aria-label={tr("放大品书") + " " + b.name}
+              >
+                <ZoomIn />
+                放大品书
+              </button>
+            )}
             {hasMenuLink && (
               <a href={b.menuUrl} target="_blank" rel="noreferrer">
                 品书原帖
@@ -509,6 +495,7 @@ function Reader({ booths, storageKey, ...props }) {
         ".mr-space",
         ".mr-seen",
         ".mr-poster, .mr-cuts",
+        ".mr-enlarge",
         ".mr-browse",
         ".mr-actions > button:first-child",
         ".mr-actions > .primary",

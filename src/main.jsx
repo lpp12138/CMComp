@@ -1,7 +1,10 @@
 import { markInk } from "./markColor.js";
 import { discoveryProfile } from "./chatDiscovery.js";
 import { boothKey } from "./tables.js";
-import { teamInvitation } from "./teamEndpoint.js";
+import { isTeamRecovery, takeRecoveryLink, teamInvitation, teamRecovery } from "./teamEndpoint.js";
+import { usePersonalSync } from "./usePersonalSync.js";
+import { CopyRecovery, RecoveryFields } from "./TeamRecovery.jsx";
+import { enablePersonalSync } from "./personalSync.js";
 import { boothHall, hallForSave } from "./boothHall.js";
 import { BoothSearchInput } from "./BoothSearchInput.jsx";
 import { bindAndroidBack } from "./androidBack.js";
@@ -159,7 +162,7 @@ const emptyAliases = [];
 const modeKey = eventKey("cmcomp.mode");
 const shortcut = new URLSearchParams(location.search).get("open");
 function getSession() {
-  if (gasInvite || (shortcut === "menus" && !invite)) return local;
+  if (recovery || gasInvite || (shortcut === "menus" && !invite)) return local;
   return localStorage[modeKey] === "personal"
     ? local
     : localStorage[key] || local;
@@ -175,6 +178,7 @@ const pages = [
   "打印地图",
 ];
 const key = eventKey("cmcomp.token");
+let recovery = takeRecoveryLink();
 let gasInvite = takeGasInvite();
 const invite = new URLSearchParams(location.search).get("join");
 function CircleEdit({ b, onEdit }) {
@@ -230,7 +234,7 @@ function Field({ label, name, type = "text", value, ...props }) {
     </label>
   );
 }
-function JoinFields({ repair }) {
+function JoinFields({ repair, restore }) {
   const [value, change] = useState(invite || "");
   const [server, configure] = useState(
     (invite && new URLSearchParams(location.search).get("server")) ||
@@ -246,7 +250,16 @@ function JoinFields({ repair }) {
     <>
       <label>
         {tr("邀请链接或邀请码")}
-        <input name="code" value={value} onChange={(e) => change(e.target.value)} />
+        <input
+          name="code"
+          value={value}
+          autoComplete="off"
+          onChange={(e) => {
+            const text = e.target.value;
+            if (isTeamRecovery(text)) restore(text);
+            else change(text);
+          }}
+        />
       </label>
       {problem && <small role="alert">{tr(problem)}</small>}
       <Field name="nickname" label="你的昵称" />
@@ -417,7 +430,7 @@ function App() {
   const [team, setTeam] = useState(null),
     [token, session] = useState(getSession),
     [modal, show] = useState(
-      gasInvite ? "连接 Google 表格" : invite ? "加入队伍" : "",
+      recovery ? "恢复个人身份" : gasInvite ? "连接 Google 表格" : invite ? "加入队伍" : "",
     ),
     [page, go] = useState(
       invite
@@ -460,6 +473,7 @@ function App() {
     [remainingOnly, setRemainingOnly] = useState(false),
     [mine, personal] = useState(false),
     [notice, tell] = useState("");
+  const [sessionRevision, refreshSession] = useState(0);
   const version = useRef(0),
     dialog = useRef(null);
   useEffect(() => {
@@ -474,6 +488,7 @@ function App() {
       setTeam(null);
       gitMode(false);
       session(getSession());
+      refreshSession(n => n+1);
       change(0);
       open("");
     }
@@ -706,6 +721,7 @@ function App() {
   );
   const currentPersonal = useRef(null);
   currentPersonal.current = isLocal ? load : null;
+  const privateList = usePersonalSync(currentPersonal);
   const favorites = useFavoriteSync({
     booths: workspace.booths,
     event: activeEvent(),
@@ -1306,7 +1322,26 @@ function App() {
       </div>
     );
   }
+  function restoreIdentity(text) {
+    recovery = text;
+    open("恢复个人身份");
+  }
+  const pendingRecovery = useRef("");
+  useEffect(() => {
+    function onHashChange() {
+      const link = takeRecoveryLink();
+      if (link) pendingRecovery.current = link;
+      if (pendingRecovery.current && !busy && !modal && !viewGit) {
+        restoreIdentity(pendingRecovery.current);
+        pendingRecovery.current = "";
+      }
+    }
+    if (pendingRecovery.current) onHashChange();
+    window.addEventListener("hashchange", onHashChange);
+    return () => window.removeEventListener("hashchange", onHashChange);
+  }, [modal, busy, viewGit]);
   function open(m) {
+    if (modal === "恢复个人身份" && m !== modal) recovery = "";
     if (modal === "连接 Google 表格" && m !== modal) gasInvite = "";
     dialogVersion.current++;
     edited.current = false;
@@ -1430,6 +1465,7 @@ function App() {
   function logout() {
     version.current++;
     localStorage.removeItem(key);
+    localStorage.removeItem(eventKey("cmcomp.personalSync"));
     session(local);
     localStorage[modeKey] = "personal";
     setTeam(null);
@@ -1471,7 +1507,7 @@ function App() {
         clearInterval(timer);
       }
     };
-  }, [token, root, viewGit]);
+  }, [token, root, viewGit, sessionRevision]);
   const previousModal = useRef("");
   useEffect(() => {
     const node = dialog.current;
@@ -1593,24 +1629,20 @@ function App() {
         (!canBuy || !["添加摊位", "添加物品", "编辑物品"].includes(modal))
       )
         return;
-      if (["创建队伍", "加入队伍"].includes(modal)) {
-        if (
-          modal === "加入队伍" &&
-          !data.resume &&
-          (!data.code.trim() || !data.nickname.trim())
-        )
-          throw Error("请输入邀请码和昵称");
+      if (["创建队伍", "加入队伍", "恢复个人身份"].includes(modal)) {
+        const restore = modal === "恢复个人身份" ? teamRecovery(data.resume) : null;
         if (modal === "加入队伍") {
+          if (!data.code.trim() || !data.nickname.trim())
+            throw Error("请输入邀请码和昵称");
           const parsed = teamInvitation(data.code);
-          if (parsed.server && data.resume) throw Error("恢复身份前请清空邀请链接。");
           data.code = parsed.code;
           data.server = parsed.server || data.server;
           if (!data.server?.trim()) throw Error("请粘贴邀请链接，或在进阶设置填写服务器网址。");
         }
-        const root = normalizeServer(data.server);
+        const root = normalizeServer(restore?.server || data.server);
         delete data.server;
-        const r = data.resume
-          ? { token: data.resume.trim() }
+        const r = restore
+          ? { token: restore.token }
           : await request(
               modal === "创建队伍" ? "teams" : "join",
               "POST",
@@ -1619,9 +1651,18 @@ function App() {
               root,
             );
         const joined = await request("team", "GET", undefined, r.token, root);
+        if (!sameDialog()) return;
+        if (restore && (!joined?.me?.id || !joined.id ||
+            !Array.isArray(joined.members) || !joined.members.some(m => m?.id === joined.me.id) ||
+            !Array.isArray(joined.booths) || !Array.isArray(joined.items) ||
+            !Object.hasOwn(events, joined.event)))
+          throw Error("该网址没有可用的队伍服务");
+        version.current++;
         const targetEvent = Object.hasOwn(events, joined.event)
           ? joined.event
           : activeEvent();
+        if (restore)
+          enablePersonalSync(targetEvent, root, r.token, !!data.syncPersonal);
         if (targetEvent !== activeEvent()) {
           localStorage[eventKey("cmcomp.server", targetEvent)] = root;
           localStorage[eventKey("cmcomp.mode", targetEvent)] = "team";
@@ -1924,6 +1965,7 @@ function App() {
     "连接 GitHub",
     "创建队伍",
     "加入队伍",
+    "恢复个人身份",
     "添加摊位",
     "编辑摊位",
     "编辑物品",
@@ -2367,7 +2409,7 @@ function App() {
               />
             ) : page === 6 ? (
               <TeamDirectory
-                key={t.id + ":" + day}
+                key={JSON.stringify([t.event, t.id, t.me.id, day])}
                 team={t}
                 day={day}
                 rows={todays}
@@ -2377,6 +2419,12 @@ function App() {
                 onLocate={showOnMap}
                 readOnly={!canBuy}
                 renderProgress={progressControl}
+                onPriority={
+                  !busy && sharingList.canProgress
+                    ? (v, priorityOverride) =>
+                        mutate("booths/" + v.id, "PATCH", { priorityOverride })
+                    : undefined
+                }
                 renderItems={(v) => (
                   <div>
                     {entries.get(v.id)?.length > 1 && (
@@ -2706,7 +2754,7 @@ function App() {
                               className="flat row"
                               onClick={() => active(v.id)}
                             >
-                              <Art b={v} menu={page === 1} />
+                              <Art b={v} menu={page === 1} details={page === 1} />
                               <div className="grow">
                                 <strong>{v.name}</strong>
                                 <div className="meta">
@@ -3232,6 +3280,14 @@ function App() {
                     进入上次的队伍
                   </button>
                 )}
+                {localStorage[key] && !git && (
+                  <CopyRecovery
+                    event={activeEvent()}
+                    token={localStorage[key]}
+                    run={run}
+                    privateList={privateList}
+                  />
+                )}
                 <button type="button" onClick={() => open("创建队伍")}>
                   <Plus />
                   创建队伍
@@ -3239,6 +3295,9 @@ function App() {
                 <button type="button" onClick={() => open("加入队伍")}>
                   <UserPlus />
                   加入队伍
+                </button>
+                <button type="button" onClick={() => restoreIdentity("")}>
+                  恢复个人身份
                 </button>
                 <small>
                   {tr("当前服务")}{" · "}
@@ -3269,6 +3328,7 @@ function App() {
                 </small>
               </>
             )}
+            {modal === "恢复个人身份" && <RecoveryFields initial={recovery} />}
             {["创建队伍", "加入队伍"].includes(modal) && (
               <>
                 {modal === "创建队伍" ? (
@@ -3291,18 +3351,12 @@ function App() {
                     <Field name="nickname" label="你的昵称" required />
                   </>
                 ) : (
-                  <JoinFields repair={offline === "https"} />
+                  <JoinFields repair={offline === "https"} restore={restoreIdentity} />
                 )}
                 {modal === "加入队伍" && (
-                  <details>
-                    <summary>已有成员身份？跨设备恢复</summary>
-                    <Field
-                      name="resume"
-                      type="password"
-                      label="仅填写个人恢复码即可"
-                      autoComplete="off"
-                    />
-                  </details>
+                  <button type="button" onClick={() => restoreIdentity("")}>
+                    恢复个人身份
+                  </button>
                 )}
                 <button
                   type="button"
@@ -3348,18 +3402,16 @@ function App() {
                     }
                   >
                     <Copy />
-                    复制链接
+                    复制邀请链接
                   </button>
                 </div>
                 <small>
                   本机地址仅限本机使用。远程队友需通过同一台可访问的服务器加入。
                 </small>
                 <p>队员 · {t.members.map((m) => m.name).join("、")}</p>
+                <CopyRecovery event={t.event} token={token} run={run} privateList={privateList} />
                 <details>
-                  <summary>跨设备恢复成员身份</summary>
-                  <p>
-                    请私下保存个人恢复码。换设备或迁移后在「加入队伍」中使用，勿分享给队友。
-                  </p>
+                  <summary>个人恢复码</summary>
                   <input
                     aria-label="个人恢复码"
                     value={token || ""}
@@ -3389,8 +3441,12 @@ function App() {
                       )
                     )
                       run(async () => {
-                        const pending = await sharingList.forgetServer?.();
-                        logout();
+                        let pending;
+                        try {
+                          pending = await sharingList.forgetServer?.();
+                        } finally {
+                          logout();
+                        }
                         if (pending)
                           notify("离线 · " + pending + " 项更改待同步", "info");
                       });
@@ -3956,7 +4012,7 @@ function App() {
                     ? offerShare
                       ? "保存到个人清单"
                       : "全部添加到清单"
-                    : modal.includes("队伍") || modal === "连接 GitHub"
+                    : modal.includes("队伍") || modal === "恢复个人身份" || modal === "连接 GitHub"
                       ? tr(modal)
                       : "保存"}
               </button>

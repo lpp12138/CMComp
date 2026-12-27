@@ -42,6 +42,9 @@ jobs:
       - shell: bash
         run: |
           docker build --target combined --build-arg VITE_RELEASE_TAG -t "cmcomp:$VERSION" .
+          docker run --rm --network none \
+            -v "$PWD/test/server-upgrade.test.mjs:/app/test/server-upgrade.test.mjs:ro" \
+            "cmcomp:$VERSION" node --test test/server-upgrade.test.mjs
           docker save "cmcomp:$VERSION" | gzip > CMComp-linux-amd64.tar.gz
       - uses: actions/upload-artifact@v7
         with:

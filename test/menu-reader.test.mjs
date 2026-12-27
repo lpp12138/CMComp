@@ -97,7 +97,14 @@ test("Adding items from a zoomed menu keeps the correct booth and scale on mobil
   assert.ok(
     (await cards.nth(1).boundingBox()).y > (await cards.first().boundingBox()).y,
   );
-  await page.locator(".mr-poster").first().tap();
+  await cards.first().locator(".mr-poster img").tap();
+  const sheet = page.locator("dialog.booth-sheet[open]");
+  await sheet.waitFor();
+  assert.match(await sheet.locator(".detail").innerText(), /Circle a/);
+  assert.equal(await page.locator(".mr-zoom[open]").count(), 0);
+  await page.keyboard.press("Escape");
+  await sheet.waitFor({ state: "hidden" });
+  await cards.first().locator(".mr-enlarge").tap();
   const zoom = page.locator(".mr-zoom[open]");
   await zoom.locator(".mr-zoom-bar button").nth(4).tap();
   await zoom.locator(".mr-zoom-bar button").nth(1).tap();

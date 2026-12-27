@@ -254,9 +254,19 @@ function fallback({ path, data, id }) {
 function reduce(state, action) {
   const { path, method, data } = action;
   if (path === "share") {
+    const old = state.shares?.find(
+      (s) => s.memberId === state.me.id && s.source === data.source,
+    );
+    function refreshColor(b) {
+      if (!b) return;
+      const colors = state.shares.filter((s) => s.boothId === b.id && s.color);
+      b.color = colors.length ? Math.min(...colors.map((s) => s.color)) : 0;
+      b.priority = b.priorityOverride ?? b.color;
+    }
     state.shares = (state.shares || []).filter(
       (s) => s.memberId !== state.me.id || s.source !== data.source,
     );
+    if (old) refreshColor(state.booths.find((b) => b.id === old.boothId));
     const prior = new Map();
     state.items = state.items.filter((i) => {
       if (i.requesterId !== state.me.id || i.source !== data.source)
@@ -273,7 +283,9 @@ function reduce(state, action) {
         boothId: b.id,
         memberId: state.me.id,
         source: data.source,
+        color: data.booth.color || 0,
       });
+      refreshColor(b);
       state.items.push(
         ...data.items.map((i) => ({
           ...i,
@@ -309,6 +321,9 @@ function reduce(state, action) {
         row,
         data,
         data.progress ? { progressBy: state.me.name } : null,
+        Object.hasOwn(data, "priorityOverride")
+          ? { priority: data.priorityOverride ?? row.color ?? 0 }
+          : null,
       );
   }
 }
@@ -349,6 +364,9 @@ export function createServerBoard({
           { ...data, operationId: id },
           confirmed,
         );
+        if (method === "PATCH" && Object.hasOwn(data, "priorityOverride") &&
+            Object.hasOwn(data, "expectedPriority") && !Object.hasOwn(value, "priorityOverride"))
+          throw Object.assign(Error("请升级队伍服务器以设置优先级"), { status: 409 });
         if (id === current?.id) result = value;
         // Only advance our next edit to the version returned by this write.
         // Replaying a receipt must never pick up a teammate's later version.

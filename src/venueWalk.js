@@ -256,7 +256,12 @@ const same = (a, b) => a.id === b.id || (a.code && a.code === b.code);
 // Keep the selected point's identity for navigation, but list every booth
 // sharing this stop in input order. Never annotate the shared desk objects.
 function mergeStop(first, next, prioritize = false) {
-  const selected = prioritize && next.priority && !first.priority ? next : first;
+  const selected =
+    prioritize &&
+    next.priority &&
+    (!first.priority || next.priority < first.priority)
+      ? next
+      : first;
   if (!first.code) return selected;
   const names = new Set(first.names ?? [first.name]);
   for (const name of next.names ?? [next.name]) names.add(name);
@@ -481,7 +486,7 @@ export function itinerary({
     const score = (p) =>
       span(p, from) +
       Math.abs(from.floor - p.floor) * 50 +
-      (mode === "priority" && p.priority ? -100000 : 0) +
+      (mode === "priority" && p.priority ? (p.priority - 19) * 100000 : 0) +
       (mode === "halls" && p.group !== from.group
         ? p.group === end.group ? 200000 : 100000
         : 0);

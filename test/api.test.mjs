@@ -348,6 +348,7 @@ test('offline share remaps provisional booth and item IDs before replaying depen
   online = false
   const booth = {
     name: '双摊',
+    color: 5,
     day: 1,
     hall: '东1',
     space: 'A-03ab',
@@ -364,6 +365,9 @@ test('offline share remaps provisional booth and item IDs before replaying depen
   )
   const preview = await board.get()
   const boothId = preview.booths[0].id
+  assert.equal(preview.booths[0].priority, 5)
+  await board.send(newAction('booths/' + boothId, 'PATCH', { priorityOverride: 3 }))
+  assert.equal((await board.get()).booths[0].priority, 3)
   await board.send(newAction('booths/' + boothId, 'PATCH', { progress: 'queued' }))
   await board.send(newAction('items/' + preview.items[0].id, 'PATCH', { quantity: 3 }))
   await board.send(
@@ -391,6 +395,8 @@ test('offline share remaps provisional booth and item IDs before replaying depen
   assert.deepEqual(warnings, [])
   assert.equal(synced.booths.length, 1)
   assert.equal(synced.booths[0].id, other.id)
+  assert.equal(synced.booths[0].priority, 3)
+  assert.equal(synced.booths[0].color, 5)
   assert.equal(synced.booths[0].progress, 'queued')
   assert.equal(synced.booths[0].thumbnailUrl, booth.thumbnailUrl)
   assert.equal(synced.booths[0].secondThumbnailUrl, booth.secondThumbnailUrl)
@@ -575,4 +581,35 @@ test('a teammate can recover a shared company map ID after a server restart', as
   assert.equal(booths.length, 1)
   assert.equal(withCompanyArt(booths[0]).corporate, true)
   assert.equal(withCompanyArt(booths[0]).boothId, '987')
+})
+
+test('team priority follows the lowest shared Circle color until overridden or reset', async (t) => {
+  const { api, a, b, restart } = await setup(t)
+  const share = (token, color) => api(token, 'POST', 'share', {
+    event: 'C110', source: 'local', items: [],
+    booth: { name: 'Demo', hall: '东1', space: 'A01', color },
+  })
+  const { id } = await share(a, 8)
+  const path = 'booths/' + id
+  const read = async () => (await api(b, 'GET', 'team')).booths[0]
+  assert.equal((await read()).priority, 8)
+  await share(b, 2)
+  assert.equal((await read()).priority, 2)
+  await api(a, 'PATCH', path, { priorityOverride: 19 }, 400)
+  await api(a, 'PATCH', path, { priorityOverride: 2.5 }, 400)
+  await api(a, 'PATCH', path, { priorityOverride: 16 })
+  await share(b, 4)
+  await restart()
+  const saved = await read()
+  assert.equal(saved.priority, 16)
+  assert.equal(saved.color, 4)
+  assert.equal(saved.progressAt, '')
+  await api(b, 'PATCH', path, { expectedPriority: null, priorityOverride: 7 }, 409)
+  assert.equal((await read()).priority, 16)
+  assert.equal((await api(b, 'PATCH', path, { expectedPriority: 16, priorityOverride: 0 })).priority, 0)
+  assert.equal((await api(b, 'PATCH', path, { priorityOverride: null })).priority, 4)
+  await api(b, 'POST', 'share', { event: 'C110', source: 'local', remove: true })
+  assert.equal((await read()).priority, 8)
+  await share(a, 0)
+  assert.equal((await read()).priority, 0)
 })

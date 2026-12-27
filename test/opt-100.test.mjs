@@ -4,7 +4,8 @@ import test from "node:test";
 
 const main = readFileSync(new URL("../src/main.jsx", import.meta.url), "utf8");
 const start = main.indexOf("useEffect(", main.indexOf("const refreshing ="));
-const end = main.indexOf("}, [token, root, viewGit]);", start);
+const dependencies = "}, [token, root, viewGit, sessionRevision]);";
+const end = main.indexOf(dependencies, start);
 assert.ok(start >= 0 && end > start);
 
 function mount({ isLocal = false, viewGit = false, token = "session" } = {}) {
@@ -15,7 +16,7 @@ function mount({ isLocal = false, viewGit = false, token = "session" } = {}) {
   const reads = [];
   const scope = {
     window, document, refreshing, isLocal, viewGit, token,
-    root: "", version: { current: 0 },
+    root: "", sessionRevision: 0, version: { current: 0 },
     useEffect: (setup) => setup(),
     setInterval(fn, delay) {
       assert.equal(delay, 8000);
@@ -26,7 +27,7 @@ function mount({ isLocal = false, viewGit = false, token = "session" } = {}) {
     load: () => new Promise((resolve) => reads.push(resolve)),
   };
   const cleanup = Function(...Object.keys(scope),
-    "return " + main.slice(start, end) + "}, [token, root, viewGit]);"
+    "return " + main.slice(start, end + dependencies.length)
   )(...Object.values(scope));
   return {
     reads, timers, refreshing, document, cleanup,

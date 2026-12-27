@@ -4,7 +4,7 @@ import { useMenuImage } from "./menuCache.js";
 import React, { useState, useRef } from "react";
 import { swatches } from "./circle.js";
 
-export function Art({ b, menu = false, standalone = false }) {
+export function Art({ b, menu = false, standalone = false, details = false }) {
   const preview = usePreview();
   const [broken, hide] = useState(() => new Set());
   const cut =
@@ -18,7 +18,7 @@ export function Art({ b, menu = false, standalone = false }) {
   const second = useMenuImage(urls[1], ref, false);
   const cutLabel = b.corporate ? "企业头图" : "社团头图";
   const zoomLabel = b.corporate ? "放大企业头图" : "放大社团头图";
-  const opensDetails = cut && !standalone;
+  const opensDetails = !standalone && (details || cut);
   const label =
     tr(opensDetails ? "查看摊位详情" : cut ? zoomLabel : "放大品书") +
     " · " +
