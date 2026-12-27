@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { once } from 'node:events'
-import { mkdtempSync, rmSync } from 'node:fs'
+import { copyFileSync, mkdtempSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { createApp } from '../server.mjs'
@@ -13,8 +13,9 @@ async function fixture(t) {
     server.closeAllConnections()
     await new Promise((resolve) => server.close(resolve))
   }
-  async function start() {
+  async function start(beforeOpen) {
     if (server) await close()
+    beforeOpen?.(join(dir, 'cmcomp.sqlite'), join(dir, 'snapshot.sqlite'))
     server = createApp(dir, { CMCOMP_MODE: 'team' }).listen(0, '127.0.0.1')
     await once(server, 'listening')
   }
@@ -88,6 +89,47 @@ test('concurrent devices cannot silently overwrite changes, including deletes', 
   assert.deepEqual(await api(token, 'personal', { ...empty, revision: 1 }), cleared)
   await api(token, 'personal', saved, 409)
   assert.deepEqual(await api(token, 'personal'), cleared)
+})
+
+test('a restored server cannot accept an in-flight write against a reused revision', async (t) => {
+  const { api, token, start, url } = await fixture(t)
+  async function read(path) {
+    const response = await fetch(url(path), {
+      headers: { Authorization: 'Bearer ' + token, Origin: 'http://localhost:4317' },
+    })
+    assert.equal(response.status, 200)
+    const instance = response.headers.get('X-CMComp-Instance')
+    const body = await response.json()
+    if (path === 'team') {
+      assert.equal(instance, null)
+      return
+    }
+    assert.ok(instance)
+    assert.equal(response.headers.get('Access-Control-Allow-Origin'), 'http://localhost:4317')
+    assert.equal(response.headers.get('Access-Control-Expose-Headers'), 'X-CMComp-Instance')
+    return { instance, body }
+  }
+  await read('team')
+  const plan = { ...list, items: [{ ...item, quantity: 3, purchased: 0 }] }
+  await api(token, 'personal', plan)
+  await start((db, snapshot) => copyFileSync(db, snapshot))
+  await api(token, 'personal', { ...plan, revision: 1 })
+  const { instance } = await read('personal')
+  const conditional = 'personal?revision=2&instance=' + instance
+  assert.deepEqual(await read(conditional), { instance, body: { revision: 2 } })
+  await start((db, snapshot) => copyFileSync(snapshot, db))
+  const bought = await api(token, 'personal', {
+    ...plan, revision: 1, items: [{ ...item, quantity: 3, purchased: 2 }],
+  })
+  assert.equal(bought.revision, 2)
+  const restored = await read(conditional)
+  assert.notEqual(restored.instance, instance)
+  assert.deepEqual(restored.body, bought)
+  const stale = { ...plan, revision: 2, instance, items: [{ ...item, quantity: 1, purchased: 0 }] }
+  assert.equal((await api(token, 'personal', stale, 409)).reason, 'revision_conflict')
+  assert.deepEqual(await api(token, 'personal'), bought)
+  assert.deepEqual(await api(token, 'personal', { ...bought, instance: restored.instance }),
+    { ...bought, revision: 3 })
 })
 
 test('personal list validation rejects malformed, duplicate, unlinked and out-of-event data atomically', async (t) => {

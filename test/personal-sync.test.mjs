@@ -107,13 +107,15 @@ test("losing the first POST receipt does not undo a subsequent offline removal",
 test("a divergent backup requires an explicit choice and leaves the original intact", async () => {
   await merge(4, [book]);
   await api("items/book", "PATCH", { quantity: 4 });
-  await assert.rejects(merge(1, [book], "second"), {
-    code: "PURCHASE_CONFLICT",
+  let conflicts;
+  await assert.rejects(merge(1, [book], "second"), (err) => {
+    conflicts = err.conflicts;
+    return err.code === "PURCHASE_CONFLICT";
   });
   assert.equal((await api("team")).items[0].quantity, 4);
   const keep = await api("sync-purchases", "POST", {
     scope: "second",
-    choice: "local",
+    choice: { side: "local", conflicts },
     active: () => true,
     remote: { revision: 1, items: [book], booths: [booth] },
   });
@@ -144,3 +146,40 @@ test("private sync never serializes nested values from imported optional fields"
   await api("items/book", "PATCH", { bundle: { privateNote: "local only" } });
   await assert.rejects(merge(1, [book]), /个人清单同步失败/);
 });
+
+for (const buyingLocal of [false, true]) {
+  test(`reducing 3 to 1 conflicts with 2 bought on the ${buyingLocal ? "device" : "server"}`, async () => {
+    const plan = { ...book, quantity: 3 };
+    const reduced = { ...plan, quantity: 1 };
+    const bought = { ...plan, purchased: 2 };
+    await merge(1, [plan]);
+    await api(
+      "items/book",
+      "PATCH",
+      buyingLocal ? { purchased: 2 } : { quantity: 1 },
+    );
+    const remote = buyingLocal ? reduced : bought;
+    const original = (await api("team")).items;
+    let conflicts;
+    await assert.rejects(merge(2, [remote]), (err) => {
+      conflicts = err.conflicts;
+      return err.code === "PURCHASE_CONFLICT";
+    });
+    assert.deepEqual((await api("team")).items, original);
+    await assert.rejects(merge(2, [remote]), { code: "PURCHASE_CONFLICT" });
+    const resolve = (row) =>
+      api("sync-purchases", "POST", {
+        scope: "a",
+        active: () => true,
+        choice: { side: buyingLocal ? "local" : "server", conflicts },
+        remote: { revision: 2, items: [row], booths: [booth] },
+      });
+    await assert.rejects(resolve({ ...remote, price: 900 }), {
+      code: "PURCHASE_CONFLICT",
+    });
+    const result = await resolve(remote);
+    assert.deepEqual(result.items, [bought]);
+    if (buyingLocal) assert.deepEqual(result.upload.items, [bought]);
+    else assert.equal(result.upload, null);
+  });
+}

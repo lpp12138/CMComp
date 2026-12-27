@@ -59,6 +59,89 @@ export function RecoveryFields({ initial }) {
   );
 }
 
+function purchaseSummary(item, other) {
+  if (!item) return tr("物品已删除");
+  const details = [
+    item.name,
+    `${tr("数量")} ${item.quantity} ${tr("· 已购")} ${item.purchased ?? 0}`,
+  ];
+  if (item.price !== other?.price) details.push(`${tr("单价")} ¥${item.price}`);
+  if (item.limit !== other?.limit)
+    details.push(`${tr("限购数量")} ${item.limit ?? "—"}`);
+  if (item.bundle !== other?.bundle)
+    details.push(`${tr("套装说明")} ${item.bundle || "—"}`);
+  return details.join(" · ");
+}
+
+function PurchaseConflicts({ privateList }) {
+  const { conflicts } = privateList;
+  const [review, setReview] = useState(null);
+  const sides = review?.conflicts === conflicts ? review.sides : [];
+  function choose(selection) {
+    const reduces = conflicts.some((row, i) => {
+      const side = selection[i];
+      const opposite = side === "local" ? "server" : "local";
+      return (row[side]?.purchased ?? 0) < (row[opposite]?.purchased ?? 0);
+    });
+    if (
+      reduces &&
+      !window.confirm(
+        tr("此选择会减少已购数量，可能导致重复购买。仍要继续吗？"),
+      )
+    )
+      return;
+    privateList.choose(selection);
+  }
+  const multiple = conflicts.length > 1;
+  return (
+    <>
+      {conflicts.map((row, i) => (
+        <div key={row.id}>
+          {["local", "server"].map((side) => (
+            <label key={side} className="check">
+              {multiple && (
+                <input
+                  type="radio"
+                  name={"purchase-conflict-" + i}
+                  checked={sides[i] === side}
+                  onChange={() => {
+                    const next = [...sides];
+                    next[i] = side;
+                    setReview({ conflicts, sides: next });
+                  }}
+                />
+              )}
+              {side === "local" ? tr("本机") : tr("服务器")} ·{" "}
+              {purchaseSummary(
+                row[side],
+                side === "local" ? row.server : row.local,
+              )}
+            </label>
+          ))}
+        </div>
+      ))}
+      {multiple ? (
+        <button
+          type="button"
+          disabled={!conflicts.every((_, i) => sides[i])}
+          onClick={() => choose(sides)}
+        >
+          {tr("确认所选记录")}
+        </button>
+      ) : (
+        <>
+          <button type="button" onClick={() => choose(["local"])}>
+            {tr("保留本机修改")}
+          </button>
+          <button type="button" onClick={() => choose(["server"])}>
+            {tr("保留服务器修改")}
+          </button>
+        </>
+      )}
+    </>
+  );
+}
+
 export function CopyRecovery({ event, token, run, privateList }) {
   const [copied, setCopied] = useState(false);
   const [manual, setManual] = useState("");
@@ -93,16 +176,7 @@ export function CopyRecovery({ event, token, run, privateList }) {
           {tr("立即同步")}
         </button>
       )}
-      {privateList.conflict && (
-        <>
-          <button type="button" onClick={() => privateList.choose("local")}>
-            {tr("保留本机修改")}
-          </button>
-          <button type="button" onClick={() => privateList.choose("server")}>
-            {tr("保留服务器修改")}
-          </button>
-        </>
-      )}
+      {privateList.conflict && <PurchaseConflicts privateList={privateList} />}
       <button
         type="button"
         onClick={() =>

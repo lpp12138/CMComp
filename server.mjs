@@ -786,6 +786,8 @@ export function createApp(dir = process.env.DATA_DIR || 'data', env = process.en
   const teamServer = env.TEAM_SERVER?.trim().replace(/\/+$/, '') || (mode === 'web' ? null : '')
   const googleTemplateUrl = env.GOOGLE_TEMPLATE_URL?.trim()
   const db = mode === 'web' ? null : openStore(dir)
+  // Restoring an older database can reuse revisions from before the restart.
+  const instance = randomUUID()
   const snapshots = db && teamSnapshots(db)
   const streams = new Map()
   function notify(client, message) {
@@ -852,9 +854,15 @@ export function createApp(dir = process.env.DATA_DIR || 'data', env = process.en
           if (!owner) fail(401, '请先创建或加入队伍')
           const writing = req.method === 'POST'
           if (!writing && req.method !== 'GET') fail(405, '不支持此操作')
+          res.setHeader('X-CMComp-Instance', instance)
+          res.setHeader('Access-Control-Expose-Headers', 'X-CMComp-Instance')
           const data = writing ? await readBody(req, 8 * 1024 * 1024) : null
+          if (writing && data.instance !== undefined && data.instance !== instance)
+            fail(409, '个人购买需求已在其他设备修改，请重新同步', 'revision_conflict')
+          const knownRevision = searchParams.has('instance') && searchParams.get('instance') !== instance
+            ? null : searchParams.get('revision')
           return json(200, transact(db, writing, () =>
-            personalList(db, owner.id, data, searchParams.get('revision'))))
+            personalList(db, owner.id, data, knownRevision)))
         }
         if (path === '/api/stream' && req.method === 'GET') {
           const owner = member.get(token)

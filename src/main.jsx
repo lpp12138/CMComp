@@ -2110,6 +2110,13 @@ function App() {
         />
       )}
       <main onFocus={page === 3 ? revealDirectoryFocus : undefined}>
+        {privateList.conflict && !git && !modal && (
+          <div role="alert" className="favorite-status">
+            <button onClick={() => open(isLocal ? "组队服务" : "我的队伍")}>
+              {tr("个人清单同步已暂停，查看冲突")}
+            </button>
+          </div>
+        )}
         {favorites.count > 0 && (
           <div
             className={

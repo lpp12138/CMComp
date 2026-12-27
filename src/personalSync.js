@@ -114,44 +114,100 @@ export function mergePurchases(
   // as a fresh merge instead of interpreting missing rows as deletions.
   if (base?.revision === remote.revision && !equal(base.items, incoming))
     before.clear();
-  const merged = index(incoming),
-    mappedIncoming = new Set(merged.keys());
-  // A write may have committed even if its receipt never reached this device.
-  // Reconcile it only if that item actually appeared on the server.
-  for (const item of base?.pending || [])
-    if (merged.has(item.id) && !before.has(item.id)) before.set(item.id, item);
+  const merged = index(incoming);
+  // An upload may commit even if the acknowledgement never arrives.
+  // Rebase each confirmed row (including deletions) on what we actually sent.
+  // Older baselines only recorded newly added rows in pending.
+  const uncertain = new Set();
+  if (base && remote.revision > base.revision) {
+    for (const [id, sent] of base.attempt ??
+      (base.pending || []).map((i) => [i.id, i])) {
+      const received = merged.get(id);
+      if (equal(received, sent)) {
+        if (sent) before.set(id, sent);
+        else before.delete(id);
+      } else if (
+        remote.revision > base.revision + 1 &&
+        !equal(mine.get(id), received)
+      ) {
+        // Our write may have landed and then been superseded, even if the
+        // latest server count happens to equal the pre-upload value.
+        uncertain.add(id);
+      }
+    }
+  }
   if (merged.size !== incoming.length) throw Error("个人清单同步失败");
+  const conflicts = [];
+  const selections = stateChoice?.side;
+  const selectedSide = (i) =>
+    Array.isArray(selections) ? selections[i] : selections;
+  function resolve(id, item, other) {
+    conflicts.push({ id, local: item, server: other });
+    return selectedSide(conflicts.length - 1) === "local" ? item : other;
+  }
   // Only replay local edits since the last download. An unchanged offline
   // copy must never bring a remotely deleted item back.
-  for (const id of new Set([...before.keys(), ...mine.keys()])) {
+  for (const id of new Set([...before.keys(), ...mine.keys(), ...uncertain])) {
     const item = mine.get(id),
       previous = before.get(id),
       other = merged.get(id);
+    if (uncertain.has(id)) {
+      const keep = resolve(id, item, other);
+      if (keep) merged.set(id, keep);
+      else merged.delete(id);
+      continue;
+    }
     if (equal(item, previous)) continue;
     if (!previous && other && !equal(item, other)) {
       // No common ancestor (for example, two copies of the same backup).
       // Neither device can tell which edit is newer.
-      if (!stateChoice)
-        throw Object.assign(Error("个人清单存在冲突"), {
-          code: "PURCHASE_CONFLICT",
-        });
-      if (stateChoice === "server") continue;
-    }
-    if (!item) {
-      merged.delete(id);
+      merged.set(id, resolve(id, item, other));
+    } else if (previous && (!item || !other)) {
+      // Deleting an item must not erase a concurrent purchase.
+      const remaining = item || other;
+      const keep =
+        remaining?.purchased && remaining.purchased !== previous.purchased
+          ? resolve(id, item, other)
+          : item;
+      if (keep) merged.set(id, keep);
+      else merged.delete(id);
     } else if (previous && other) {
       // Preserve independently edited fields. Quantity and purchased form
       // a pair when concurrent edits would exceed the requested amount.
       const next = { ...other };
       for (const k of new Set([...Object.keys(item), ...Object.keys(previous)]))
         if (item[k] !== previous[k]) next[k] = item[k];
-      if (next.purchased > next.quantity) {
-        next.quantity = item.quantity;
-        next.purchased = item.purchased;
+      if (
+        next.purchased > next.quantity ||
+        (item.purchased !== previous.purchased &&
+          other.purchased !== previous.purchased &&
+          (item.purchased ?? 0) !== (other.purchased ?? 0))
+      ) {
+        const selected = resolve(id, item, other);
+        next.quantity = selected.quantity;
+        next.purchased = selected.purchased;
       }
       merged.set(id, product(next));
     } else merged.set(id, item);
   }
+  // The confirmation is valid only for the exact rows shown before retrying.
+  // Abort before changing the workspace, baseline or outgoing payload.
+  if (
+    conflicts.length &&
+    (conflicts.some((_, i) => !["local", "server"].includes(selectedSide(i))) ||
+      !equal(stateChoice.conflicts, conflicts))
+  )
+    throw Object.assign(Error("个人清单存在冲突"), {
+      code: "PURCHASE_CONFLICT",
+      conflicts,
+    });
+  const attempt = [];
+  for (const { id } of incoming) {
+    if (!merged.has(id)) attempt.push([id, undefined]);
+  }
+  const received = index(incoming);
+  for (const [id, row] of merged)
+    if (!equal(row, received.get(id))) attempt.push([id, row]);
   const items = [...merged.values()];
   const changed = !equal([...mine.values()], items);
   const booths = [];
@@ -194,7 +250,7 @@ export function mergePurchases(
     baseline: {
       revision: remote.revision,
       items: incoming,
-      pending: items.filter((i) => !mappedIncoming.has(i.id)),
+      attempt,
     },
     upload: equal(items, incoming)
       ? null

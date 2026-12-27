@@ -82,6 +82,10 @@ export async function api(
       reason: value?.reason,
       retryable: res.status === 429 || res.status >= 500,
     });
+  if (path === "personal" || path.startsWith("personal?")) {
+    const instance = res.headers?.get("X-CMComp-Instance");
+    if (instance && value) value.instance = instance;
+  }
   return value;
 }
 export const yen = (n) =>

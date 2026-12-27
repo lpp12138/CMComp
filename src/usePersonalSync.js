@@ -33,11 +33,12 @@ export function usePersonalSync(currentPersonal) {
     const report = (status) => setNotice({ scope, status });
     report("个人清单待同步");
     // Only invalidation signals cross the channel. Data stays in IndexedDB.
+    const signalKey = "cmcomp-purchases-" + event;
     let channel;
     try {
-      channel = new BroadcastChannel("cmcomp-purchases-" + event);
+      channel = new BroadcastChannel(signalKey);
     } catch {
-      // Some embedded browsers only support the polling fallback.
+      // Fall back to storage events for embedded browsers.
     }
     let stopped = false,
       pending = false,
@@ -45,24 +46,41 @@ export function usePersonalSync(currentPersonal) {
       dirty = true,
       blocked,
       choice,
+      instance,
       revision;
     const active = () =>
       !stopped &&
       localStorage[key] === scope &&
       localStorage[eventKey("cmcomp.token")] === token &&
       teamRoot() === root;
+    function signal(data) {
+      if (!active()) return;
+      if (channel) return channel.postMessage(data);
+      try {
+        localStorage.setItem(signalKey, data);
+        localStorage.removeItem(signalKey);
+      } catch {
+        // Storage may be full. Keep the normal polling loop running.
+      }
+    }
     async function update() {
       if (!active()) return;
       const full = dirty || revision == null;
       dirty = false;
       const remote = await api(
-        full ? "personal" : "personal?revision=" + revision,
+        full
+          ? "personal"
+          : "personal?revision=" +
+              revision +
+              (instance ? "&instance=" + encodeURIComponent(instance) : ""),
         "GET",
         undefined,
         token,
         root,
       );
-      if (!active() || (!full && remote.revision === revision)) return;
+      if (!active() || (!full && remote.revision === revision && !remote.items))
+        return;
+      instance = remote.instance;
       const apply = (data) =>
         personalApi(
           "sync-purchases",
@@ -72,18 +90,25 @@ export function usePersonalSync(currentPersonal) {
         );
       const { changed, upload, items } = await apply({ remote, choice });
       choice = undefined;
-      if (changed && active()) channel?.postMessage("refresh");
+      if (changed && active()) signal("refresh");
       if (
         active() &&
         (changed || (revision != null && remote.revision !== revision))
       )
         await currentPersonal.current?.();
       if (upload && active()) {
-        const saved = await api("personal", "POST", upload, token, root);
+        const saved = await api(
+          "personal",
+          "POST",
+          { ...upload, instance },
+          token,
+          root,
+        );
         if (saved.revision !== remote.revision + 1)
           throw Error("个人清单同步失败");
         await apply({ ack: { revision: saved.revision, items } });
         revision = saved.revision;
+        signal("refresh");
       } else revision = remote.revision;
       // A conditional poll with an unchanged revision returned early above.
       // Timestamp completed merges and explicit checks, not every heartbeat.
@@ -121,11 +146,13 @@ export function usePersonalSync(currentPersonal) {
           return;
         }
         if (err.code === "PURCHASE_CONFLICT" || err.status === 413) {
+          choice = undefined;
           blocked = err.status === 413 ? "size" : "conflict";
           if (active())
             setNotice({
               scope,
               blocked,
+              conflicts: err.conflicts,
               status:
                 blocked === "size"
                   ? "个人清单超过 8 MiB，减少物品后重试"
@@ -166,16 +193,23 @@ export function usePersonalSync(currentPersonal) {
     }
     function edited(e) {
       if (e.detail !== event || !active()) return;
-      if (blocked === "size") blocked = null;
-      channel?.postMessage("edited");
+      if (blocked === "size" || blocked === "conflict") blocked = null;
+      signal("edited");
       wake();
     }
-    if (channel)
-      channel.onmessage = ({ data }) => {
-        if (!active()) return;
-        void currentPersonal.current?.();
-        if (data === "edited") wake();
-      };
+    function peerChanged(data) {
+      if (!active()) return;
+      void currentPersonal.current?.();
+      if (blocked === "conflict") {
+        blocked = null;
+        wake();
+      } else if (data === "edited") wake();
+    }
+    function storageChanged(e) {
+      if (e.key === signalKey && e.newValue) peerChanged(e.newValue);
+    }
+    if (channel) channel.onmessage = ({ data }) => peerChanged(data);
+    else window.addEventListener("storage", storageChanged);
     function resumed() {
       if (!document.hidden) wake();
     }
@@ -192,6 +226,7 @@ export function usePersonalSync(currentPersonal) {
       resolve.current = null;
       retry.current = null;
       channel?.close();
+      window.removeEventListener("storage", storageChanged);
       clearInterval(timer);
       window.removeEventListener("cmcomp-purchases", edited);
       window.removeEventListener("online", wake);
@@ -203,7 +238,9 @@ export function usePersonalSync(currentPersonal) {
     available: !!scope,
     conflict:
       enabled && notice?.scope === scope && notice.blocked === "conflict",
-    choose: (value) => resolve.current?.(value),
+    conflicts:
+      enabled && notice?.scope === scope ? notice.conflicts : undefined,
+    choose: (side) => resolve.current?.({ side, conflicts: notice?.conflicts }),
     syncNow: () => retry.current?.(),
     lastSuccess: enabled && success?.scope === scope ? success.time : null,
     status: enabled && notice?.scope === scope ? notice.status : "",
