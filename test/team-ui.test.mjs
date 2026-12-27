@@ -989,7 +989,7 @@ test("personal sync explains an outdated server and retries immediately after up
   assert.deepEqual(errors, []);
 });
 
-test("offline demand reduction cannot overwrite purchases made on another device", async (t) => {
+async function privateDevicePair(t) {
   const context = await setup(t);
   if (!context) return;
   const { base, member, token, api, errors } = context;
@@ -1027,6 +1027,45 @@ test("offline demand reduction cannot overwrite purchases made on another device
   const desktop = await restore(1280);
   const isWrite = (r) =>
     r.url() === base + "/api/personal" && r.method() === "POST";
+  return { ...context, phone, desktop, isWrite, edit, openItem };
+}
+
+test("conflicting offline prices preserve the other device's purchase after review", async (t) => {
+  const pair = await privateDevicePair(t);
+  if (!pair) return;
+  const { api, token, phone, desktop, edit, openItem, isWrite, errors } = pair;
+  await phone.context().setOffline(true);
+  await edit(phone, "price", "650");
+  await openItem(desktop);
+  await desktop.locator("dialog [name=price]").fill("720");
+  await desktop.locator("dialog [name=purchased]").fill("2");
+  const saved = desktop.waitForResponse((r) => isWrite(r.request()) && r.ok());
+  await desktop.locator('dialog button[type="submit"].primary').click();
+  await saved;
+  const before = await api("personal", token);
+  const writes = [];
+  phone.on("request", (r) => {
+    if (isWrite(r)) writes.push(r.postDataJSON());
+  });
+  await phone.context().setOffline(false);
+  await click(phone, "个人清单同步已暂停，查看冲突");
+  await visible(phone, "本机 · Book · 数量 3 · 已购 2 · 单价 ¥650");
+  await visible(phone, "服务器 · Book · 数量 3 · 已购 2 · 单价 ¥720");
+  assert.deepEqual(writes, []);
+  assert.deepEqual(await api("personal", token), before);
+  await click(phone, "保留本机修改");
+  await visible(phone, "个人购买需求已同步");
+  assert.equal(writes.length, 1);
+  const after = await api("personal", token);
+  assert.deepEqual(after.items, [{ ...before.items[0], price: 650, purchased: 2 }]);
+  assert.equal(after.revision, before.revision + 1);
+  assert.deepEqual(errors, []);
+});
+
+test("offline demand reduction cannot overwrite purchases made on another device", async (t) => {
+  const pair = await privateDevicePair(t);
+  if (!pair) return;
+  const { api, token, phone, desktop, isWrite, edit, openItem, errors } = pair;
   await phone.context().setOffline(true);
   await edit(phone, "quantity", "1");
   const saved = desktop.waitForResponse((r) => isWrite(r.request()) && r.ok());

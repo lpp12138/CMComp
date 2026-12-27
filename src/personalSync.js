@@ -182,31 +182,50 @@ export function mergePurchases(
       // Neither device can tell which edit is newer.
       merged.set(id, resolve(id, item, other));
     } else if (previous && (!item || !other)) {
-      // Deleting an item must not erase a concurrent purchase.
+      // A deletion and a concurrent edit have no safe automatic ordering.
       const remaining = item || other;
       const keep =
-        remaining?.purchased && remaining.purchased !== previous.purchased
+        remaining && !equal(remaining, previous)
           ? resolve(id, item, other)
           : item;
       if (keep) merged.set(id, keep);
       else merged.delete(id);
     } else if (previous && other) {
-      // Preserve independently edited fields. Quantity and purchased form
-      // a pair when concurrent edits would exceed the requested amount.
+      // Both options must retain independent edits. Only ask the user to
+      // choose between fields changed differently on both devices.
       const next = { ...other };
-      for (const k of new Set([...Object.keys(item), ...Object.keys(previous)]))
-        if (item[k] !== previous[k]) next[k] = item[k];
+      const disputed = new Set();
+      for (const k of new Set([
+        ...Object.keys(item),
+        ...Object.keys(previous),
+      ])) {
+        if (item[k] === previous[k]) continue;
+        next[k] = item[k];
+        if (other[k] === previous[k] || other[k] === item[k]) continue;
+        if (k === "purchased" && (other[k] ?? 0) === (item[k] ?? 0)) continue;
+        disputed.add(k);
+      }
+      // If either possible merged count is invalid, the two quantities must
+      // be reviewed together. Never clamp a purchase to a smaller request.
+      const alternative = { ...next };
+      for (const k of disputed) alternative[k] = other[k];
       if (
         next.purchased > next.quantity ||
-        (item.purchased !== previous.purchased &&
-          other.purchased !== previous.purchased &&
-          (item.purchased ?? 0) !== (other.purchased ?? 0))
+        alternative.purchased > alternative.quantity
       ) {
-        const selected = resolve(id, item, other);
-        next.quantity = selected.quantity;
-        next.purchased = selected.purchased;
+        disputed.add("quantity");
+        disputed.add("purchased");
+        next.quantity = item.quantity;
+        next.purchased = item.purchased;
+        alternative.quantity = other.quantity;
+        alternative.purchased = other.purchased;
       }
-      merged.set(id, product(next));
+      merged.set(
+        id,
+        disputed.size
+          ? resolve(id, product(next), product(alternative))
+          : product(next),
+      );
     } else merged.set(id, item);
   }
   // The confirmation is valid only for the exact rows shown before retrying.
@@ -253,16 +272,24 @@ export function mergePurchases(
       if (!existing.has(id)) state.booths.push(local.get(id));
     }
     const original = index(state.items);
-    state.items = items.map((i) =>
-      equal(mine.get(i.id), i)
-        ? original.get(i.id)
-        : {
-            ...i,
-            requesterId: "self",
-            ...(i.purchased == null &&
-              local.get(i.boothId)?.progress === "bought" && { purchased: 0 }),
-          },
-    );
+    state.items = items.map((i) => {
+      const old = original.get(i.id);
+      if (equal(mine.get(i.id), i)) return old;
+      const row = { ...i, requesterId: "self" };
+      if (local.get(i.boothId)?.progress === "bought") {
+        // The wire carries effective counts. A metadata-only update must
+        // not turn an inherited purchase into a permanent item override.
+        if (i.purchased == null) row.purchased = 0;
+        else if (
+          old?.boothId === i.boothId &&
+          old.purchased == null &&
+          old.quantity === i.quantity &&
+          i.purchased === i.quantity
+        )
+          delete row.purchased;
+      }
+      return row;
+    });
   }
   return {
     changed,

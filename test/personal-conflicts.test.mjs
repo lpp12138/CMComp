@@ -136,7 +136,11 @@ test("all small concurrent quantity and purchase edits merge safely in either or
             passthrough,
             passthrough,
           );
-        if (disputed || purchased > quantity) {
+        const disputedPlan =
+          local.quantity !== original.quantity &&
+          server.quantity !== original.quantity &&
+          local.quantity !== server.quantity;
+        if (disputed || disputedPlan || purchased > quantity) {
           assert.throws(run, { code: "PURCHASE_CONFLICT" });
           assert.equal(state.items[0], local);
         } else {
@@ -145,4 +149,48 @@ test("all small concurrent quantity and purchase edits merge safely in either or
           assert.equal(item.purchased, purchased);
         }
       }
+});
+
+for (const deleted of ["local", "server"]) {
+  test(`a ${deleted} deletion cannot silently win or lose against a price edit`, async () => {
+    await merge(1, [bought]);
+    const edited = { ...bought, price: 720 };
+    const remote = deleted === "local" ? [edited] : [];
+    if (deleted === "local") await api("items/a", "DELETE");
+    else await api("items/a", "PATCH", { price: 720 });
+    const conflicts = await blocked(2, remote);
+    const result = await merge(2, remote, { side: deleted, conflicts });
+    assert.deepEqual(result.items, []);
+    assert.deepEqual(result.upload?.items ?? [], []);
+  });
+}
+
+test("two different prices need a choice without losing a new purchase", async () => {
+  await merge(1, [book]);
+  await api("items/a", "PATCH", { price: 650 });
+  const remote = [{ ...bought, price: 700 }];
+  const conflicts = await blocked(2, remote);
+  const keep = await merge(2, remote, { side: "local", conflicts });
+  assert.deepEqual(keep.upload.items, [{ ...bought, price: 650 }]);
+});
+
+test("two planned quantities require review and preserve an independent purchase", async () => {
+  await merge(1, [book]);
+  await api("items/a", "PATCH", { quantity: 4 });
+  const remote = [{ ...bought, quantity: 5 }];
+  const conflicts = await blocked(2, remote);
+  const keep = await merge(2, remote, { side: "local", conflicts });
+  assert.deepEqual(keep.upload.items, [{ ...bought, quantity: 4 }]);
+});
+
+test("a price edit on another device must not lock in whole-booth progress", async () => {
+  await merge(1, [book]);
+  await api("booths/b", "PATCH", { progress: "bought" });
+  const first = await merge(1, [book]);
+  const remote = [{ ...first.items[0], price: 650 }];
+  await merge(2, first.items);
+  await merge(3, remote);
+  await api("booths/b", "PATCH", { progress: "pending" });
+  const undo = await merge(3, remote);
+  assert.deepEqual(undo.upload?.items, [{ ...book, price: 650 }]);
 });
