@@ -135,7 +135,7 @@
   }
   .settings-tabs {
     position: static;
-    grid-template-columns: repeat(5, minmax(0, 1fr));
+    grid-template-columns: repeat(6, minmax(0, 1fr));
     padding: 4px;
     gap: 2px;
   }
@@ -163,5 +163,27 @@
 @media (max-width: 740px) {
   :root:lang(en) .agent-local .settings-tabs button {
     font-size: 12px;
+  }
+}
+#tab-updates {
+  position: relative;
+}
+.agent-link i.update-dot,
+#tab-updates .update-dot {
+  position: absolute;
+  top: 4px;
+  left: 4px;
+  right: auto;
+  width: 8px;
+  height: 8px;
+  background: #ed7742;
+  border-radius: 50%;
+}
+#panel-updates a {
+  color: var(--blue);
+}
+@media (max-width: 520px) {
+  .settings-tabs {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
   }
 }

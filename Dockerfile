@@ -16,12 +16,13 @@ WORKDIR /app
 COPY package.json package-lock.json ./
 RUN npm ci
 COPY index.html vite.config.js ./
-COPY scripts/ui-language.mjs ./scripts/
+COPY scripts/ui-language.mjs scripts/translation-chunks.mjs ./scripts/
 COPY public ./public
 COPY src ./src
 COPY google-apps-script ./google-apps-script
 COPY agent ./agent
 COPY extension ./extension
+ARG VITE_RELEASE_TAG
 RUN npx vite build
 
 FROM runtime AS web

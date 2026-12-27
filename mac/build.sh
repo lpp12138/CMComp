@@ -5,6 +5,9 @@ app="$PWD/CMComp.app"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
 node ../scripts/mac-reader.mjs "$app/Contents/Resources"
 cp Info.plist "$app/Contents/Info.plist"
+if [[ "${VITE_RELEASE_TAG:-}" =~ ^release-[1-9][0-9]*$ ]]; then
+  plutil -insert CMCompReleaseTag -string "$VITE_RELEASE_TAG" "$app/Contents/Info.plist"
+fi
 icons=$(mktemp -d)
 trap 'rm -rf "$icons"' EXIT
 mkdir "$icons/CMComp.iconset"

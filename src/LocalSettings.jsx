@@ -1,3 +1,4 @@
+import { currentTag, releaseNumber, releasePage } from "./release.js";
 import { OfflinePack } from "./OfflinePack.jsx";
 import { CacheSettings } from "./CacheSettings.jsx";
 import { menuCachePolicy, saveMenuCachePolicy } from "./menuCache.js";
@@ -44,6 +45,7 @@ const sections = [
   ["connections", "服务连接", Plug],
   ["cache", "缓存", Database],
   ["display", "界面", Palette],
+  ["updates", "更新", RefreshCw],
 ];
 
 const efforts = {
@@ -121,6 +123,7 @@ function newKey() {
   ).join("");
 }
 export function LocalSettings({
+  updates,
   checkingTransport,
   section,
   select,
@@ -349,6 +352,9 @@ export function LocalSettings({
             >
               <Icon aria-hidden="true" />
               {tr(title)}
+              {id === "updates" && updates?.available && (
+                <i className="update-dot" title={tr("发现新版本")} />
+              )}
             </button>
           ))}
         </div>
@@ -694,8 +700,86 @@ export function LocalSettings({
               onLanguage={onLanguage}
             />
           </div>
+          <div
+            role="tabpanel"
+            id="panel-updates"
+            aria-labelledby="tab-updates"
+            hidden={section !== "updates"}
+          >
+            {updates && <ReleaseSettings {...updates} />}
+          </div>
         </div>
       </div>
+    </section>
+  );
+}
+
+function ReleaseSettings({
+  auto,
+  toggle,
+  check,
+  latest,
+  checked,
+  status,
+  available,
+}) {
+  const numbered = !!releaseNumber(currentTag);
+  return (
+    <section className="panel agent-box">
+      <h3>
+        <RefreshCw />
+        CMComp · GitHub Releases
+      </h3>
+      <div>
+        {tr("当前版本")} · {numbered ? currentTag : tr("未标记的构建")}
+      </div>
+      {latest && (
+        <div>
+          {tr("最新发布")} · {latest}
+          {checked > 0 && (
+            <small>
+              {" "}
+              · {tr("上次检查")} {new Date(checked).toLocaleString()}
+            </small>
+          )}
+        </div>
+      )}
+      <div role="status">
+        {status === "checking"
+          ? tr("正在检查更新…")
+          : status === "error"
+            ? tr("检查更新失败，请稍后重试。")
+            : available
+              ? tr("发现新版本")
+              : numbered && latest
+                ? tr("暂无新版本")
+                : null}
+      </div>
+      <button
+        type="button"
+        className="primary"
+        disabled={status === "checking"}
+        onClick={check}
+      >
+        <RefreshCw />
+        {tr("检查更新")}
+      </button>
+      <a
+        href={releasePage + (latest ? "/tag/" + latest : "")}
+        target="_blank"
+        rel="noopener noreferrer"
+      >
+        {tr("查看发布说明和下载项")} ↗
+      </a>
+      <label className="check">
+        <input
+          type="checkbox"
+          checked={auto}
+          onChange={(e) => toggle(e.target.checked)}
+        />
+        {tr("每天自动检查 GitHub 更新")}
+      </label>
+      <small>{tr("仅在使用时检查，设置立即生效。不会自动下载或安装。")}</small>
     </section>
   );
 }

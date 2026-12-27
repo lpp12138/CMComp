@@ -116,6 +116,7 @@ import "./style.css";
 import "./next.css";
 import "./field.css";
 import { Circles, revealDirectoryFocus } from "./Circles.jsx";
+import { useRelease } from "./useRelease.js";
 import { LocalSettings } from "./LocalSettings.jsx";
 import { useSettingsReturn } from "./useSettingsReturn.js";
 import { canExpand, findWords } from "./queryExpansion.js";
@@ -742,6 +743,7 @@ function App() {
   const [bridgeStatus, setStatus] = useState("未开启");
   const settingsReturn = useSettingsReturn(page, go);
   const invoke = useRef();
+  const updates = useRelease();
   const [settingsTab, setSettingsTab] = useState("model");
   function settingsPage() {
     setSettingsTab(
@@ -2001,6 +2003,7 @@ function App() {
               onClick={settingsPage}
             >
               <Settings size={18} />
+              {updates.available && <i className="update-dot" title={tr("发现新版本")} />}
               {bridgeStatus === "MCP 已连接" && <i />}
             </button>
             <button
@@ -2110,6 +2113,7 @@ function App() {
         {!modal && refreshWarning}
         {page === 4 ? (
           <LocalSettings
+            updates={updates}
             checkingTransport={checkingTransport}
             section={settingsTab}
             select={setSettingsTab}
