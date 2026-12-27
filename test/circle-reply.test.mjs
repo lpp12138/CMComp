@@ -38,7 +38,7 @@ test("mixed replies bind commentary by name, keep qualifiers and do not rewrite 
     ],
   );
   assert.equal(cards.leads[0].url, step.leads[0].url);
-  assert.equal(cards.leads[1].note, "猫耳插画集，摊位待确认。");
+  assert.equal(cards.leads[1].note, "（麦）猫耳插画集，摊位待确认。");
   assert.equal(cards.original, undefined);
   assert.deepEqual(raw, [user, answer, step]);
 });
@@ -105,9 +105,65 @@ test("strip only an exact repeated desk, preserve warnings and conflicting days"
 });
 
 test("additional results keep their own notes when expanded", () => {
-  const line = { role: "assistant", content: "あおい：淡彩画集。\nけもの屋：兔耳主题。" };
-  const result = { role: "step", matches: [{ id: 3 }], moreMatches: [{ id: 4 }] };
+  const line = {
+    role: "assistant",
+    content: "あおい：淡彩画集。\nけもの屋：兔耳主题。",
+  };
+  const result = {
+    role: "step",
+    matches: [{ id: 3 }],
+    moreMatches: [{ id: 4 }],
+  };
   const cards = circleTranscript([user, line, result], index).at(-1);
   assert.equal(cards.matches[0].note, "兔耳主题。");
   assert.equal(cards.moreMatches[0].note, "淡彩画集。");
+});
+
+test("unrecognized paragraphs never inherit a previous card or its actions", () => {
+  for (const other of [
+    "**未知社团** 油画。",
+    "未知社团：油画。",
+    "  未知社团：油画。",
+    "2. 未知社团 油画。",
+    "\n  未知社团 油画。",
+    "未知社团 油画。",
+  ]) {
+    const content = `**あおい（仅往届）** 淡彩。\n${other}\n  未确认。\nけもの屋：兔耳。`;
+    const cards = circleTranscript(
+      [user, { role: "assistant", content }, step],
+      index,
+    ).at(-1);
+    assert.equal(cards.matches[0].note, "（仅往届）淡彩。");
+    assert.equal(cards.matches[1].note, "兔耳。");
+    assert.match(cards.unmatched, /未知社团.*油画。\s+未确认。/);
+    assert.equal(cards.original, content);
+    assert.deepEqual(cards.pending, []);
+  }
+});
+
+test("unmatched long answers cannot be assigned just because there is one card", () => {
+  const content = "**未知社团** " + "往届画集。".repeat(30);
+  const cards = circleTranscript(
+    [
+      user,
+      { role: "assistant", content },
+      { role: "step", matches: [{ id: 4 }] },
+    ],
+    index,
+  ).at(-1);
+  assert.equal(cards.matches[0].note, undefined);
+  assert.equal(cards.original, content);
+  assert.match(cards.unmatched, /未知社团/);
+});
+
+test("parenthesized names take precedence and ambiguous matches stay separate", () => {
+  const directory = { name: "あおい(別館)" };
+  const line = { role: "assistant", content: "**あおい(別館)** 油画。" };
+  const matches = [{ id: 4 }, { id: 7, directory }];
+  const render = () =>
+    circleTranscript([user, line, { role: "step", matches }], index).at(-1);
+  assert.equal(render().matches[1].note, "油画。");
+  matches.push({ id: 8, directory });
+  assert.deepEqual(render().matches, matches);
+  assert.equal(render().original, line.content);
 });

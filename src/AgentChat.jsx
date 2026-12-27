@@ -1060,6 +1060,12 @@ function ScopedChat({
                     ))}
                   </section>
                 )}
+                {line.unmatched && (
+                  <section className="ac-cards ac-unmatched">
+                    <small>{tr("待核实")}</small>
+                    <CircleNote text={line.unmatched} />
+                  </section>
+                )}
                 {line.original && (
                   <details className="ac-original">
                     <summary>{tr("查看完整回复")}</summary>

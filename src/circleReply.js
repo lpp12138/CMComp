@@ -13,7 +13,7 @@ function findCard(title, rows) {
   // two same-named circles, including different days of the same event.
   for (const field of ["name", "alias", "author"]) {
     const found = rows.filter((r) => r[field] && fold(r[field]) === label);
-    if (found.length) return found.length === 1 ? found[0] : undefined;
+    if (found.length) return found.length === 1 ? found[0] : null;
   }
 }
 
@@ -60,11 +60,17 @@ function formatReply(answer, result, index, question) {
     ),
   ].sort((a, b) => b.length - a.length);
   const intro = [],
-    sections = [];
+    sections = [],
+    unmatched = [];
+  let current;
   for (const raw of answer.split("\n")) {
-    const numbered = bullet.test(raw);
-    const text = raw.replace(bullet, "").trim();
-    if (!text) continue;
+    const marker = bullet.exec(raw)?.[0] || "";
+    const numbered = !!marker;
+    const text = raw.slice(marker.length).trim();
+    if (!text) {
+      current = undefined;
+      continue;
+    }
     const bold = /^\*\*([^*]+)\*\*(.*)$/u.exec(text);
     const label =
       bold?.[1]?.trim() ||
@@ -74,29 +80,57 @@ function formatReply(answer, result, index, question) {
           (!text[name.length] ||
             /[\s，、,：:（(。—–-]/u.test(text[name.length])),
       );
-    const row =
-      label &&
-      (findCard(label, rows) ||
-        findCard(label.replace(/[（(][^()（）]+[）)]$/u, ""), rows));
-    if (row || (bold && numbered && label && label.length <= 80)) {
+    let row = label ? findCard(label, rows) : undefined;
+    let qualifier = "";
+    // An ambiguous exact name (null) must not fall back to a shorter name.
+    if (bold && row === undefined) {
+      const suffix = /[（(][^()（）]+[）)]$/u.exec(label);
+      if (suffix) {
+        row = findCard(label.slice(0, suffix.index), rows);
+        if (row) qualifier = suffix[0];
+      }
+    }
+    if (row || (!result && bold && numbered && label && label.length <= 80)) {
       const rest = (bold ? bold[2] : text.slice(label.length)).replace(
         divider,
         "",
       );
-      sections.push({ row, name: label, parts: [rest] });
-    } else if (sections.length && !numbered) {
-      sections.at(-1).parts.push(text);
+      current = {
+        row,
+        name: label,
+        parts: [qualifier + rest],
+        indent: numbered ? marker.length : Infinity,
+      };
+      sections.push(current);
+      continue;
+    }
+    // Only an indented continuation in the same paragraph can inherit a
+    // card. An unknown heading or list item ends that association.
+    const heading =
+      numbered || bold || label || /^[#>]|^[^。！？]+[:：—–（(]/u.test(text);
+    if (current && raw.search(/\S/u) >= current.indent && !heading) {
+      current.parts.push(text);
+      continue;
+    }
+    current = undefined;
+    if (
+      sections.length ||
+      unmatched.length ||
+      (heading && (numbered || bold || label || !/^结论[：:]/u.test(text)))
+    ) {
+      unmatched.push(raw);
     } else intro.push(raw);
   }
-  if (!sections.length) {
-    if (!rows.length || answer.length < 110) return;
-    // Keep long analyses accessible without pushing every card off screen.
-    if (rows.length === 1) sections.push({ row: rows[0], parts: [answer] });
-    else return { ...result, original: answer };
-  }
+  if (
+    !sections.length &&
+    (!rows.length || (!unmatched.length && answer.length < 110))
+  )
+    return;
+  if (!sections.length && !unmatched.length)
+    return { ...result, original: answer };
   const notes = new Map(),
     pending = [];
-  let original;
+  let original = unmatched.length ? answer : undefined;
   for (const { row, name, parts } of sections) {
     const note = trimPlacement(clean(parts.join("\n")), row?.booth);
     if (row) {
@@ -107,7 +141,7 @@ function formatReply(answer, result, index, question) {
         );
     } else if (!result) {
       pending.push({ name, note });
-    } else original = answer;
+    }
   }
   const summary = clean(intro.join("\n"))
     .replace(/^结论[：:]\s*/, "")
@@ -121,6 +155,7 @@ function formatReply(answer, result, index, question) {
     moreMatches: result?.moreMatches?.map(withNote),
     leads: leads.map(withNote),
     pending,
+    unmatched: clean(unmatched.join("\n")),
     original,
     intro: summary.length <= 100 ? summary : "",
   };

@@ -174,7 +174,7 @@ test("empty chat searches Circle by day, then saves and revokes automatic starre
     else if (n === 13)
       message = tool("web_catalog", { query: "Samples", marked: false });
     else if (n === 14)
-      message = { role: "assistant", content: "五家推荐\n1. **Sample 0** " + "适合喜欢淡彩插画的读者。".repeat(12) + "新刊仍未确认。\n[[cards:1,2,3,4,5]]" };
+      message = { role: "assistant", content: "五家推荐\n1. **Sample 0（仅往届）** " + "适合喜欢淡彩插画的读者。".repeat(12) + "新刊仍未确认。\n番外社团：仅有油画。\n[[cards:1,2,3,4,5]]" };
     else if (n === 11) message = tool("web_catalog", { query: circle, day: 2 });
     else
       message = {
@@ -415,7 +415,13 @@ test("empty chat searches Circle by day, then saves and revokes automatic starre
   const review = page.locator("details.ac-note");
   assert.equal(await review.locator("p").isVisible(), false);
   await review.locator("summary").click();
-  assert.match(await review.innerText(), /新刊仍未确认。/);
+  assert.match(await review.innerText(), /仅往届[\s\S]*新刊仍未确认。/);
+  assert.doesNotMatch(await review.innerText(), /番外社团/);
+  const unmatched = page.locator(".ac-unmatched");
+  assert.match(await unmatched.innerText(), /番外社团：仅有油画。/);
+  assert.equal(await unmatched.locator("button, a").count(), 0);
+  await page.locator(".ac-original summary").click();
+  assert.match(await page.locator(".ac-original p").innerText(), /\*\*Sample 0（仅往届）\*\*[\s\S]*番外社团：仅有油画。/);
   await review.locator("summary").click();
   assert.equal(await review.locator("p").isVisible(), false);
   assert.deepEqual(
