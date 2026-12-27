@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { once } from "node:events";
 import { existsSync } from "node:fs";
-import { mkdtemp, rm } from "node:fs/promises";
+import { copyFile, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createApp } from "../server.mjs";
@@ -30,13 +30,28 @@ async function setup(t) {
   if (!browser) return t.skip("Chrome / Chromium unavailable");
 
   const dir = await mkdtemp(join(tmpdir(), "cmcomp-team-ui-"));
-  const app = createApp(dir, { CMCOMP_MODE: "combined" });
-  t.after(async () => {
-    await browser.close();
+  let app = createApp(dir, { CMCOMP_MODE: "combined" });
+  async function stop() {
+    if (!app.listening) return;
     const closed = once(app, "close");
     app.close();
     app.closeAllConnections();
     await closed;
+  }
+  async function restartWithSnapshot(restore) {
+    const port = app.address().port;
+    await stop();
+    const db = join(dir, "cmcomp.sqlite");
+    const backup = join(dir, "backup.sqlite");
+    if (restore) await copyFile(backup, db);
+    else await copyFile(db, backup);
+    app = createApp(dir, { CMCOMP_MODE: "combined" });
+    app.listen(port, "127.0.0.1");
+    await once(app, "listening");
+  }
+  t.after(async () => {
+    await browser.close();
+    await stop();
     await rm(dir, { recursive: true, force: true });
   });
   app.listen(0, "127.0.0.1");
@@ -81,7 +96,7 @@ async function setup(t) {
   });
   const snapshot = () => api("team", token);
   const { code } = await snapshot();
-  return { app, api, base, member, token, snapshot, code, errors };
+  return { app, api, base, member, token, snapshot, code, errors, restartWithSnapshot };
 }
 
 test("手机邀请入队、跨成员推送、离线重连、同步个人需求和退出", async (t) => {
@@ -1231,5 +1246,64 @@ test("conflicts on different books can keep the purchases from both devices", as
     item("A", 2),
     item("B", 3),
   ]);
+  assert.deepEqual(errors, []);
+});
+
+test("after a SQLite restore overtakes the phone, a price edit cannot zero purchases", async (t) => {
+  const context = await setup(t);
+  if (!context) return;
+  const { api, base, member, token, errors, restartWithSnapshot } = context;
+  const save = (revision, price, purchased) =>
+    api("personal", token, {
+      revision,
+      booths: [{ id: "b", name: "Booth", day: 1, hall: "东1", space: "A01a" }],
+      items: [{ id: "i", boothId: "b", name: "Book", quantity: 3, price, purchased }],
+    });
+  await save(0, 500, 0);
+  await restartWithSnapshot(false);
+  await save(1, 500, 2);
+  const page = await member(390);
+  await page.addInitScript((key) => {
+    if (location.href === "about:blank") return;
+    localStorage["cmcomp.mode"] = "personal";
+    localStorage["cmcomp.token"] = key;
+  }, token);
+  await page.goto(base);
+  await click(page, "我的队伍");
+  await page.getByLabel("同步个人购买需求", { exact: true }).check();
+  await visible(page, "个人购买需求已同步");
+  await page.keyboard.press("Escape");
+  await click(page, "品书库");
+  await page.context().setOffline(true);
+  await page.locator(".gallery .entry .row").first().click();
+  await page.locator("dialog [data-edit-item]").first().click();
+  await page.locator("dialog [name=price]").fill("650");
+  await page.locator('dialog button[type="submit"].primary').click();
+  await page.locator("dialog [data-edit-item]").first().waitFor();
+  // Discard the whole page, including all in-memory sync state.
+  await page.goto("about:blank");
+  await restartWithSnapshot(true);
+  await save(1, 510, 0);
+  const fork = await save(2, 520, 0);
+  const writes = [];
+  page.on("request", (request) => {
+    if (request.url() === base + "/api/personal" && request.method() === "POST")
+      writes.push(request.postDataJSON());
+  });
+  await page.context().setOffline(false);
+  await page.goto(base);
+  await click(page, "个人清单同步已暂停，查看冲突");
+  await page.getByText(/无法确认服务器清单/).waitFor();
+  await visible(page, "本机 · Book · 数量 3 · 已购 2 · 单价 ¥650");
+  await visible(page, "服务器 · Book · 数量 3 · 已购 0 · 单价 ¥520");
+  assert.deepEqual(writes, []);
+  assert.deepEqual(await api("personal", token), fork);
+  await click(page, "保留本机修改");
+  await visible(page, "个人购买需求已同步");
+  assert.equal(writes.length, 1);
+  assert.ok(writes[0].version);
+  const saved = await api("personal", token);
+  assert.equal(saved.items[0].purchased, 2);
+  assert.equal(saved.items[0].price, 650);
   assert.deepEqual(errors, []);
 });

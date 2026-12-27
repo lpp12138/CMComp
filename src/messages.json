@@ -39,6 +39,7 @@
   "每天自动检查 GitHub 更新": ["Check GitHub daily for updates","毎日 GitHub で更新を自動確認する","每天自動檢查 GitHub 更新","매일 GitHub 업데이트 자동 확인"],
   "仅在使用时检查，设置立即生效。不会自动下载或安装。": ["Checks run only while the app is in use. Changes apply immediately. Downloads and installation are manual.","使用中のみ確認します。設定はすぐに反映されます。自動でダウンロードやインストールは行いません。","僅在使用時檢查，設定立即生效。不會自動下載或安裝。","사용 중에만 확인하며 설정은 즉시 적용됩니다. 자동으로 다운로드하거나 설치하지 않습니다."],
   "个人清单超过 8 MiB，减少物品后重试": ["Personal list exceeds 8 MiB. Remove items to retry.","個人リストが 8 MiB を超えました。品数を減らしてください。","個人清單超過 8 MiB，減少物品後重試","개인 목록이 8 MiB를 초과합니다. 항목을 줄이세요."],
+  "无法确认服务器清单与上次同步的版本连续。请核对两端记录后选择保留的内容。": ["The server list may have been restored since your last sync. Compare both copies and choose which records to keep.","前回の同期からサーバーのリストが引き継がれているか確認できません。両方の記録を確認し、残す内容を選んでください。","無法確認伺服器清單與上次同步的版本連續。請核對兩端記錄後選擇保留的內容。","서버 목록이 마지막 동기화 버전에서 이어졌는지 확인할 수 없습니다. 양쪽 기록을 확인하고 유지할 내용을 선택하세요."],
   "同一物品在两端不同，请选择保留哪一端的修改": ["Some items differ. Choose which edits to keep for those items.","内容の異なる品物があります。どちらの変更を残すか選んでください。","同一物品在兩端不同，請選擇保留哪一端的修改","같은 항목이 서로 다릅니다. 유지할 변경 내용을 선택하세요."],
   "本机": ["Device","この端末","本機","기기"],
   "服务器": ["Server","サーバー","伺服器","서버"],

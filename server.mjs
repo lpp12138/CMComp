@@ -245,15 +245,20 @@ function transact(db, write, work) {
 
 // Only the booth identity needed to restore an order travels with it.
 // Never persist request credentials, local media URLs or unrelated favourites.
-function personalList(db, memberId, data, knownRevision) {
+function personalList(db, memberId, data, knownRevision, withHistory) {
   const revision = db.prepare('SELECT revision FROM personal_lists WHERE memberId=?').get(memberId)?.revision ?? 0
-  if (!data) {
-    if (knownRevision === String(revision)) return { revision }
-    if (!revision) return { revision, booths: [], items: [] }
-    const { payload } = db.prepare('SELECT payload FROM personal_lists WHERE memberId=?').get(memberId)
-    return { revision, ...JSON.parse(payload) }
-  }
-  if (number(data.revision, 0, Number.MAX_SAFE_INTEGER) !== revision)
+  if (!data && knownRevision === String(revision)) return { revision }
+  // Newest first. Each ID belongs to one committed revision, including writes
+  // by older clients. Keep the ancestry in the same SQLite row as the list.
+  const current = revision
+    ? JSON.parse(db.prepare('SELECT payload FROM personal_lists WHERE memberId=?').get(memberId).payload)
+    : { booths: [], items: [] }
+  const history = current.history ?? []
+  const snapshot = (revision, booths, items) =>
+    ({ revision, booths, items, ...(withHistory && { history }) })
+  if (!data) return snapshot(revision, current.booths, current.items)
+  if (number(data.revision, 0, Number.MAX_SAFE_INTEGER) !== revision ||
+      (data.version !== undefined && data.version !== (history[0] ?? null)))
     fail(409, '个人购买需求已在其他设备修改，请重新同步', 'revision_conflict')
   if (!Array.isArray(data.booths) || !Array.isArray(data.items)) fail(400, '请检查个人购买清单')
   const { event } = db.prepare('SELECT event FROM teams JOIN members ON members.teamId=teams.id WHERE members.id=?').get(memberId)
@@ -298,10 +303,12 @@ function personalList(db, memberId, data, knownRevision) {
     return item
   })
   if (used.size !== booths.length) fail(400, '仅可同步有购买需求的摊位')
+  history.unshift(randomUUID())
+  if (history.length > 64) history.length = 64
   db.prepare(`INSERT INTO personal_lists(memberId,revision,payload) VALUES (?,?,?)
     ON CONFLICT(memberId) DO UPDATE SET revision=excluded.revision,payload=excluded.payload`)
-    .run(memberId, revision + 1, JSON.stringify({ booths, items }))
-  return { revision: revision + 1, booths, items }
+    .run(memberId, revision + 1, JSON.stringify({ booths, items, history }))
+  return snapshot(revision + 1, booths, items)
 }
 
 function publicBooth({ teamId, managed, marked, imageUrl, socialUrls, ...booth }) {
@@ -862,7 +869,7 @@ export function createApp(dir = process.env.DATA_DIR || 'data', env = process.en
           const knownRevision = searchParams.has('instance') && searchParams.get('instance') !== instance
             ? null : searchParams.get('revision')
           return json(200, transact(db, writing, () =>
-            personalList(db, owner.id, data, knownRevision)))
+            personalList(db, owner.id, data, knownRevision, req.headers.accept === 'application/json; history=1')))
         }
         if (path === '/api/stream' && req.method === 'GET') {
           const owner = member.get(token)

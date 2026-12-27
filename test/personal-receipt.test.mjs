@@ -1,4 +1,5 @@
 import "./company-fixture.mjs";
+import { historyFor } from "./personal-history-fixture.mjs";
 import "fake-indexeddb/auto";
 import assert from "node:assert/strict";
 import test from "node:test";
@@ -17,7 +18,12 @@ const merge = (revision, items, scope = "primary") =>
   api("sync-purchases", "POST", {
     scope,
     active: () => true,
-    remote: { revision, booths: items.length ? [booth] : [], items },
+    remote: {
+      revision,
+      history: historyFor(revision),
+      booths: items.length ? [booth] : [],
+      items,
+    },
   });
 
 const empty = await api("backup");

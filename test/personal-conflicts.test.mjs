@@ -1,4 +1,5 @@
 import "./company-fixture.mjs";
+import { historyFor } from "./personal-history-fixture.mjs";
 import "fake-indexeddb/auto";
 import assert from "node:assert/strict";
 import test from "node:test";
@@ -11,7 +12,12 @@ const merge = (revision, items, choice) =>
   api("sync-purchases", "POST", {
     scope: "private",
     active: () => true,
-    remote: { revision, items, booths: items.length ? [booth] : [] },
+    remote: {
+      revision,
+      history: historyFor(revision),
+      items,
+      booths: items.length ? [booth] : [],
+    },
     choice,
   });
 
@@ -119,8 +125,13 @@ test("all small concurrent quantity and purchase edits merge safely in either or
         const run = () =>
           mergePurchases(
             state,
-            { revision: 1, items: [original] },
-            { revision: 2, items: [server], booths: [booth] },
+            { revision: 1, version: historyFor(1)[0], items: [original] },
+            {
+              revision: 2,
+              history: historyFor(2),
+              items: [server],
+              booths: [booth],
+            },
             () => booth.id,
             passthrough,
             passthrough,

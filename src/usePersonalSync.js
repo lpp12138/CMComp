@@ -106,7 +106,10 @@ export function usePersonalSync(currentPersonal) {
         );
         if (saved.revision !== remote.revision + 1)
           throw Error("个人清单同步失败");
-        await apply({ ack: { revision: saved.revision, items } });
+        await apply({
+          ack: { revision: saved.revision, version: saved.history?.[0], items },
+          parentVersion: upload.version,
+        });
         revision = saved.revision;
         signal("refresh");
       } else revision = remote.revision;
@@ -156,7 +159,9 @@ export function usePersonalSync(currentPersonal) {
               status:
                 blocked === "size"
                   ? "个人清单超过 8 MiB，减少物品后重试"
-                  : "同一物品在两端不同，请选择保留哪一端的修改",
+                  : err.conflicts?.some((row) => row.revision != null)
+                    ? "无法确认服务器清单与上次同步的版本连续。请核对两端记录后选择保留的内容。"
+                    : "同一物品在两端不同，请选择保留哪一端的修改",
             });
           return;
         }

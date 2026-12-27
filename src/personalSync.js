@@ -90,10 +90,7 @@ export function mergePurchases(
     wire.set(id, boothFields(row));
     if (!found) local.set(id, b);
   }
-  // After a server backup rollback, missing rows are not confirmed deletions.
-  const before = index(
-    base && base.revision <= remote.revision ? base.items : [],
-  );
+  const before = index(base?.items ?? []);
   const mine = index(
     state.items.map((item) =>
       product(
@@ -110,16 +107,33 @@ export function mergePurchases(
     validateItem(row);
     return row;
   });
-  // A restored server can reuse a revision from another backup. Treat it
-  // as a fresh merge instead of interpreting missing rows as deletions.
-  if (base?.revision === remote.revision && !equal(base.items, incoming))
-    before.clear();
+  // Revision counters can overtake an offline device after a restore. Check
+  // the exact ancestor, not just the counter or the current server process.
+  const history = Array.isArray(remote.history) ? remote.history : [];
+  const version = history[0] ?? null;
+  const distance = remote.revision - (base?.revision ?? 0);
+  const continuous =
+    !base ||
+    base.revision === 0 ||
+    (distance === 0
+      ? (!base.version || base.version === version) &&
+        equal(base.items, incoming)
+      : distance > 0 && !!base.version && history[distance] === base.version);
   const merged = index(incoming);
   // An upload may commit even if the acknowledgement never arrives.
   // Rebase each confirmed row (including deletions) on what we actually sent.
   // Older baselines only recorded newly added rows in pending.
   const uncertain = new Set();
-  if (base && remote.revision > base.revision) {
+  if (!continuous) {
+    // No proof of continuity (including old clients and expired history).
+    // Never replay a pending write or infer a deletion on a different branch.
+    for (const id of new Set([
+      ...before.keys(),
+      ...mine.keys(),
+      ...merged.keys(),
+    ]))
+      if (!equal(mine.get(id), merged.get(id))) uncertain.add(id);
+  } else if (base && remote.revision > base.revision) {
     for (const [id, sent] of base.attempt ??
       (base.pending || []).map((i) => [i.id, i])) {
       const received = merged.get(id);
@@ -142,7 +156,12 @@ export function mergePurchases(
   const selectedSide = (i) =>
     Array.isArray(selections) ? selections[i] : selections;
   function resolve(id, item, other) {
-    conflicts.push({ id, local: item, server: other });
+    conflicts.push({
+      id,
+      local: item,
+      server: other,
+      ...(!continuous && { version, revision: remote.revision }),
+    });
     return selectedSide(conflicts.length - 1) === "local" ? item : other;
   }
   // Only replay local edits since the last download. An unchanged offline
@@ -249,6 +268,7 @@ export function mergePurchases(
     changed,
     baseline: {
       revision: remote.revision,
+      version,
       items: incoming,
       attempt,
     },
@@ -256,6 +276,7 @@ export function mergePurchases(
       ? null
       : {
           revision: remote.revision,
+          ...(Array.isArray(remote.history) && { version }),
           booths,
           items: items.map((i) => ({ ...i, boothId: wire.get(i.boothId).id })),
         },

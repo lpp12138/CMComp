@@ -1,4 +1,5 @@
 import "./company-fixture.mjs";
+import { historyFor } from "./personal-history-fixture.mjs";
 import "fake-indexeddb/auto";
 import assert from "node:assert/strict";
 import test from "node:test";
@@ -25,7 +26,12 @@ const merge = (revision, items, scope = "a") =>
   api("sync-purchases", "POST", {
     scope,
     active: () => true,
-    remote: { revision, booths: items.length ? [booth] : [], items },
+    remote: {
+      revision,
+      history: historyFor(revision),
+      booths: items.length ? [booth] : [],
+      items,
+    },
   });
 const empty = await api("backup");
 test.beforeEach(() => api("restore", "POST", empty));
@@ -54,7 +60,8 @@ test("private purchases reuse local favorites, preserve local media fields and m
   await api("sync-purchases", "POST", {
     scope: "a",
     active: () => true,
-    ack: { revision: 3, items },
+    parentVersion: historyFor(2)[0],
+    ack: { revision: 3, version: historyFor(3)[0], items },
   });
   assert.equal((await merge(4, [])).upload, null);
   assert.equal((await api("team")).items.length, 0);
@@ -81,8 +88,7 @@ test("offline removal survives concurrent additions and does not leak between id
 
 test("an older server backup cannot wipe local purchases", async () => {
   await merge(6, [book], "rollback");
-  const result = await merge(0, [], "rollback");
-  assert.deepEqual(result.upload.items, [book]);
+  await assert.rejects(merge(0, [], "rollback"), { code: "PURCHASE_CONFLICT" });
   assert.equal((await api("team")).items.length, 1);
 });
 
@@ -124,7 +130,8 @@ test("a divergent backup requires an explicit choice and leaves the original int
 
 test("a restored server reusing the same revision cannot silently delete local items", async () => {
   await merge(6, [book]);
-  assert.deepEqual((await merge(6, [])).upload.items, [book]);
+  await assert.rejects(merge(6, []), { code: "PURCHASE_CONFLICT" });
+  assert.equal((await api("team")).items.length, 1);
 });
 
 test("whole-booth purchases are sent as effective quantities and undo is synced", async () => {
@@ -135,7 +142,8 @@ test("whole-booth purchases are sent as effective quantities and undo is synced"
   await api("sync-purchases", "POST", {
     scope: "a",
     active: () => true,
-    ack: { revision: 2, items: first.items },
+    parentVersion: historyFor(1)[0],
+    ack: { revision: 2, version: historyFor(2)[0], items: first.items },
   });
   await api("booths/remote", "PATCH", { progress: "pending" });
   assert.deepEqual((await merge(2, first.items)).upload.items, [book]);
@@ -172,7 +180,12 @@ for (const buyingLocal of [false, true]) {
         scope: "a",
         active: () => true,
         choice: { side: buyingLocal ? "local" : "server", conflicts },
-        remote: { revision: 2, items: [row], booths: [booth] },
+        remote: {
+          revision: 2,
+          history: historyFor(2),
+          items: [row],
+          booths: [booth],
+        },
       });
     await assert.rejects(resolve({ ...remote, price: 900 }), {
       code: "PURCHASE_CONFLICT",

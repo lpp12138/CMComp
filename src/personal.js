@@ -1100,7 +1100,10 @@ export async function personalApi(
           if (syncing) {
             if (!data.active()) throw Error("个人清单同步失败");
             if (data.ack) {
-              if (previous.result?.revision === data.ack.revision - 1)
+              if (
+                previous.result?.revision === data.ack.revision - 1 &&
+                (previous.result.version ?? null) === (data.parentVersion ?? null)
+              )
                 records.put(data.ack, syncKey);
               result = { ok: true };
               return;
