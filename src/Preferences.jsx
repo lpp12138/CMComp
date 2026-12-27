@@ -1,32 +1,61 @@
 import "./team-mobile.css";
-import React, { useState } from "react";
+import React, { useState, useSyncExternalStore } from "react";
 import { events, activeEvent, switchEvent } from "./events";
 import { tr, translateFor, languageNames, chooseLanguage } from "./i18n";
 import { Languages } from "lucide-react";
-export function applyAppearance() {
-  const root = document.documentElement;
-  const theme = localStorage["cmcomp.theme"] || "light";
-  root.dataset.theme =
-    theme === "auto"
-      ? matchMedia("(prefers-color-scheme:dark)").matches
-        ? "dark"
-        : "light"
-      : theme;
-  root.dataset.density = localStorage["cmcomp.density"] || "standard";
-  root.style.setProperty(
-    "--type-scale",
-    Number(localStorage["cmcomp.scale"]) || 1,
-  );
+
+const systemDark = globalThis.matchMedia?.("(prefers-color-scheme: dark)");
+function watchTheme(notify) {
+  systemDark?.addEventListener("change", notify);
+  return () => systemDark?.removeEventListener("change", notify);
 }
+const systemTheme = () => (systemDark?.matches ? "dark" : "light");
+
+function appearance() {
+  return {
+    theme: localStorage["cmcomp.theme"] || "light",
+    density: localStorage["cmcomp.density"] || "standard",
+    scale: Number(localStorage["cmcomp.scale"]) || 1,
+  };
+}
+
+function followSystem() {
+  document.documentElement.dataset.theme = systemTheme();
+}
+
+// Keep following the OS even after the settings panel closes.
+export function applyAppearance({ theme, density, scale } = appearance()) {
+  const root = document.documentElement;
+  if (theme === "auto") watchTheme(followSystem);
+  else systemDark?.removeEventListener("change", followSystem);
+  root.dataset.theme = theme === "auto" ? systemTheme() : theme;
+  root.dataset.density = density;
+  root.style.setProperty("--type-scale", scale);
+}
+
 export function Preferences({ inherit, t, local }) {
-  const [scale, set] = useState(+localStorage["cmcomp.scale"] || 1);
+  const [{ theme, density, scale }, setAppearance] = useState(appearance);
+  const [failed, setFailed] = useState(false);
+  const automatic = useSyncExternalStore(watchTheme, systemTheme, systemTheme);
   function change(key, v) {
-    localStorage["cmcomp." + key] = v;
-    applyAppearance();
+    try {
+      localStorage["cmcomp." + key] = v;
+      setFailed(false);
+    } catch {
+      setFailed(true);
+      return;
+    }
+    const next = appearance();
+    setAppearance(next);
+    applyAppearance(next);
   }
   return (
     <section className="panel preferences">
       <h3>活动与显示</h3>
+      <small>切换届次会重新加载页面。显示设置会立即保存到本机。</small>
+      {failed && (
+        <small role="alert">显示设置未保存，请检查本机存储空间后重试。</small>
+      )}
       <div className="pref-options">
         <label>
           活动届次
@@ -45,18 +74,21 @@ export function Preferences({ inherit, t, local }) {
         <label>
           外观
           <select
-            defaultValue={localStorage["cmcomp.theme"] || "light"}
+            value={theme}
             onChange={(e) => change("theme", e.target.value)}
           >
             <option value="light">浅色</option>
             <option value="dark">深色</option>
-            <option value="auto">跟随系统</option>
+            <option value="auto">
+              {tr("跟随系统")} ·{" "}
+              {automatic === "dark" ? tr("深色") : tr("浅色")}
+            </option>
           </select>
         </label>
         <label>
           布局
           <select
-            defaultValue={localStorage["cmcomp.density"] || "standard"}
+            value={density}
             onChange={(e) => change("density", e.target.value)}
           >
             <option value="standard">标准</option>
@@ -73,10 +105,8 @@ export function Preferences({ inherit, t, local }) {
             max="1.4"
             step=".05"
             value={scale}
-            onChange={(e) => {
-              set(+e.target.value);
-              change("scale", e.target.value);
-            }}
+            aria-valuetext={Math.round(scale * 100) + "%"}
+            onChange={(e) => change("scale", e.target.value)}
           />
         </label>
       </div>
@@ -124,7 +154,7 @@ export function LanguagePreference({ preference, onLanguage }) {
         onChange={(e) => onLanguage(e.target.value)}
       >
         <option value="auto" lang={system}>
-          {translateFor("跟随系统", system)}
+          {translateFor("跟随系统", system)} · {languageNames[system]}
         </option>
         {Object.entries(languageNames).map(([id, name]) => (
           <option key={id} value={id} lang={id}>

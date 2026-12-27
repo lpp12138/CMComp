@@ -75,7 +75,7 @@ test("settings switch language live, preserve draft, persist choice and return t
   await page.locator("#tab-display").click();
   assert.equal(await languagePicker.inputValue(), "en");
   assert.deepEqual(await languagePicker.locator("option").allTextContents(), [
-    "跟隨系統",
+    "跟隨系統 · 繁體中文",
     "简体中文",
     "繁體中文",
     "日本語",
@@ -107,7 +107,7 @@ test("settings switch language live, preserve draft, persist choice and return t
   await choose("繁體中文");
   await verify("zh-TW", "攤位地圖");
   await choose("English");
-  await choose("跟隨系統");
+  await choose("跟隨系統 · 繁體中文");
   await verify("zh-TW", "攤位地圖");
   assert.equal(await page.evaluate(() => localStorage["cmcomp.lang"]), "auto");
   assert.equal(await languagePicker.inputValue(), "auto");

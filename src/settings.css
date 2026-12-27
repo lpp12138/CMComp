@@ -187,3 +187,40 @@
     grid-template-columns: repeat(3, minmax(0, 1fr));
   }
 }
+.mcp-endpoint {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 8px;
+  padding: 14px;
+  border-radius: 12px;
+  background: var(--tint);
+}
+.mcp-endpoint .agent-buttons {
+  justify-content: space-between;
+}
+.mcp-endpoint code {
+  display: block;
+  padding: 0;
+  background: transparent;
+  color: inherit;
+  font-size: 0.85rem;
+  white-space: normal;
+  user-select: all;
+  -webkit-user-select: all;
+  overflow-wrap: anywhere;
+}
+.mcp-endpoint dl {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 6px 12px;
+  margin: 4px 0 0;
+  padding-top: 10px;
+  border-top: 1px solid var(--line);
+  font-size: 0.9em;
+}
+.mcp-endpoint dt {
+  color: var(--gray);
+}
+.mcp-endpoint dd {
+  margin: 0;
+}
