@@ -51,3 +51,20 @@ test("older WebViews preserve dialog cancellation and never navigate under a loc
   assert.equal(back(), false);
   assert.equal(closed, 1);
 });
+
+test("Android Back targets the file dialog even when its buttons lose focus during a transfer", () => {
+  const { host, back } = webView();
+  let requested = 0;
+  host.document.activeElement = {
+    closest: () => ({
+      requestClose: () => assert.fail("closed the parent form"),
+    }),
+  };
+  host.document.querySelector = (selector) =>
+    selector === "dialog.native-output[open]"
+      ? { requestClose: () => requested++ }
+      : null;
+  bindAndroidBack(host, () => assert.fail("unexpected navigation"));
+  assert.equal(back(), false);
+  assert.equal(requested, 1);
+});

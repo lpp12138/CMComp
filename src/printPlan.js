@@ -57,6 +57,7 @@ export async function exportPlan(sheets, format, context, report, signal) {
     signal.throwIfAborted();
     report(i + 1, total);
     await new Promise((resolve) => setTimeout(resolve, 0));
+    signal.throwIfAborted();
     const image =
       page.kind === "map"
         ? await renderMap(page.source.options, page.rect, page.edge, {
@@ -66,14 +67,21 @@ export async function exportPlan(sheets, format, context, report, signal) {
           })
         : null;
     if (page.source.list) missing += await page.source.list.preload();
-    const canvas = image
-      ? fitPage(image, page)
-      : paperCanvas(page, page.source, i, total);
-    paintNotes(canvas, page.notes);
-    const blob = await new Promise((resolve) =>
-      canvas.toBlob(resolve, "image/png"),
-    );
-    canvas.width = 0;
+    let canvas = image?.canvas;
+    let blob;
+    try {
+      signal.throwIfAborted();
+      canvas = image
+        ? fitPage(image, page)
+        : paperCanvas(page, page.source, i, total);
+      paintNotes(canvas, page.notes);
+      blob = await new Promise((resolve) =>
+        canvas.toBlob(resolve, "image/png"),
+      );
+      signal.throwIfAborted();
+    } finally {
+      if (canvas) canvas.width = 0;
+    }
     if (!blob) throw new Error("PNG encoding failed");
     omitted += image?.omitted || 0;
     missing += image?.missing || 0;
@@ -87,6 +95,7 @@ export async function exportPlan(sheets, format, context, report, signal) {
     blob = await mapPdf(
       pages.map((p) => p.blob),
       context.paper,
+      signal,
     );
   else if (format === "html") blob = await printHtml(pages, context);
   else if (total === 1) blob = pages[0].blob;
@@ -99,11 +108,13 @@ export async function exportPlan(sheets, format, context, report, signal) {
         await p.blob.arrayBuffer(),
       );
     }
+    signal.throwIfAborted();
     ext = "zip";
     blob = new Blob([zipSync(files, { level: 0 })], {
       type: "application/zip",
     });
   }
+  signal.throwIfAborted();
   return { blob, ext, omitted, missing };
 }
 

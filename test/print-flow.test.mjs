@@ -75,9 +75,33 @@ test("purchase sheet preview follows export scope and matches the single PNG", a
   assert.equal(await preview.getAttribute("data-footer"), "2 / 2");
   await scope.selectOption("one");
   await page.getByLabel("导出格式").selectOption("png");
+  // Hold PNG encoding open so cancellation is deterministic on fast machines.
+  await page.evaluate(() => {
+    const encode = HTMLCanvasElement.prototype.toBlob;
+    HTMLCanvasElement.prototype.toBlob = function (...args) {
+      HTMLCanvasElement.prototype.toBlob = encode;
+      window.releaseEncoding = () => encode.apply(this, args);
+    };
+  });
+  let downloads = 0;
+  page.on("download", () => downloads++);
+  await page.locator(".print-save .primary").click();
+  await page.waitForFunction(() => !!window.releaseEncoding);
+  await page.getByRole("button", { name: "取消", exact: true }).click();
+  await page.evaluate(() => window.releaseEncoding());
+  await page.getByText("已取消导出").waitFor();
+  assert.equal(downloads, 0);
   const file = page.waitForEvent("download");
   await page.locator(".print-save .primary").click();
   const png = await (await file).path();
+  assert.equal((await file).suggestedFilename(), "C109-Day1-print-p2.png");
+  await page.getByText("已请求下载").waitFor();
+  const repeat = page.waitForEvent("download");
+  await page.getByRole("button", { name: "重新下载" }).click();
+  assert.deepEqual(
+    await readFile(await (await repeat).path()),
+    await readFile(png),
+  );
   const expected = await preview.evaluate((c) => c.toDataURL().split(",")[1]);
   assert.ok(
     (await readFile(png)).equals(Buffer.from(expected, "base64")),

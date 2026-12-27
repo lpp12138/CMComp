@@ -6,6 +6,7 @@ import { connectExtension, disconnectExtension } from "./browserTools.js";
 import { nativeCatalog, mobile } from "./runtime.js";
 import { agentRequest } from "./agent.js";
 import { personalApi } from "./personal.js";
+import { PrintOutput, requestDownload } from "./PrintOutput.jsx";
 import { saveBackup } from "./saveBackup.js";
 import { refreshCircle } from "./circleSync.js";
 import {
@@ -127,7 +128,41 @@ export function CircleRefresh({ event = "C109", onUpdated, onLogin }) {
   );
 }
 export function CirclePanel({ t, run, done, initial, onSearch, extension }) {
-  const [exportStatus, setExportStatus] = useState("");
+  const [{ message: exportStatus, saving }, setBackup] = useState({});
+  function setExportStatus(message, saving = false) {
+    setBackup({ message, saving });
+  }
+  const [csvStatus, setCsvStatus] = useState("");
+  React.useEffect(() => setCsvStatus(""), [t.booths]);
+  const [csvFile, setCsvFile] = useState(null);
+  const counts = React.useMemo(() => {
+    let included = 0,
+      missing = 0;
+    if (t.personal && t.event === "C109") {
+      for (const booth of t.booths) {
+        if (booth.marked === false) continue;
+        if (booth.rawRow?.[0] === "Circle") included++;
+        else if (booth.sourceId) missing++;
+      }
+    }
+    return { included, missing };
+  }, [t.personal, t.event, t.booths]);
+  function downloadFavorites() {
+    try {
+      const result = requestDownload(
+        new Blob([writeFavorites(t.booths)], {
+          type: "text/csv;charset=utf-8",
+        }),
+        "WebCatalog109-CMComp.csv",
+      );
+      if (result.status === "ready") {
+        setCsvStatus("");
+        setCsvFile(result);
+      } else setCsvStatus(result.status);
+    } catch {
+      setCsvStatus("error");
+    }
+  }
   const checking = !nativeCatalog && extension === undefined;
   const probeError = !nativeCatalog && extension?.probeError;
   const outdated =
@@ -223,39 +258,41 @@ export function CirclePanel({ t, run, done, initial, onSearch, extension }) {
             {probeError ? (
               <button
                 type="button"
-                onClick={() => window.dispatchEvent(new Event("cmcomp-extension"))}
+                onClick={() =>
+                  window.dispatchEvent(new Event("cmcomp-extension"))
+                }
               >
                 重试
               </button>
-            ) : !checking && !outdated && (
-              <button
-                type="button"
-                onClick={() =>
-                  run(async () => {
-                    waitForLogin(false);
-                    report("正在检查目录登录状态…");
-                    try {
-                      if (!nativeCatalog) await connectExtension(language);
-                      const result = await agentRequest("webcatalog", {
-                        action: "resume",
-                      });
-                      waitForLogin(result.status === "login");
-                      report(
-                        result.status === "ready"
-                          ? "已连接 Circle.ms，目录将在后台读取。"
-                          : result.message,
-                      );
-                    } catch (error) {
-                      report(error.message);
-                    }
-                  })
-                }
-              >
-                {ready
-                  ? "登录 Circle.ms"
-                  : "连接 Circle.ms"}{" "}
-                <ExternalLink />
-              </button>
+            ) : (
+              !checking &&
+              !outdated && (
+                <button
+                  type="button"
+                  onClick={() =>
+                    run(async () => {
+                      waitForLogin(false);
+                      report("正在检查目录登录状态…");
+                      try {
+                        if (!nativeCatalog) await connectExtension(language);
+                        const result = await agentRequest("webcatalog", {
+                          action: "resume",
+                        });
+                        waitForLogin(result.status === "login");
+                        report(
+                          result.status === "ready"
+                            ? "已连接 Circle.ms，目录将在后台读取。"
+                            : result.message,
+                        );
+                      } catch (error) {
+                        report(error.message);
+                      }
+                    })
+                  }
+                >
+                  {ready ? "登录 Circle.ms" : "连接 Circle.ms"} <ExternalLink />
+                </button>
+              )
             )}
             {!nativeCatalog && extension?.enabled && (
               <button
@@ -293,7 +330,11 @@ export function CirclePanel({ t, run, done, initial, onSearch, extension }) {
                 value={keyword}
                 onChange={(e) => type(e.target.value)}
                 onKeyDown={(e) => {
-                  if (e.nativeEvent.isComposing || e.nativeEvent.keyCode === 229) return;
+                  if (
+                    e.nativeEvent.isComposing ||
+                    e.nativeEvent.keyCode === 229
+                  )
+                    return;
                   if (e.key === "Enter") {
                     e.preventDefault();
                     if (keyword.trim()) onSearch(keyword.trim());
@@ -413,37 +454,44 @@ export function CirclePanel({ t, run, done, initial, onSearch, extension }) {
               }}
             />
           </label>
-          {t.personal && t.booths.some((b) => b.sourceId) && (
+          {(counts.included > 0 || counts.missing > 0) && (
             <>
               <h3>导出 Circle 收藏</h3>
               <small>
                 可选备份，仅包含原 CSV
                 中仍收藏的社团。完整个人库请使用下方个人备份。
               </small>
-              {t.booths.some((b) => b.sourceId && !b.rawRow) ? (
+              <small>
+                {tr("可导出 {count} 个收藏").replace(
+                  "{count}",
+                  counts.included,
+                )}
+              </small>
+              {counts.missing > 0 && (
                 <small>
+                  {tr(
+                    "另有 {count} 个收藏缺少官方 CSV 资料，本次将跳过。",
+                  ).replace("{count}", counts.missing)}{" "}
                   可在品书库点击「从 Circle 更新」补全官方收藏资料。
                 </small>
-              ) : (
-                <button
-                  type="button"
-                  onClick={() =>
-                    run(async () => {
-                      const a = document.createElement("a");
-                      a.download = "WebCatalog109-CMComp.csv";
-                      a.href = URL.createObjectURL(
-                        new Blob([writeFavorites(t.booths)], {
-                          type: "text/csv;charset=utf-8",
-                        }),
-                      );
-                      a.click();
-                      setTimeout(() => URL.revokeObjectURL(a.href), 30000);
-                    })
-                  }
-                >
-                  <Download />
-                  导出收藏 CSV
-                </button>
+              )}
+              <button
+                type="button"
+                disabled={!counts.included || saving}
+                onClick={() => run(downloadFavorites)}
+              >
+                <Download />
+                导出收藏 CSV
+              </button>
+              {csvFile && (
+                <PrintOutput result={csvFile} close={() => setCsvFile(null)} />
+              )}
+              {csvStatus && (
+                <small role={csvStatus === "error" ? "alert" : "status"}>
+                  {csvStatus === "error"
+                    ? tr("收藏 CSV 导出失败，请重试。")
+                    : tr("已请求下载收藏 CSV，请检查下载列表。")}
+                </small>
               )}
             </>
           )}
@@ -455,10 +503,18 @@ export function CirclePanel({ t, run, done, initial, onSearch, extension }) {
         <summary>备份或迁移个人数据</summary>
         <button
           type="button"
+          disabled={saving}
+          aria-busy={saving}
           onClick={() =>
             run(async () => {
-              setExportStatus("");
-              const backup = await personalApi("backup");
+              setExportStatus(tr("正在保存…"), true);
+              let backup;
+              try {
+                backup = await personalApi("backup");
+              } catch (error) {
+                setExportStatus("");
+                throw error;
+              }
               try {
                 const status = await saveBackup(backup);
                 setExportStatus(
@@ -482,6 +538,7 @@ export function CirclePanel({ t, run, done, initial, onSearch, extension }) {
           从备份恢复
           <input
             type="file"
+            disabled={saving}
             accept=".json"
             onChange={(e) => {
               const f = e.target.files[0];

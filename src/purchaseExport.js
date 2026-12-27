@@ -98,7 +98,8 @@ function photo(src) {
       finish(null);
       image.removeAttribute("src");
     }, 8000);
-    image.onload = () => finish(image);
+    image.onload = () =>
+      finish(image.naturalWidth && image.naturalHeight ? image : null);
     image.onerror = () => finish(null);
     image.src = src;
   });
@@ -182,18 +183,23 @@ function wrap(c, text, w) {
   return lines;
 }
 
-function paginate(c, rows, tr) {
+function paginate(c, rows, tr, pictures) {
   const pages = [[]];
   const room = height - 132 - 56; // keep the header and footer free
   let left = room;
   c.font = "14px system-ui";
   for (const row of rows) {
+    const boothLines = [
+      [row.hall, row.space].filter(Boolean).join(" "),
+      row.circle,
+    ].filter(Boolean);
+    const boothLabel = boothLines.join("\n");
     const cells = [
-      [row.hall, row.space].filter(Boolean).join(" ") + "\n" + row.circle,
+      boothLabel,
       [row.name, row.bundle, row.limit && tr("限购") + " " + row.limit]
         .filter(Boolean)
         .join("\n"),
-      row.requester,
+      row.requester || "",
       yen(row.price),
       row.purchased + " / " + row.quantity,
       String(row.remaining),
@@ -230,6 +236,16 @@ function paginate(c, rows, tr) {
       ]);
       const used = Math.max(...fragment.map((a) => a.length));
       const h = Math.max(minHeight, used * line + 14);
+      // Use the full booth column for plain lists without moving requests
+      // between sheets when the user switches pictures on or off.
+      if (
+        !pictures &&
+        !start &&
+        n === lines &&
+        cells[0].length > boothLines.length
+      ) {
+        fragment[0] = wrap(c, boothLabel, widths[0] - 12);
+      }
       pages.at(-1).push({ row, cells: fragment, h });
       left -= h;
       start += n;
@@ -246,7 +262,7 @@ export function purchaseSheets(
 ) {
   if (!rows.length) return [];
   const measure = document.createElement("canvas").getContext("2d");
-  const pages = paginate(measure, rows, tr);
+  const pages = paginate(measure, rows, tr, pictures);
   const byId = pictures && new Map(booths.map((b) => [b.id, b]));
   const title = tr("购买列表");
   const total = (key) => rows.reduce((sum, row) => sum + row[key], 0);
@@ -321,7 +337,11 @@ export function purchaseSheets(
         c.fillStyle = rule;
         c.fillRect(margin, 100, width - 2 * margin, 1);
         c.fillRect(margin, y, width - 2 * margin, 1);
-        for (const { row, cells, h } of entries) {
+        for (const [index, { row, cells, h }] of entries.entries()) {
+          if (index % 2) {
+            c.fillStyle = "#f4f7fa";
+            c.fillRect(margin, y + 1, width - 2 * margin, h - 1);
+          }
           if (cuts) cuts.draw(c, row.boothId, y);
           drawCells(c, cells, y);
           y += h;

@@ -176,6 +176,20 @@
   }
   .print-controls {
     max-height: none;
+    overflow: visible;
+  }
+  .print-map
+    :is(.print-toolbar, .print-heading, .print-settings)
+    :is(button, select),
+  .print-map .print-checks label {
+    min-height: 40px;
+  }
+  .print-map .print-settings select {
+    min-width: 0;
+    font-size: 16px;
+  }
+  .print-controls > details > summary {
+    padding-block: 10px;
   }
   .print-map .print-toolbar :is(button, select) {
     padding-inline: 6px;
@@ -202,12 +216,6 @@
 @media (max-width: 450px) {
   main:has(.print-map) .top .actions {
     display: none;
-  }
-}
-@media (max-width: 360px) {
-  .print-map .print-save select {
-    font-size: 11px;
-    padding-inline: 2px;
   }
 }
 @media (min-width: 1161px) and (max-width: 1500px) {
@@ -243,7 +251,7 @@
 @media (max-width: 1000px) {
   .print-toolbar .print-save {
     margin: 0;
-    flex: 1 1 260px;
+    flex: 1 1 380px;
   }
   .print-map .print-paper-choice:not(.check) {
     margin: 0;
@@ -258,6 +266,8 @@
     flex-basis: 100%;
     text-align: center;
   }
+}
+@media (max-width: 720px) {
   .print-map .print-toolbar {
     display: grid;
     grid-template-columns: repeat(8, minmax(0, 1fr));
@@ -290,6 +300,45 @@
 
   .print-map .print-paper-choice select {
     flex: 1;
-    min-width: 0;
+    min-width: 90px;
+  }
+  .print-toolbar .print-save select:nth-child(2) {
+    flex-grow: 1.25;
+  }
+}
+@media (max-width: 420px) {
+  .print-map .print-toolbar {
+    padding: 6px;
+  }
+  .print-toolbar .print-save {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1.25fr);
+    gap: 5px;
+    overflow: visible;
+  }
+  .print-toolbar .print-save button:only-of-type {
+    grid-column: 1 / -1;
+  }
+  .print-toolbar .print-save .primary svg {
+    display: block;
+  }
+}
+
+@media (min-width: 1001px) {
+  main:has(.print-map) .top {
+    padding-block: 10px;
+  }
+  .print-map {
+    --print-height: clamp(280px, calc(100dvh - 360px), 770px);
+  }
+  body:has(.ac-launch:not([style])) .print-controls {
+    max-height: clamp(280px, calc(100dvh - 354px), var(--rail-height));
+    scroll-padding-block-end: 72px;
+  }
+}
+@media (max-width: 360px) {
+  .print-map .print-paper-choice:not(.check) {
+    font-size: 11px;
+    gap: 2px;
   }
 }

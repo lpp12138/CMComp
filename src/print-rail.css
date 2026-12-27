@@ -21,7 +21,7 @@
 .print-rail-tools strong {
   margin-inline-end: auto;
 }
-.print-rail-tools button {
+.print-rail .print-rail-tools button {
   display: grid;
   place-items: center;
   min-width: 32px;
@@ -57,18 +57,22 @@
   cursor: pointer;
   color: inherit;
 }
-.print-thumb[draggable="true"] {
+.print-strip .print-thumb[draggable="true"] {
   cursor: grab;
 }
-.print-thumb[draggable="true"]:active {
+.print-strip .print-thumb[draggable="true"]:active {
   cursor: grabbing;
 }
-.print-thumb:hover {
+.print-strip .print-thumb:hover {
   background: #889ab61a;
 }
-.print-thumb[aria-current="page"] {
+.print-strip .print-thumb[aria-current="page"] {
   border-color: var(--blue);
   background: #7765ed12;
+}
+.print-rail button:focus-visible {
+  outline: 2px solid var(--blue);
+  outline-offset: 2px;
 }
 .print-thumb-image {
   display: grid;
@@ -134,6 +138,10 @@
   }
   .print-rail-tools strong {
     display: none;
+  }
+  .print-rail .print-rail-tools button {
+    min-width: 40px;
+    min-height: 40px;
   }
   .print-rail-tools svg {
     transform: rotate(-90deg);
@@ -227,6 +235,7 @@
     width: 72px;
   }
   .print-add label:not(.check) {
+    flex-basis: 40px;
     border-left: none;
     border-top: 1px solid #c7d3fa;
   }

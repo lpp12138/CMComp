@@ -159,6 +159,7 @@ test("picture and text tables share rows and load only the requested sheet's uni
     naturalHeight = 100;
     set src(url) {
       requested.push(url);
+      if (url === "empty") this.naturalWidth = 0;
       if (url === "broken") this.onerror();
       else this.onload();
     }
@@ -208,6 +209,7 @@ test("picture and text tables share rows and load only the requested sheet's uni
     { ...example, boothId: "west" },
     { ...example, boothId: "missing" },
   );
+  rows[0].circle = "東京同人新刊販売委員会";
   const plain = purchaseSheets(rows, opts);
   const illustrated = purchaseSheets(rows, { ...opts, pictures: true });
   assert.equal(plain.length, 2);
@@ -219,6 +221,7 @@ test("picture and text tables share rows and load only the requested sheet's uni
   const table = plain[0].draw();
   assert.equal(table.columns.length, 8);
   assert.deepEqual(table.images, []);
+  assert.ok(table.text.includes(rows[0].circle));
   assert.deepEqual(requested, []);
   assert.deepEqual(
     await Promise.all([illustrated[0].preload(), illustrated[0].preload()]),
@@ -228,10 +231,22 @@ test("picture and text tables share rows and load only the requested sheet's uni
   const pics = illustrated[0].draw();
   assert.deepEqual(pics.columns, table.columns);
   assert.equal(pics.images.length, 28);
+  assert.ok(!pics.text.includes(rows[0].circle));
+  assert.ok(pics.text.join("").includes(rows[0].circle));
   assert.ok(pics.images.every(({ w, h }) => w * 2 === h));
   assert.equal(await illustrated[1].preload(), 2);
   assert.deepEqual(requested, ["a", "b", "broken"]);
   const missing = illustrated[1].draw();
   assert.equal(missing.text.filter((s) => s === "—").length, 2);
   assert.ok(missing.text.includes("新刊"));
+
+  const [invalid] = purchaseSheets([example], {
+    ...opts,
+    pictures: true,
+    booths: [{ id: "east", thumbnailUrl: "empty" }],
+  });
+  assert.equal(await invalid.preload(), 1);
+  const placeholder = invalid.draw();
+  assert.deepEqual(placeholder.images, []);
+  assert.ok(placeholder.text.includes("—"));
 });

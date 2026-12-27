@@ -42,7 +42,15 @@ test("personal map exports the selected floor or view and remembers island detai
   });
   await purchaseTab.click();
   await studio.getByText("当天暂无购买需求").waitFor();
-  assert.ok(await studio.getByText("导出", { exact: true }).isDisabled());
+  const exportButton = studio.getByText("导出", { exact: true });
+  assert.ok(await exportButton.isDisabled());
+  await studio.locator(".print-thumb").first().click();
+  assert.ok(await exportButton.isDisabled());
+  await studio.getByLabel("导出页", { exact: true }).selectOption("one");
+  assert.ok(await exportButton.isEnabled());
+  await studio.getByLabel("导出页", { exact: true }).selectOption("all");
+  await studio.getByText("前往检查").click();
+  await studio.getByLabel("表格样式").waitFor();
   await page
     .locator(".bar nav")
     .getByRole("button", { name: "摊位地图", exact: true })

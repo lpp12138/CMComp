@@ -1,0 +1,90 @@
+.print-map .print-feedback {
+  grid-column: 1 / -1;
+  flex: 1 0 100%;
+  min-width: 0;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+  border-top: 1px solid var(--line);
+  padding-top: 6px;
+  color: var(--gray);
+  font-size: 12px;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+  font-variant-numeric: tabular-nums;
+}
+.print-feedback > span:first-child {
+  flex: 1 1 auto;
+}
+.print-feedback progress {
+  width: min(32%, 240px);
+  accent-color: var(--blue);
+}
+.print-feedback [role="alert"] {
+  color: var(--ink);
+  font-weight: 600;
+}
+.print-feedback button {
+  color: var(--blue);
+}
+
+dialog.native-output {
+  width: min(420px, 92vw);
+  padding: 20px;
+  overflow-wrap: anywhere;
+}
+.native-output .dialogtitle {
+  justify-content: space-between;
+  gap: 8px;
+}
+.native-output .dialogtitle h2 {
+  font-size: 18px;
+  margin: 0;
+}
+.native-output button {
+  min-height: 44px;
+  min-width: 44px;
+  justify-content: center;
+}
+.native-file {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 14px;
+  border-radius: 12px;
+  background: #f3f5fb;
+}
+.native-file small {
+  margin-left: auto;
+  white-space: nowrap;
+  color: var(--gray);
+}
+.native-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 16px;
+}
+.native-actions button {
+  flex: 1 1 120px;
+}
+.native-output progress {
+  width: 100%;
+  margin-top: 12px;
+  accent-color: var(--blue);
+}
+.native-transfer {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-top: 10px;
+}
+.native-transfer progress {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+}
+.native-transfer button {
+  flex: none;
+}

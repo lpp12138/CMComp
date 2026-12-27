@@ -1,7 +1,7 @@
 import { marginMM, paperBox } from "./printPaper.js";
 // Map and shopping previews have opaque backgrounds. Compress RGB strips to
 // avoid retaining several full RGBA buffers while processing 4096px images.
-async function compressRgb(bitmap) {
+async function compressRgb(bitmap, signal) {
   const canvas = document.createElement("canvas");
   canvas.width = bitmap.width;
   canvas.height = 128;
@@ -12,6 +12,7 @@ async function compressRgb(bitmap) {
   let y = 0;
   const strips = new ReadableStream({
     pull(controller) {
+      signal?.throwIfAborted();
       const height = Math.min(canvas.height, bitmap.height - y);
       ctx.fillStyle = "white";
       ctx.fillRect(0, 0, canvas.width, height);
@@ -37,13 +38,15 @@ async function compressRgb(bitmap) {
   }
 }
 
-export async function mapPdf(pages, paper = "A4") {
+export async function mapPdf(pages, paper = "A4", signal) {
+  signal?.throwIfAborted();
   if (!pages.length) throw new RangeError("No pages to export");
   const { PDFDocument, drawImage, degrees } = await import("pdf-lib");
   const pdf = await PDFDocument.create();
   const points = (mm) => Math.round(((mm * 72) / 25.4) * 100) / 100;
   const margin = points(marginMM);
   for (const png of pages) {
+    signal?.throwIfAborted();
     const native =
       typeof document !== "undefined" &&
       typeof createImageBitmap === "function" &&
@@ -68,7 +71,7 @@ export async function mapPdf(pages, paper = "A4") {
       await image.embed();
       continue;
     }
-    const stream = pdf.context.stream(await compressRgb(image), {
+    const stream = pdf.context.stream(await compressRgb(image, signal), {
       Type: "XObject",
       Subtype: "Image",
       Filter: "FlateDecode",
@@ -87,5 +90,8 @@ export async function mapPdf(pages, paper = "A4") {
       }),
     );
   }
-  return new Blob([await pdf.save()], { type: "application/pdf" });
+  signal?.throwIfAborted();
+  const bytes = await pdf.save();
+  signal?.throwIfAborted();
+  return new Blob([bytes], { type: "application/pdf" });
 }

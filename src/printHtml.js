@@ -27,6 +27,8 @@ function viewer({ pages, title, labels }) {
   search.placeholder = find;
   search.setAttribute("aria-label", find);
   toggle.textContent = markers;
+  if (!pages.some((p) => p.marks.length))
+    byId("lookup").parentElement.hidden = true;
   byId("fit").textContent = fit;
   for (const [id, name] of [
     ["prev", previous],
@@ -44,7 +46,9 @@ function viewer({ pages, title, labels }) {
     left = 0,
     top = 0,
     w = 0,
-    h = 0;
+    h = 0,
+    width = 0,
+    height = 0;
   const clamp = (v, lo, hi) => Math.max(lo, Math.min(v, hi));
   function draw() {
     const x = viewport.clientWidth,
@@ -56,20 +60,28 @@ function viewer({ pages, title, labels }) {
     image.style.transform = pins.style.transform = transform;
     pins.style.setProperty("--inverse", 1 / zoom);
     byId("scale").textContent = Math.round(100 * zoom) + "%";
+    byId("less").disabled = zoom === 1;
+    byId("more").disabled = zoom === 32;
   }
-  function fitMap() {
-    if (!image.naturalWidth) return;
-    zoom = 1;
+  function resize(reset) {
+    if (!image.naturalWidth || !viewport.clientWidth || !viewport.clientHeight)
+      return;
+    // Keep the same map point centered when rotating or closing a mobile keyboard.
+    const x = reset || !w ? 0.5 : (width / 2 - left) / (w * zoom);
+    const y = reset || !h ? 0.5 : (height / 2 - top) / (h * zoom);
+    if (reset) zoom = 1;
+    width = viewport.clientWidth;
+    height = viewport.clientHeight;
     const scale = Math.min(
-      viewport.clientWidth / image.naturalWidth,
-      viewport.clientHeight / image.naturalHeight,
+      width / image.naturalWidth,
+      height / image.naturalHeight,
     );
     w = image.naturalWidth * scale;
     h = image.naturalHeight * scale;
     image.style.width = pins.style.width = w + "px";
     image.style.height = pins.style.height = h + "px";
-    left = (viewport.clientWidth - w) / 2;
-    top = (viewport.clientHeight - h) / 2;
+    left = width / 2 - x * w * zoom;
+    top = height / 2 - y * h * zoom;
     draw();
   }
   function focusMark(mark) {
@@ -102,7 +114,7 @@ function viewer({ pages, title, labels }) {
     pins.replaceChildren();
     image.alt = page.title;
     image.onload = () => {
-      fitMap();
+      resize(true);
       for (const item of page.marks) {
         const pin = document.createElement("button");
         pin.mark = item;
@@ -157,11 +169,35 @@ function viewer({ pages, title, labels }) {
     results.hidden = false;
   }
   search.oninput = search.onfocus = matches;
-  search.onkeydown = (e) => {
-    if (e.key === "Enter") results.firstElementChild?.click();
+  search.onclick = () => {
+    if (results.hidden) matches();
+  };
+  byId("lookup").onkeydown = (e) => {
+    if (e.isComposing || e.keyCode === 229) return;
+    if (e.key === "Enter" && e.target === search) {
+      if (results.hidden) matches();
+      results.firstElementChild?.click();
+    }
+    if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+      e.preventDefault();
+      if (results.hidden) matches();
+      const down = e.key === "ArrowDown";
+      if (e.target === search) {
+        (down ? results.firstElementChild : results.lastElementChild)?.focus();
+      } else {
+        const adjacent = down
+          ? e.target.nextElementSibling
+          : e.target.previousElementSibling;
+        (adjacent || search).focus();
+      }
+    }
   };
   document.onkeydown = (e) => {
-    if (e.key === "Escape") dismiss();
+    if (e.isComposing || e.keyCode === 229) return;
+    if (e.key === "Escape") {
+      if (results.contains(e.target)) search.focus();
+      dismiss();
+    }
   };
   document.onpointerdown = (e) => {
     if (!byId("lookup").contains(e.target)) results.hidden = true;
@@ -182,7 +218,7 @@ function viewer({ pages, title, labels }) {
   byId("less").onclick = () => scaleAt(1 / 1.5);
   byId("fit").onclick = () => {
     dismiss();
-    fitMap();
+    resize(true);
   };
   viewport.onwheel = (e) => {
     e.preventDefault();
@@ -222,7 +258,7 @@ function viewer({ pages, title, labels }) {
     viewport.onpointerup =
     viewport.onpointercancel =
       (e) => pointers.delete(e.pointerId);
-  new ResizeObserver(fitMap).observe(viewport);
+  new ResizeObserver(() => resize(false)).observe(viewport);
   showPage(0);
 }
 
@@ -295,6 +331,7 @@ const template = `
 *{box-sizing:border-box}
 body{margin:0;height:100vh;height:100dvh;display:flex;flex-direction:column;font:14px system-ui,sans-serif;color:#172844;background:#edf2f7}
 header,nav,section,footer{display:flex;align-items:center;gap:6px}
+[hidden]{display:none}
 header{background:white;padding:10px;flex-wrap:wrap;z-index:2;border-bottom:1px solid #dce3ed}
 button,input,select{background:white;color:inherit;font:inherit;padding:7px 10px;border:1px solid #cbd6e3;border-radius:9px;min-height:38px;min-width:0}
 button,select{cursor:pointer}
@@ -302,22 +339,23 @@ button:disabled{opacity:.35}
 button:hover,button[aria-pressed=true]{background:#e7e8ff;color:#3833ab}
 nav{flex:1 1 240px;min-width:0}
 select,input{width:100%}
-section{flex:1 1 250px}
-#lookup{position:relative;flex:1}
+section{flex:1 1 250px;min-width:0}
+#lookup{position:relative;flex:1;min-width:0}
 #results,aside,footer{background:white;box-shadow:0 3px 18px #19395d26;border-radius:12px;padding:8px;position:absolute}
-#results{top:100%;width:100%;max-height:40vh;overflow:auto}
+#results{top:100%;width:100%;max-height:40vh;overflow:auto;overscroll-behavior:contain}
 #results button{display:block;text-align:left;width:100%;border:none;overflow-wrap:anywhere}
+#results button:focus-visible{background:#e7e8ff;outline:2px solid #5048c8}
 main{flex:1;position:relative;min-height:0}
 #viewport{position:absolute;inset:0;overflow:hidden;touch-action:none;cursor:grab;user-select:none}
 #viewport:active{cursor:grabbing}
 img,#pins{position:absolute;top:0;left:0;transform-origin:0 0;pointer-events:none}
 #pins button{pointer-events:auto;position:absolute;transform:translate(-50%,-50%) scale(var(--inverse));background:#5048c8;border:2px solid white;border-radius:50%;box-shadow:0 0 0 1px #29267866;width:17px;height:17px;padding:0;min-height:0}
-#pins button:hover,#pins button[aria-pressed=true]{background:#ec572b;z-index:1}
+#pins button:hover,#pins button[aria-pressed=true]{background:#ec572b;z-index:1;outline:3px solid #ec572b66}
 aside{left:12px;bottom:76px;max-width:min(410px,92vw);max-height:35%;overflow:auto;padding:14px;white-space:pre-wrap;overflow-wrap:anywhere}
 #close{float:right;margin-left:10px}
 footer{bottom:12px;left:50%;transform:translateX(-50%);white-space:nowrap}
 #scale{text-align:center;min-width:54px}
-@media(max-width:600px){#title{width:100%}header{padding:7px}}
+@media(max-width:600px){#title{width:100%}header{padding:7px}select,input{font-size:16px}}
 </style>
 <header><strong id="title"></strong><nav><button id="prev">‹</button><select id="page"></select><button id="next">›</button></nav>
 <section><div id="lookup"><input type="search" id="search" autocomplete="off"><div hidden id="results"></div></div><button aria-pressed="true" id="toggle"></button></section></header>

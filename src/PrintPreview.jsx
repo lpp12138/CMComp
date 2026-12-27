@@ -92,6 +92,9 @@ export function PrintPreview({
   const [pending, setPending] = useState(null);
   const [layout, setLayout] = useState(null);
   const [notice, setNotice] = useState("");
+  const [rendering, setRendering] = useState(false);
+  const [failed, setFailed] = useState(false);
+  const [attempt, setAttempt] = useState(0);
   const [edge, setEdge] = useState(0);
   useLayoutEffect(() => {
     const observer = new ResizeObserver(
@@ -119,6 +122,9 @@ export function PrintPreview({
     cardDrag.current = null;
     setPending(null);
     hits.current = [];
+    setNotice("");
+    setFailed(false);
+    setRendering(!!edge && !!options);
     if (!edge || !options) return;
     let stale = false;
     const target = canvas.current;
@@ -200,6 +206,7 @@ export function PrintPreview({
       hits.current = pages;
       onPaint?.(target);
       buffer.width = 0;
+      setRendering(false);
       setNotice(
         omitted
           ? omitted + " " + tr("处标注空间不足，请查看购买列表。")
@@ -213,6 +220,8 @@ export function PrintPreview({
         refine().catch((error) => {
           if (!stale) {
             console.error(error);
+            setRendering(false);
+            setFailed(true);
             setNotice(tr("生成失败，请尝试较小尺寸或关闭缩略图。"));
           }
         }),
@@ -223,7 +232,7 @@ export function PrintPreview({
       cancelAnimationFrame(frame);
       clearTimeout(timer);
     };
-  }, [edge, rect, options, cols, rows]);
+  }, [edge, rect, options, cols, rows, attempt]);
 
   function change(factor, from = { x: 0.5, y: 0.5 }, to = from) {
     if (disabled || locked) return;
@@ -372,96 +381,120 @@ export function PrintPreview({
     e.preventDefault();
   }
   return (
-    <div className="print-preview" data-locked={locked || undefined}>
-      <div className="print-paper" style={paperStyle(paper, rect)}>
-        <div
-          className="print-surface"
-          data-locked={locked || undefined}
-          ref={surface}
-          style={{ "--aspect": rect.w / rect.h }}
-          role="region"
-          aria-label={tr("地图预览")}
-          aria-description={
-            locked
-              ? tr("取景已锁定，点击摊位编辑详情。")
-              : tr("方向键移动地图，按住 Shift 加速")
-          }
-          tabIndex={disabled ? -1 : 0}
-          onPointerDown={down}
-          onPointerMove={move}
-          onPointerUp={up}
-          onPointerCancel={up}
-          onLostPointerCapture={up}
-          onDoubleClick={(e) => {
-            if (e.target.closest(".print-notes,.print-purchases")) return;
-            const box = surface.current.getBoundingClientRect();
-            change(2, {
-              x: (e.clientX - box.left) / box.width,
-              y: (e.clientY - box.top) / box.height,
-            });
-          }}
-          onKeyDown={key}
-        >
-          <canvas ref={canvas} />
-          {layout && (
-            <PrintPurchases
-              layout={layout}
-              positions={pending || positions}
-              onDragStart={startCard}
-              onMove={onMoveCards}
+    <>
+      <div
+        className="print-preview"
+        aria-busy={rendering}
+        data-locked={locked || undefined}
+      >
+        <div className="print-paper" style={paperStyle(paper, rect)}>
+          <div
+            className="print-surface"
+            data-locked={locked || undefined}
+            ref={surface}
+            style={{ "--aspect": rect.w / rect.h }}
+            role="region"
+            aria-label={tr("地图预览")}
+            aria-description={
+              locked
+                ? tr("取景已锁定，点击摊位编辑详情。")
+                : tr("方向键移动地图，按住 Shift 加速")
+            }
+            aria-keyshortcuts={
+              locked || disabled
+                ? undefined
+                : "ArrowUp ArrowDown ArrowLeft ArrowRight Plus - 0 Home"
+            }
+            tabIndex={disabled ? -1 : 0}
+            onPointerDown={down}
+            onPointerMove={move}
+            onPointerUp={up}
+            onPointerCancel={up}
+            onLostPointerCapture={up}
+            onDoubleClick={(e) => {
+              if (e.target.closest(".print-notes,.print-purchases")) return;
+              const box = surface.current.getBoundingClientRect();
+              change(2, {
+                x: (e.clientX - box.left) / box.width,
+                y: (e.clientY - box.top) / box.height,
+              });
+            }}
+            onKeyDown={key}
+          >
+            <canvas ref={canvas} />
+            {layout && (
+              <PrintPurchases
+                layout={layout}
+                positions={pending || positions}
+                onDragStart={startCard}
+                onMove={onMoveCards}
+                disabled={disabled}
+              />
+            )}
+            {children}
+            {rows * cols > 1 && (
+              <div
+                className="print-cuts"
+                style={{
+                  gridTemplateColumns: "repeat(" + cols + ",1fr)",
+                  gridTemplateRows: "repeat(" + rows + ",1fr)",
+                }}
+              >
+                {Array.from({ length: rows * cols }, (_, i) => (
+                  <div key={i}>
+                    <span>{i + startPage}</span>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        </div>
+        {!locked && (
+          <div className="print-zoom">
+            <button
+              type="button"
+              aria-label={tr("缩小")}
+              title={tr("缩小") + " (−)"}
               disabled={disabled}
-            />
-          )}
-          {children}
-          {rows * cols > 1 && (
-            <div
-              className="print-cuts"
-              style={{
-                gridTemplateColumns: "repeat(" + cols + ",1fr)",
-                gridTemplateRows: "repeat(" + rows + ",1fr)",
-              }}
+              onClick={() => change(1 / 1.5)}
             >
-              {Array.from({ length: rows * cols }, (_, i) => (
-                <div key={i}>
-                  <span>{i + startPage}</span>
-                </div>
-              ))}
-            </div>
-          )}
-        </div>
+              <Minus size={17} />
+            </button>
+            <button
+              type="button"
+              aria-label={tr("适应窗口")}
+              title={tr("适应窗口") + " (0)"}
+              disabled={disabled}
+              onClick={onReset}
+            >
+              <Maximize size={17} />
+            </button>
+            <button
+              type="button"
+              aria-label={tr("放大")}
+              title={tr("放大") + " (+)"}
+              disabled={disabled}
+              onClick={() => change(1.5)}
+            >
+              <Plus size={17} />
+            </button>
+          </div>
+        )}
       </div>
-      {!locked && (
-        <div className="print-zoom">
-          <button
-            type="button"
-            aria-label={tr("缩小")}
-            title={tr("缩小")}
-            disabled={disabled}
-            onClick={() => change(1 / 1.5)}
-          >
-            <Minus size={17} />
-          </button>
-          <button
-            type="button"
-            aria-label={tr("适应窗口")}
-            title={tr("适应窗口")}
-            disabled={disabled}
-            onClick={onReset}
-          >
-            <Maximize size={17} />
-          </button>
-          <button
-            type="button"
-            aria-label={tr("放大")}
-            title={tr("放大")}
-            disabled={disabled}
-            onClick={() => change(1.5)}
-          >
-            <Plus size={17} />
-          </button>
-        </div>
+      {notice && (
+        <small className="print-preview-notice" role="status">
+          {notice}
+          {failed && (
+            <button
+              type="button"
+              disabled={disabled}
+              onClick={() => setAttempt((n) => n + 1)}
+            >
+              {tr("重试")}
+            </button>
+          )}
+        </small>
       )}
-      {notice && <small role="status">{notice}</small>}
-    </div>
+    </>
   );
 }

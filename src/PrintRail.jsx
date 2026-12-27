@@ -1,4 +1,5 @@
 import { paperStyle } from "./printPaper.js";
+import { tr } from "./i18n.js";
 import React, { useLayoutEffect, useRef, useState } from "react";
 import {
   ArrowDown,
@@ -49,6 +50,7 @@ export function PrintRail({
   disabled,
 }) {
   const strip = useRef(null);
+  const restoreFocus = useRef(false);
   const drag = useRef(null);
   const [drop, setDrop] = useState(null);
   const count = pages.length;
@@ -57,27 +59,46 @@ export function PrintRail({
     const node = strip.current;
     const button = node.children[active];
     if (!button) return;
-    const { left, right, top, bottom } = node.getBoundingClientRect();
-    const box = button.getBoundingClientRect();
-    node.scrollBy({
-      left: Math.min(0, box.left - left) + Math.max(0, box.right - right),
-      top: Math.min(0, box.top - top) + Math.max(0, box.bottom - bottom),
-    });
+    if (restoreFocus.current) {
+      restoreFocus.current = false;
+      button.focus({ preventScroll: true });
+    }
+    function reveal() {
+      const { left, top } = node.getBoundingClientRect();
+      const box = button.getBoundingClientRect();
+      const dx = box.left - left;
+      const dy = box.top - top;
+      node.scrollBy({
+        left:
+          Math.min(0, dx - 4) +
+          Math.max(0, dx + box.width + 4 - node.clientWidth),
+        top:
+          Math.min(0, dy - 4) +
+          Math.max(0, dy + box.height + 4 - node.clientHeight),
+      });
+    }
+    reveal();
+    const observer = new ResizeObserver(reveal);
+    observer.observe(node);
+    return () => observer.disconnect();
   }, [active, count, pages[active]?.id]);
 
   function onKey(e, index) {
-    const step = { ArrowDown: 1, ArrowUp: -1, ArrowRight: 1, ArrowLeft: -1 }[
-      e.key
-    ];
-    if (!step) return;
+    if (disabled || e.ctrlKey || e.metaKey || e.shiftKey) return;
+    const dest = {
+      ArrowDown: index + 1,
+      ArrowUp: index - 1,
+      ArrowRight: index + 1,
+      ArrowLeft: index - 1,
+      Home: 0,
+      End: count - 1,
+    }[e.key];
+    if (!Number.isInteger(dest)) return;
     e.preventDefault();
-    const dest = index + step;
-    if (dest < 0 || dest >= count) return;
+    if (dest < 0 || dest >= count || dest === index) return;
+    restoreFocus.current = true;
     if (e.altKey) move(index, dest);
-    else {
-      strip.current.children[dest].focus({ preventScroll: true });
-      select(dest);
-    }
+    else select(dest);
   }
   function finishDrag() {
     drag.current = null;
@@ -90,7 +111,7 @@ export function PrintRail({
         <button
           type="button"
           aria-label="上移一页"
-          title="上移一页"
+          title={tr("上移一页") + " · Alt + ↑ / ←"}
           disabled={disabled || active === 0}
           onClick={() => move(active, active - 1)}
         >
@@ -99,7 +120,7 @@ export function PrintRail({
         <button
           type="button"
           aria-label="下移一页"
-          title="下移一页"
+          title={tr("下移一页") + " · Alt + ↓ / →"}
           disabled={disabled || active === count - 1}
           onClick={() => move(active, active + 1)}
         >
@@ -139,6 +160,8 @@ export function PrintRail({
       </div>
       <div
         className="print-strip"
+        role="group"
+        aria-label="页面"
         ref={strip}
         onDragLeave={(e) => {
           if (!e.currentTarget.contains(e.relatedTarget)) setDrop(null);
@@ -150,6 +173,8 @@ export function PrintRail({
             type="button"
             className="print-thumb"
             title={page.title}
+            tabIndex={active === i ? 0 : -1}
+            aria-keyshortcuts="ArrowLeft ArrowRight ArrowUp ArrowDown Home End Alt+ArrowLeft Alt+ArrowRight Alt+ArrowUp Alt+ArrowDown Alt+Home Alt+End"
             aria-current={active === i ? "page" : undefined}
             data-drop={
               drop === i ? (drag.current < i ? "after" : "before") : undefined
