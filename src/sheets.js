@@ -12,7 +12,7 @@ import {
   macroScript,
   validatedSheets,
 } from "./sheetsMacro.js";
-import { combined } from "./tables.js";
+import { boothKey, combined } from "./tables.js";
 
 import { legacyProgress, legacyPurchased, progressLabels } from "./progress.js";
 
@@ -103,6 +103,29 @@ export function encodeRows(table, login, lang = "zh") {
     });
     rows.push(row);
   }
+  // Preserve the deployed 26-column Apps Script contract. These metadata
+  // rows have neither items nor progress, so they never affect totals.
+  for (const b of [
+    ...table.booths.filter((v) => v.color),
+    ...(table.priorities || []),
+  ]) {
+    // Legacy clients treat unknown rows as ordinary booths. Keep IDs distinct
+    // and self-contained since those clients can clear both notes and times.
+    const id = b.priorityAt
+      ? `@CMComp-priority:${b.priorityOverride ?? "auto"}:${Date.parse(b.priorityAt)}:${boothKey(b)}`
+      : `@CMComp-color:${b.color}:${b.id}`;
+    const row = Array(memberColumns).fill("");
+    Object.assign(row, {
+      0: b.day,
+      1: b.hall,
+      2: b.space,
+      3: b.name,
+      8: login,
+      14: id,
+      16: id,
+    });
+    rows.push(row);
+  }
   return rows;
 }
 // Keep invalid tabs in the revision vector but never replace a damaged personal tab.
@@ -120,7 +143,9 @@ export function memberRecord(rows, login, sha, event, self) {
   }
 }
 export function decodeRows(rows, login, event = "C109") {
-  const updates = [];
+  const updates = [],
+    priorities = [],
+    colors = new Map();
   const booths = new Map(),
     items = [],
     seen = new Set(),
@@ -173,6 +198,41 @@ export function decodeRows(rows, login, event = "C109") {
       !hall
     )
       problem("请填写本届日期、馆、摊号和摊位名");
+    const color = /^@CMComp-color:(\d+):(.+)$/s.exec(bid);
+    const priority = /^@CMComp-priority:(auto|\d+):(\d+):.+$/s.exec(bid);
+    if (
+      !itemName &&
+      (color ||
+        priority ||
+        bid === "@CMComp-color" ||
+        bid === "@CMComp-priority")
+    ) {
+      if (iid || p || q || limit || bundle || purchased)
+        problem("请填写物品名");
+      const value = color?.[1] ?? priority?.[1] ?? note;
+      const level = value === "auto" || value === "" ? null : +value;
+      if (
+        level !== null &&
+        (!Number.isInteger(level) || level < 0 || level > 18)
+      )
+        problem("优先级应为 0–18");
+      if (color || bid === "@CMComp-color")
+        colors.set(color?.[2] ?? sourceId, level ?? 0);
+      else {
+        const time = priority ? +priority[2] : Date.parse(progressAt);
+        if (!Number.isFinite(new Date(time).getTime()))
+          problem("请检查共享进度和更新时间");
+        priorities.push({
+          day,
+          hall,
+          space,
+          name,
+          priorityOverride: level,
+          priorityAt: new Date(time).toISOString(),
+        });
+      }
+      return;
+    }
     if (bid === "@CMComp-progress" && !itemName) {
       if (!phases.has(s) || !Date.parse(progressAt))
         problem("请检查共享进度和更新时间");
@@ -275,6 +335,7 @@ export function decodeRows(rows, login, event = "C109") {
     });
   });
   for (const [id, booth] of booths) {
+    if (colors.has(id)) booth.color = colors.get(id);
     const state = states.get(id);
     const { progress, progressNote } = state.progress
       ? state
@@ -291,6 +352,7 @@ export function decodeRows(rows, login, event = "C109") {
     booths: [...booths.values()],
     items,
     ...(updates.length ? { updates } : {}),
+    ...(priorities.length ? { priorities } : {}),
   };
 }
 

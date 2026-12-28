@@ -55,10 +55,12 @@ export async function api(
   confirmed,
 ) {
   if (token === local) return personalApi(path, method, data);
+  const privateList = path === "personal" || path.startsWith("personal?");
   const res = await fetch(teamEndpoint(root) + "/api/" + path, {
     signal: AbortSignal.timeout(45000),
     method,
     headers: {
+      ...(privateList && { Accept: "application/json; history=1" }),
       ...(token ? { Authorization: "Bearer " + token } : {}),
       ...(confirmed ? { "X-CMComp-Ack": confirmed } : {}),
       "Content-Type": "application/json",
@@ -82,6 +84,10 @@ export async function api(
       reason: value?.reason,
       retryable: res.status === 429 || res.status >= 500,
     });
+  if (privateList) {
+    const instance = res.headers?.get("X-CMComp-Instance");
+    if (instance && value) value.instance = instance;
+  }
   return value;
 }
 export const yen = (n) =>

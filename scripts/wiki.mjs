@@ -15,7 +15,13 @@ import { languageNames, wikiUrl } from "../src/i18n.js";
 const root = fileURLToPath(new URL("../docs/wiki/", import.meta.url));
 const out = process.argv[2];
 const repo = "https://github.com/lpp12138/CMComp";
-const folders = { "zh-CN": "", "zh-TW": "zh-Hant", en: "en", ja: "ja" };
+const folders = {
+  "zh-CN": "",
+  "zh-TW": "zh-Hant",
+  en: "en",
+  ja: "ja",
+  ko: "ko",
+};
 const languages = Object.keys(folders);
 const pages = [
   "Home",
@@ -26,11 +32,13 @@ const pages = [
   "Shopping",
   "Offline",
   "Assistant",
+  "MCP",
   "Troubleshooting",
 ];
 const files = new Map();
 const sidebar = [];
 const notices = {
+  ko: "다른 주제는 영어 가이드에서 확인하세요.",
   "zh-CN":
     "指南以公开网页版和 release-11 为准。标为「新版预览」的操作还未发布。",
   "zh-TW":
@@ -41,13 +49,18 @@ const notices = {
 for (const lang of languages) {
   const folder = folders[lang];
   const dir = join(root, folder);
-  if (readdirSync(dir).filter((f) => f.endsWith(".md")).length !== pages.length)
+  const topics = pages.filter(
+    (page) => lang !== "ko" || wikiUrl(page, lang) !== wikiUrl(page, "en"),
+  );
+  if (
+    readdirSync(dir).filter((f) => f.endsWith(".md")).length !== topics.length
+  )
     throw Error("Page count mismatch in " + dir);
-  for (const page of pages) {
+  for (const page of topics) {
     const path = join(dir, page + ".md");
     files.set(path, { page, lang, url: wikiUrl(page, lang) });
   }
-  const links = pages.map((page) => {
+  const links = topics.map((page) => {
     const heading = readFileSync(join(dir, page + ".md"), "utf8")
       .split("\n")[0]
       .replace(/^# /, "");
@@ -73,6 +86,7 @@ for (const [path, { page, lang, url }] of files) {
   const dir = dirname(path);
   const source = readFileSync(path, "utf8");
   const nav = languages
+    .filter((id) => files.has(join(root, folders[id], page + ".md")))
     .map((id) =>
       id === lang
         ? "**" + languageNames[id] + "**"

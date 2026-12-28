@@ -5,14 +5,14 @@ import test from "node:test";
 // Run the actual loader and polling effect on one clock across team switches.
 const main = readFileSync(new URL("../src/main.jsx", import.meta.url), "utf8");
 const loader = main.slice(main.indexOf("async function load("), main.indexOf("function logout() {"));
-const effect = main.slice(main.indexOf("useEffect(", main.indexOf("const refreshing =")), main.indexOf("}, [token, root, viewGit]);"));
+const effect = main.slice(main.indexOf("useEffect(", main.indexOf("const refreshing =")), main.indexOf("}, [token, root, viewGit, sessionRevision]);"));
 const mount = Function("scope", `
   const { token, api, setTeam, setOffline, version, document, window } = scope;
   const setSavedRefreshFailed = () => {};
-  const root = "", viewGit = false, isLocal = false, refreshing = { current: false };
+  const sessionRevision = 0, root = "", viewGit = false, isLocal = false, refreshing = { current: false };
   const useEffect = fn => fn();
   ${loader}
-  return ${effect}}, [token, root, viewGit]);
+  return ${effect}}, [token, root, viewGit, sessionRevision]);
 `);
 
 test("slow team reads survive two poll intervals and discard stale responses on cleanup", async (t) => {

@@ -7,6 +7,7 @@ import {
   clearMenuCache,
   menuCacheDays,
   menuCacheLimits,
+  menuCachePolicy,
   menuCacheStats,
 } from "./menuCache.js";
 
@@ -23,6 +24,11 @@ function usage({ count, bytes }) {
 }
 
 export function CacheSettings({ policy, change, saving }) {
+  const currentPolicy = menuCachePolicy();
+  const changed = Object.keys(currentPolicy).some(
+    (key) => currentPolicy[key] !== policy[key],
+  );
+  const [attempt, retry] = useState(0);
   const [stats, setStats] = useState();
   const [legacy, setLegacy] = useState(false);
   const revision = useRef(0);
@@ -30,11 +36,13 @@ export function CacheSettings({ policy, change, saving }) {
   const [message, report] = useState("");
   useEffect(() => {
     if (saving) return;
+    setStats(undefined);
+    report("");
     const current = revision.current;
     const active = () => current === revision.current;
     menuCacheStats().then(
       (value) => active() && setStats(value),
-      () => active() && report("无法读取图片缓存"),
+      () => active() && setStats(null),
     );
     Promise.resolve()
       .then(() => globalThis.caches?.has(tripImageCache))
@@ -45,7 +53,7 @@ export function CacheSettings({ policy, change, saving }) {
     return () => {
       revision.current++;
     };
-  }, [saving]);
+  }, [saving, attempt]);
 
   async function clear() {
     revision.current++;
@@ -57,7 +65,7 @@ export function CacheSettings({ policy, change, saving }) {
         Promise.resolve().then(() => globalThis.caches?.delete(tripImageCache)),
       ]);
       if (results[1].status === "fulfilled") setLegacy(false);
-      setStats(await menuCacheStats());
+      setStats(await menuCacheStats().catch(() => null));
       const failed = results.find((result) => result.status === "rejected");
       if (failed) throw failed.reason;
       report("图片缓存已清空");
@@ -112,17 +120,45 @@ export function CacheSettings({ policy, change, saving }) {
           </label>
         ))}
       </div>
+      {changed && policy.enabled && !saving && (
+        <small>{tr("保存后应用新设置，并清理过期或超出上限的图片。")}</small>
+      )}
       <div className="thinking-choice">
-        <strong>{stats ? usage(stats) : "…"}</strong>
+        <strong aria-live="polite">
+          {saving
+            ? tr("保存中…")
+            : stats === null
+              ? tr("无法读取图片缓存")
+              : stats
+                ? usage(stats)
+                : tr("正在读取图片缓存…")}
+        </strong>
+        {stats === null && !saving && (
+          <button
+            type="button"
+            disabled={busy}
+            onClick={() => retry((n) => n + 1)}
+          >
+            {tr("重试")}
+          </button>
+        )}
+        <span>
+          {currentPolicy.enabled
+            ? tr("当前上限 {size} MB · 保留 {days} 天")
+                .replace("{size}", currentPolicy.maxMB)
+                .replace("{days}", currentPolicy.days)
+            : tr("自动缓存已关闭")}
+        </span>
         {legacy && <small>{tr("另有旧版离线图片，清空时将一并删除。")}</small>}
         <small>
-          {tr("仅清理本届图片缓存，保留上传原图、清单和购买记录。")}
+          {tr("仅清理本届图片缓存，保留上传原图、清单和购买记录。")}{" "}
+          {tr("清空会立即生效，不会更改自动缓存设置。")}
         </small>
       </div>
       <div className="agent-buttons">
         <button type="button" onClick={clear} disabled={busy || saving}>
           <Trash2 />
-          {tr("清空图片缓存")}
+          {busy ? tr("正在清理图片…") : tr("清空图片缓存")}
         </button>
         <small role="status">{tr(message)}</small>
       </div>

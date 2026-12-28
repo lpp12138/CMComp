@@ -44,8 +44,7 @@ export function assistantPrompt({
     favoriteQuestion && "本轮没有调用写入工具就绝对不能声称修改成功。只问状态、用法时不要操作。历史卡片只是参考，不要复述 JSON 或内部 ID。",
     favoriteQuestion && can("set_mark", !readOnly) && "收藏用 set_mark。",
     favoriteQuestion && can("edit_favorite", false) && "改色或明确要求的备注用 edit_favorite。",
-    "【回答】给结论、依据和未确认项，默认3家，最多6家。尽量350字内，省略思考、内部字段和无关销量。",
-    web && "推荐每家一行，以序号和 **社团原名** 开头。网页候选标待核实。",
+    "【回答】涉及社团时，界面会把每家的评价放到卡片下。用社团原名起段，自然地说清值得看什么、为什么适合用户，保留关键的不确定信息。多家可用序号和 **社团原名** 分开。",
     "始终给出正文。末行 [[cards:编号,编号]] 仅按顺序列最终选择的 card 数字，勿用摊位号或网页序号。工具仍用 id。未选时写 [[cards:none]]。",
   ]
     .filter(Boolean)

@@ -3,7 +3,7 @@ import test from "node:test";
 import { existsSync } from "node:fs";
 import { build } from "vite";
 
-test("model settings reject malformed addresses before saving or opening chat", async (t) => {
+test("model settings identify missing inputs, discard stale tests and reject invalid saves", async (t) => {
   const { chromium } = await import("playwright-core").catch(() => ({}));
   if (!chromium || !existsSync(chromium.executablePath()))
     return t.skip("Install Chromium first");
@@ -18,7 +18,10 @@ test("model settings reject malformed addresses before saving or opening chat", 
         const [section,select] = React.useState("model");
         return React.createElement(LocalSettings, {
           section, select, options:{model:"old"},
-          save: value => actions.push(["saved", value.base]),
+          save: value => {
+            if (window.failSave) throw new Error("storage full");
+            actions.push(["saved", value.base]);
+          },
           onChat: () => actions.push(["opened"]),
         });
       }
@@ -39,8 +42,13 @@ test("model settings reject malformed addresses before saving or opening chat", 
     "./runtime.js": "export const desktop=false,mobile=false,modelProxy=false",
     "./offline.js": 'export const tripImageCache="fixture"',
     "./events.js": 'export const activeEvent=()=>"fixture"',
-    "./agent.js":
-      "export const agentRequest=()=>{throw Error('Unexpected request')}",
+    "./agent.js": `
+      export function agentRequest(route, body, signal) {
+        if (route !== "chat") throw Error("Unexpected request");
+        window.pendingTest = { ...Promise.withResolvers(), signal };
+        return pendingTest.promise;
+      }
+    `,
     "../agent/mcpTools.js": "export const tools=[]",
     "./OfflinePack.jsx": "export const OfflinePack=()=>null",
     "./XConnection.jsx": "export const XConnection=()=>null",
@@ -80,12 +88,50 @@ test("model settings reject malformed addresses before saving or opening chat", 
   const open = page.getByRole("button", { name: "保存并打开品书助手" });
   const base = page.getByLabel("接口地址", { exact: true });
   const save = page.getByRole("button", { name: "保存设置" });
+  const testModel = page.getByRole("button", { name: "测试模型连接" });
+  const model = page.getByLabel("模型名称", { exact: true });
+  const search = page.getByRole("tab", { name: "搜索" });
+  const configure = page.getByRole("button", { name: "前往模型设置" });
+  assert.ok(await testModel.isDisabled());
+  await search.click();
+  await configure.click();
+  await base.and(page.locator(":focus")).waitFor();
+  await base.fill("https://example.org/v1");
+  await model.fill("");
+  assert.ok(await testModel.isDisabled());
+  await search.click();
+  await configure.click();
+  await model.and(page.locator(":focus")).waitFor();
+  await model.fill("first");
+  await testModel.click();
+  await model.fill("second");
+  assert.ok(await page.evaluate(() => pendingTest.signal.aborted));
+  await page.evaluate(() => pendingTest.resolve({ text: "stale" }));
+  await testModel.click();
+  await page.evaluate(() => pendingTest.resolve({ text: "fresh" }));
+  await page.getByText("已连接 · fresh").waitFor();
+  await search.click();
+  await page.getByText("扩词模型 · second").waitFor();
+  await page.getByRole("tab", { name: "模型" }).click();
+  const key = page.getByLabel("API Key", { exact: true });
+  await key.fill("fixture");
+  assert.equal(await page.getByText("已连接 · fresh").count(), 0);
+  await page.evaluate(() => (window.failSave = true));
+  await open.click();
+  assert.match(
+    await page.getByRole("alert").innerText(),
+    /本机设置未能完全保存/,
+  );
+  await page.evaluate(() => (window.failSave = false));
   await base.fill("not a URL");
+  assert.equal(await key.inputValue(), "");
+  await page.getByText(/已清空 API Key/).waitFor();
   await save.click();
   await open.click();
   assert.deepEqual(await actions(), []);
   assert.equal(await page.getByText("已保存本机设置").count(), 0);
   for (const bad of [
+    "http://example.org/v1",
     "ftp://localhost",
     "http://",
     "https:///v1",

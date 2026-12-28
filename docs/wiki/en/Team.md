@@ -51,9 +51,11 @@ Each member has a tab. The summary combines matching items. To edit the spreadsh
 
 ### Team server
 
-Tap **Create team**, check the **Team server** address and enter a team name and nickname. Once you're in, tap the team name and **Copy link** to invite friends. They can also use **Join team** with the same address, invitation code and their nickname. A static website needs a separate team service.
+Tap **Create team**, check the **Team server** address and enter a team name and nickname. Once you're in, tap the team name and **Copy invite link** to invite friends. They can also use **Join team** with the same address, invitation code and their nickname. A static website needs a separate team service.
 
-Keep your own **Personal recovery code** private. On a new device, choose **Join team → Have a member identity? Recover across devices**. Joining with just the invitation code creates another identity.
+- **Personal recovery link** — In **My team**, choose **Copy personal recovery link**. Open it on the other device or paste it into **Restore identity** and confirm the server. Older codes still work with a server address. Keep the link as private as a password.
+- **Sync personal purchases** — Enable sync on the original device and wait for confirmation. Select sync when restoring on the other device to merge purchases for this event. Teammates cannot see unshared requests. Server administrators can read them. Photos and personal notes stay local. Use **Sync now** in **My team** to retry and check the last successful sync. If the same item differs without a common sync history, choose which edits to keep.
+- **Team priority** — Shared booths use the lowest nonzero Circle favorite color number among contributors. 1 is highest. You can override the number, clear priority or return to automatic updates.
 
 ### Your own Google authorization
 

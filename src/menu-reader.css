@@ -294,7 +294,11 @@ button.mr-name {
 .mr-zoom-pane:active {
   cursor: grabbing;
 }
-.mr-poster {
+button.mr-cuts img,
+button.mr-poster img {
+  cursor: pointer;
+}
+.mr-enlarge {
   cursor: zoom-in;
 }
 @container (max-width:760px) {

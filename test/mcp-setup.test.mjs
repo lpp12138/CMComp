@@ -139,6 +139,7 @@ test(
       Object.defineProperty(navigator, "clipboard", {
         value: {
           writeText: async (code) => {
+            if (window.denyCopy) throw Error("Clipboard unavailable");
             window.output = code;
           },
         },
@@ -147,13 +148,47 @@ test(
     await page.goto(base);
     const button = (name) =>
       page.getByRole("button", { name, exact: true }).first();
+    await page.route("**/api/agent/info", (route) =>
+      route.fulfill({ json: { modelTools: true } }),
+    );
     await button("本地设置").click();
     await page.getByRole("tab", { name: "服务连接" }).click();
-    await page.getByLabel("开启本机 MCP 连接").check();
+    const enable = page.getByLabel("开启本机 MCP 连接");
+    await enable.check();
+    const endpoint = page.locator(".mcp-endpoint");
+    await endpoint.getByText(base, { exact: true }).waitFor();
+    await endpoint
+      .getByText("POST " + base + "/api/agent/bridge/call")
+      .waitFor();
+    await endpoint.getByText(/无法读取启动路径/).waitFor();
+    assert.equal(await button("复制 Codex 配置").count(), 0);
+    await page.evaluate(() => (window.denyCopy = true));
+    await button("复制本机地址").click();
+    await endpoint.getByText(/手动复制/).waitFor();
+    await page.evaluate(() => (window.denyCopy = false));
+    await button("复制本机地址").click();
+    assert.equal(await page.evaluate(() => window.output), base);
+    await page.unroute("**/api/agent/info");
+    await button("重新读取本机配置").click();
+    await endpoint.getByText(process.execPath, { exact: true }).waitFor();
+    await endpoint.getByText(/mcp\.mjs$/).waitFor();
+    assert.ok(
+      await endpoint.evaluate((el) => el.scrollWidth <= el.clientWidth),
+    );
     await button("保存设置").click();
     const probe = button("本机 MCP 自检");
     await probe.click();
     await page.getByText(/自检通过.*只读/).waitFor();
+    await page.evaluate(() => (window.denyCopy = true));
+    await button("复制 JSON").click();
+    const manual = page.locator("#panel-connections textarea[readonly]");
+    assert.equal(
+      JSON.parse(await manual.inputValue()).mcpServers.cmcomp.env.CMCOMP_URL,
+      base,
+    );
+    await button("隐藏").click();
+    await manual.waitFor({ state: "detached" });
+    await page.evaluate(() => (window.denyCopy = false));
     await button("复制 Gemini CLI 配置").click();
     const {
       mcpServers: { cmcomp },
@@ -180,6 +215,8 @@ test(
     await page.getByText(/自检通过.*可写/).waitFor();
     await page.getByLabel("在这台设备记住 MCP 连接密钥").check();
     await button("重新生成密钥").click();
+    await endpoint.getByText(/仍使用原配置/).waitFor();
+    await endpoint.getByText(base, { exact: true }).waitFor();
     await probe.waitFor({ state: "hidden" });
     await button("保存设置").click();
     await probe.click();
@@ -196,6 +233,10 @@ test(
     await second.getByRole("button", { name: "本地设置", exact: true }).click();
     await second.getByRole("tab", { name: "服务连接" }).click();
     await second.getByText("此密钥已连接其他窗口").waitFor();
+    await second
+      .locator(".mcp-endpoint")
+      .getByText(base, { exact: true })
+      .waitFor();
     assert.equal(
       await second.getByRole("button", { name: "本机 MCP 自检" }).count(),
       0,
@@ -208,6 +249,13 @@ test(
     await page.close();
     await second.getByRole("button", { name: "本机 MCP 自检" }).click();
     await second.getByText(/自检通过.*可写/).waitFor();
+    await second.getByLabel("开启本机 MCP 连接").uncheck();
+    await second.getByText("保存设置后才会断开 MCP").waitFor();
+    await second.getByRole("button", { name: "保存设置", exact: true }).click();
+    await second
+      .getByText("保存设置后才会断开 MCP")
+      .waitFor({ state: "hidden" });
+    assert.equal(await second.locator(".mcp-endpoint").count(), 0);
   },
 );
 

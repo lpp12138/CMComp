@@ -54,4 +54,4 @@ Skip this section if you use only the built-in assistant. MCP lets another assis
 2. Choose **Copy Codex configuration** or **Copy JSON** as your external assistant requires. Paste into its MCP settings. Keep this configuration private because it includes the key.
 3. Leave the window open. Once you see **MCP is connected**, ask the external assistant for a known booth and verify its name and table number. Only enable **Allow MCP to write to the current list** and save when you want it to make edits.
 
-[Guide home](Home.md) · [Circles and menus](Catalog.md) · [Troubleshooting](Troubleshooting.md)
+[Guide home](Home.md) · [Circles and menus](Catalog.md) · [Troubleshooting](Troubleshooting.md) · [MCP setup guide](MCP.md)

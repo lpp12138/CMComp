@@ -8,6 +8,29 @@ import { fileURLToPath } from 'node:url'
 import { createApp } from '../server.mjs'
 import { connectBridge } from '../src/bridge.js'
 
+test('MCP rejects fallback pages before reporting connected and retries the local service', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const responses = [
+    new Response('<html></html>', { headers: { 'Content-Type': 'text/html; charset=utf-8' } }),
+    new Response('Not found', { status: 404 }),
+    Response.json({ error: '此密钥已连接其他窗口' }, { status: 409 }),
+    new Response(new ReadableStream(), { headers: { 'Content-Type': 'Text/Event-Stream; charset=utf-8' } }),
+  ]
+  t.mock.method(globalThis, 'fetch', async () => responses.shift())
+  const events = []
+  t.after(connectBridge('test', assert.fail, (...args) => events.push(args), 'http://localhost'))
+  for (let i = 0; i < 4; i++) {
+    if (i) t.mock.timers.tick(3000)
+    await new Promise(resolve => setImmediate(resolve))
+  }
+  assert.deepEqual(events, [
+    [false, '请在本机服务打开 CMComp'],
+    [false, '请在本机服务打开 CMComp'],
+    [false, '此密钥已连接其他窗口'],
+    [true, 'MCP 已连接'],
+  ])
+})
+
 async function setup(t, dispatch) {
   const server = createApp(undefined, { CMCOMP_MODE: 'web' }).listen(0, '127.0.0.1')
   await once(server, 'listening')

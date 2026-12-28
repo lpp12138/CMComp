@@ -3,6 +3,7 @@ export function bindAndroidBack(host, navigate) {
   function back(event) {
     const doc = host.document;
     const dialog =
+      doc.querySelector("dialog.native-output[open]") ||
       doc.activeElement?.closest("dialog[open]") ||
       doc.querySelector("dialog.mr-zoom[open], dialog.link-preview[open]") ||
       doc.querySelector("dialog[open]");

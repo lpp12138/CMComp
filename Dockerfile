@@ -22,6 +22,7 @@ COPY src ./src
 COPY google-apps-script ./google-apps-script
 COPY agent ./agent
 COPY extension ./extension
+ARG VITE_RELEASE_TAG
 RUN npx vite build
 
 FROM runtime AS web

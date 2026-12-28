@@ -19,7 +19,15 @@ const groups = {
 };
 const chunk = 40;
 
-function MarkList({ booths, filter, onChange, excluded, query, search }) {
+function MarkList({
+  booths,
+  filter,
+  onChange,
+  excluded,
+  selected,
+  query,
+  search,
+}) {
   const [limit, setLimit] = useState(chunk);
   const q = normalize(query).toLowerCase();
   const matches = q
@@ -29,10 +37,20 @@ function MarkList({ booths, filter, onChange, excluded, query, search }) {
           .includes(q),
       )
     : booths;
+  const checked = q
+    ? matches.filter((b) => !excluded.has(b.id)).length
+    : selected;
+  function selectOnlyMatches() {
+    const cleared = selectMarks(filter, booths, false);
+    onChange(selectMarks(cleared, matches, true));
+  }
   return (
     <details className="pm-individual">
       <summary>
-        逐个选择 <span>{matches.length}</span>
+        逐个选择{" "}
+        <span aria-live="polite">
+          {checked} / {matches.length}
+        </span>
       </summary>
       <input
         type="search"
@@ -44,23 +62,35 @@ function MarkList({ booths, filter, onChange, excluded, query, search }) {
           setLimit(chunk);
         }}
       />
+      {q && <small>搜索只缩小列表范围，不会改变已选标记。</small>}
       {matches.length ? (
         <>
           <div className="pm-selection">
+            {q && matches.length < booths.length && (
+              <button
+                type="button"
+                disabled={checked === matches.length && checked === selected}
+                onClick={selectOnlyMatches}
+              >
+                仅选匹配项
+              </button>
+            )}
             <button
               type="button"
+              disabled={checked === matches.length}
               onClick={() => onChange(selectMarks(filter, matches, true))}
             >
               全选匹配项
             </button>
             <button
               type="button"
+              disabled={!checked}
               onClick={() => onChange(selectMarks(filter, matches, false))}
             >
               取消匹配项
             </button>
           </div>
-          <div className="pm-scroll">
+          <div className="pm-scroll" key={q}>
             {matches.slice(0, limit).map((b) => (
               <label key={b.id}>
                 <input
@@ -71,7 +101,9 @@ function MarkList({ booths, filter, onChange, excluded, query, search }) {
                   }
                 />
                 <span>
-                  {b.hall} {b.space} · {b.name}
+                  <strong>{[b.hall, b.space].filter(Boolean).join(" ")}</strong>
+                  {(b.hall || b.space) && b.name ? " · " : ""}
+                  {b.name}
                 </span>
               </label>
             ))}
@@ -128,6 +160,12 @@ export function PrintMarks({ booths, filter, onChange }) {
         </select>
         <button
           type="button"
+          disabled={
+            !query &&
+            filter.group === "all" &&
+            !filter.colors.length &&
+            !excluded.size
+          }
           onClick={() => {
             search("");
             onChange(initialFilter);
@@ -159,6 +197,7 @@ export function PrintMarks({ booths, filter, onChange }) {
         filter={filter}
         onChange={onChange}
         excluded={excluded}
+        selected={selected}
       />
     </details>
   );

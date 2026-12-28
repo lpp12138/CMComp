@@ -105,6 +105,10 @@ test("built viewer opens from file offline, with pan, zoom, booth lookup and pag
   page.setDefaultTimeout(4000);
   await page.goto(pathToFileURL(path).href);
   assert.deepEqual(errors, []);
+  assert.equal(
+    await page.getByRole("button", { name: "Zoom out" }).isDisabled(),
+    true,
+  );
   await page.getByRole("button", { name: "ケ54a" }).tap();
   assert.equal(await page.locator("#details").innerText(), "同人誌 ×2");
   await page.getByRole("button", { name: "Fit" }).click();
@@ -137,8 +141,21 @@ test("built viewer opens from file offline, with pan, zoom, booth lookup and pag
   await page.getByRole("button", { name: "ケ55b" }).waitFor();
   assert.equal(await page.locator("#page").inputValue(), "1");
   assert.match(await page.locator("#details").innerText(), /<b>test<\/b>/);
+  await page.setViewportSize({ width: 780, height: 390 });
+  await page.waitForFunction(() => document.querySelector("#map").width < 390);
+  assert.equal(await page.locator("#scale").innerText(), "400%");
+  await page.setViewportSize({ width: 320, height: 620 });
   await page.getByRole("button", { name: "Previous page" }).click();
   await page.getByRole("button", { name: "ケ54a" }).waitFor();
+  const search = page.getByRole("searchbox");
+  await search.fill("ケ");
+  await search.dispatchEvent("keydown", { key: "Enter", isComposing: true });
+  assert.equal(await page.locator("#results").isVisible(), true);
+  await search.press("ArrowDown");
+  await page.keyboard.press("ArrowDown");
+  await page.keyboard.press("Enter");
+  await page.getByRole("button", { name: "ケ55b" }).waitFor();
+  assert.equal(await page.locator("#page").inputValue(), "1");
   assert.equal(
     await page.evaluate(() => document.body.scrollWidth <= innerWidth),
     true,

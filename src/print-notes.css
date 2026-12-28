@@ -16,6 +16,13 @@
 .pn-note:focus-visible {
   outline-color: #514bdf;
 }
+.pn-note:focus-visible {
+  outline-style: solid;
+  outline-width: 2px;
+}
+.pn-note:has(textarea) {
+  z-index: 1;
+}
 .pn-note canvas,
 .pn-hint {
   position: absolute;
@@ -78,6 +85,19 @@
 .pn-controls legend {
   font-weight: 600;
 }
+.pn-controls .pn-size,
+.pn-controls small,
+.pn-controls button {
+  grid-column: 1/-1;
+}
+.pn-size span {
+  min-width: 5ch;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+.pn-controls .pn-size + small {
+  margin-top: -5px;
+}
 .pn-controls textarea {
   width: 100%;
   grid-column: 1/-1;
@@ -107,4 +127,16 @@
 .pn-controls input[type="checkbox"] {
   width: 16px;
   height: 16px;
+}
+@media (pointer: coarse) {
+  .print-map .pn-key-help {
+    display: none;
+  }
+  .pn-note textarea,
+  .pn-controls textarea {
+    font-size: 16px;
+  }
+  .print-map .pn-controls :is(label, button) {
+    min-height: 40px;
+  }
 }

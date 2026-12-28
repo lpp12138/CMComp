@@ -1,4 +1,5 @@
 import { createServer } from 'node:http'
+import { execFileSync } from 'node:child_process'
 import { createHash, randomBytes, randomUUID } from 'node:crypto'
 import { mkdirSync, createReadStream } from 'node:fs'
 import { readFile, stat } from 'node:fs/promises'
@@ -65,18 +66,86 @@ async function readBody(req, limit = 256 * 1024) {
   fail(400, '请求数据格式有误')
 }
 
+// Increment this whenever a migration changes persisted state. A schema
+// version belongs to the database, not to each Docker image or UI release.
+const schemaVersion = 1
+
+// CREATE TABLE IF NOT EXISTS cannot detect an incompatible table left by
+// an older or interrupted deployment. Check the required columns before
+// declaring the migration successful, including on previously stamped files.
+function hasStoreSchema(db) {
+  const required = {
+    teams: 'id name event code',
+    members: 'id name teamId token',
+    booths: 'id teamId name day hall space x y note circleUrl socialUrl marked menuUrl imageUrl progress progressNote progressBy progressAt managed color priorityOverride socialUrls thumbnailUrl secondThumbnailUrl',
+    items: 'id boothId name price quantity requesterId purchaseLimit bundle purchased source sourceItem',
+    shares: 'memberId boothId source color',
+    receipts: 'memberId operationId response created acknowledged',
+    personal_lists: 'memberId revision payload',
+  }
+  return Object.entries(required).every(([table, fields]) => {
+    const columns = new Set(db.prepare('PRAGMA table_info(' + table + ')').all().map(row => row.name))
+    return fields.split(' ').every(name => columns.has(name))
+  })
+}
+
 function openStore(dir) {
   mkdirSync(dir, { recursive: true })
   const db = new DatabaseSync(join(dir, 'cmcomp.sqlite'))
+  let snapshot
+  try {
+    db.exec('PRAGMA busy_timeout=30000; PRAGMA foreign_keys=ON; PRAGMA synchronous=FULL')
+    if (db.prepare('PRAGMA user_version').get().user_version > schemaVersion)
+      throw Error('数据库版本高于当前服务，请更新镜像')
+    db.exec('PRAGMA journal_mode=WAL')
+    transact(db, true, () => {
+      // Recheck under the writer lock: another instance may have upgraded first.
+      const version = db.prepare('PRAGMA user_version').get().user_version
+      if (version > schemaVersion) throw Error('数据库版本高于当前服务，请更新镜像')
+      const tables = new Set(db.prepare(
+        "SELECT name FROM sqlite_schema WHERE type='table' AND name NOT LIKE 'sqlite_%'",
+      ).all().map(row => row.name))
+      if (tables.size && !['teams', 'members', 'booths', 'items'].every(name => tables.has(name)))
+        throw Error('无法识别队伍数据库，请检查数据卷')
+      if (version === schemaVersion && hasStoreSchema(db)) return
+      if (tables.size) {
+        // The synchronous server factory needs a separate SQLite reader. The
+        // parent holds BEGIN IMMEDIATE through backup, validation and commit.
+        const script = fileURLToPath(new URL('./scripts/backup.mjs', import.meta.url))
+        snapshot = execFileSync(process.execPath, [script, '--before-upgrade', String(schemaVersion)], {
+          env: { ...process.env, DATA_DIR: resolve(dir) },
+          encoding: 'utf8', stdio: ['ignore', 'pipe', 'inherit'],
+        }).trim()
+        if (!snapshot) throw Error('升级前备份未完成')
+        console.info('CMComp 升级前备份已验证：' + snapshot)
+      }
+      migrateStore(db)
+      if (!hasStoreSchema(db) || db.prepare('PRAGMA foreign_key_check').get() ||
+          db.prepare('PRAGMA integrity_check').get().integrity_check !== 'ok')
+        throw Error('迁移后数据库完整性检查失败')
+      db.exec('PRAGMA user_version=' + schemaVersion)
+    })
+    if (snapshot) console.info('CMComp 数据库已升级至 v' + schemaVersion)
+    db.exec('PRAGMA busy_timeout=5000')
+    return db
+  } catch (error) {
+    db.close()
+    if (snapshot) console.error('CMComp 迁移未提交，已回滚。升级前备份：' + snapshot)
+    else console.error('CMComp 数据库启动检查或备份失败，未执行升级。')
+    throw error
+  }
+}
+
+function migrateStore(db) {
   db.exec(`
-    PRAGMA busy_timeout=5000;
-    PRAGMA journal_mode=WAL;
-    PRAGMA foreign_keys=ON;
     CREATE TABLE IF NOT EXISTS teams(
       id TEXT PRIMARY KEY, name TEXT, event TEXT, code TEXT UNIQUE);
     CREATE TABLE IF NOT EXISTS members(
       id TEXT PRIMARY KEY, teamId TEXT REFERENCES teams ON DELETE CASCADE, name TEXT, token TEXT UNIQUE);
     CREATE INDEX IF NOT EXISTS members_team ON members(teamId);
+    CREATE TABLE IF NOT EXISTS personal_lists(
+      memberId TEXT PRIMARY KEY REFERENCES members ON DELETE CASCADE,
+      revision INTEGER NOT NULL, payload TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS booths(
       id TEXT PRIMARY KEY, teamId TEXT REFERENCES teams ON DELETE CASCADE,
       name TEXT, day INTEGER, hall TEXT, space TEXT, x REAL, y REAL, note TEXT,
@@ -89,10 +158,7 @@ function openStore(dir) {
       name TEXT, price INTEGER, quantity INTEGER, requesterId TEXT REFERENCES members);
     CREATE INDEX IF NOT EXISTS items_booth ON items(boothId);
   `)
-  // Upgrade the old item-based schema in one transaction. An interrupted
-  // migration leaves both the old columns and their values intact for retry.
-  transact(db, true, () => {
-    if (db.prepare("SELECT 1 FROM pragma_table_info('booths') WHERE name='progress'").get()) return
+  if (!db.prepare("SELECT 1 FROM pragma_table_info('booths') WHERE name='progress'").get()) {
     if (!db.prepare("SELECT 1 FROM pragma_table_info('items') WHERE name='purchased'").get())
       db.exec('ALTER TABLE items ADD COLUMN purchased INTEGER')
     db.exec(`
@@ -116,51 +182,51 @@ function openStore(dir) {
       ALTER TABLE items DROP COLUMN status;
       ALTER TABLE items DROP COLUMN buyerId;
     `)
-  })
-  // Additive changes also apply after an interrupted upgrade from the item schema.
-  transact(db, true, () => {
-    for (const [table, fields] of Object.entries({
-      booths: {
-        managed: 'INTEGER DEFAULT 0',
-        socialUrls: "TEXT DEFAULT '[]'",
-        thumbnailUrl: "TEXT DEFAULT ''",
-        secondThumbnailUrl: "TEXT DEFAULT ''",
-      },
-      items: {
-        purchaseLimit: 'INTEGER',
-        bundle: 'TEXT',
-        purchased: 'INTEGER',
-        source: 'TEXT',
-        sourceItem: 'TEXT',
-      },
-    })) {
-      const columns = new Set(
-        db
-          .prepare('PRAGMA table_info(' + table + ')')
-          .all()
-          .map((r) => r.name),
-      )
-      for (const [key, type] of Object.entries(fields)) {
-        if (!columns.has(key)) db.exec('ALTER TABLE ' + table + ' ADD COLUMN ' + key + ' ' + type)
-      }
+  }
+  for (const [table, fields] of Object.entries({
+    booths: {
+      managed: 'INTEGER DEFAULT 0',
+      color: 'INTEGER NOT NULL DEFAULT 0',
+      priorityOverride: 'INTEGER',
+      socialUrls: "TEXT DEFAULT '[]'",
+      thumbnailUrl: "TEXT DEFAULT ''",
+      secondThumbnailUrl: "TEXT DEFAULT ''",
+    },
+    items: {
+      purchaseLimit: 'INTEGER',
+      bundle: 'TEXT',
+      purchased: 'INTEGER',
+      source: 'TEXT',
+      sourceItem: 'TEXT',
+    },
+  })) {
+    const columns = new Set(
+      db
+        .prepare('PRAGMA table_info(' + table + ')')
+        .all()
+        .map((r) => r.name),
+    )
+    for (const [key, type] of Object.entries(fields)) {
+      if (!columns.has(key)) db.exec('ALTER TABLE ' + table + ' ADD COLUMN ' + key + ' ' + type)
     }
-    db.exec(`
-      CREATE TABLE IF NOT EXISTS shares(
-        memberId TEXT REFERENCES members ON DELETE CASCADE,
-        boothId TEXT REFERENCES booths ON DELETE CASCADE,
-        source TEXT NOT NULL, PRIMARY KEY(memberId,source));
-      CREATE INDEX IF NOT EXISTS shares_booth ON shares(boothId);
-      CREATE TABLE IF NOT EXISTS receipts(
-        memberId TEXT REFERENCES members ON DELETE CASCADE,
-        operationId TEXT, response TEXT, created INTEGER DEFAULT (unixepoch()),
-        PRIMARY KEY(memberId, operationId));
-    `)
-    if (!db.prepare("SELECT 1 FROM pragma_table_info('receipts') WHERE name='acknowledged'").get()) {
-      db.exec('ALTER TABLE receipts ADD COLUMN acknowledged INTEGER; DROP INDEX IF EXISTS receipt_cleanup')
-    }
-    db.exec('CREATE INDEX IF NOT EXISTS receipt_cleanup ON receipts(acknowledged) WHERE acknowledged IS NOT NULL')
-  })
-  return db
+  }
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS shares(
+      memberId TEXT REFERENCES members ON DELETE CASCADE,
+      boothId TEXT REFERENCES booths ON DELETE CASCADE,
+      source TEXT NOT NULL, PRIMARY KEY(memberId,source));
+    CREATE INDEX IF NOT EXISTS shares_booth ON shares(boothId);
+    CREATE TABLE IF NOT EXISTS receipts(
+      memberId TEXT REFERENCES members ON DELETE CASCADE,
+      operationId TEXT, response TEXT, created INTEGER DEFAULT (unixepoch()),
+      PRIMARY KEY(memberId, operationId));
+  `)
+  if (!db.prepare("SELECT 1 FROM pragma_table_info('shares') WHERE name='color'").get())
+    db.exec('ALTER TABLE shares ADD COLUMN color INTEGER')
+  if (!db.prepare("SELECT 1 FROM pragma_table_info('receipts') WHERE name='acknowledged'").get()) {
+    db.exec('ALTER TABLE receipts ADD COLUMN acknowledged INTEGER; DROP INDEX IF EXISTS receipt_cleanup')
+  }
+  db.exec('CREATE INDEX IF NOT EXISTS receipt_cleanup ON receipts(acknowledged) WHERE acknowledged IS NOT NULL')
 }
 
 // Parse requests before opening a transaction. Read and update team state
@@ -172,14 +238,83 @@ function transact(db, write, work) {
     db.exec('COMMIT')
     return result
   } catch (error) {
-    db.exec('ROLLBACK')
+    if (db.isTransaction) db.exec('ROLLBACK')
     throw error
   }
+}
+
+// Only the booth identity needed to restore an order travels with it.
+// Never persist request credentials, local media URLs or unrelated favourites.
+function personalList(db, memberId, data, knownRevision, withHistory) {
+  const revision = db.prepare('SELECT revision FROM personal_lists WHERE memberId=?').get(memberId)?.revision ?? 0
+  if (!data && knownRevision === String(revision)) return { revision }
+  // Newest first. Each ID belongs to one committed revision, including writes
+  // by older clients. Keep the ancestry in the same SQLite row as the list.
+  const current = revision
+    ? JSON.parse(db.prepare('SELECT payload FROM personal_lists WHERE memberId=?').get(memberId).payload)
+    : { booths: [], items: [] }
+  const history = current.history ?? []
+  const snapshot = (revision, booths, items) =>
+    ({ revision, booths, items, ...(withHistory && { history }) })
+  if (!data) return snapshot(revision, current.booths, current.items)
+  if (number(data.revision, 0, Number.MAX_SAFE_INTEGER) !== revision ||
+      (data.version !== undefined && data.version !== (history[0] ?? null)))
+    fail(409, '个人购买需求已在其他设备修改，请重新同步', 'revision_conflict')
+  if (!Array.isArray(data.booths) || !Array.isArray(data.items)) fail(400, '请检查个人购买清单')
+  const { event } = db.prepare('SELECT event FROM teams JOIN members ON members.teamId=teams.id WHERE members.id=?').get(memberId)
+  function uniqueId(ids, value) {
+    const id = text(value, true)
+    if (ids.has(id)) fail(400, '编号重复')
+    ids.add(id)
+    return id
+  }
+  const boothIds = new Set(), itemIds = new Set(), used = new Set()
+  const booths = data.booths.map((b) => {
+    const booth = {
+      id: uniqueId(boothIds, b?.id),
+      name: text(b.name, true),
+      day: number(b.day, 1, event === 'C110' ? 2 : 3),
+    }
+    for (const key of ['hall', 'space']) {
+      if (b[key] != null) booth[key] = text(b[key])
+    }
+    for (const key of ['webId', 'sourceId', 'boothId']) {
+      if (b[key] != null) booth[key] = Number.isSafeInteger(b[key]) ? b[key] : text(b[key])
+    }
+    if (typeof b.corporate === 'boolean') booth.corporate = b.corporate
+    return booth
+  })
+  let total = 0
+  const items = data.items.map((i) => {
+    const item = {
+      id: uniqueId(itemIds, i?.id),
+      boothId: text(i.boothId, true),
+      name: text(i.name, true),
+      price: number(i.price, 0, Number.MAX_SAFE_INTEGER),
+      quantity: number(i.quantity, 1, Number.MAX_SAFE_INTEGER),
+    }
+    if (!boothIds.has(item.boothId)) fail(400, '购买项缺少对应摊位')
+    used.add(item.boothId)
+    if (i.limit != null) item.limit = number(i.limit, 0, Number.MAX_SAFE_INTEGER)
+    if (i.purchased != null) item.purchased = number(i.purchased, 0, item.quantity)
+    if (i.bundle != null) item.bundle = text(i.bundle)
+    total += item.price * item.quantity
+    if (!Number.isSafeInteger(total)) fail(400, '金额超限，请检查价格和数量')
+    return item
+  })
+  if (used.size !== booths.length) fail(400, '仅可同步有购买需求的摊位')
+  history.unshift(randomUUID())
+  if (history.length > 64) history.length = 64
+  db.prepare(`INSERT INTO personal_lists(memberId,revision,payload) VALUES (?,?,?)
+    ON CONFLICT(memberId) DO UPDATE SET revision=excluded.revision,payload=excluded.payload`)
+    .run(memberId, revision + 1, JSON.stringify({ booths, items, history }))
+  return snapshot(revision + 1, booths, items)
 }
 
 function publicBooth({ teamId, managed, marked, imageUrl, socialUrls, ...booth }) {
   return {
     ...booth,
+    priority: booth.priorityOverride ?? booth.color,
     marked: Boolean(marked),
     imageUrl: /^https?:\/\//i.test(imageUrl) ? imageUrl : '',
     socialUrls: JSON.parse(socialUrls || '[]'),
@@ -334,6 +469,10 @@ function api(db, method, path, token, data, batchLocations, snapshots) {
     const source = text(data.source, true)
     if (event && data.event !== event) fail(409, '队伍活动已更改，请重新选择')
     const previous = query('SELECT * FROM shares WHERE memberId=? AND source=?').get(me.id, source)
+    function refreshColor(id) {
+      query(`UPDATE booths SET color=coalesce(
+        (SELECT min(color) FROM shares WHERE boothId=? AND color>0), 0) WHERE id=?`).run(id, id)
+    }
     function withdraw() {
       if (!previous) return
       const id = previous.boothId
@@ -343,6 +482,7 @@ function api(db, method, path, token, data, batchLocations, snapshots) {
         id,
       )
       query('DELETE FROM shares WHERE memberId=? AND source=?').run(me.id, source)
+      refreshColor(id)
       query(`DELETE FROM booths WHERE id=? AND managed=1
         AND NOT EXISTS(SELECT 1 FROM shares WHERE boothId=?)
         AND NOT EXISTS(SELECT 1 FROM items WHERE boothId=?)`).run(id, id, id)
@@ -375,7 +515,11 @@ function api(db, method, path, token, data, batchLocations, snapshots) {
         patch.socialUrls = booth.socialUrls
       if (Object.keys(patch).length) api(db, 'PATCH', '/api/booths/' + target.id, token, patch)
     }
-    query('INSERT OR IGNORE INTO shares VALUES (?,?,?)').run(me.id, target.id, source)
+    query(`INSERT INTO shares(memberId,boothId,source,color) VALUES (?,?,?,?)
+      ON CONFLICT(memberId,source) DO UPDATE SET color=excluded.color`).run(
+      me.id, target.id, source, number(booth.color ?? 0, 0, 18),
+    )
+    refreshColor(target.id)
     const mine = query('SELECT * FROM items WHERE source=? AND requesterId=? AND boothId=?').all(
       source,
       me.id,
@@ -505,6 +649,11 @@ function api(db, method, path, token, data, batchLocations, snapshots) {
     }
     if (!['pending', 'queued', 'bought', 'other'].includes(b.progress)) fail(400, '摊位进度错误')
     const progressNote = text(b.progressNote)
+    if (Object.hasOwn(data, 'expectedPriority') &&
+        data.expectedPriority !== (current.priorityOverride ?? null) &&
+        data.priorityOverride !== (current.priorityOverride ?? null)) {
+      fail(409, '队伍数据已变更，已拉取最新版本，请核对后重试', 'priority_conflict')
+    }
     if (data.expectedProgressAt != null && data.expectedProgressAt !== (current.progressAt ?? '')) {
       fail(409, '队友已修改摊位进度，已拉取最新状态，请核对后重试')
     }
@@ -536,14 +685,15 @@ function api(db, method, path, token, data, batchLocations, snapshots) {
       socialUrls,
       link(b.thumbnailUrl),
       link(b.secondThumbnailUrl),
+      b.priorityOverride == null ? null : number(b.priorityOverride, 0, 18),
     ]
     if (existingId) {
       query(`UPDATE booths SET name=?,day=?,hall=?,space=?,x=?,y=?,note=?,circleUrl=?,socialUrl=?,
-        marked=?,menuUrl=?,imageUrl=?,progress=?,progressNote=?,progressBy=?,progressAt=?,socialUrls=?,thumbnailUrl=?,secondThumbnailUrl=?
+        marked=?,menuUrl=?,imageUrl=?,progress=?,progressNote=?,progressBy=?,progressAt=?,socialUrls=?,thumbnailUrl=?,secondThumbnailUrl=?,priorityOverride=?
         WHERE id=?`).run(...values, id)
     } else {
       query(`INSERT INTO booths(id,teamId,name,day,hall,space,x,y,note,circleUrl,socialUrl,marked,menuUrl,imageUrl,
-        progress,progressNote,progressBy,progressAt,socialUrls,thumbnailUrl,secondThumbnailUrl) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(
+        progress,progressNote,progressBy,progressAt,socialUrls,thumbnailUrl,secondThumbnailUrl,priorityOverride) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(
         id,
         teamId,
         ...values,
@@ -643,6 +793,8 @@ export function createApp(dir = process.env.DATA_DIR || 'data', env = process.en
   const teamServer = env.TEAM_SERVER?.trim().replace(/\/+$/, '') || (mode === 'web' ? null : '')
   const googleTemplateUrl = env.GOOGLE_TEMPLATE_URL?.trim()
   const db = mode === 'web' ? null : openStore(dir)
+  // Restoring an older database can reuse revisions from before the restart.
+  const instance = randomUUID()
   const snapshots = db && teamSnapshots(db)
   const streams = new Map()
   function notify(client, message) {
@@ -682,7 +834,7 @@ export function createApp(dir = process.env.DATA_DIR || 'data', env = process.en
       res.end(JSON.stringify(body))
     }
     try {
-      const { pathname: path } = new URL(req.url, 'http://localhost')
+      const { pathname: path, searchParams } = new URL(req.url, 'http://localhost')
       if (mode !== 'team' && path.startsWith('/api/agent/')) {
         gateway ??= import('./agent/gateway.mjs').then((m) => m.createGateway())
         return await (await gateway).handle(req, res, path, json, readBody)
@@ -703,6 +855,22 @@ export function createApp(dir = process.env.DATA_DIR || 'data', env = process.en
           fail(410, '队伍服务器不再接收图片，请使用 http 或 https 链接')
         }
         const member = db.prepare('SELECT teamId,id FROM members WHERE token=?')
+        // Private writes do not enter the shared receipt cache or team event stream.
+        if (path === '/api/personal') {
+          const owner = member.get(token)
+          if (!owner) fail(401, '请先创建或加入队伍')
+          const writing = req.method === 'POST'
+          if (!writing && req.method !== 'GET') fail(405, '不支持此操作')
+          res.setHeader('X-CMComp-Instance', instance)
+          res.setHeader('Access-Control-Expose-Headers', 'X-CMComp-Instance')
+          const data = writing ? await readBody(req, 8 * 1024 * 1024) : null
+          if (writing && data.instance !== undefined && data.instance !== instance)
+            fail(409, '个人购买需求已在其他设备修改，请重新同步', 'revision_conflict')
+          const knownRevision = searchParams.has('instance') && searchParams.get('instance') !== instance
+            ? null : searchParams.get('revision')
+          return json(200, transact(db, writing, () =>
+            personalList(db, owner.id, data, knownRevision, req.headers.accept === 'application/json; history=1')))
+        }
         if (path === '/api/stream' && req.method === 'GET') {
           const owner = member.get(token)
           if (!owner) fail(401, '请先创建或加入队伍')

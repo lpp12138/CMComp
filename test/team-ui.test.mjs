@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { once } from "node:events";
 import { existsSync } from "node:fs";
-import { mkdtemp, rm } from "node:fs/promises";
+import { copyFile, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createApp } from "../server.mjs";
@@ -30,13 +30,28 @@ async function setup(t) {
   if (!browser) return t.skip("Chrome / Chromium unavailable");
 
   const dir = await mkdtemp(join(tmpdir(), "cmcomp-team-ui-"));
-  const app = createApp(dir, { CMCOMP_MODE: "combined" });
-  t.after(async () => {
-    await browser.close();
+  let app = createApp(dir, { CMCOMP_MODE: "combined" });
+  async function stop() {
+    if (!app.listening) return;
     const closed = once(app, "close");
     app.close();
     app.closeAllConnections();
     await closed;
+  }
+  async function restartWithSnapshot(restore) {
+    const port = app.address().port;
+    await stop();
+    const db = join(dir, "cmcomp.sqlite");
+    const backup = join(dir, "backup.sqlite");
+    if (restore) await copyFile(backup, db);
+    else await copyFile(db, backup);
+    app = createApp(dir, { CMCOMP_MODE: "combined" });
+    app.listen(port, "127.0.0.1");
+    await once(app, "listening");
+  }
+  t.after(async () => {
+    await browser.close();
+    await stop();
     await rm(dir, { recursive: true, force: true });
   });
   app.listen(0, "127.0.0.1");
@@ -44,13 +59,14 @@ async function setup(t) {
   const base = "http://127.0.0.1:" + app.address().port;
   const errors = [];
   async function member(width, locale = "zh-CN") {
-    const page = await browser.newPage({
+    const context = await browser.newContext({
       viewport: { width, height: 850 },
       serviceWorkers: "block",
       locale,
       hasTouch: true,
       isMobile: width < 600,
     });
+    const page = await context.newPage();
     page.setDefaultTimeout(7000);
     page.on("pageerror", (error) => errors.push(error.message));
     page.on("dialog", (dialog) => dialog.accept());
@@ -80,7 +96,7 @@ async function setup(t) {
   });
   const snapshot = () => api("team", token);
   const { code } = await snapshot();
-  return { app, api, base, member, token, snapshot, code, errors };
+  return { app, api, base, member, token, snapshot, code, errors, restartWithSnapshot };
 }
 
 test("手机邀请入队、跨成员推送、离线重连、同步个人需求和退出", async (t) => {
@@ -663,5 +679,670 @@ test("慢网下首次队伍读取超过轮询间隔也能显示", async (t) => {
     timeout: 15000,
   });
   assert.equal(reads, 1);
+  assert.deepEqual(errors, []);
+});
+
+test("队伍列表点击品书和第二张社团图都先打开对应摊位详情", async (t) => {
+  const context = await setup(t);
+  if (!context) return;
+  const { api, base, member, token, errors } = context;
+  const page = await member(390);
+  await page.addInitScript((key) => {
+    localStorage["cmcomp.mode"] = "team";
+    localStorage["cmcomp.token"] = key;
+  }, token);
+  const images = "https://example.org/";
+  await page.route(images + "*.svg", (route) =>
+    route.fulfill({
+      contentType: "image/svg+xml",
+      body: '<svg xmlns="http://www.w3.org/2000/svg" width="200" height="300"><rect width="200" height="300"/></svg>',
+    }),
+  );
+  for (const booth of [
+    { name: "Menu A", space: "ケ54a", imageUrl: images + "menu.svg" },
+    {
+      name: "Cuts B",
+      space: "ケ55ab",
+      thumbnailUrl: images + "a.svg",
+      secondThumbnailUrl: images + "b.svg",
+    },
+  ]) {
+    await api("booths", token, { day: 1, hall: "东1", ...booth });
+  }
+  await page.goto(base);
+  await click(page, "队伍列表");
+  const sheet = page.locator("dialog.booth-sheet[open]");
+  for (const [selector, name] of [
+    [".mr-poster img", "Menu A"],
+    [".mr-cuts img:last-child", "Cuts B"],
+  ]) {
+    const image = page.locator(".team-list " + selector);
+    await image.scrollIntoViewIfNeeded();
+    await page.waitForFunction(
+      (target) => document.querySelector(target)?.naturalWidth > 0,
+      ".team-list " + selector,
+    );
+    await image.tap();
+    await sheet.waitFor();
+    assert.equal(await page.locator(".mr-zoom[open]").count(), 0);
+    assert.ok((await sheet.locator(".detail").innerText()).includes(name));
+    await page.keyboard.press("Escape");
+    await sheet.waitFor({ state: "hidden" });
+  }
+  assert.deepEqual(errors, []);
+});
+
+test("自建服务个人恢复链接可直接打开或粘贴，旧码仍可用且不新建成员", async (t) => {
+  const context = await setup(t);
+  if (!context) return;
+  const { app, base, member, token, snapshot, errors } = context;
+  const requests = [];
+  app.on("request", (req) => requests.push(req.url));
+  const host = await member(1280);
+  await host.addInitScript((key) => {
+    localStorage["cmcomp.mode"] = "team";
+    localStorage["cmcomp.token"] = key;
+    Object.defineProperty(navigator, "clipboard", {
+      value: { writeText: async (link) => { window.copied = link; } },
+    });
+  }, token);
+  await host.goto(base);
+  await host.locator("header .team-name").click();
+  await click(host, "复制个人恢复链接");
+  const link = await host.evaluate(() => window.copied);
+  assert.equal(new URLSearchParams(new URL(link).hash.slice(1)).get("server"), base);
+  for (const method of ["open", "paste", "legacy"]) {
+    const device = await member(390);
+    const server = method === "paste" ? base + "/reverse-proxy" : base;
+    if (method === "open") {
+      await device.goto(link);
+    } else {
+      await device.goto(base);
+      await click(device, "我的队伍");
+      if (method === "paste") {
+        await click(device, "加入队伍");
+        await device.route("**/reverse-proxy/api/**", (route) =>
+          route.continue({ url: route.request().url().replace("/reverse-proxy", "") }),
+        );
+        const pasted = new URL(link);
+        pasted.hash = new URLSearchParams({ recover: token, server });
+        await device.locator('dialog input[name="code"]').fill(pasted.href);
+      } else {
+        await click(device, "恢复个人身份");
+        await device.locator('dialog input[name="resume"]').fill(token);
+        await device.locator('dialog input[name="server"]').fill(base);
+      }
+    }
+    const checkbox = device.locator('dialog input[name="syncPersonal"]');
+    await checkbox.waitFor();
+    assert.equal(await checkbox.isChecked(), false);
+    assert.equal(new URL(device.url()).hash, "");
+    assert.equal(await device.evaluate(() => localStorage["cmcomp.token"]), undefined);
+    await device.locator("dialog button[type=submit]").click();
+    await device.locator("header .team-name").filter({ hasText: "Test" }).waitFor();
+    assert.deepEqual(
+      await device.evaluate(() => [localStorage["cmcomp.token"], localStorage["cmcomp.server"]]),
+      [token, server],
+    );
+    await click(device, "个人版");
+    await button(device, "我的队伍").waitFor();
+    await device.close();
+  }
+  assert.equal((await snapshot()).members.length, 1);
+  assert.ok(requests.every((url) => !url.includes(token) && !url.startsWith("/api/join")));
+  assert.deepEqual(errors, []);
+});
+
+test("personal recovery merges private purchases on two devices without publishing", async (t) => {
+  const context = await setup(t);
+  if (!context) return;
+  const { base, member, token, api, snapshot, errors } = context;
+  const { recoveryLink } = await import("../src/teamEndpoint.js");
+  const link = recoveryLink(base, "C109", base, token);
+  const phone = await member(390),
+    desktop = await member(1280);
+  async function restore(page) {
+    await page.goto(link);
+    await page.locator('input[name="syncPersonal"]').check();
+    await page.locator("dialog button[type=submit]").click();
+    await page.getByRole("button", { name: /Test/ }).first().click();
+    await visible(page, "个人购买需求已同步");
+    await click(page, "返回个人版");
+    await click(page, "品书库");
+  }
+  async function add(page, name) {
+    await page.locator(".gallery .entry .quick-item").first().click();
+    await page.locator(".batch-row [name=name]").first().fill(name);
+    const saved = page.waitForResponse(
+      (r) =>
+        r.url() === base + "/api/personal" && r.request().method() === "POST",
+    );
+    await page.locator("dialog button[type=submit].primary").click();
+    assert.equal((await saved).status(), 200);
+    await page.keyboard.press("Escape");
+  }
+  // Enable sync on a device already signed in, then restore on another device.
+  await phone.addInitScript((key) => {
+    localStorage["cmcomp.mode"] = "personal";
+    localStorage["cmcomp.token"] = key;
+  }, token);
+  await phone.goto(base);
+  await click(phone, "我的队伍");
+  await phone.getByLabel("同步个人购买需求", { exact: true }).check();
+  await visible(phone, "个人购买需求已同步");
+  await phone.keyboard.press("Escape");
+  await click(phone, "品书库");
+  await phone.locator(".top .primary").click();
+  const dialog = phone.locator("dialog[open]");
+  await dialog.locator('[name="name"]').fill("Private Circle");
+  await dialog.locator('[name="space"]').fill("ケ54a");
+  await dialog.locator('[name="note"]').fill("仅供个人参考");
+  await dialog.locator('button[type="submit"].primary').click();
+  await add(phone, "Book A");
+  await restore(desktop);
+  await visible(desktop, "Private Circle");
+  await phone.context().setOffline(true);
+  await add(desktop, "Book B");
+  async function editBook(page, field, value) {
+    await page.locator(".gallery .entry .row").first().click();
+    await page.locator("dialog [data-edit-item]").first().click();
+    await page.locator('dialog [name="' + field + '"]').fill(value);
+    await page.locator('dialog button[type="submit"].primary').click();
+    await page.locator('dialog [data-edit-item]').first().waitFor();
+    await page.keyboard.press("Escape");
+  }
+  await editBook(phone, "quantity", "3");
+  const posted = page => page.waitForResponse(r => r.url() === base + "/api/personal" && r.request().method() === "POST" && r.ok());
+  const priceSaved = posted(desktop);
+  await editBook(desktop, "price", "750");
+  await priceSaved;
+  const remote = await api("personal", token);
+  assert.deepEqual(
+    remote.items.map((i) => i.name),
+    ["Book A", "Book B"],
+  );
+  assert.ok(!JSON.stringify(remote).includes("仅供个人参考"));
+  const merged = posted(phone);
+  await phone.context().setOffline(false);
+  await merged;
+  const first = (await api("personal",token)).items[0];
+  assert.deepEqual([first.price,first.quantity],[750,3]);
+  await desktop.evaluate(()=>window.dispatchEvent(new Event("online")));
+  await desktop.locator(".gallery .entry .row").first().click();
+  await desktop.locator("dialog").getByText(/750.*×.*3/).first().waitFor();
+  await click(phone, "购买清单");
+  await visible(phone, "Book B");
+  assert.deepEqual((await snapshot()).items, []);
+  assert.deepEqual(errors, []);
+});
+
+test("队伍列表优先级可在手机修改、在另一终端排序和恢复跟随", async (t) => {
+  const context = await setup(t);
+  if (!context) return;
+  const { api, base, member, token, snapshot, errors } = context;
+  for (const [name, color] of [["Alpha", 11], ["Beta", 3]]) {
+    await api("share", token, {
+      event: "C109",
+      source: name,
+      booth: { day: 1, hall: "东1", space: name, name, color },
+      items: [],
+    });
+  }
+  async function open(width) {
+    const page = await member(width);
+    await page.addInitScript((key) => {
+      localStorage["cmcomp.mode"] = "team";
+      localStorage["cmcomp.token"] = key;
+    }, token);
+    await page.goto(base);
+    await click(page, "队伍列表");
+    await page.locator(".team-priority").first().waitFor();
+    return page;
+  }
+  const phone = await open(390);
+  const desktop = await open(1280);
+  const select = (page) => page.getByLabel("Alpha · 优先级", { exact: true });
+  const level = phone.getByLabel("筛选优先级");
+  await level.selectOption("11");
+  assert.deepEqual(await phone.locator(".mr-name").allInnerTexts(), ["Alpha"]);
+  await phone.locator(".team-phases button").nth(1).click();
+  assert.deepEqual(await phone.locator(".mr-name").allInnerTexts(), ["Alpha"]);
+  await phone.reload();
+  await click(phone, "队伍列表");
+  await level.waitFor();
+  assert.equal(await level.inputValue(),"11");
+  await click(phone, "清除筛选");
+  assert.equal(await level.inputValue(),"");
+  assert.equal(await phone.locator(".mr-name").count(), 2);
+  assert.equal(await select(phone).inputValue(), "");
+  assert.equal(await phone.locator(".team-priority span").first().innerText(), "11");
+  await click(desktop, "按优先级排序");
+  assert.equal(await desktop.locator(".mr-name").first().innerText(), "Beta");
+  await select(phone).selectOption("1");
+  await desktop.locator('[aria-label="Alpha · 优先级"] option[value="1"]:checked').waitFor({ state: "attached" });
+  assert.equal(await desktop.locator(".mr-name").first().innerText(), "Alpha");
+  assert.equal((await snapshot()).booths.find((b) => b.name === "Alpha").priority, 1);
+  await select(desktop).selectOption("");
+  await phone.locator('[aria-label="Alpha · 优先级"] option[value=""]:checked').waitFor({ state: "attached" });
+  assert.equal(await phone.locator(".team-priority span").first().innerText(), "11");
+  assert.deepEqual(errors, []);
+});
+
+test("a recovered identity cannot overwrite divergent local purchases before a choice", async (t) => {
+  const context = await setup(t);
+  if (!context) return;
+  const { base, member, token, api, code, errors } = context;
+  const { recoveryLink } = await import("../src/teamEndpoint.js");
+  const second = (await api("join", "", { code, nickname: "乙" })).token;
+  const booths = [{ id: "b", name: "Private booth", day: 1, hall: "东1", space: "A01a" }];
+  for (const [id, quantity] of [[token, 3], [second, 1]]) {
+    await api("personal", id, {
+      revision: 0,
+      booths,
+      items: [{ id: "i", boothId: "b", name: "Book", quantity, price: 100 }],
+    });
+  }
+  const page = await member(390);
+  async function restore(id) {
+    await page.goto(recoveryLink(base, "C109", base, id));
+    await page.locator('input[name="syncPersonal"]').check();
+    await page.locator("dialog button[type=submit]").click();
+    await page.locator("header .team-name").click();
+  }
+  await restore(token);
+  await visible(page, "个人购买需求已同步");
+  await page.goto("about:blank");
+  await restore(second);
+  await button(page, "保留本机修改").waitFor();
+  assert.equal((await api("personal", second)).items[0].quantity, 1);
+  await click(page, "保留本机修改");
+  await visible(page, "个人购买需求已同步");
+  assert.equal((await api("personal", second)).items[0].quantity, 3);
+  assert.deepEqual(errors, []);
+});
+
+test("personal sync explains an outdated server and retries immediately after upgrade", async (t) => {
+  const context = await setup(t);
+  if (!context) return;
+  const { base, member, token, errors } = context;
+  const page = await member(390);
+  await page.addInitScript((key) => {
+    localStorage["cmcomp.mode"] = "personal";
+    localStorage["cmcomp.token"] = key;
+  }, token);
+  let offline = true;
+  await page.route("**/api/personal", (route) =>
+    offline
+      ? route.fulfill({ status: 404, json: { error: "unsupported" } })
+      : route.continue(),
+  );
+  await page.goto(base);
+  await click(page, "我的队伍");
+  await page.getByLabel("同步个人购买需求", { exact: true }).check();
+  await visible(page, "服务器不支持个人清单同步，请升级队伍服务。");
+  offline = false;
+  await click(page, "立即同步");
+  await visible(page, "个人购买需求已同步");
+  await page.getByText(/上次同步成功/).waitFor();
+  await page.getByLabel("同步个人购买需求", { exact: true }).uncheck();
+  assert.equal(await button(page,"立即同步").count(), 0);
+  assert.deepEqual(errors, []);
+});
+
+async function privateDevicePair(t) {
+  const context = await setup(t);
+  if (!context) return;
+  const { base, member, token, api, errors } = context;
+  const { recoveryLink } = await import("../src/teamEndpoint.js");
+  await api("personal", token, {
+    revision: 0,
+    booths: [
+      { id: "b", name: "Private booth", day: 1, hall: "东1", space: "A01a" },
+    ],
+    items: [{ id: "i", boothId: "b", name: "Book", quantity: 3, price: 100 }],
+  });
+  async function restore(width) {
+    const page = await member(width);
+    await page.goto(recoveryLink(base, "C109", base, token));
+    await page.locator('input[name="syncPersonal"]').check();
+    await page.locator("dialog button[type=submit]").click();
+    await page.locator("header .team-name").click();
+    await visible(page, "个人购买需求已同步");
+    await click(page, "返回个人版");
+    await click(page, "品书库");
+    return page;
+  }
+  async function openItem(page) {
+    await page.locator(".gallery .entry .row").first().click();
+    await page.locator("dialog [data-edit-item]").first().click();
+  }
+  async function edit(page, field, value) {
+    await openItem(page);
+    await page.locator(`dialog [name="${field}"]`).fill(value);
+    await page.locator('dialog button[type="submit"].primary').click();
+    await page.locator("dialog [data-edit-item]").first().waitFor();
+    await page.keyboard.press("Escape");
+  }
+  const phone = await restore(390);
+  const desktop = await restore(1280);
+  const isWrite = (r) =>
+    r.url() === base + "/api/personal" && r.method() === "POST";
+  return { ...context, phone, desktop, isWrite, edit, openItem };
+}
+
+test("conflicting offline prices preserve the other device's purchase after review", async (t) => {
+  const pair = await privateDevicePair(t);
+  if (!pair) return;
+  const { api, token, phone, desktop, edit, openItem, isWrite, errors } = pair;
+  await phone.context().setOffline(true);
+  await edit(phone, "price", "650");
+  await openItem(desktop);
+  await desktop.locator("dialog [name=price]").fill("720");
+  await desktop.locator("dialog [name=purchased]").fill("2");
+  const saved = desktop.waitForResponse((r) => isWrite(r.request()) && r.ok());
+  await desktop.locator('dialog button[type="submit"].primary').click();
+  await saved;
+  const before = await api("personal", token);
+  const writes = [];
+  phone.on("request", (r) => {
+    if (isWrite(r)) writes.push(r.postDataJSON());
+  });
+  await phone.context().setOffline(false);
+  await click(phone, "个人清单同步已暂停，查看冲突");
+  await visible(phone, "本机 · Book · 数量 3 · 已购 2 · 单价 ¥650");
+  await visible(phone, "服务器 · Book · 数量 3 · 已购 2 · 单价 ¥720");
+  assert.deepEqual(writes, []);
+  assert.deepEqual(await api("personal", token), before);
+  await click(phone, "保留本机修改");
+  await visible(phone, "个人购买需求已同步");
+  assert.equal(writes.length, 1);
+  const after = await api("personal", token);
+  assert.deepEqual(after.items, [{ ...before.items[0], price: 650, purchased: 2 }]);
+  assert.equal(after.revision, before.revision + 1);
+  assert.deepEqual(errors, []);
+});
+
+test("offline demand reduction cannot overwrite purchases made on another device", async (t) => {
+  const pair = await privateDevicePair(t);
+  if (!pair) return;
+  const { api, token, phone, desktop, isWrite, edit, openItem, errors } = pair;
+  await phone.context().setOffline(true);
+  await edit(phone, "quantity", "1");
+  const saved = desktop.waitForResponse((r) => isWrite(r.request()) && r.ok());
+  await edit(desktop, "purchased", "2");
+  await saved;
+  const before = await api("personal", token);
+  assert.equal(before.items[0].purchased, 2);
+  const writes = [];
+  phone.on("request", (r) => {
+    if (isWrite(r)) writes.push(r.postData());
+  });
+  await phone.context().setOffline(false);
+  await click(phone, "个人清单同步已暂停，查看冲突");
+  await visible(phone, "本机 · Book · 数量 1 · 已购 0");
+  await visible(phone, "服务器 · Book · 数量 3 · 已购 2");
+  phone.removeAllListeners("dialog");
+  const warning = phone.waitForEvent("dialog");
+  phone.once("dialog", (d) => d.dismiss());
+  await click(phone, "保留本机修改");
+  assert.match((await warning).message(), /减少已购数量/);
+  assert.deepEqual(await api("personal", token), before);
+  await click(phone, "保留服务器修改");
+  await visible(phone, "个人购买需求已同步");
+  await click(phone, "立即同步");
+  await visible(phone, "个人购买需求已同步");
+  await phone.keyboard.press("Escape");
+  await openItem(phone);
+  assert.equal(await phone.locator("dialog [name=quantity]").inputValue(), "3");
+  assert.equal(
+    await phone.locator("dialog [name=purchased]").inputValue(),
+    "2",
+  );
+  assert.deepEqual(writes, []);
+  assert.deepEqual(await api("personal", token), before);
+  assert.deepEqual(errors, []);
+});
+
+for (const transport of ["BroadcastChannel", "storage"])
+  test(`keeping local purchases resumes a blocked peer without a second write via ${transport}`, async (t) => {
+    const context = await setup(t);
+    if (!context) return;
+    const { base, member, token, api, errors } = context;
+    const booths = [
+      { id: "b", name: "Private booth", day: 1, hall: "东1", space: "A01a" },
+    ];
+    const book = {
+      id: "i",
+      boothId: "b",
+      name: "Book",
+      quantity: 3,
+      price: 100,
+    };
+    await api("personal", token, { revision: 0, booths, items: [book] });
+    const first = await member(390);
+    if (transport === "storage")
+      await first.context().addInitScript(() => {
+        Object.defineProperty(window, "BroadcastChannel", { value: undefined });
+      });
+    await first.addInitScript((key) => {
+      localStorage["cmcomp.mode"] = "personal";
+      localStorage["cmcomp.token"] = key;
+    }, token);
+    await first.goto(base);
+    await click(first, "我的队伍");
+    await first.getByLabel("同步个人购买需求", { exact: true }).check();
+    await visible(first, "个人购买需求已同步");
+    await first.keyboard.press("Escape");
+    await click(first, "品书库");
+    const browser = first.context();
+    const peer = await browser.newPage();
+    peer.setDefaultTimeout(7000);
+    peer.on("pageerror", (error) => errors.push(error.message));
+    await peer.route(
+      (url) => url.origin !== base,
+      (route) => route.abort(),
+    );
+    await peer.goto(base);
+    await click(peer, "我的队伍");
+    await visible(peer, "个人购买需求已同步");
+    await peer.keyboard.press("Escape");
+
+    await browser.setOffline(true);
+    await first.locator(".gallery .entry .row").first().click();
+    await first.locator("dialog [data-edit-item]").first().click();
+    await first.locator("dialog [name=purchased]").fill("2");
+    await first.locator('dialog button[type="submit"].primary').click();
+    await first.locator("dialog [data-edit-item]").first().waitFor();
+    await first.keyboard.press("Escape");
+    await api("personal", token, {
+      revision: 1,
+      booths,
+      items: [{ ...book, quantity: 1 }],
+    });
+    const writes = [];
+    browser.on("request", (r) => {
+      if (r.url() === base + "/api/personal" && r.method() === "POST")
+        writes.push(r.postDataJSON());
+    });
+    await browser.setOffline(false);
+    const banner = "个人清单同步已暂停，查看冲突";
+    await button(first, banner).waitFor();
+    await button(peer, banner).waitFor();
+    assert.equal(writes.length, 0);
+    await click(peer, banner);
+    await button(peer, "保留本机修改").waitFor();
+    await click(first, banner);
+    await click(first, "保留本机修改");
+    await visible(first, "个人购买需求已同步");
+    await visible(peer, "个人购买需求已同步");
+    assert.equal(await button(peer, "保留本机修改").count(), 0);
+    assert.equal(writes.length, 1);
+    assert.equal(writes[0].items[0].purchased, 2);
+    const saved = await api("personal", token);
+    assert.equal(saved.revision, 3);
+    assert.equal(saved.items[0].quantity, 3);
+    assert.equal(saved.items[0].purchased, 2);
+    assert.deepEqual(errors, []);
+  });
+
+test("a 409 during upload rechecks the purchase count and an outdated choice cannot overwrite it", async (t) => {
+  const context = await setup(t);
+  if (!context) return;
+  const { base, member, token, api, errors } = context;
+  const booths = [
+    { id: "b", name: "Private booth", day: 1, hall: "东1", space: "A01a" },
+  ];
+  const book = { id: "i", boothId: "b", name: "Book", quantity: 3, price: 100 };
+  const save = (revision, purchased) =>
+    api("personal", token, {
+      revision,
+      booths,
+      items: [{ ...book, purchased }],
+    });
+  await save(0, 0);
+  const page = await member(390);
+  await page.addInitScript((key) => {
+    localStorage["cmcomp.mode"] = "personal";
+    localStorage["cmcomp.token"] = key;
+  }, token);
+  await page.goto(base);
+  await click(page, "我的队伍");
+  await page.getByLabel("同步个人购买需求", { exact: true }).check();
+  await visible(page, "个人购买需求已同步");
+  await page.keyboard.press("Escape");
+  await click(page, "品书库");
+  const writes = [];
+  await page.route(base + "/api/personal", async (route) => {
+    if (route.request().method() === "POST") {
+      writes.push(route.request().postDataJSON());
+      if (writes.length === 1) await save(1, 2);
+    }
+    await route.continue();
+  });
+  await page.locator(".gallery .entry .row").first().click();
+  await page.locator("dialog [data-edit-item]").first().click();
+  await page.locator("dialog [name=quantity]").fill("1");
+  const rejected = page.waitForResponse(
+    (r) => r.url() === base + "/api/personal" && r.status() === 409,
+  );
+  await page.locator('dialog button[type="submit"].primary').click();
+  await rejected;
+  await page.keyboard.press("Escape");
+  await click(page, "个人清单同步已暂停，查看冲突");
+  await visible(page, "服务器 · Book · 数量 3 · 已购 2");
+  const latest = await save(2, 3);
+  await click(page, "保留本机修改");
+  await visible(page, "服务器 · Book · 数量 3 · 已购 3");
+  await click(page, "保留服务器修改");
+  await visible(page, "个人购买需求已同步");
+  assert.deepEqual(await api("personal", token), latest);
+  assert.equal(writes.length, 1);
+  assert.ok(writes[0].instance);
+  assert.deepEqual(errors, []);
+});
+
+test("conflicts on different books can keep the purchases from both devices", async (t) => {
+  const context = await setup(t);
+  if (!context) return;
+  const { api, base, member, token, code, errors } = context;
+  const { recoveryLink } = await import("../src/teamEndpoint.js");
+  const second = (await api("join", "", { code, nickname: "乙" })).token;
+  const booths = [
+    { id: "b", name: "Private booth", day: 1, hall: "东1", space: "A01a" },
+  ];
+  function item(name, purchased) {
+    return { id: name, name, boothId: "b", quantity: 3, price: 100, purchased };
+  }
+  await api("personal", token, {
+    revision: 0,
+    booths,
+    items: [item("A", 2), item("B", 0)],
+  });
+  await api("personal", second, {
+    revision: 0,
+    booths,
+    items: [item("A", 0), item("B", 3)],
+  });
+  const page = await member(390);
+  async function restore(id) {
+    await page.goto(recoveryLink(base, "C109", base, id));
+    await page.locator('input[name="syncPersonal"]').check();
+    await page.locator("dialog button[type=submit]").click();
+    await page.locator("header .team-name").click();
+  }
+  await restore(token);
+  await visible(page, "个人购买需求已同步");
+  await page.goto("about:blank");
+  await restore(second);
+  const submit = button(page, "确认所选记录");
+  await submit.waitFor();
+  await page.getByRole("radio", { name: /本机 · A/ }).check();
+  assert.ok(await submit.isDisabled());
+  await page.getByRole("radio", { name: /服务器 · B/ }).check();
+  await submit.click();
+  await visible(page, "个人购买需求已同步");
+  assert.deepEqual((await api("personal", second)).items, [
+    item("A", 2),
+    item("B", 3),
+  ]);
+  assert.deepEqual(errors, []);
+});
+
+test("after a SQLite restore overtakes the phone, a price edit cannot zero purchases", async (t) => {
+  const context = await setup(t);
+  if (!context) return;
+  const { api, base, member, token, errors, restartWithSnapshot } = context;
+  const save = (revision, price, purchased) =>
+    api("personal", token, {
+      revision,
+      booths: [{ id: "b", name: "Booth", day: 1, hall: "东1", space: "A01a" }],
+      items: [{ id: "i", boothId: "b", name: "Book", quantity: 3, price, purchased }],
+    });
+  await save(0, 500, 0);
+  await restartWithSnapshot(false);
+  await save(1, 500, 2);
+  const page = await member(390);
+  await page.addInitScript((key) => {
+    if (location.href === "about:blank") return;
+    localStorage["cmcomp.mode"] = "personal";
+    localStorage["cmcomp.token"] = key;
+  }, token);
+  await page.goto(base);
+  await click(page, "我的队伍");
+  await page.getByLabel("同步个人购买需求", { exact: true }).check();
+  await visible(page, "个人购买需求已同步");
+  await page.keyboard.press("Escape");
+  await click(page, "品书库");
+  await page.context().setOffline(true);
+  await page.locator(".gallery .entry .row").first().click();
+  await page.locator("dialog [data-edit-item]").first().click();
+  await page.locator("dialog [name=price]").fill("650");
+  await page.locator('dialog button[type="submit"].primary').click();
+  await page.locator("dialog [data-edit-item]").first().waitFor();
+  // Discard the whole page, including all in-memory sync state.
+  await page.goto("about:blank");
+  await restartWithSnapshot(true);
+  await save(1, 510, 0);
+  const fork = await save(2, 520, 0);
+  const writes = [];
+  page.on("request", (request) => {
+    if (request.url() === base + "/api/personal" && request.method() === "POST")
+      writes.push(request.postDataJSON());
+  });
+  await page.context().setOffline(false);
+  await page.goto(base);
+  await click(page, "个人清单同步已暂停，查看冲突");
+  await page.getByText(/无法确认服务器清单/).waitFor();
+  await visible(page, "本机 · Book · 数量 3 · 已购 2 · 单价 ¥650");
+  await visible(page, "服务器 · Book · 数量 3 · 已购 0 · 单价 ¥520");
+  assert.deepEqual(writes, []);
+  assert.deepEqual(await api("personal", token), fork);
+  await click(page, "保留本机修改");
+  await visible(page, "个人购买需求已同步");
+  assert.equal(writes.length, 1);
+  assert.ok(writes[0].version);
+  const saved = await api("personal", token);
+  assert.equal(saved.items[0].purchased, 2);
+  assert.equal(saved.items[0].price, 650);
   assert.deepEqual(errors, []);
 });

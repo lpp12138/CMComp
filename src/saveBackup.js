@@ -1,6 +1,5 @@
-import { Capacitor, registerPlugin } from "@capacitor/core";
-
-const files = registerPlugin("CMCompFiles");
+import { Capacitor } from "@capacitor/core";
+import { files } from "./nativeExport.js";
 
 export async function saveBackup(backup) {
   const name =

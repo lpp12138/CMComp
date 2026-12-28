@@ -123,6 +123,9 @@ export function makeTable(personal, chosen, previous, withNotes) {
     booths,
     items,
     ...(previous?.updates?.length ? { updates: previous.updates } : {}),
+    ...(previous?.priorities?.length
+      ? { priorities: previous.priorities }
+      : {}),
   };
 }
 
@@ -133,6 +136,13 @@ export function combined(repo, login, records, teamId, event = "C109") {
   const members = Array.from(
     new Set([login, ...records.map((r) => r.login)]),
   ).map((id) => ({ id, name: id }));
+  // Several contributors can use different names for the same physical desk.
+  // Keep their aliases until every share has been read, then discard priority
+  // edits for circles no longer present at that desk.
+  const priorityNames = new Map();
+  const priorityName = (name) =>
+    typeof name === "string" ? name.normalize("NFKC").trim() : "";
+  const priorities = new Map();
   const groups = new Map(),
     latest = new Map();
   // Edits to a teammate's booth live in the editor's own table. At equal
@@ -188,13 +198,23 @@ export function combined(repo, login, records, teamId, event = "C109") {
         : [];
       const id = boothKey(b);
       ids.set(b.id, id);
-      shares.push({ memberId: owner, source: b.id, boothId: id });
+      shares.push({
+        memberId: owner,
+        source: b.id,
+        boothId: id,
+        color: b.color ?? null,
+      });
       if (!groups.has(id)) {
-        const entry = { ...b, id, owners: [] };
+        const entry = { ...b, id, color: 0, owners: [] };
         groups.set(id, entry);
         booths.push(entry);
       }
       const entry = groups.get(id);
+      if (!priorityNames.has(id)) priorityNames.set(id, new Set());
+      priorityNames.get(id).add(priorityName(b.name));
+      // The lowest nonzero Circle color wins, independent of member order.
+      if (Number.isInteger(b.color) && b.color > 0 && b.color <= 18)
+        entry.color = Math.min(entry.color || 19, b.color);
       if (b.corporate) {
         entry.corporate = true;
         if (b.boothId && !entry.boothId) entry.boothId = b.boothId;
@@ -231,7 +251,31 @@ export function combined(repo, login, records, teamId, event = "C109") {
           requesterId: owner,
         });
   }
+  for (const { login: owner, table } of records) {
+    for (const row of table.priorities || []) {
+      const key = boothKey(row);
+      const name = priorityName(row.name);
+      if (!name || !priorityNames.get(key)?.has(name)) continue;
+      const old = priorities.get(key);
+      const time = Date.parse(row.priorityAt);
+      const value = row.priorityOverride;
+      if (
+        !Number.isFinite(time) ||
+        !(
+          value === null ||
+          (Number.isInteger(value) && value >= 0 && value <= 18)
+        )
+      )
+        continue;
+      if (!old || time > old.time || (time === old.time && owner > old.owner))
+        priorities.set(key, { time, owner, value });
+    }
+  }
   for (const b of booths) {
+    const choice = priorities.get(b.id);
+    b.priorityOverride = choice?.value ?? null;
+    b.priority = b.priorityOverride ?? b.color;
+    if (choice) b.priorityAt = new Date(choice.time).toISOString();
     const selected = latest.get(b.id);
     if (selected) {
       const { score, tie, ...progress } = selected;

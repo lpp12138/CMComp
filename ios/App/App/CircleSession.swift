@@ -357,58 +357,221 @@ private final class LinkReader: UIViewController, WKNavigationDelegate, WKUIDele
     }
 }
 
-// The picker owns the copy. Keep the private source until its delegate returns.
+// Every file is staged under a private UUID. No path is accepted from JavaScript.
+private final class ExportFile {
+    static let types = [
+        "pdf": "application/pdf", "png": "image/png", "zip": "application/zip",
+        "html": "text/html", "csv": "text/csv"
+    ]
+    static let chunkSize = 256 * 1024
+    let id = UUID().uuidString
+    let url: URL
+    private let directory: URL
+    private let size: Int
+    private var offset = 0
+    private var handle: FileHandle?
+
+    static func accepts(_ name: String, type: String) -> Bool {
+        name.range(of: #"\A[A-Za-z0-9][A-Za-z0-9._-]{0,126}\z"#, options: .regularExpression) != nil &&
+        !name.contains("..") && types[(name as NSString).pathExtension] == type
+    }
+
+    init(name: String, size: Int) throws {
+        self.size = size
+        let files = FileManager.default
+        directory = files.temporaryDirectory.appendingPathComponent("CMComp-export-" + id, isDirectory: true)
+        url = directory.appendingPathComponent(name)
+        try files.createDirectory(at: directory, withIntermediateDirectories: false)
+        do {
+            try Data().write(to: url, options: [.completeFileProtection])
+            handle = try FileHandle(forWritingTo: url)
+        } catch {
+            try? files.removeItem(at: directory)
+            throw error
+        }
+    }
+
+    func append(_ data: Data, at position: Int) throws {
+        guard let handle, position == offset, !data.isEmpty, data.count <= size - offset else {
+            throw CocoaError(.fileWriteUnknown)
+        }
+        try handle.write(contentsOf: data)
+        offset += data.count
+    }
+
+    func seal() throws {
+        guard let handle, offset == size, try handle.seekToEnd() == UInt64(size) else {
+            throw CocoaError(.fileWriteUnknown)
+        }
+        try handle.close()
+        self.handle = nil
+    }
+
+    deinit {
+        try? handle?.close()
+        try? FileManager.default.removeItem(at: directory)
+    }
+}
+
 @objc(CMCompFiles)
 final class CMCompFiles: CAPPlugin, CAPBridgedPlugin, UIDocumentPickerDelegate, UIAdaptivePresentationControllerDelegate {
     let identifier = "CMCompFiles"
     let jsName = "CMCompFiles"
-    let pluginMethods: [CAPPluginMethod] = [CAPPluginMethod(name: "save", returnType: CAPPluginReturnPromise)]
-    private var pending: (picker: UIDocumentPickerViewController, call: CAPPluginCall, directory: URL)?
+    let pluginMethods: [CAPPluginMethod] = ["save", "beginExport", "appendExport", "finishExport", "discardExport"]
+        .map { CAPPluginMethod(name: $0, returnType: CAPPluginReturnPromise) }
 
-    @objc func save(_ call: CAPPluginCall) {
-        DispatchQueue.main.async {
-            guard self.pending == nil, let bridge = self.bridge,
-                  let caller = bridge.webView?.url,
-                  caller.scheme == bridge.config.localURL.scheme,
-                  caller.host == bridge.config.localURL.host,
-                  caller.port == bridge.config.localURL.port,
-                  let host = bridge.viewController, host.viewIfLoaded?.window != nil,
-                  host.presentedViewController == nil,
-                  let name = call.getString("name"),
-                  name.range(of: #"^CMComp-personal-[0-9]{4}-[0-9]{2}-[0-9]{2}\.json$"#,
-                             options: .regularExpression) != nil,
-                  call.getString("mimeType") == "application/json",
-                  let text = call.getString("text") else {
-                call.reject("Cannot export backup")
-                return
-            }
+    private let io = DispatchQueue(label: "io.github.cmcomp.export")
+    // Only accessed on io. Once sealed, ownership passes to pending on the main queue.
+    private var upload: ExportFile?
+    private var pending: (panel: UIViewController, call: CAPPluginCall, file: ExportFile)?
+
+    override func load() {
+        io.async {
+            // Remove files left by a process termination with a picker open.
             let files = FileManager.default
-            let directory = files.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
-            let url = directory.appendingPathComponent(name)
-            do {
-                try files.createDirectory(at: directory, withIntermediateDirectories: false)
-                try Data(text.utf8).write(to: url, options: [.atomic, .completeFileProtection])
-            } catch {
-                try? files.removeItem(at: directory)
-                call.reject("Cannot write backup")
-                return
+            let entries = try? files.contentsOfDirectory(at: files.temporaryDirectory, includingPropertiesForKeys: nil)
+            for url in entries ?? [] where url.lastPathComponent.hasPrefix("CMComp-export-") {
+                try? files.removeItem(at: url)
             }
-            let picker = UIDocumentPickerViewController(forExporting: [url], asCopy: true)
-            self.pending = (picker, call, directory)
-            picker.delegate = self
-            host.present(picker, animated: true)
-            picker.presentationController?.delegate = self
         }
     }
 
-    private func finish(_ picker: UIViewController, status: String?) {
-        guard let export = pending, picker === export.picker else { return }
+    // Capacitor resets listeners with a nil call when a WebView reloads or
+    // its content process terminates. The old page can no longer discard.
+    override func removeAllListeners(_ call: CAPPluginCall?) {
+        if let call {
+            super.removeAllListeners(call)
+        } else {
+            eventListeners?.removeAllObjects()
+            io.async { self.upload = nil }
+        }
+    }
+
+    @MainActor private var localHost: UIViewController? {
+        guard let bridge, let caller = bridge.webView?.url,
+              caller.scheme == bridge.config.localURL.scheme,
+              caller.host == bridge.config.localURL.host,
+              caller.port == bridge.config.localURL.port else { return nil }
+        return bridge.viewController
+    }
+
+    private func performLocal(_ call: CAPPluginCall, operation: @escaping () throws -> Void) {
+        DispatchQueue.main.async {
+            guard self.localHost != nil, self.pending == nil else {
+                call.reject("Cannot export from this page or while a picker is open")
+                return
+            }
+            self.io.async {
+                do { try operation() }
+                catch {
+                    if self.upload?.id == call.getString("id") { self.upload = nil }
+                    call.reject("Cannot write export file")
+                }
+            }
+        }
+    }
+
+    @objc func save(_ call: CAPPluginCall) {
+        performLocal(call) {
+            guard self.upload == nil, let name = call.getString("name"),
+                  name.range(of: #"\ACMComp-personal-[0-9]{4}-[0-9]{2}-[0-9]{2}\.json\z"#,
+                             options: .regularExpression) != nil,
+                  call.getString("mimeType") == "application/json", let text = call.getString("text") else {
+                call.reject("Cannot export backup")
+                return
+            }
+            let data = Data(text.utf8)
+            let file = try ExportFile(name: name, size: data.count)
+            try file.append(data, at: 0)
+            try file.seal()
+            DispatchQueue.main.async { self.present(file, call: call, share: false) }
+        }
+    }
+
+    @objc func beginExport(_ call: CAPPluginCall) {
+        performLocal(call) {
+            guard self.upload == nil, let name = call.getString("name"),
+                  ExportFile.accepts(name, type: call.getString("mimeType") ?? ""),
+                  let size = call.getInt("size"), (1...Int(Int32.max)).contains(size) else {
+                call.reject("Invalid or busy export")
+                return
+            }
+            let file = try ExportFile(name: name, size: size)
+            self.upload = file
+            call.resolve(["id": file.id])
+        }
+    }
+
+    @objc func appendExport(_ call: CAPPluginCall) {
+        performLocal(call) {
+            guard let file = self.upload, file.id == call.getString("id"),
+                  let offset = call.getInt("offset"), let encoded = call.getString("base64"),
+                  encoded.utf8.count <= ((ExportFile.chunkSize + 2) / 3) * 4,
+                  let data = Data(base64Encoded: encoded), data.count <= ExportFile.chunkSize else {
+                call.reject("Invalid export chunk")
+                return
+            }
+            try file.append(data, at: offset)
+            call.resolve()
+        }
+    }
+
+    @objc func discardExport(_ call: CAPPluginCall) {
+        performLocal(call) {
+            if self.upload?.id == call.getString("id") { self.upload = nil }
+            call.resolve()
+        }
+    }
+
+    @objc func finishExport(_ call: CAPPluginCall) {
+        performLocal(call) {
+            guard let file = self.upload, file.id == call.getString("id"),
+                  let action = call.getString("action"), ["save", "share"].contains(action) else {
+                call.reject("Invalid export request")
+                return
+            }
+            self.upload = nil
+            try file.seal()
+            DispatchQueue.main.async { self.present(file, call: call, share: action == "share") }
+        }
+    }
+
+    @MainActor private func present(_ file: ExportFile, call: CAPPluginCall, share: Bool) {
+        guard pending == nil, let host = localHost, host.viewIfLoaded?.window != nil,
+              host.presentedViewController == nil else {
+            call.reject("Cannot present document panel")
+            return
+        }
+        let panel: UIViewController
+        if share {
+            let sheet = UIActivityViewController(activityItems: [file.url], applicationActivities: nil)
+            setCenteredPopover(sheet)
+            sheet.completionWithItemsHandler = { [weak self, weak sheet] _, completed, _, error in
+                DispatchQueue.main.async {
+                    guard let sheet else { return }
+                    self?.finish(sheet, status: error == nil ? (completed ? "shared" : "cancelled") : nil)
+                }
+            }
+            panel = sheet
+        } else {
+            let picker = UIDocumentPickerViewController(forExporting: [file.url], asCopy: true)
+            picker.delegate = self
+            panel = picker
+        }
+        pending = (panel, call, file)
+        // UIKit may defer establishing the presenting controller until the
+        // transition starts. Keep the source alive through the delegate callback.
+        host.present(panel, animated: true)
+        if !share { panel.presentationController?.delegate = self }
+    }
+
+    @MainActor private func finish(_ panel: UIViewController, status: String?) {
+        guard let export = pending, panel === export.panel else { return }
         pending = nil
-        try? FileManager.default.removeItem(at: export.directory)
         if let status {
             export.call.resolve(["status": status])
         } else {
-            export.call.reject("No exported document")
+            export.call.reject("File export failed")
         }
     }
 

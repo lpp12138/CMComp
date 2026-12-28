@@ -1,3 +1,4 @@
+import { currentTag, releaseNumber, releasePage } from "./release.js";
 import { OfflinePack } from "./OfflinePack.jsx";
 import { CacheSettings } from "./CacheSettings.jsx";
 import { menuCachePolicy, saveMenuCachePolicy } from "./menuCache.js";
@@ -31,9 +32,10 @@ import {
   WandSparkles,
 } from "lucide-react";
 import { agentRequest } from "./agent.js";
+import { McpEndpoint } from "./McpEndpoint.jsx";
 import { McpCheck } from "./McpCheck.jsx";
 import { tools } from "../agent/mcpTools.js";
-import { reasoningPolicy } from "../agent/model.js";
+import { modelBase, reasoningPolicy } from "../agent/model.js";
 import { Preferences, LanguagePreference } from "./Preferences.jsx";
 import { GoogleOAuthSettings } from "./SheetsTeam.jsx";
 import "./settings.css";
@@ -44,6 +46,7 @@ const sections = [
   ["connections", "服务连接", Plug],
   ["cache", "缓存", Database],
   ["display", "界面", Palette],
+  ["updates", "更新", RefreshCw],
 ];
 
 const efforts = {
@@ -90,13 +93,14 @@ function Thinking({ value, set }) {
   );
 }
 
-function Secret({ label, value, set, placeholder }) {
+function Secret({ label, value, set, placeholder, inputRef }) {
   const [visible, toggle] = useState(false);
   return (
     <label>
       {label}
       <div className="secret-entry">
         <input
+          ref={inputRef}
           type={visible ? "text" : "password"}
           placeholder={placeholder}
           value={value || ""}
@@ -106,7 +110,7 @@ function Secret({ label, value, set, placeholder }) {
         />
         <button
           type="button"
-          title={visible ? "隐藏" : "显示"}
+          title={tr(visible ? "隐藏" : "显示")}
           onClick={() => toggle(!visible)}
         >
           {visible ? <EyeOff /> : <Eye />}
@@ -115,12 +119,25 @@ function Secret({ label, value, set, placeholder }) {
     </label>
   );
 }
+function modelBaseError(base) {
+  if (!base) return "";
+  if (!/^https?:\/\/[^/\\\s]/i.test(base) || !URL.canParse(base))
+    return "请输入有效的 HTTP 或 HTTPS 接口地址，或留空。";
+  try {
+    modelBase(base);
+    return "";
+  } catch (error) {
+    return error.message;
+  }
+}
+
 function newKey() {
   return Array.from(crypto.getRandomValues(new Uint8Array(24)), (x) =>
     x.toString(16).padStart(2, "0"),
   ).join("");
 }
 export function LocalSettings({
+  updates,
   checkingTransport,
   section,
   select,
@@ -154,9 +171,14 @@ export function LocalSettings({
   const [saving, setSaving] = useState(false);
   const [cacheError, setCacheError] = useState(false);
   const baseInput = useRef(null);
+  const bridgeInput = useRef(null);
+  const modelInput = useRef(null);
+  const activeTest = useRef(null);
+  useEffect(() => () => activeTest.current?.abort(), []);
   async function store(afterSave) {
     if (value.enabled && !/^[!-~]+$/.test(value.bridgeKey || "")) {
       choose("connections");
+      requestAnimationFrame(() => bridgeInput.current?.focus());
       return;
     }
     if (invalidBase) {
@@ -177,9 +199,14 @@ export function LocalSettings({
         setSaving(false);
       }
     }
-    save(value);
+    try {
+      save(value);
+    } catch {
+      say("本机设置未能完全保存，请检查浏览器存储权限和剩余空间后重试。");
+      return;
+    }
     mark(false);
-    say("已保存本机设置");
+    say("");
     afterSave?.();
   }
   function choose(id) {
@@ -188,16 +215,42 @@ export function LocalSettings({
   }
   const [value, update] = useState({ expandSearch: true, ...options }),
     [info, found] = useState(),
-    [report, say] = useState(""),
+    [saveError, say] = useState(""),
+    [keyCleared, setKeyCleared] = useState(false),
+    [report, setReport] = useState(""),
     [testing, wait] = useState(false),
-    [copied, copy] = useState("");
-  const invalidBase =
-    !!value.base &&
-    (!/^https?:\/\/[^/\\\s]/i.test(value.base) || !URL.canParse(value.base));
+    [copied, copy] = useState(null);
+  useEffect(() => {
+    if (!copied?.success) return;
+    const timer = setTimeout(() => copy(null), 2500);
+    return () => clearTimeout(timer);
+  }, [copied]);
+  async function copyMcp(type, text) {
+    try {
+      await navigator.clipboard.writeText(text);
+      copy({ success: type });
+    } catch {
+      copy(
+        type === "address" ? { manualAddress: true } : { manualConfig: text },
+      );
+    }
+  }
+  const baseError = modelBaseError(value.base);
+  const invalidBase = !!baseError;
+  const modelReady = !!value.base && !invalidBase && !!value.model;
   function loadInfo() {
     found(undefined);
-    agentRequest("info")
-      .then(found)
+    agentRequest("info", undefined, AbortSignal.timeout(5000))
+      .then((data) =>
+        found(
+          typeof data.command === "string" &&
+            data.command.trim() &&
+            typeof data.path === "string" &&
+            data.path.trim()
+            ? data
+            : null,
+        ),
+      )
       .catch(() => found(null));
   }
   useEffect(() => {
@@ -210,27 +263,41 @@ export function LocalSettings({
     !!value.writable === !!options.writable &&
     !!value.rememberBridge === !!options.rememberBridge;
   const set = (patch) => {
+    if (
+      ["base", "model", "key", "reasoningEffort"].some((key) => key in patch)
+    ) {
+      activeTest.current?.abort();
+      wait(false);
+      setReport("");
+    }
     mark(true);
     update((old) => ({ ...old, ...patch }));
     say("");
-    copy("");
+    copy(null);
   };
   async function test() {
+    const controller = new AbortController();
+    activeTest.current = controller;
     wait(true);
-    say("");
+    setReport("");
     try {
-      const result = await agentRequest("chat", {
-        base: value.base,
-        model: value.model,
-        key: value.key,
-        reasoningEffort: value.reasoningEffort,
-        messages: [{ role: "user", content: "Reply with OK." }],
-      });
-      say("已连接 · " + result.text.slice(0, 32));
+      const result = await agentRequest(
+        "chat",
+        {
+          base: value.base,
+          model: value.model,
+          key: value.key,
+          reasoningEffort: value.reasoningEffort,
+          messages: [{ role: "user", content: "Reply with OK." }],
+        },
+        controller.signal,
+      );
+      if (!controller.signal.aborted)
+        setReport("已连接 · " + result.text.slice(0, 32));
     } catch (e) {
-      say(e.message);
+      if (!controller.signal.aborted) setReport(e.message);
     } finally {
-      wait(false);
+      if (!controller.signal.aborted) wait(false);
     }
   }
   const check = (name, title) => (
@@ -250,10 +317,11 @@ export function LocalSettings({
       {tr(title)}
     </label>
   );
-  async function config(type) {
+  const bridgeBase = desktop ? location.origin : "";
+  function config(type) {
     const command = info.command,
       args = [info.path],
-      env = { CMCOMP_URL: location.origin, CMCOMP_BRIDGE_KEY: value.bridgeKey };
+      env = { CMCOMP_URL: bridgeBase, CMCOMP_BRIDGE_KEY: value.bridgeKey };
     const code =
       type !== "TOML"
         ? JSON.stringify(
@@ -278,12 +346,7 @@ export function LocalSettings({
           Object.entries(env)
             .map(([k, v]) => k + " = " + JSON.stringify(v))
             .join("\n");
-    try {
-      await navigator.clipboard.writeText(code);
-      copy(type);
-    } catch {
-      copy(code);
-    }
+    return copyMcp(type, code);
   }
   return (
     <section className="agent-local">
@@ -300,7 +363,11 @@ export function LocalSettings({
           <small>CMComp · 当前设备</small>
           <h1>本地设置</h1>
         </div>
-        {dirty && <small className="settings-dirty">{tr("尚未保存")}</small>}
+        {dirty && (
+          <small className="settings-dirty" role="status">
+            {tr(saving ? "保存中…" : "尚未保存")}
+          </small>
+        )}
         <button
           type="button"
           className="primary"
@@ -314,6 +381,7 @@ export function LocalSettings({
       {cacheError && (
         <p role="alert">{tr("缓存设置未能完全应用，请重新保存。")}</p>
       )}
+      {saveError && <p role="alert">{tr(saveError)}</p>}
       <div className="settings-layout">
         <div
           role="tablist"
@@ -349,6 +417,9 @@ export function LocalSettings({
             >
               <Icon aria-hidden="true" />
               {tr(title)}
+              {id === "updates" && updates?.available && (
+                <i className="update-dot" title={tr("发现新版本")} />
+              )}
             </button>
           ))}
         </div>
@@ -371,29 +442,33 @@ export function LocalSettings({
                   ref={baseInput}
                   inputMode="url"
                   aria-invalid={invalidBase}
-                  aria-describedby={invalidBase ? "model-base-error" : undefined}
+                  aria-describedby={
+                    invalidBase ? "model-base-error" : undefined
+                  }
                   value={value.base || ""}
                   placeholder="https://api.openai.com/v1 或本机接口"
-                  onChange={(e) =>
+                  onChange={(e) => {
+                    if (value.key) setKeyCleared(true);
                     set({
                       base: e.target.value.trim(),
                       key: undefined,
                       searchMode: ["off", "exa"].includes(value.searchMode)
                         ? value.searchMode
                         : "auto",
-                    })
-                  }
+                    });
+                  }}
                 />
               </label>
               {invalidBase && (
                 <small id="model-base-error" role="alert">
-                  {tr("请输入有效的 HTTP 或 HTTPS 接口地址，或留空。")}
+                  {tr(baseError)}
                 </small>
               )}
               <div className="model-fields">
                 <label>
                   模型名称
                   <input
+                    ref={modelInput}
                     placeholder="服务商提供的模型 ID"
                     value={value.model || ""}
                     onChange={(e) => set({ model: e.target.value.trim() })}
@@ -403,12 +478,27 @@ export function LocalSettings({
                   label="API Key"
                   value={value.key}
                   placeholder="本机免密服务可留空"
-                  set={(key) => set({ key: key.trim() })}
+                  set={(key) => {
+                    setKeyCleared(false);
+                    set({ key: key.trim() });
+                  }}
                 />
               </div>
+              {keyCleared && (
+                <small role="status">
+                  {tr("接口地址已更改，已清空 API Key。如需密钥，请重新填写。")}
+                </small>
+              )}
+              {!invalidBase && !modelReady && (
+                <small role="status">
+                  {tr(
+                    !value.base ? "请填写完整的模型接口地址" : "请填写模型名称",
+                  )}
+                </small>
+              )}
               <ModelPicker value={value} set={set} invalidBase={invalidBase} />
               <Thinking value={value} set={set} />
-              <button disabled={testing || invalidBase} onClick={test}>
+              <button disabled={testing || !modelReady} onClick={test}>
                 <Plug />
                 {testing ? "测试中…" : "测试模型连接"}
               </button>
@@ -464,6 +554,31 @@ export function LocalSettings({
               </small>
               {value.expandSearch && (
                 <>
+                  {modelReady ? (
+                    <small>
+                      {tr("扩词模型")} · {value.model}
+                    </small>
+                  ) : (
+                    <>
+                      <small role="status">
+                        {tr(
+                          "扩展搜索尚不可用，请先填写有效的接口地址和模型名称。",
+                        )}
+                      </small>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          choose("model");
+                          const input =
+                            !value.base || invalidBase ? baseInput : modelInput;
+                          requestAnimationFrame(() => input.current?.focus());
+                        }}
+                      >
+                        {tr("前往模型设置")}
+                        <ChevronRight />
+                      </button>
+                    </>
+                  )}
                   <label>
                     {tr("扩词思考强度")}
                     <select
@@ -508,19 +623,13 @@ export function LocalSettings({
                 内置技能
               </h3>
               {onExplore && (
-                <button
-                  disabled={saving}
-                  onClick={() => store(onExplore)}
-                >
+                <button disabled={saving} onClick={() => store(onExplore)}>
                   按标记偏好筛选社团
                   <ChevronRight />
                 </button>
               )}
               {onScan && (
-                <button
-                  disabled={saving}
-                  onClick={() => store(onScan)}
-                >
+                <button disabled={saving} onClick={() => store(onScan)}>
                   <Sparkles size={16} />
                   从社交媒体寻找品书
                   <ChevronRight />
@@ -545,7 +654,8 @@ export function LocalSettings({
               {!mobile && (
                 <>
                   <small>
-                    {!globalThis.cmcompNativeLinks && "已登录的 Chrome 可通过扩展读取社团原帖和配图。"}
+                    {!globalThis.cmcompNativeLinks &&
+                      "已登录的 Chrome 可通过扩展读取社团原帖和配图。"}
                     {globalThis.cmcompNativeLinks
                       ? "使用「连接 X 网页」时，专用窗口会在登录成功后自动关闭。"
                       : "在本站点击扩展图标，开启 X 和 Circle.ms 网页连接。"}
@@ -582,11 +692,27 @@ export function LocalSettings({
                     转发到此窗口当前清单。请保持窗口打开。连接密钥单独保存在本机，持有者可以读取社团、备注和购买记录。
                   </small>
                   {check("enabled", "开启本机 MCP 连接")}
+                  {!value.enabled && options.enabled && (
+                    <small role="status">{tr("保存设置后才会断开 MCP")}</small>
+                  )}
+                  {value.enabled && (
+                    <McpEndpoint
+                      base={bridgeBase}
+                      copied={copied}
+                      copyAddress={() => copyMcp("address", bridgeBase)}
+                      info={info}
+                      retry={loadInfo}
+                      status={status}
+                      saved={bridgeSaved}
+                      active={options.enabled}
+                    />
+                  )}
                   {check("rememberBridge", "在这台设备记住 MCP 连接密钥")}
                   {value.enabled && (
                     <>
                       {check("writable", "允许 MCP 写入当前清单")}
                       <Secret
+                        inputRef={bridgeInput}
                         label="MCP 连接密钥"
                         value={value.bridgeKey}
                         set={(bridgeKey) =>
@@ -596,15 +722,9 @@ export function LocalSettings({
                       <button onClick={() => set({ bridgeKey: newKey() })}>
                         重新生成密钥
                       </button>
-                      {!/^[!-~]+$/.test(value.bridgeKey || "") ? (
+                      {!/^[!-~]+$/.test(value.bridgeKey || "") && (
                         <small role="alert">
                           {tr("请重新生成密钥，或填写不含空格的 ASCII 字符。")}
-                        </small>
-                      ) : (
-                        <small role="status">
-                          {tr(
-                            bridgeSaved ? status : "请先保存设置，再复制配置",
-                          )}
                         </small>
                       )}
                       {bridgeSaved && status === "MCP 已连接" && (
@@ -613,18 +733,13 @@ export function LocalSettings({
                           token={options.bridgeKey}
                         />
                       )}
-                      {bridgeSaved && info === null && (
-                        <button type="button" onClick={loadInfo}>
-                          {tr("重新读取本机配置")}
-                        </button>
-                      )}
                       {info && bridgeSaved && status === "MCP 已连接" && (
                         <>
                           <div className="agent-buttons">
                             {["TOML", "CLI", "JSON"].map((type) => (
                               <button key={type} onClick={() => config(type)}>
                                 <Copy size={15} />
-                                {copied === type
+                                {copied?.success === type
                                   ? "已复制"
                                   : type === "TOML"
                                     ? "复制 Codex 配置"
@@ -642,8 +757,17 @@ export function LocalSettings({
                               "关闭此标签页后，未记住的密钥将失效。更换密钥后请重新复制配置。",
                             )}
                           </small>
-                          {copied.length > 6 && (
-                            <textarea readOnly value={copied} />
+                          {copied?.manualConfig && (
+                            <>
+                              <textarea
+                                readOnly
+                                value={copied.manualConfig}
+                                onFocus={(e) => e.target.select()}
+                              />
+                              <button type="button" onClick={() => copy(null)}>
+                                {tr("隐藏")}
+                              </button>
+                            </>
                           )}
                         </>
                       )}
@@ -668,7 +792,10 @@ export function LocalSettings({
             hidden={section !== "cache"}
           >
             {section === "cache" && t && (
-              <OfflinePack key={JSON.stringify([t.event, t.id, t.me?.id])} t={t} />
+              <OfflinePack
+                key={JSON.stringify([t.event, t.id, t.me?.id])}
+                t={t}
+              />
             )}
             {section === "cache" && (
               <CacheSettings
@@ -694,8 +821,86 @@ export function LocalSettings({
               onLanguage={onLanguage}
             />
           </div>
+          <div
+            role="tabpanel"
+            id="panel-updates"
+            aria-labelledby="tab-updates"
+            hidden={section !== "updates"}
+          >
+            {updates && <ReleaseSettings {...updates} />}
+          </div>
         </div>
       </div>
+    </section>
+  );
+}
+
+function ReleaseSettings({
+  auto,
+  toggle,
+  check,
+  latest,
+  checked,
+  status,
+  available,
+}) {
+  const numbered = !!releaseNumber(currentTag);
+  return (
+    <section className="panel agent-box">
+      <h3>
+        <RefreshCw />
+        CMComp · GitHub Releases
+      </h3>
+      <div>
+        {tr("当前版本")} · {numbered ? currentTag : tr("未标记的构建")}
+      </div>
+      {latest && (
+        <div>
+          {tr("最新发布")} · {latest}
+          {checked > 0 && (
+            <small>
+              {" "}
+              · {tr("上次检查")} {new Date(checked).toLocaleString()}
+            </small>
+          )}
+        </div>
+      )}
+      <div role="status">
+        {status === "checking"
+          ? tr("正在检查更新…")
+          : status === "error"
+            ? tr("检查更新失败，请稍后重试。")
+            : available
+              ? tr("发现新版本")
+              : numbered && latest
+                ? tr("暂无新版本")
+                : null}
+      </div>
+      <button
+        type="button"
+        className="primary"
+        disabled={status === "checking"}
+        onClick={check}
+      >
+        <RefreshCw />
+        {tr("检查更新")}
+      </button>
+      <a
+        href={releasePage + (latest ? "/tag/" + latest : "")}
+        target="_blank"
+        rel="noopener noreferrer"
+      >
+        {tr("查看发布说明和下载项")} ↗
+      </a>
+      <label className="check">
+        <input
+          type="checkbox"
+          checked={auto}
+          onChange={(e) => toggle(e.target.checked)}
+        />
+        {tr("每天自动检查 GitHub 更新")}
+      </label>
+      <small>{tr("仅在使用时检查，设置立即生效。不会自动下载或安装。")}</small>
     </section>
   );
 }

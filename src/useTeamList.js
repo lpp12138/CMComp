@@ -1,5 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { api as request, teamRoot, local } from "./client.js";
+import { eventKey } from "./events.js";
+import { syncIdentity } from "./personalSync.js";
 import { personalApi } from "./personal.js";
 import { sheetQueue } from "./sheetQueue.js";
 import { refreshed, gitJob } from "./gitSync.js";
@@ -20,6 +22,53 @@ import {
   watchTeam,
 } from "./teamBoard.js";
 
+// The same member can import a catalog independently on another device.
+// Only their own linked product IDs can establish an alias for a server
+// share. A matching booth name or table number alone is never consent.
+export function serverShareSources(target, personal, known = new Map()) {
+  const mine = new Map(
+    (target?.shares || [])
+      .filter((s) => s.memberId === target.me.id)
+      .map((s) => [s.source, s.boothId]),
+  );
+  const result = new Map();
+  if (!mine.size || !personal?.personal) return result;
+  const local = new Map(personal.items.map((i) => [i.id, i.boothId]));
+  const ids = new Set(personal.booths.map((b) => b.id));
+  const candidates = new Map();
+  for (const i of target.items) {
+    if (
+      i.requesterId !== target.me.id ||
+      !i.sourceItem ||
+      mine.get(i.source) !== i.boothId
+    )
+      continue;
+    const id = local.get(i.sourceItem);
+    if (!id || mine.has(id) || ids.has(i.source)) continue;
+    if (!candidates.has(i.source)) candidates.set(i.source, new Set());
+    candidates.get(i.source).add(id);
+  }
+  const assigned = new Set();
+  for (const source of mine.keys()) {
+    const matches = candidates.get(source);
+    const id = matches?.size === 1 ? [...matches][0] : known.get(source);
+    if (!id || ids.has(source) || mine.has(id) || assigned.has(id)) continue;
+    result.set(source, id);
+    assigned.add(id);
+  }
+  return result;
+}
+
+// Keep the local booth ID in the follow record, including after deletion of
+// the last linked item. The server uses source as the stable share key.
+export function linkedShareAction(row, booth, personal, remove = false) {
+  const payload = shareAction(booth, personal, remove);
+  payload.source = row.source;
+  if (payload.booth && payload.booth.color == null && row.color)
+    payload.booth.color = row.color;
+  return payload;
+}
+
 // Keep the local library mounted while the team roster follows SSE or table pulls.
 // Only members explicitly opting a booth into sharing create a follow record.
 export function useTeamList({
@@ -38,7 +87,7 @@ export function useTeamList({
     [status, report] = useState("");
   const [unresolved, setUnresolved] = useState(null);
   const root = teamRoot();
-  const auth = isLocal || viewGit ? serverToken : token;
+  const auth = isLocal || viewGit || serverToken === token ? serverToken : null;
   const cloud = !!(git && (isLocal || viewGit));
   const active = useRef();
   const connection = useRef(git);
@@ -88,14 +137,47 @@ export function useTeamList({
     current?.event === event || (!current?.event && current?.id)
       ? current
       : null;
+  const [remembered, remember] = useState(null);
+  useEffect(() => {
+    if (!board || !isLocal) return;
+    let stale = false;
+    store
+      .follows()
+      .then((rows) => {
+        if (stale) return;
+        const ids = new Map();
+        for (const [source, saved] of rows) {
+          const id = JSON.parse(saved).booth?.id;
+          if (id && source !== id) ids.set(source, id);
+        }
+        remember({ store, ids });
+      })
+      .catch((error) => {
+        if (!stale) report(error.message);
+      });
+    return () => {
+      stale = true;
+    };
+  }, [board, isLocal, store]);
+  const aliases = useMemo(
+    () =>
+      board && isLocal
+        ? serverShareSources(
+            target,
+            team,
+            remembered?.store === store ? remembered.ids : undefined,
+          )
+        : new Map(),
+    [target, team, board, isLocal, remembered, store],
+  );
   const sharedBooths = useMemo(() => {
     const index = new Map(target?.booths.map((b) => [b.id, b]));
     return new Map(
       (target?.shares || [])
         .filter((s) => s.memberId === target.me.id)
-        .map((s) => [s.source, index.get(s.boothId)]),
+        .map((s) => [aliases.get(s.source) || s.source, index.get(s.boothId)]),
     );
-  }, [target]);
+  }, [target, aliases]);
   const shared = (b) => sharedBooths.has(b.id);
   function received(next) {
     if (connection.current?.client !== next.client) return;
@@ -152,6 +234,10 @@ export function useTeamList({
     if (method === "GET" && path === "team")
       return cloud ? connection.current.team : board.get();
     const action = newAction(path, method, data);
+    if (data && Object.hasOwn(data, "priorityOverride") && path.startsWith("booths/")) {
+      const b = current.booths.find((row) => row.id === path.slice(7));
+      action.data.expectedPriority = b?.priorityOverride ?? null;
+    }
     if (data?.progress && path.startsWith("booths/")) {
       const b = current.booths.find((b) => b.id === path.slice(7));
       action.data.expectedProgressAt = b?.progressAt || "";
@@ -167,7 +253,11 @@ export function useTeamList({
     // A combined save and share must include the just-committed products.
     const latest = personal.booths.find((v) => v.id === b.id) || b;
     const payload = shareAction(latest, personal, remove);
-    if (remove && !cloud) delete payload.previous;
+    if (remove && !cloud) {
+      for (const [source, id] of aliases)
+        if (id === b.id) payload.source = source;
+      delete payload.previous;
+    }
     if (remove && cloud) {
       const pending = (await store.list()).findLast(
         (a) => a.path === "share" && a.data.source === b.id,
@@ -262,7 +352,13 @@ export function useTeamList({
     const byId = new Map(personal.booths.map((b) => [b.id, b]));
     // Sheets follow records are local JSON. Fetch all of them in a single
     // read transaction instead of waiting once per booth on every local change.
-    const follows = sheets ? await store.follows() : null;
+    const follows = sheets || board ? await store.follows() : null;
+    const restoring =
+      board &&
+      localStorage[eventKey("cmcomp.personalSync", event)] &&
+      localStorage[eventKey("cmcomp.personalSync", event)] ===
+        syncIdentity(event, root, auth);
+    const initial = restoring && new Map(team.booths.map((b) => [b.id, b]));
     const products = new Map();
     for (const item of personal.items) {
       if (!products.has(item.boothId)) products.set(item.boothId, []);
@@ -270,25 +366,50 @@ export function useTeamList({
     }
     for (const row of target.shares || []) {
       if (row.memberId !== target.me.id) continue;
-      const saved = pending.has(row.source)
+      let saved = pending.has(row.source)
         ? pending.get(row.source)
         : follows
           ? follows.get(row.source)
           : await store.read("follow:" + row.source);
-      if (!saved) continue;
       if (cancelled() || active.current.store !== store) return;
-      const b = byId.get(row.source);
+      const localId = aliases.get(row.source) || row.source;
+      if (!saved && restoring && !pending.has(row.source)) {
+        const original = initial.get(localId);
+        if (!original || !team.items.some((i) => i.boothId === localId))
+          continue;
+        // Re-establish the baseline without publishing on login. If an edit
+        // already committed, compare it with the previous rendered snapshot.
+        saved = JSON.stringify(linkedShareAction(row, original, team));
+        await store.exclusive(async () => {
+          if (cancelled() || active.current.store !== store) return;
+          const key = "follow:" + row.source;
+          const existing = await store.read(key);
+          if (existing) saved = existing;
+          else await store.put(key, saved);
+        });
+        if (cancelled() || active.current.store !== store) return;
+        if (localId !== row.source) remember({ store, ids: aliases });
+      }
+      if (!saved) continue;
       const prior = JSON.parse(saved);
+      const id =
+        aliases.get(row.source) ||
+        (board && !byId.has(row.source) && prior.booth.id) ||
+        row.source;
+      const b = byId.get(id);
       // A virtual company has no private record until the first edit.
       if (!b && prior.booth.id.startsWith("corp-") && !prior.items.length)
         continue;
-      const payload = shareAction(
-        b || prior.booth,
-        { ...personal, items: products.get(row.source) || [] },
-        !b,
-      );
+      const selection = { ...personal, items: products.get(id) || [] };
+      const payload = board
+        ? linkedShareAction(row, b || prior.booth, selection, !b)
+        : shareAction(b || prior.booth, selection, !b);
       const signature = JSON.stringify(payload);
-      if (signature === saved) continue;
+      // Earlier server and Sheets shares did not store their favorite colors.
+      // Only backfill an acknowledged follow, never duplicate a queued write.
+      const needsColor =
+        row.color === null && payload.booth?.color && !pending.has(row.source);
+      if (signature === saved && !needsColor) continue;
       const action = newAction("share", "POST", {
         ...payload,
         previous: prior.items,
@@ -323,7 +444,7 @@ export function useTeamList({
       cancelled = true;
       clearTimeout(timer);
     };
-  }, [isLocal, store, team, target, busy, git?.syncing]);
+  }, [isLocal, store, team, target, busy, git?.syncing, aliases]);
   return {
     api,
     forgetServer: board?.forget,

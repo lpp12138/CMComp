@@ -78,7 +78,7 @@ export function cloudEdit(
         direct.length &&
         (data.remove || boothKey(old) !== boothKey(data.booth))
       ) {
-        const detached = { ...old, id: "team-" + operationId };
+        const detached = { ...old, id: "team-" + operationId, color: 0 };
         table.booths.push(detached);
         table.items.push(
           ...direct.map((i) => ({ ...i, boothId: detached.id })),
@@ -138,6 +138,33 @@ export function cloudEdit(
     row.note = data.note || row.note;
     validateTable(table, connection.client.event, connection.kind === "sheets");
     return { table, result: { ...row, id: boothKey(row) } };
+  } else if (
+    path.startsWith("booths/") &&
+    method === "PATCH" &&
+    Object.hasOwn(data, "priorityOverride")
+  ) {
+    const b = get(path.slice(7));
+    const { name, day, hall, space } = b;
+    const { priorityOverride } = data;
+    if (Object.hasOwn(data, "expectedPriority") &&
+        data.expectedPriority !== (b.priorityOverride ?? null) &&
+        priorityOverride !== (b.priorityOverride ?? null))
+      fail(conflict);
+    if (
+      priorityOverride !== null &&
+      (!Number.isInteger(priorityOverride) ||
+        priorityOverride < 0 ||
+        priorityOverride > 18)
+    )
+      throw Object.assign(Error("优先级应为 0–18"), { status: 400 });
+    const priorityAt = new Date(
+      Math.max(operationTime, (Date.parse(b.priorityAt) || 0) + 1),
+    ).toISOString();
+    // A reset also needs a timestamp to supersede other members' choices.
+    table.priorities = [
+      ...(table.priorities || []).filter((v) => boothKey(v) !== b.id),
+      { name, day, hall, space, priorityOverride, priorityAt },
+    ];
   } else if (path.startsWith("booths/") && method === "PATCH") {
     const b = get(path.slice(7));
     if (!Object.hasOwn(progressLabels, data.progress))

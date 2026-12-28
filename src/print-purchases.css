@@ -1,0 +1,51 @@
+.print-purchase-detail {
+  position: absolute;
+  z-index: 1;
+  left: 50%;
+  transform: translateX(-50%);
+  width: max-content;
+  max-width: 98%;
+  max-height: max(47%, 76px);
+  overflow: hidden;
+  box-sizing: border-box;
+  padding: 7px 10px;
+  border-radius: 8px;
+  background: #fff;
+  color: #192e47;
+  box-shadow: 0 1px 10px #22365e40;
+  white-space: pre-line;
+  overflow-wrap: anywhere;
+  font:
+    13px/1.35 system-ui,
+    sans-serif;
+  text-align: left;
+}
+.print-purchase-detail strong {
+  display: block;
+  border-left: 4px solid #255698;
+  padding-left: 6px;
+  margin-bottom: 3px;
+}
+.print-purchase-detail span {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+}
+.print-purchase-detail small {
+  display: none;
+  color: #455672;
+  margin-top: 3px;
+}
+.print-purchases:has(button:focus-visible) .print-purchase-detail small {
+  display: block;
+}
+.print-surface:active .print-purchase-detail {
+  display: none;
+}
+@media (hover: hover) and (pointer: fine) {
+  .print-purchases:not(:has(button:hover, button:focus-visible))
+    .print-purchase-detail {
+    display: none;
+  }
+}

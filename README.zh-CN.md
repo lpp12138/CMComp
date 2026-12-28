@@ -4,7 +4,7 @@
 
 从 X、Bluesky 找到社团的品书，让 AI 帮你读图列价，和朋友分头采购。出发前，把摊位地图和购买清单一起印出来，或带一份能搜索的交互式地图。
 
-[**打开网页版**](https://lpp12138.github.io/CMComp/)　·　[下载安装包](https://github.com/lpp12138/CMComp/releases/latest)　·　[新手图解](docs/wiki/Getting-Started.md)　·　[Wiki](https://github.com/lpp12138/CMComp/wiki)
+[**打开网页版**](https://lpp12138.github.io/CMComp/)　·　[下载安装包](https://github.com/lpp12138/CMComp/releases/latest)　·　[新手图解](docs/wiki/Getting-Started.md)　·　[Wiki](https://github.com/lpp12138/CMComp/wiki) · [MCP 接入指南](docs/wiki/MCP.md)
 
 | 想做什么 | 从这里开始 |
 | --- | --- |

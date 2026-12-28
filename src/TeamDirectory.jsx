@@ -1,8 +1,11 @@
 import React, { useState } from "react";
+import { ArrowDownNarrowWide } from "lucide-react";
 import MenuReader from "./MenuReader";
 import { progressLabels } from "./progress";
 import { boothMatcher } from "./layout";
 import { tr } from "./i18n";
+import { swatches } from "./circle";
+import { markInk } from "./markColor";
 import "./team-directory.css";
 
 const defaults = { member: "", phase: "", hall: "", query: "" };
@@ -32,6 +35,7 @@ export function TeamDirectory({
   onLocate,
   readOnly,
   renderProgress,
+  onPriority,
   renderItems,
 }) {
   const key =
@@ -45,8 +49,15 @@ export function TeamDirectory({
   const hall = halls.includes(filters.hall) ? filters.hall : "";
   const phase = Object.hasOwn(phases, filters.phase) ? filters.phase : "";
   const query = filters.query;
+  const byPriority = filters.byPriority === true;
+  const levels = [...new Set(rows.map((b) => b.priority).filter(Boolean))].sort(
+    (a, b) => a - b,
+  );
+  const level = ["any", "0", ...levels.map(String)].includes(filters.level)
+    ? filters.level
+    : "";
   function update(patch) {
-    const next = { member, hall, phase, query, ...patch };
+    const next = { member, hall, phase, query, byPriority, level, ...patch };
     setFilters(next);
     try {
       if (Object.values(next).some(Boolean))
@@ -68,6 +79,10 @@ export function TeamDirectory({
   }, [team.shares, member]);
   const matching = rows.filter(
     (b) =>
+      (!level ||
+        (level === "any"
+          ? !!b.priority
+          : (b.priority || 0) === Number(level))) &&
       (!hall || hall === b.hall) &&
       (!member ||
         entries.get(b.id)?.some((i) => i.requesterId === member) ||
@@ -79,6 +94,8 @@ export function TeamDirectory({
           .get(b.id)
           ?.some((i) => i.name.toLowerCase().includes(itemTerm))),
   );
+  if (byPriority)
+    matching.sort((a, b) => (a.priority || 19) - (b.priority || 19));
   const open = matching.filter((b) => b.progress !== "bought");
   const queued = matching.filter((b) => b.progress === "queued");
   const groups = { "": matching, open, queued };
@@ -131,11 +148,29 @@ export function TeamDirectory({
             </option>
           ))}
         </select>
-        {(member || hall || phase || query) && (
+        <select
+          aria-label="筛选优先级"
+          value={level}
+          onChange={(e) => update({ level: e.target.value })}
+        >
+          <option value="">全部优先级</option>
+          <option value="any">有优先级</option>
+          <option value="0">无优先级</option>
+          {levels.map((n) => (
+            <option
+              key={n}
+              value={n}
+              style={{ background: swatches[n], color: markInk(swatches[n]) }}
+            >
+              {tr("优先级")} {n}
+            </option>
+          ))}
+        </select>
+        {(member || hall || phase || query || level) && (
           <button
             type="button"
             className="team-clear"
-            onClick={() => update(defaults)}
+            onClick={() => update({ ...defaults, level: "" })}
           >
             清除筛选
           </button>
@@ -153,6 +188,15 @@ export function TeamDirectory({
               {tr(id ? phases[id] : "全部")} <span>{groups[id].length}</span>
             </button>
           ))}
+          <button
+            type="button"
+            aria-label="按优先级排序"
+            aria-pressed={byPriority}
+            onClick={() => update({ byPriority: !byPriority })}
+          >
+            <ArrowDownNarrowWide size={16} />
+            {tr("优先级")}
+          </button>
         </div>
       )}
       {filtered.length ? (
@@ -163,7 +207,56 @@ export function TeamDirectory({
           onAdd={onAdd}
           onLocate={onLocate}
           readOnly={readOnly}
-          renderProgress={renderProgress}
+          renderProgress={(b) => (
+            <>
+              <label className="team-priority">
+                <span
+                  style={
+                    swatches[b.priority]
+                      ? {
+                          background: swatches[b.priority],
+                          color: markInk(swatches[b.priority]),
+                        }
+                      : undefined
+                  }
+                >
+                  {b.priority || "–"}
+                </span>
+                {tr("优先级")}
+                <select
+                  aria-label={b.name + " · " + tr("优先级")}
+                  disabled={!onPriority}
+                  value={b.priorityOverride ?? ""}
+                  onChange={(e) =>
+                    onPriority(
+                      b,
+                      e.target.value === "" ? null : Number(e.target.value),
+                    )
+                  }
+                >
+                  <option value="">
+                    {tr("跟随 Circle 收藏颜色")}
+                    {b.color ? " · " + b.color : ""}
+                  </option>
+                  <option value="0">无优先级</option>
+                  {swatches.map(
+                    (hex, n) =>
+                      hex && (
+                        <option
+                          key={n}
+                          value={n}
+                          style={{ background: hex, color: markInk(hex) }}
+                        >
+                          {n}
+                          {n === 1 ? " · " + tr("最高") : ""}
+                        </option>
+                      ),
+                  )}
+                </select>
+              </label>
+              {renderProgress(b)}
+            </>
+          )}
           renderItems={renderItems}
         />
       ) : (

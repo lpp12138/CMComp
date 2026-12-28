@@ -46,14 +46,8 @@ import { renderMap } from "./mapExport.js";
 import { usePrintCuts } from "./usePrintCuts.js";
 import "./print-map.css";
 
-function download(blob, name) {
-  const link = document.createElement("a");
-  const url = URL.createObjectURL(blob);
-  link.href = url;
-  link.download = name;
-  link.click();
-  setTimeout(() => URL.revokeObjectURL(url), 60000);
-}
+import { PrintOutput, requestDownload } from "./PrintOutput.jsx";
+
 const single = { cols: 1, rows: 1 };
 const primary = {
   purchases: "购买内容",
@@ -226,7 +220,12 @@ export function PrintMap({
   const key = JSON.stringify([event, scope, team]);
   const [local, setLocal] = useState({});
   const [notice, setNotice] = useState("");
-  const [job, setJob] = useState("");
+  const [job, setJob] = useState(null);
+  const [result, setResult] = useState(null);
+  function clearFeedback() {
+    setNotice("");
+    setResult(null);
+  }
   const [selected, selectNote] = useState(null);
   const [enlarged, enlarge] = useState(false);
   const [format, setFormat] = useState("pdf");
@@ -309,7 +308,7 @@ export function PrintMap({
     setThumbs((old) => Object.fromEntries(pages.map((p) => [p.id, old[p.id]])));
   }, [page.id, pages.length]);
   function act(type, params = {}) {
-    setNotice("");
+    clearFeedback();
     dispatch({ type, ...params });
   }
   function patch(diff, group) {
@@ -421,34 +420,60 @@ export function PrintMap({
     );
   }
   const chosen = current ? [page] : pages;
-  const pending = chosen.some(
-    (p) => p.kind === "map" && !p.floor && !ctx.days[p.day].local,
-  );
+  // List pages share immutable filters. Reuse pagination counts while editing
+  // another page, without retaining any sheet canvases or loaded pictures.
+  const listCount = useMemo(() => {
+    const counts = new WeakMap();
+    return (p) => {
+      const key = p.day + ":" + !!p.pictures;
+      if (!counts.has(p.filter)) counts.set(p.filter, new Map());
+      const group = counts.get(p.filter);
+      if (!group.has(key)) group.set(key, pageSource(p, ctx).count);
+      return group.get(key);
+    };
+  }, [ctx]);
+  const problem = useMemo(() => {
+    for (const [index, p] of pages.entries()) {
+      if (current && p !== page) continue;
+      if (p.kind === "map" && !p.floor && !ctx.days[p.day].local)
+        return { index, reason: tr("本地底图尚未就绪") };
+      if (p.kind === "list") {
+        const count = p === page ? source.count : listCount(p);
+        if (p.part >= count)
+          return {
+            index,
+            reason: count
+              ? tr("列表已缩短，请重新选择分页或删除本页。")
+              : tr("当天暂无购买需求"),
+          };
+      }
+    }
+    return null;
+  }, [pages, current, page, ctx, source, listCount]);
+  const pageNumber = (n) => tr("第 {n} 页").replace("{n}", n);
+  const range = current
+    ? pageNumber(active + 1)
+    : tr("共 {n} 页").replace("{n}", pages.length);
+  const hint =
+    format === "pdf"
+      ? tr("适合打印")
+      : format === "html"
+        ? tr("离线查看，可点击地图标记")
+        : chosen.length > 1
+          ? tr("每页一张图片，打包为 ZIP")
+          : "PNG";
   async function save(type) {
+    if (problem || controller.current) return;
     const abort = new AbortController();
     controller.current = abort;
-    setNotice("");
-    setJob(tr("生成中…"));
+    clearFeedback();
+    setJob({ index: 0 });
     try {
       const sheets = chosen.map((p) => ({
         ...p,
         title: title(p),
         source: pageSource(p, ctx),
       }));
-      const empty = sheets.findIndex(
-        (p) => p.kind === "list" && !p.source.list,
-      );
-      if (empty !== -1) {
-        act("select", {
-          index: pages.findIndex((p) => p.id === sheets[empty].id),
-        });
-        setNotice(
-          sheets[empty].source.count
-            ? tr("列表已缩短，请重新选择分页或删除本页。")
-            : tr("当天暂无购买需求"),
-        );
-        return;
-      }
       const context = {
         event,
         paper,
@@ -460,11 +485,24 @@ export function PrintMap({
         sheets,
         type,
         context,
-        (i, n) => setJob(i + " / " + n),
+        (index) => setJob({ index }),
         abort.signal,
       );
-      if (abort.signal.aborted) return;
-      if (file.blob) download(file.blob, event + "-print." + file.ext);
+      abort.signal.throwIfAborted();
+      if (file.blob) {
+        const dayLabel = context.day ? "-Day" + context.day : "";
+        const suffix = current
+          ? "-p" + (active + 1)
+          : sheets.length === 1
+            ? "-p1"
+            : "-" + sheets.length + "pages";
+        setResult(
+          requestDownload(
+            file.blob,
+            event + dayLabel + "-print" + suffix + "." + file.ext,
+          ),
+        );
+      }
       setNotice(
         [
           file.omitted &&
@@ -475,15 +513,17 @@ export function PrintMap({
           .join(" "),
       );
     } catch (err) {
-      if (!abort.signal.aborted) {
+      if (abort.signal.aborted) setNotice(tr("已取消导出"));
+      else {
         console.error(err);
         setNotice(tr("生成失败，请尝试较小尺寸或关闭缩略图。"));
       }
     } finally {
-      setJob("");
+      controller.current = null;
+      setJob(null);
     }
   }
-  const blocked = pending || (list && !source.list);
+  const blocked = !!problem;
   const connectCuts = ["login", "unavailable", "updateExtension"].includes(
     cuts.state,
   );
@@ -505,19 +545,19 @@ export function PrintMap({
       ))}
       <div className="print-toolbar">
         <fieldset disabled={busy}>
-          <button onClick={() => add("map")}>
+          <button title="添加地图页" onClick={() => add("map")}>
             <MapIcon />
             地图页
           </button>
-          <button onClick={() => add("list")}>
+          <button title="添加购买列表" onClick={() => add("list")}>
             <ListChecks />
             购买列表
           </button>
-          <button onClick={() => add("blank")}>
+          <button title="添加空白页" onClick={() => add("blank")}>
             <FilePlus />
             空白页
           </button>
-          <button onClick={addNote}>
+          <button title="添加文本框" onClick={addNote}>
             <Type />
             文本框
           </button>
@@ -573,7 +613,10 @@ export function PrintMap({
             aria-label="导出页"
             disabled={busy}
             value={current ? "one" : "all"}
-            onChange={(e) => setCurrent(e.target.value === "one")}
+            onChange={(e) => {
+              clearFeedback();
+              setCurrent(e.target.value === "one");
+            }}
           >
             <option value="all">全部页面</option>
             <option value="one">当前页</option>
@@ -582,7 +625,10 @@ export function PrintMap({
             aria-label="导出格式"
             disabled={busy}
             value={format}
-            onChange={(e) => setFormat(e.target.value)}
+            onChange={(e) => {
+              clearFeedback();
+              setFormat(e.target.value);
+            }}
           >
             <option value="pdf">PDF</option>
             <option value="png">
@@ -591,8 +637,14 @@ export function PrintMap({
             <option value="html">交互式 HTML</option>
           </select>
           {busy ? (
-            <button onClick={() => controller.current?.abort()}>
-              {job} · {tr("取消")}
+            <button
+              disabled={job.canceling}
+              onClick={() => {
+                controller.current?.abort();
+                setJob({ ...job, canceling: true });
+              }}
+            >
+              {job.canceling ? tr("正在取消…") : tr("取消")}
             </button>
           ) : (
             <>
@@ -615,12 +667,48 @@ export function PrintMap({
             </>
           )}
         </div>
+        <div className="print-feedback">
+          {busy ? (
+            <>
+              <span role="status">
+                {tr("生成中…")} {job.index} / {chosen.length}
+              </span>
+              <progress
+                aria-label="生成中…"
+                value={job.index}
+                max={chosen.length}
+              />
+            </>
+          ) : result ? (
+            <PrintOutput
+              result={result}
+              notice={notice}
+              key={result.file.lastModified}
+              close={clearFeedback}
+            />
+          ) : problem ? (
+            <>
+              <span role="alert">
+                {pageNumber(problem.index + 1)} · {problem.reason}
+              </span>
+              {problem.index !== active && (
+                <button onClick={() => act("select", { index: problem.index })}>
+                  前往检查
+                </button>
+              )}
+            </>
+          ) : (
+            <span>
+              {range} · {hint}
+            </span>
+          )}
+          {notice && (
+            <span className="print-status" role="status">
+              {notice}
+            </span>
+          )}
+        </div>
       </div>
-      {notice && (
-        <small className="print-status" role="status">
-          {notice}
-        </small>
-      )}
       <PrintRail
         paper={paper}
         insert={insertPage}
@@ -689,9 +777,11 @@ export function PrintMap({
           )
         ) : list && !source.list ? (
           <p>
-            {source.count
-              ? tr("列表已缩短，请重新选择分页或删除本页。")
-              : tr("当天暂无购买需求")}
+            {problem?.index === active
+              ? tr("请检查日期、筛选条件或删除本页。")
+              : source.count
+                ? tr("列表已缩短，请重新选择分页或删除本页。")
+                : tr("当天暂无购买需求")}
           </p>
         ) : (
           <StaticPage
@@ -798,12 +888,15 @@ export function PrintMap({
               )}
               <button
                 disabled={!source.items.length}
-                onClick={() =>
-                  download(
-                    purchaseCsv(source.items, tr),
-                    event + "-Day" + page.day + "-purchases.csv",
-                  )
-                }
+                onClick={() => {
+                  clearFeedback();
+                  setResult(
+                    requestDownload(
+                      purchaseCsv(source.items, tr),
+                      event + "-Day" + page.day + "-purchases.csv",
+                    ),
+                  );
+                }}
               >
                 导出筛选列表 CSV
               </button>

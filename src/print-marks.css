@@ -46,6 +46,14 @@
   background: #ecebff;
   border-color: var(--blue);
   color: #3933b3;
+  box-shadow: inset 0 0 0 1px var(--blue);
+}
+.print-marks .pm-individual .pm-selection button {
+  flex: 1 1 72px;
+  padding-inline: 4px;
+}
+.pm-individual > small {
+  margin-block: 6px;
 }
 .pm-individual input[type="search"] {
   width: 100%;
@@ -63,6 +71,15 @@
   font-size: 13px;
   min-height: 32px;
   overflow-wrap: anywhere;
+  cursor: pointer;
+  padding: 5px;
+  border-radius: 6px;
+}
+.print-marks .pm-scroll label:is(:hover, :focus-within) {
+  background: color-mix(in srgb, var(--blue) 8%, transparent);
+}
+.print-marks .pm-scroll label:has(input:not(:checked)) {
+  color: var(--gray);
 }
 .print-marks .pm-scroll input {
   flex: none;
@@ -70,4 +87,13 @@
   height: 16px;
   margin: 0;
   accent-color: var(--blue);
+}
+@media (pointer: coarse) {
+  .print-map .print-marks :is(button, select, label, summary) {
+    min-height: 42px;
+  }
+  .print-map .print-marks input[type="search"] {
+    font-size: 16px;
+    min-height: 42px;
+  }
 }

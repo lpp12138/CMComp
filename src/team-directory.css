@@ -1,9 +1,9 @@
 .team-phases {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: 6px;
   padding: 0 10px 10px;
-  max-width: 540px;
+  max-width: 680px;
 }
 .team-phases button {
   flex-wrap: wrap;
@@ -26,4 +26,29 @@
 .team-clear {
   min-height: 42px;
   color: var(--blue);
+}
+
+.team-list .team-priority {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  font-weight: 600;
+  margin-bottom: 6px;
+}
+.team-priority span {
+  display: grid;
+  place-items: center;
+  min-width: 26px;
+  height: 26px;
+  border-radius: 50%;
+  background: #eeeef4;
+}
+.team-list .team-priority select {
+  width: auto;
+  min-width: 0;
+  flex: 1;
+  padding: 6px 8px;
+  min-height: 38px;
 }

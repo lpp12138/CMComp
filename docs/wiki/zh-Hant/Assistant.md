@@ -54,4 +54,4 @@
 2. 按外部助手的要求點「複製 Codex 配置」或「複製 JSON」，貼到自己的 MCP 設定。配置含有連線金鑰，請勿公開。
 3. 保持 CMComp 視窗開啟。看到「MCP 已連線」後，讓外部助手查一個已知攤位，核對名稱和桌號。需要外部助手改動清單時才勾選「允許 MCP 寫入當前清單」並儲存。
 
-[返回使用指南](Home.md) · [查詢攤位與品書](Catalog.md) · [常見問題](Troubleshooting.md)
+[返回使用指南](Home.md) · [查詢攤位與品書](Catalog.md) · [常見問題](Troubleshooting.md) · [MCP 連線指南](MCP.md)

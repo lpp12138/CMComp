@@ -103,8 +103,14 @@ export function connectBridge(token, dispatch, onStatus = () => {}, base = locat
     try {
       expectHeartbeat()
       const stream = await fetch(new URL('listen', url), { headers, signal, redirect: 'error' })
-      if (!stream.ok) throw Error((await stream.json()).error || '未能连接服务')
+      if (!stream.ok) {
+        const data = await stream.json().catch(() => null)
+        throw Error(data?.error || '请在本机服务打开 CMComp')
+      }
       if (signal.aborted) return
+      // A static host may serve its HTML shell with HTTP 200 for API paths.
+      const type = stream.headers?.get('content-type')?.split(';', 1)[0].trim().toLowerCase()
+      if (type && type !== 'text/event-stream') throw Error('请在本机服务打开 CMComp')
       let reader
       try {
         if (typeof stream.body?.getReader === 'function') reader = stream.body.getReader()

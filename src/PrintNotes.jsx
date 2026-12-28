@@ -1,5 +1,6 @@
 import React, { useLayoutEffect, useRef, useState } from "react";
 import { Trash2 } from "lucide-react";
+import { tr } from "./i18n.js";
 import { moveNote, paintNotes } from "./printNotes.js";
 import "./print-notes.css";
 
@@ -68,7 +69,7 @@ function Note({ note, active, select, update, remove, disabled }) {
       ArrowUp: [0, -step],
       ArrowDown: [0, step],
     };
-    if (arrows[e.key]) update(moveNote(note, ...arrows[e.key]));
+    if (arrows[e.key]) update(moveNote(note, ...arrows[e.key], e.altKey));
     else if (e.key === "Delete" || e.key === "Backspace") remove();
     else if (e.key === "Enter") edit(true);
     else return;
@@ -80,6 +81,8 @@ function Note({ note, active, select, update, remove, disabled }) {
       className={"pn-note" + (active ? " selected" : "")}
       role="group"
       aria-label="文本框"
+      aria-description={note.text || undefined}
+      title={editable || disabled ? undefined : tr("双击编辑")}
       tabIndex={disabled ? -1 : 0}
       style={{
         left: percent(note.x),
@@ -112,7 +115,7 @@ function Note({ note, active, select, update, remove, disabled }) {
       }}
     >
       <canvas ref={canvas} />
-      {!note.text && !editable && <span className="pn-hint">双击编辑</span>}
+      {!note.text && !editable && <span className="pn-hint">编辑</span>}
       {editable ? (
         <textarea
           autoFocus
@@ -127,6 +130,7 @@ function Note({ note, active, select, update, remove, disabled }) {
                 (e.key === "Enter" && (e.ctrlKey || e.metaKey)))
             ) {
               e.preventDefault();
+              e.currentTarget.parentElement.focus({ preventScroll: true });
               edit(false);
             }
           }}
@@ -189,17 +193,21 @@ export function NoteControls(props) {
         value={note.text}
         onChange={(e) => update({ ...note, text: e.target.value })}
       />
-      <label>
+      <label className="pn-size">
         字号
         <input
           type="range"
+          aria-label="字号"
+          aria-valuetext={note.size + "%"}
           min={1}
           max={12}
           step={0.5}
           value={note.size}
           onChange={(e) => update({ ...note, size: +e.target.value })}
         />
+        <span aria-hidden="true">{note.size}%</span>
       </label>
+      <small>字号按纸张短边计算，文字过长时自动缩小。</small>
       <label>
         文字颜色
         <input
@@ -223,7 +231,11 @@ export function NoteControls(props) {
         onClick={remove}
       >
         <Trash2 size={16} />
+        删除文本框
       </button>
+      <small className="pn-key-help">
+        方向键移动，Alt + 方向键缩放，Enter 编辑。
+      </small>
     </fieldset>
   );
 }

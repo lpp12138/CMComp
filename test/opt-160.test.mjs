@@ -106,10 +106,10 @@ test("settings tabs follow layout changes and consume only matching arrows", asy
           ["ArrowUp", "ArrowDown"],
         ];
     for (const key of inactive) await press(key, false, 0);
-    await press(active[0], true, 4);
+    await press(active[0], true, 5);
     await press(active[1], true, 0);
     await press(active[1], true, 1);
-    await press("End", true, 4);
+    await press("End", true, 5);
     await press("Home", true, 0);
   }
   assert.deepEqual(errors, []);

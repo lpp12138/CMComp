@@ -1,3 +1,4 @@
+import { circleTranscript } from "./circleReply.js";
 import { ChatMemory } from "./ChatMemory.jsx";
 import {
   memoryKey,
@@ -185,6 +186,21 @@ function FavoriteReview({ review: { args, favorites, official } }) {
   );
 }
 
+function CircleNote({ text }) {
+  if (!text) return null;
+  const parts = Array.from(text);
+  if (parts.length <= 100) return <p className="ac-note">{text}</p>;
+  return (
+    <details className="ac-note">
+      <summary>
+        <span>{parts.slice(0, 82).join("")}…</span>
+        <span>{tr("收起")}</span>
+      </summary>
+      <p>{text}</p>
+    </details>
+  );
+}
+
 function BoothCards({
   matches,
   moreMatches,
@@ -203,23 +219,26 @@ function BoothCards({
   }, [editing, favorites?.busy]);
   const [limit, expand] = useState(batch);
   const rows = [...matches, ...(moreMatches || [])].filter(
-    (m) => m.preview || index.has(m.id),
+    (m) => m.directory || index.has(m.id),
   );
   if (!rows.length) return null;
   return (
     <section className="ac-cards">
       {rows.slice(0, limit).map((row) => {
         const { id, reasons, evidence, directory, preview } = row;
-        if (preview)
+        if (preview || !index.has(id))
           return (
             <article className="ac-lead" key={id}>
               <strong>{directory.name}</strong>
               <span>
                 D{directory.day} · {directory.space}
               </span>
-              <a href={preview} target="_blank" rel="noreferrer">
-                Circle.ms ↗
-              </a>
+              {preview && (
+                <a href={preview} target="_blank" rel="noreferrer">
+                  Circle.ms ↗
+                </a>
+              )}
+              <CircleNote text={row.note} />
             </article>
           );
         const saved = index.get(id);
@@ -343,6 +362,7 @@ function BoothCards({
                 )}
               </div>
             )}
+            <CircleNote text={row.note} />
             {evidence && <Evidence check={evidence} />}
           </article>
         );
@@ -440,6 +460,7 @@ function ScopedChat({
   const [memory, setMemory] = useState(() => readMemory(storageKey));
   const latestMemory = useRef(memory);
   const [lines, setLines] = useState(() => memory.history);
+  const transcript = React.useMemo(() => circleTranscript(lines, index), [lines, index]);
   const restored = useRef(memory.history.length > 0);
   const [managing, manage] = useState(false);
   const [notice, say] = useState("");
@@ -649,6 +670,8 @@ function ScopedChat({
           group.getBoundingClientRect().top -
           log.getBoundingClientRect().top -
           9;
+      } else if (last?.classList.contains("ac-circle-reply")) {
+        log.scrollTop += last.getBoundingClientRect().top - log.getBoundingClientRect().top - 9;
       } else log.scrollTop = log.scrollHeight;
     }
     follow();
@@ -969,7 +992,7 @@ function ScopedChat({
               )}
             </div>
           )}
-          <ChatHistory mini={mini} lines={lines}>
+          <ChatHistory mini={mini} lines={transcript}>
             {(line, i) =>
             line.role === "menus" ? (
               <ChatMenuResults key={i} group={line.group} />
@@ -978,7 +1001,7 @@ function ScopedChat({
             ) : line.role === "step" ? (
               <div
                 key={i}
-                className={"ac-result" + (line.failed ? " ac-fail" : "")}
+                className={"ac-result" + (line.failed ? " ac-fail" : "") + (line.circleReply ? " ac-circle-reply" : "")}
               >
                 {line.title && (
                   <div>
@@ -1000,7 +1023,7 @@ function ScopedChat({
                 {!!line.leads?.length && (
                   <section className="ac-cards">
                     <small>{tr("网页候选 · Circle.ms 尚未确认")}</small>
-                    {line.leads.map(({ name, url }) => (
+                    {line.leads.map(({ name, url, note }) => (
                       <article className="ac-lead" key={name}>
                         <strong>{name}</strong>
                         {url && (
@@ -1021,9 +1044,33 @@ function ScopedChat({
                             {tr("在目录核对")}
                           </button>
                         )}
+                        <CircleNote text={note} />
                       </article>
                     ))}
                   </section>
+                )}
+                {!!line.pending?.length && (
+                  <section className="ac-cards">
+                    {line.pending.map(({name, note}, n) => (
+                      <article className="ac-lead" key={n}>
+                        <strong>{name}</strong>
+                        <small>{tr("待核实")}</small>
+                        <CircleNote text={note} />
+                      </article>
+                    ))}
+                  </section>
+                )}
+                {line.unmatched && (
+                  <section className="ac-cards ac-unmatched">
+                    <small>{tr("待核实")}</small>
+                    <CircleNote text={line.unmatched} />
+                  </section>
+                )}
+                {line.original && (
+                  <details className="ac-original">
+                    <summary>{tr("查看完整回复")}</summary>
+                    <p>{line.original}</p>
+                  </details>
                 )}
                 {line.catalogQuery && ctx.capabilities?.catalog && (
                   <button

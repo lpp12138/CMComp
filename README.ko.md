@@ -4,7 +4,7 @@
 
 X와 Bluesky에서 서클의 메뉴판을 찾고, AI로 상품명과 가격을 읽어 보세요. 친구들과 쇼핑을 나눠 맡고, 출발 전에는 부스 지도와 구매 목록을 함께 인쇄하거나 검색 가능한 지도를 휴대폰에 저장할 수 있습니다.
 
-[**웹 앱 열기**](https://lpp12138.github.io/CMComp/) · [앱 다운로드](https://github.com/lpp12138/CMComp/releases/latest) · [시작 가이드](docs/wiki/en/Getting-Started.md) · [Wiki](https://github.com/lpp12138/CMComp/wiki/Home-en)
+[**웹 앱 열기**](https://lpp12138.github.io/CMComp/) · [앱 다운로드](https://github.com/lpp12138/CMComp/releases/latest) · [시작 가이드](docs/wiki/en/Getting-Started.md) · [Wiki](https://github.com/lpp12138/CMComp/wiki/Home-en) · [MCP 연결 가이드](docs/wiki/ko/MCP.md)
 
 | 하고 싶은 일 | 시작하기 |
 | --- | --- |

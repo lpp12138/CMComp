@@ -29,7 +29,11 @@ test("clearing legacy images is independent of the settings probe", async (t) =>
               const cache = await caches.open(tripImageCache);
               await cache.put("/old",new Response("image"));
               await caches.open("unrelated");
-              createRoot(document.body).render(React.createElement(CacheSettings,{policy:menuCachePolicy()}));
+              function Settings() {
+                const [policy, set] = React.useState(menuCachePolicy);
+                return React.createElement(CacheSettings, {policy, change: patch => set({...policy, ...patch})});
+              }
+              createRoot(document.body).render(React.createElement(Settings));
             `
             : null,
       },
@@ -37,6 +41,37 @@ test("clearing legacy images is independent of the settings probe", async (t) =>
   });
   const browser = await chromium.launch();
   t.after(() => browser.close());
+  await t.test(
+    "retry usage reads and distinguish unsaved limits from active ones",
+    async (s) => {
+      const page = await browser.newPage({ locale: "zh-CN" });
+      s.after(() => page.close());
+      await page.route("**/*", (route) =>
+        route.fulfill({ body: "<body></body>", contentType: "text/html" }),
+      );
+      await page.goto("https://cache.test/");
+      await page.evaluate(() => {
+        indexedDB.open = () => {
+          throw new Error("unavailable");
+        };
+      });
+      await page.addScriptTag({
+        type: "module",
+        content: output.find((f) => f.isEntry).code,
+      });
+      await page.getByText("无法读取图片缓存").waitFor();
+      await page.evaluate(() => delete indexedDB.open);
+      await page.getByRole("button", { name: "重试" }).click();
+      await page.getByText("已缓存 0 张图片").waitFor();
+      const limit = page.getByLabel("容量上限");
+      await limit.selectOption("64");
+      await page.getByText(/保存后应用新设置/).waitFor();
+      assert.equal(await page.getByText(/当前上限 256 MB/).count(), 1);
+      await page.getByRole("checkbox").uncheck();
+      assert.equal(await limit.isDisabled(), true);
+      await page.getByText(/关闭并保存后会清空/).waitFor();
+    },
+  );
   for (const mode of ["pending", "rejected", "delete error"]) {
     await t.test(mode, async (s) => {
       const page = await browser.newPage({ locale: "zh-CN" });
