@@ -43,7 +43,13 @@ export async function editor({ id, patch }) {
       (node) =>
         node.getClientRects().length &&
         pattern.test(
-          (node.getAttribute("aria-label") || node.innerText).trim(),
+          // Background WKWebViews can return empty innerText for rendered buttons.
+          (
+            node.getAttribute("aria-label") ||
+            node.innerText?.trim() ||
+            node.textContent ||
+            ""
+          ).trim(),
         ),
     );
   const until = async (fn) => {

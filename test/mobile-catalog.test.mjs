@@ -101,12 +101,19 @@ test("mobile app reads synthetic Circle pages, retains scroll and verifies favor
     <div>2日目 西「え」17ab</div><div>Test</div><a href="https://example.org/">Homepage</a>
    </div>
    <div data-webcatalog-wcid="44"><div>2日目 西「え」18a</div><div>More</div></div>
-   <section hidden class="menu-favorite-card-root"><textarea onblur="localStorage.memo=this.value"></textarea>
+   <section hidden class="menu-favorite-card-root"><textarea></textarea>
     <i class="favorite-color-icon text-favorite4"></i>
-    <button onclick="this.parentElement.hidden=true">閉じる</button>
+    <button id="closeMemo"><span>閉じる</span></button>
    </section><script>const memo=document.querySelector("textarea");
     const heart=document.querySelector(".menu-favorite");
     memo.value=localStorage.memo||"";
+    // A background WKWebView exposes textContent but no innerText.
+    const closeMemoButton=document.querySelector("#closeMemo");
+    Object.defineProperty(closeMemoButton,"innerText",{get:()=>""});
+    closeMemoButton.onclick=()=>{
+      localStorage.memo=memo.value;
+      closeMemoButton.parentElement.hidden=true;
+    };
     if(localStorage.color)heart.className="menu-favorite text-favorite"+localStorage.color;
     document.querySelector("i").onclick=()=>{
       const oldMemo=memo.value;
