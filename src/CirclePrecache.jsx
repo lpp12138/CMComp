@@ -7,6 +7,45 @@ import { directoryOptions, venues } from "./directoryFilters.js";
 import { precacheDirectory } from "./precacheDirectory.js";
 import { locale, tr } from "./i18n.js";
 
+// Pace explicit downloads across tab switches. Keep the server's cooldown
+// across restarts as well, even when the native reader has been recreated.
+const limitKey = "cmcomp.precache.retryAt";
+let limitedUntil = 0;
+function cooldown() {
+  try {
+    const saved = Number(localStorage.getItem(limitKey));
+    if (Number.isFinite(saved)) limitedUntil = Math.max(limitedUntil, saved);
+  } catch {}
+  return limitedUntil > Date.now() ? limitedUntil : 0;
+}
+
+let nextPageAt = 0;
+async function requestPage(route, body, signal) {
+  const delay = nextPageAt - Date.now();
+  if (delay > 0) {
+    await new Promise((resolve, reject) => {
+      const timer = setTimeout(() => {
+        signal.removeEventListener("abort", abort);
+        resolve();
+      }, delay);
+      function abort() {
+        clearTimeout(timer);
+        reject(signal.reason);
+      }
+      signal.addEventListener("abort", abort, { once: true });
+    });
+  }
+  signal.throwIfAborted();
+  const until = cooldown();
+  if (until)
+    throw Object.assign(Error("Circle.ms 已限流，请稍后再试"), {
+      status: 429,
+      retryAfter: Math.ceil((until - Date.now()) / 1000),
+    });
+  nextPageAt = Date.now() + 2000;
+  return agentRequest(route, body, signal);
+}
+
 export function CirclePrecache({
   available,
   connected,
@@ -23,7 +62,8 @@ export function CirclePrecache({
   const [running, setRunning] = useState(false);
   const [notice, setNotice] = useState("");
   const [count, setCount] = useState(0);
-  const [retryAt, setRetryAt] = useState(0);
+  const [retryAt, setRetryAt] = useState(cooldown);
+  const [incomplete, setIncomplete] = useState(0);
   useEffect(() => {
     if (!retryAt) return;
     const timer = setTimeout(() => setRetryAt(0), retryAt - Date.now());
@@ -39,6 +79,7 @@ export function CirclePrecache({
   function change(patch) {
     setScope({ ...scope, ...patch });
     setCount(0);
+    setIncomplete(0);
     if (!needsLogin && !retryAt) setNotice("");
   }
 
@@ -49,29 +90,39 @@ export function CirclePrecache({
     setRunning(true);
     setNotice("");
     setCount(0);
-    let committed = 0;
+    setIncomplete(0);
+    let committed = 0,
+      missing = 0;
     try {
       await precacheDirectory({
         ...scope,
         day: +scope.day,
         query: scope.query.trim(),
         signal: controller.signal,
-        request: agentRequest,
+        request: requestPage,
         async onPage(rows) {
           controller.signal.throwIfAborted();
           const result = await personalApi(
             "webcatalog",
             "POST",
-            { rows, directory: true },
+            { rows, directory: true, precacheCuts: true },
             "C109",
           );
           committed += rows.length - (result.skipped || 0);
           setCount(committed);
+          missing += result.incompleteCuts || 0;
+          setIncomplete(missing);
           if (result.skipped) throw Error("未找到与 C109 会场匹配的摊位");
         },
       });
       controller.signal.throwIfAborted();
-      setNotice(committed ? "预缓存完成" : "没有匹配的社团");
+      setNotice(
+        missing
+          ? "社团资料已保存"
+          : committed
+            ? "预缓存完成"
+            : "没有匹配的社团",
+      );
     } catch (error) {
       // The extension reports its cooldown in the message, native readers
       // attach Retry-After directly. Never repeat a full scan automatically.
@@ -79,12 +130,19 @@ export function CirclePrecache({
         error.retryAfter ?? error.message?.match(/请在 (\d+) 秒后/)?.[1];
       if (
         !controller.signal.aborted &&
-        (error.status === 429 || retry != null)
+        (error.status === 429 ||
+          retry != null ||
+          error.message?.includes("限流"))
       ) {
         const end = /^\d+$/.test(retry)
           ? Date.now() + Number(retry) * 1000
           : Date.parse(retry);
-        if (Number.isFinite(end) && end > Date.now()) setRetryAt(end);
+        limitedUntil =
+          Number.isFinite(end) && end > Date.now() ? end : Date.now() + 60000;
+        try {
+          localStorage.setItem(limitKey, String(limitedUntil));
+        } catch {}
+        setRetryAt(limitedUntil);
         setNotice("Circle.ms 已限流，请稍后再试");
         return;
       }
@@ -208,6 +266,9 @@ export function CirclePrecache({
               ? tr("重试") + " " + new Date(retryAt).toLocaleTimeString(locale)
               : "",
             count ? tr("本次已缓存 {n} 个社团").replace("{n}", count) : "",
+            incomplete
+              ? tr("{n} 个社团的头图未存全").replace("{n}", incomplete)
+              : "",
           ]
             .filter(Boolean)
             .join(" · ")}

@@ -568,6 +568,18 @@ function mutate(state, path, method, data, images, deleted, updates) {
       updates,
     );
     const cuts = mutate(state, "cuts", "POST", data, images, deleted, updates);
+    if (data.precacheCuts) {
+      // Count durable references after the merge. An empty or partial
+      // refresh can keep a previous image, including both sides of AB.
+      const expected = new Map(
+        data.rows.map((b) => [b.webId, b.space.endsWith("ab") ? 2 : 1]),
+      );
+      for (const b of state.booths) {
+        const count = expected.get(b.webId);
+        if (count && b.cutIds?.length >= count) expected.delete(b.webId);
+      }
+      result.incompleteCuts = expected.size;
+    }
     return {
       ...result,
       matched: cuts.matched,
@@ -1174,6 +1186,7 @@ export async function personalApi(
       rows,
       previews,
       skipped: data.rows.length - rows.length,
+      precacheCuts: data.precacheCuts === true,
     };
   }
   const restore =

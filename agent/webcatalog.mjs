@@ -229,8 +229,10 @@ export function parseCard({
 }
 
 // A short final batch and a batch still being mounted can initially look
-// identical. Check the list across paints, without waiting for lazy artwork.
-export async function directoryPaint({ selector, offset, size, cursorUrl, watch }) {
+// identical. Only explicit offline downloads should wait for lazy artwork.
+export async function directoryPaint({
+  selector, offset, size, cursorUrl, watch, precacheCuts,
+}) {
   let previous = "";
   let ready = true;
   for (let paint = 0; paint < 12; paint++) {
@@ -255,7 +257,56 @@ export async function directoryPaint({ selector, offset, size, cursorUrl, watch 
     const ids = cards
       .map((card) => card.getAttribute("data-webcatalog-wcid"))
       .join(",");
-    if (complete && (cards.length === size || ids === previous)) return ready;
+    if (complete && (cards.length === size || ids === previous)) {
+      if (precacheCuts && !watch && ready === true) {
+        // Advancing immediately parks these cards in the Mac reader. Wake
+        // only Circle cuts in this batch, never external PR or menu images.
+        const pending = [];
+        for (const card of cards) {
+          for (const img of card.querySelectorAll("img")) {
+            if (img.complete) continue;
+            const url = URL.parse(img.currentSrc || img.src);
+            if (url?.origin === location.origin &&
+                /^\/Spa\/(?:CachedImage|BigImage)\//i.test(url.pathname))
+              pending.push(img);
+          }
+        }
+        // Limit additional lazy loads, even on a fast connection. A stuck
+        // image must not hold the native session indefinitely.
+        const deadline = Date.now() + 20000;
+        // WebKit navigation delegates see the document status, but not
+        // individual image responses. Stop the batch on a visible 429.
+        let limited = false;
+        const observer = typeof PerformanceObserver === "function" &&
+          PerformanceObserver.supportedEntryTypes?.includes("resource")
+          ? new PerformanceObserver((list) => {
+              if (list.getEntries().some((entry) =>
+                entry.responseStatus === 429 && URL.parse(entry.name)?.origin === location.origin
+              )) limited = true;
+            })
+          : null;
+        observer?.observe({entryTypes: ["resource"]});
+        const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+        try {
+          for (let i = 0; i < pending.length; i += 8) {
+            if (Date.now() >= deadline) break;
+            if (cursorUrl && location.href !== cursorUrl)
+              throw Error("官网返回了其他页面，请重试");
+            const batch = pending.slice(i, i + 8);
+            for (const img of batch)
+              if (!img.complete && img.loading === "lazy") img.loading = "eager";
+            const until = Math.min(deadline, Date.now() + 2500);
+            await wait(400);
+            while (!limited && batch.some((img) => !img.complete) && Date.now() < until)
+              await wait(100);
+            if (limited) return { status: "limited" };
+          }
+        } finally {
+          observer?.disconnect();
+        }
+      }
+      return ready;
+    }
     previous = complete ? ids : "";
     await new Promise((resolve) => {
       if (document.hidden) setTimeout(resolve, 50);
@@ -277,6 +328,7 @@ export function readCards({
   focusId,
   targetIds,
   passive,
+  precacheCuts,
   resumeLimit,
   directoryUrl,
   cursorUrl,
@@ -469,7 +521,7 @@ export function readCards({
   // reader's focus, not all 100 mounted cards, and never wait for a cut
   // before returning the labels. A subsequent watch picks up the new URL.
   const wakeStart = Math.max(0, focus - 8);
-  let wakeBudget = paged && !passive ? 24 : 0;
+  let wakeBudget = paged && !passive && !precacheCuts ? 24 : 0;
   return {
     total,
     visibleIds,
@@ -512,7 +564,7 @@ export function readCards({
             wakeBudget > 0 &&
             index >= wakeStart &&
             index < wakeStart + 20;
-          if (!wake && (!img.complete || !img.naturalWidth)) continue;
+          if (!precacheCuts && !wake && (!img.complete || !img.naturalWidth)) continue;
           const url = URL.parse(img.currentSrc || img.src);
           if (
             url?.origin !== location.origin ||
@@ -524,6 +576,8 @@ export function readCards({
             urls.has(url.href)
           )
             continue;
+          // Never store the right image of an AB booth in the left slot.
+          if (precacheCuts && (!img.complete || !img.naturalWidth)) break;
           if (wake) {
             wakeBudget--;
             img.loading = "eager";
@@ -1857,9 +1911,16 @@ export function createWebCatalog(
             size: directorySize,
             cursorUrl: opts.cursorUrl,
             watch: action === "watch",
+            precacheCuts: input.precacheCuts === true,
           }),
           signal,
         );
+        if (painted?.status === "limited") {
+          if (!limited) cooldown();
+          await remember(last, next, true);
+          checkLimit();
+        }
+        opts.precacheCuts = input.precacheCuts === true;
         if (painted?.restarted) result.restarted = true;
         opts.pageStart = result.restarted ? 0 : offset;
         if ((action === "resume" || result.restarted) && input.resumeLimit) {

@@ -197,6 +197,66 @@ for (const platform of ["native", "extension", "node"]) {
         ? nodeDirectory(scope)
         : (input) => mobileCatalog(input, null, plugin, reader);
   }
+  test(
+    platform + " prefetch waits for paced lazy cuts before advancing",
+    async () => {
+      const scope = directory(100);
+      const batches = [];
+      let pending = [];
+      const banner = {
+        src: "https://example.org/Spa/CachedImage/banner",
+        loading: "lazy",
+        complete: false,
+      };
+      const cards = scope.document.querySelectorAll();
+      for (const [i, card] of cards.slice(80).entries()) {
+        const img = {
+          src: scope.location.origin + "/Spa/CachedImage/" + i,
+          complete: false,
+          clientWidth: 50,
+          clientHeight: 70,
+          naturalWidth: 50,
+          naturalHeight: 70,
+          get loading() {
+            return this.active ? "eager" : "lazy";
+          },
+          set loading(value) {
+            assert.equal(value, "eager");
+            this.active = true;
+            pending.push(this);
+          },
+        };
+        card.querySelectorAll = (selector) =>
+          selector === "img" ? [img, banner] : [];
+      }
+      scope.setTimeout = (callback, delay) => {
+        if (pending.length) {
+          assert.ok(delay >= 400);
+          batches.push(pending.length);
+          pending.splice(0).forEach((img) => {
+            img.complete = true;
+          });
+        }
+        callback();
+      };
+      scope.document.createElement = () => ({
+        getContext: () => ({ drawImage() {} }),
+        toDataURL: () => "data:image/jpeg;base64,YQ==",
+      });
+      const run = readerFor(scope);
+      const page = await run({
+        action: "search",
+        directory: true,
+        day: 1,
+        precacheCuts: true,
+        directoryUrl: url,
+      });
+      assert.deepEqual(batches, [8, 8, 4]);
+      assert.equal(banner.loading, "lazy");
+      assert.equal(page.rows.filter((row) => row.images.length).length, 20);
+    },
+  );
+
   test(platform + " prefetch reads unvisited Circle pages in order", async () => {
     const scope = directory(203);
     const run = readerFor(scope);
@@ -616,4 +676,47 @@ test("the extension returns to the chosen day after the sign-in redirect", async
   const result = await run({ ...input, action: "watch" });
   assert.equal(result.rows.length, 100);
   assert.equal(new URL(result.url).searchParams.get("day"), "2");
+});
+
+test("a 429 on an image stops subsequent prefetch batches", async () => {
+  const scope = directory(100);
+  const photos = scope.document.querySelectorAll().map((card, i) => {
+    const img = {
+      src: scope.location.origin + "/Spa/CachedImage/" + i,
+      loading: "lazy",
+      complete: false,
+    };
+    card.querySelectorAll = () => [img];
+    return img;
+  });
+  let observed,
+    disconnected = false;
+  scope.PerformanceObserver = class {
+    static supportedEntryTypes = ["resource"];
+    constructor(report) {
+      observed = report;
+    }
+    observe() {}
+    disconnect() {
+      disconnected = true;
+    }
+  };
+  scope.setTimeout = (callback) => {
+    observed({
+      getEntries: () => [{ name: photos[0].src, responseStatus: 429 }],
+    });
+    callback();
+  };
+  const run = extension(scope);
+  const request = {
+    action: "search",
+    directory: true,
+    day: 1,
+    directoryUrl: url,
+    precacheCuts: true,
+  };
+  await assert.rejects(run(request), /已限流/);
+  assert.equal(photos.filter((img) => img.loading === "eager").length, 8);
+  assert.equal(disconnected, true);
+  await assert.rejects(run(request), /已限流/);
 });

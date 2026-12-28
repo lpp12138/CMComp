@@ -154,3 +154,36 @@ test("an unfiltered empty search makes no writes and storage failures stop pagin
   );
   assert.equal(calls, 1);
 });
+
+test("whole halls use bounded day lists and respect rate limits between days", async () => {
+  const days = [],
+    committed = [];
+  const run = (limit) =>
+    precacheDirectory({
+      area: "e7",
+      request: async (_, input) => {
+        assert.equal(input.precacheCuts, true);
+        assert.equal(input.offset, 0);
+        assert.equal(
+          input.directoryUrl,
+          catalogSearchUrl("", input.day, { area: "e7" }),
+        );
+        days.push(input.day);
+        if (input.day === limit) return { status: "limited", retryAfter: 45 };
+        return {
+          status: "ready",
+          more: false,
+          url: input.directoryUrl,
+          rows: [{ ...row(String(input.day)), day: input.day }],
+        };
+      },
+      onPage: async ([b]) => committed.push(b.day),
+    });
+  await assert.rejects(run(2), { status: 429, retryAfter: 45 });
+  assert.deepEqual(days, [1, 2]);
+  assert.deepEqual(committed, [1]);
+  days.length = committed.length = 0;
+  assert.equal(await run(), 3);
+  assert.deepEqual(days, [1, 2, 3]);
+  assert.deepEqual(committed, days);
+});

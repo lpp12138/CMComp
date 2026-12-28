@@ -226,6 +226,7 @@ export async function mobileCatalog(input, signal, plugin, reader) {
       const { directoryUrl, offset, focusId } = input;
       Object.assign(request, {
         directory: true,
+        ...(input.precacheCuts === true ? { precacheCuts: true } : {}),
         ...(plugin.canResumeDirectory === true ? { canResume: true } : {}),
         ...(Number.isSafeInteger(input.resumeLimit) && input.resumeLimit > 0
           ? { resumeLimit: input.resumeLimit }

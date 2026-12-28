@@ -140,7 +140,9 @@ async function read(input, prepareDirectory) {
       }
       const painted = await directoryPaint({
         selector, offset, size: directorySize, cursorUrl, watch: action === "watch",
+        precacheCuts: input.precacheCuts === true,
       });
+      if (painted.status === "limited") return painted;
       if (painted.restarted) {
         // The SPA can also reset during the asynchronous scroll above.
         restarted = true;
@@ -161,6 +163,7 @@ async function read(input, prepareDirectory) {
     known,
     limit: paged ? directorySize : (targetIds?.length ?? 60),
     pageStart: paged ? offset : undefined,
+    precacheCuts: paged && input.precacheCuts === true,
     focusId: !restarted && action === "watch" ? input.focusId : undefined,
     directoryUrl: input.directoryUrl,
     cursorUrl,

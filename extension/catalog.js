@@ -228,8 +228,13 @@
       const painted = await reading(
         runIn(tab, directoryPaint, {
           selector, offset, size: directorySize, cursorUrl, watch: action === "watch",
+          precacheCuts: input.precacheCuts === true,
         }),
       );
+      if (input.precacheCuts) {
+        if (painted?.status === "limited" && until <= Date.now()) await cooldown();
+        checkLimit();
+      }
       restarted = painted?.restarted === true;
     } else if (action === "next") {
       checkLimit();
@@ -250,6 +255,7 @@
         ? { resumeLimit: input.resumeLimit, directoryUrl }
         : {}),
       passive: until > Date.now(),
+      precacheCuts: paged && input.precacheCuts === true,
       known: known || {},
     }));
     check();

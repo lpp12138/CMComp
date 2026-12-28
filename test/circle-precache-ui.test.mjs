@@ -45,6 +45,7 @@ test("settings fetch unseen circles and preserve completed pages after a stopped
   await page.evaluate(() => {
     localStorage["cmcomp.cards"] = "list";
     window.calls = [];
+    window.times = [];
     window.chrome ??= {};
     window.chrome.runtime = {
       sendMessage: async (_, message) => {
@@ -52,6 +53,7 @@ test("settings fetch unseen circles and preserve completed pages after a stopped
           return { enabled: true, directoryPages: true };
         const { action, directoryUrl, offset, directory } = message.input;
         if (!directory) return { status: "idle" };
+        window.times.push(Date.now());
         window.calls.push([action, offset, directoryUrl]);
         if (window.calls.length === 4) return new Promise(() => {});
         const webId = String(
@@ -68,6 +70,7 @@ test("settings fetch unseen circles and preserve completed pages after a stopped
               webId,
               name: "Demo " + webId,
               author: "Artist",
+              images: [document.createElement("canvas").toDataURL()],
               description: "Profile " + webId,
               day: 1,
               space: "ア1" + webId.at(-1) + "b",
@@ -95,6 +98,9 @@ test("settings fetch unseen circles and preserve completed pages after a stopped
       ["search", 0],
       ["next", 1],
     ],
+  );
+  assert.ok(
+    await page.evaluate(() => window.times[1] - window.times[0] >= 1900),
   );
   const params = new URL(calls[0][2]).searchParams;
   assert.deepEqual(
@@ -181,7 +187,9 @@ test("expired sessions can be reconnected and throttled pages retried without lo
   assert.equal(await connect.count(), 0);
   assert.ok(await start.isDisabled());
   await start.click();
-  await panel.getByText(/预缓存完成.*本次已缓存 2 个社团/).waitFor();
+  await panel
+    .getByText(/社团资料已保存.*本次已缓存 2 个社团.*2 个社团的头图未存全/)
+    .waitFor();
   await panel.getByText("本机已有 2 个官网社团").waitFor();
   const calls = await page.evaluate(() => window.calls);
   assert.equal(calls.length, 5);

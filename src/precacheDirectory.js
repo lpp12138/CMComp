@@ -1,4 +1,5 @@
 import { catalogSearchUrl } from "./directoryUrl.js";
+import { dayNumbers } from "./events.js";
 import { directoryUrl } from "./feed.js";
 import { resolveSpace } from "./layout.js";
 
@@ -32,6 +33,20 @@ export async function precacheDirectory({
   day = Number(day);
   query = query.trim();
   block = block?.normalize("NFKC");
+  // Long, image-heavy WebViews can be reclaimed partway through a hall.
+  // Use independent daily cursors so completed days can be left alone.
+  if (!day && area && !block && !query) {
+    let total = 0;
+    for (const date of dayNumbers("C109"))
+      total += await precacheDirectory({
+        day: date,
+        area,
+        signal,
+        request,
+        onPage,
+      });
+    return total;
+  }
   const filters = { area, block };
   let url = catalogSearchUrl(query, day, filters);
   const params = new URL(url).searchParams;
@@ -55,6 +70,7 @@ export async function precacheDirectory({
         day,
         query,
         directory: true,
+        precacheCuts: true,
         directoryUrl: url,
         ...(area || block ? { directoryFilters: filters } : {}),
         offset,
