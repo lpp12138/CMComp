@@ -1,32 +1,32 @@
-# Prepare for offline use and back up your list
+# Offline Use and Backups
 
-Export a personal backup before changing devices or browsers or clearing data.
+## Prepare an Offline Pack
 
-## 1. Choose how you'll open CMComp
+**Settings → Cache → Offline pack** · My collection / Team list
 
-Opening the web version requires an internet connection.
+1. On a stable connection, open **Offline pack**.
+2. Filter by **Date**, **Exhibition hall**, **Block**, or **Only starred**. For example, pick C109 Day 1 and **East 1** to cover **星屑工房** (東1 ケ54a, two new books at ¥500 each plus one badge at ¥300, total ¥1,300).
+3. Click **Download missing images**. This saves circle details, full-size menus, circle cuts, and custom maps together. If you only need text, click **Save circle data**.
+4. Wait for **Offline pack ready**. You can verify items under **Saved ranges** using **Search saved circles**, or click **Refresh images** later.
 
-The iPhone, Android and Windows apps include venue maps. While online, open **Settings → Cache → Offline pack**. Optionally select **Only starred**, then choose **Download missing images**. Repeat separately for personal and team lists. Resume interrupted downloads or select **Retry** for failures. Once complete, use **Refresh images** for updates. Packs are separate from the automatic cache. Some sites block downloads, so save important menus to Photos as well.
+## Test in Airplane Mode
 
-## 2. Test the installed app offline
+- The hosted web app needs a network connection just to open, so run this check in the installed app by downloading an **Offline pack** for a real saved circle with images, waiting for **Offline pack ready**, and turning on airplane mode.
+- Close and reopen the installed app in airplane mode to make sure your saved list and circles load normally.
+- Open that saved circle and tap **Zoom in on menu** to confirm the image opens clearly without a connection.
 
-Turn on airplane mode, disable Wi-Fi and reopen the app from the icon you'll use at the venue. Select your event day and check each task.
+## Local, Team, and Reconnection
 
-- [ ] Open **Shopping** and verify items, quantities and prices for the day.
-- [ ] Open a mapped booth and check its hall and table number.
-- [ ] Read the items and prices on two menus you'll need.
+- **Personal list** — Shows **Offline · Personal list saved on this device**. Every edit stays on your device.
+- **Team list** — Shows **Offline · Team changes will sync when you reconnect**. You can keep checking off purchases, and updates sync once you are back online. Read-only views show **Offline · Viewing the loaded team sheet**.
+- **Offline pack** — Stores a dedicated snapshot of images and circle data that survives automatic cache cleanup. Use **Delete data** or **Clear all offline images** when you no longer need them.
 
-Joining for the first time, browsing the official catalog, opening social posts and using a remote model require internet access. Teammates may have bought something while you were offline. Recheck the latest editor and timestamp before continuing. If your spreadsheet session closed, reconnect with your original invite and nickname.
+## Backup and Restore Limits
 
-## Move to a different device or web address
+**Circle.ms → Backup or migrate personal data**
 
-1. On the old device, check **Settings → Event and display → Event**. Open **Circle.ms → Backup or migrate personal data → Export personal backup** at the top. No Circle.ms sign-in is required.
-2. Find the dated `CMComp-personal-….json` file in Downloads and transfer it to the new device. Keep it private. It contains your list, notes and locally saved pictures. Export each event separately and consider adding its name to the filename.
-3. Select **the same event** on the new device. Back up any data already there. Open the same panel, choose **Restore from backup** and select the file. **Confirming replaces personal data for that event on the destination device.**
-4. After **Personal data restored** appears, check several booths' items and notes. Keep the old device's data until everything checks out.
+When switching devices, open **Backup or migrate personal data** to run **Export personal backup** on the old device, and back up the destination device first because **Restore from backup** replaces the current event's personal library. Personal backups do not include team identity or model keys, so rejoin any team and re-enter your model settings on the new device.
 
-Your backup includes uploads and readable cached or downloaded pictures referenced by your personal list. Restored downloads go into the offline pack. Links without a local image still need an internet connection.
+See also: [Getting Started](Getting-Started.md) · [Shopping](Shopping.md) · [Troubleshooting](Troubleshooting.md)
 
-Personal backups exclude model keys and team identities. Reconnect to a spreadsheet with the original link and nickname. Use your personal recovery code for a team server. See [Team shopping](Team.md).
-
-[Guide home](Home.md) · [Troubleshooting](Troubleshooting.md)
+[Back to Home](Home.md)

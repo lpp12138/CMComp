@@ -1,24 +1,23 @@
-# CMComp user guide
+# CMComp Guide
 
-[Open the web app](https://lpp12138.github.io/CMComp/) · [Download the app](https://github.com/lpp12138/CMComp/releases/latest) · [Troubleshooting](Troubleshooting.md)
+CMComp helps you organize convention booths, shopping budgets, walking routes, and team purchases. You can open the [hosted web version](https://lpp12138.github.io/CMComp/) (requires a network connection to open), install the [app](https://github.com/lpp12138/CMComp/releases/latest), or check releases on the [project page](../../../README.md). Adding booths manually and joining a team require no Circle.ms or AI account.
 
-**Just received an invite?** Open the link, check the event and enter your nickname. Choose the day in **Team list**. You can shop for friends without signing in to Circle.ms.
+## First-timers
 
-| What would you like to do? | Start here |
-|---|---|
-| Choose a version and make a practice list | [Two books and a badge](Getting-Started.md) |
-| Find circles, prices, locations and social profiles | [Circles, menus and maps](Catalog.md) |
-| Ask a friend to buy something or start a team | [Join, share requests or create a team](Team.md) |
-| Run a team with one Google spreadsheet | [Apps Script walkthrough](Apps-Script.md) |
-| Record a partial purchase at a booth | [Multiple items and expenses](Shopping.md) |
-| Ask for recommendations or read a menu | [Menu assistant](Assistant.md) |
-| Check your list with an external assistant | [MCP setup guide](MCP.md) |
-| Prepare for poor reception or move to another phone | [Offline access and backups](Offline.md) |
+- Starting from scratch to add your first booth (such as 星屑工房 at 東1 ケ54a on C109 Day 1) and view the map? Start with [Getting Started](Getting-Started.md).
+- Ready to list items, track your daily budget, and check off purchases at the counter? See [Shopping and Budgets](Shopping.md).
+- Want to browse the official circle list and sync favorites? See [Circle.ms Catalog](Catalog.md).
+- Want to use Menu assistant to find menus, read item prices, or get suggestions? See [Menu Assistant](Assistant.md).
+- To check your list in Codex, Gemini CLI, Claude Desktop or Cursor, see the [MCP setup guide](MCP.md).
 
-## Where does a request go?
+## Invited to a team
 
-Suppose you want two books and a badge. Find the creator in **Circles**, add the items to the booth in **Menus**, then check quantities and prices in **Shopping**. Friends see your request only after you share it with your team.
+- Received a team link, or want to share booths and split shopping in My team? Read [Team Collaboration](Team.md).
+- Leading a team and setting up a Google Sheets backend for the first time? Follow [Apps Script Setup](Apps-Script.md).
 
-**Mark as read** tracks which menus you've seen. Update purchase status in **Team** when shopping together. On a phone, look under **More** for tools that don't fit in the bottom bar.
+## At the venue
 
-[Project home](../../../README.md)
+- [Offline Use and Backups](Offline.md)
+- Run into sync errors, missing images, or route warnings? Check [Troubleshooting](Troubleshooting.md).
+
+[Walking Routes and Recalculation](Shopping.md#walking-routes-and-recalculation) · [Print and Export (Including CSV)](Shopping.md#print-and-export-including-csv) · [Backup and Restore Limits](Offline.md#backup-and-restore-limits)

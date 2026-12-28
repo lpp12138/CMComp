@@ -72,11 +72,6 @@ export function localDate(date) {
 
 export function wikiUrl(page = "Home", lang = language) {
   const suffix =
-    {
-      "zh-TW": "-zh-Hant",
-      ja: "-ja",
-      en: "-en",
-      ko: ["Home", "Assistant", "MCP"].includes(page) ? "-ko" : "-en",
-    }[lang] ?? "";
+    { "zh-TW": "-zh-Hant", ja: "-ja", en: "-en", ko: "-ko" }[lang] ?? "";
   return "https://github.com/lpp12138/CMComp/wiki/" + page + suffix;
 }

@@ -1,57 +1,37 @@
-# Find booths and products with Menu assistant
+# Menu assistant
 
-Tap the floating sparkles button at the bottom right. Check the list name and event under **Menu assistant**. Drag the button away if it covers the map. The down arrow **Collapse assistant** keeps the conversation for later. **Close assistant** (×) clears it.
+You can use the To buy and Favorite menus shortcuts without an API key because both read your local list directly. Preference recommendations send a request to the model only when a model is configured and you are in Personal mode, and otherwise filter locally from your preferences and favorite circles. Shortcuts only list matching booths, so open [Shopping](Shopping.md) to check your yen totals.
 
-## Try it without a model key
+[Connect a model and search](#connect-a-model-and-search) · [Vision consent and write approval](#vision-consent-and-write-approval) · [Example questions and day filters](#example-questions-and-day-filters) · [Privacy, memory, and errors](#privacy-memory-and-errors) · [Local MCP connection](#local-mcp-connection)
 
-In **Menus**, pick a booth and add an item you want. Open the assistant and tap **To buy** at the bottom. Tap the circle card for details or the location icon beside it to jump to the map. For records without coordinates, check the booth number.
+## Connect a model and search
 
-| Shortcut | If nothing appears |
-|---|---|
-| To buy | Check for unpurchased items in the current list. Starred booths without items won't appear. |
-| Starred menus | Star a circle with a menu picture or original post link. A booth thumbnail alone isn't enough. |
-| For you | Set preferences in [Circles](Catalog.md) or star some favorites. Without a model, recommendations use local records. |
+**Settings → Model** · API address / API Key / Model name
 
-**To buy** and **Starred menus** can list local records offline. Opening original posts requires internet access. With a model configured in Personal view, **For you** asks the model for suggestions.
+1. Click **Go to model settings**, then open **Model** inside **Settings** and enter your **API address** and **Model name** (leave the key blank for passwordless local servers).
+2. Click **Fetch models** and pick one from **Select a model**, then click **Test model connection** until you see the connected status.
+3. Click **Save and open Menu Assistant**. Choose a **Web search protocol** when you want live web lookups, and connect your official catalog in [Catalog](Catalog.md) for current event verification.
 
-## Ask a question in your own words
+> The model interface must support Chat Completions with tool calling, and Test model connection only checks basic chat replies. When you use Menu assistant, your questions, tool results, and any approved full-size menus or enabled starred circle cuts are sent to your chosen provider. Keep your API key secret, as it stays only for the current window by default, and checking Remember the model key on this device saves it in plain text locally without including it in Personal backup.
 
-1. Tap **Go to model settings** or open **Settings → Model interface**. Enter your API address and key. Tap **Fetch models**, filter by name or ID and select a model. If the provider has no list, enter the model ID manually. Leave the key blank for local services that require no authentication.
-2. Tap **Test model connection**. Once connected with a short reply, tap **Save and open Menu Assistant**.
-3. Try “Summarize my shopping list and budget by circle.” Compare the figures against your new item. The connection test checks basic chat only. Querying your list also requires a Chat Completions compatible endpoint with tool calling.
-4. On a computer, press Enter to send or Shift + Enter for a new line. Tap the square **Stop generation** to interrupt a reply. The assistant uses the language of your question and preserves original circle names and booth numbers.
+## Vision consent and write approval
 
-| Try asking | Prepare first |
-|---|---|
-| Find day 2 Blue Archive circles on Circle.ms | [Connect the official catalog](Catalog.md) in Personal view to find circles you haven't opened. |
-| Look at my favorites and recommend 3 new circles | Star several circles you like. Optionally allow access to their cuts as described below. |
-| Read the first starred menu and list items and prices | Pick a circle with a menu image and a model that accepts pictures. Review the preview, then tap **Send this image**. A post URL alone isn't enough. |
+Full-size menu images and circle cuts have separate controls. Before reading a menu price image, the assistant shows a preview and waits for you to click **Send this image**. For preference analysis, turn on **Allow the assistant to read starred circle cuts** under **Assistant permissions**, or leave it off to share only circle names.
 
-When supported, the assistant searches the public web first for recommendations and checks matches against the official catalog for the selected event. Only matched circles get cards. If you see **Web search unavailable on this endpoint**, ask it to “search my local list only” or use the connected official catalog. Some providers charge extra for search.
+Every write action—such as starring circles, adding purchases, or saving menu links—shows its exact changes first. Click **Confirm modification** to apply or **Reject this** to cancel. Merged maps stay read only.
 
-If your relay supports Responses search, choose OpenAI or Grok under **Web search protocol**. Google results appear separately. The assistant checks the catalog independently.
+## Example questions and day filters
 
-Open **Find menus on social media** in the library. Check the model and choose **Auto** or **Circle name**. Preview first, then select **Apply verified matches**. Check name matches manually. Models without search can review posts from social profiles. Search and model calls may incur fees.
+Try asking “Find my favorite circles that already have menus”, “Group by Circle to summarize purchase lists and budgets”, or ask it to read the menu for 星屑工房 and list the two ¥500 books and ¥300 badge. For day-specific discovery, ask for a Day 1 circle by topic and count. Unverified web leads appear separately so you can click **Check catalog** and then **Locate on map**.
 
-## What can the model see?
+## Privacy, memory, and errors
 
-- **Questions and query results** go to your chosen provider and may include notes and purchases. The assistant asks before sending a full menu image or changing records. Check the booth and edits before selecting **Confirm modification**. Changes to official favorites affect your real account.
-- **Preference analysis** samples starred circle names by default. Enable **Allow the assistant to read starred circle cuts** in Model interface and save to automatically include image samples from up to 12 circles per batch during analysis. Simply viewing cards sends no pictures.
-- **Expand circle searches** defaults to on after configuring a model. It sends search terms to look up original Japanese names and aliases. Turn it off in Model interface and save to search only the terms you type. You can adjust reasoning and the timeout below the switch. By default, expansion requests no reasoning where supported and waits up to 30 seconds. Original results appear first. Tap an alias to search it immediately or scroll to the end of the official results to continue automatically.
-- **Model keys** stay in the current window by default. Enabling **Remember the model key on this device** saves the key locally in plain text. Personal backups exclude it.
+Model keys stay in the current tab unless you check **Remember the model key on this device.**, and personal backups never include keys. Open **Local memory** to toggle **Use saved memories** or **Resume last chat** (keeps the last 12 text messages), use **Add memory** for preferences, or click **Clear local memory**. Never store passwords or keys there.
 
-## Connection problems
+If a reply stalls or times out, click **Stop generation** or **Clear chat** and try again. For persistent issues, check [Maintenance and support](../../maintenance.md#用源码启动).
 
-- **Disabled text box.** Fill in the API address and model name and choose **Save and open Menu Assistant**. Shortcuts still work without a model.
-- **Connection test fails.** Check the address, model ID and key. Read the message below the test button. If the browser contacts the model directly, the provider must allow requests from this site. The full local version can use its local service.
-- **Chat works but it can't find booths.** Use **To buy** to check the current list, then confirm tool calling support. To find new circles, test a search in **Circles**.
+## Local MCP connection
 
-## Optional external assistants
+In the full local edition, open **MCP tool connection** under **Links**, check **Enable local MCP connection.**, optionally enable **Allow MCP to write to the current list**, and click **Save settings**. Run **Test local MCP** until **Check passed** appears, then use **Copy JSON** or **Copy Codex configuration.** for your client. Use **Re-generate key** whenever you need to rotate credentials.
 
-Skip this section if you use only the built-in assistant. MCP lets another assistant access the list in your current CMComp window. It requires the [full local desktop version (Chinese instructions)](../../maintenance.md#用源码启动).
-
-1. Go to **Settings → MCP tool connection** and check **Enable local MCP connection**. The first activation generates a key. Tap **Save settings**.
-2. Choose **Copy Codex configuration** or **Copy JSON** as your external assistant requires. Paste into its MCP settings. Keep this configuration private because it includes the key.
-3. Leave the window open. Once you see **MCP is connected**, ask the external assistant for a known booth and verify its name and table number. Only enable **Allow MCP to write to the current list** and save when you want it to make edits.
-
-[Guide home](Home.md) · [Circles and menus](Catalog.md) · [Troubleshooting](Troubleshooting.md) · [MCP setup guide](MCP.md)
+[Back to Home](Home.md) · [MCP setup guide](MCP.md)

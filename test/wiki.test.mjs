@@ -24,7 +24,7 @@ test("Wiki guide links switch language without changing topic", (t) => {
     .filter((name) => name.endsWith(".md"))
     .map((name) => name.slice(0, -3));
   const sidebar = readFileSync(join(dir, "_Sidebar.md"), "utf8");
-
+  assert.equal(pages.length, topics.length * Object.keys(suffixes).length);
   for (const [lang, suffix] of Object.entries(suffixes)) {
     const readme =
       lang === "en" ? "README.md" : `README.${suffix.slice(1) || lang}.md`;
@@ -42,8 +42,6 @@ test("Wiki guide links switch language without changing topic", (t) => {
       );
     }
     for (const topic of topics) {
-      if (lang === "ko" && !["Home", "Assistant", "MCP"].includes(topic))
-        continue;
       assert.equal(
         wikiUrl(topic, lang),
         "https://github.com/lpp12138/CMComp/wiki/" + topic + suffix,
@@ -60,5 +58,20 @@ test("Wiki guide links switch language without changing topic", (t) => {
       if (!target.endsWith("/" + name.slice(0, -3)))
         assert.ok(body.includes("](" + target + ")"), name + " → " + target);
     }
+  }
+});
+
+test("the default guide opens the published home for each app language", () => {
+  for (const [lang, home] of Object.entries({
+    "zh-CN": "Home",
+    "zh-TW": "Home-zh-Hant",
+    ja: "Home-ja",
+    en: "Home-en",
+    ko: "Home-ko",
+  })) {
+    assert.equal(
+      wikiUrl(undefined, lang),
+      "https://github.com/lpp12138/CMComp/wiki/" + home,
+    );
   }
 });

@@ -1,63 +1,39 @@
-# Find circles, menus and booths
+# Catalog Search and Menu Browsing
 
-A **circle** is a creator or group exhibiting at the event. A **circle cut** is a small catalog image that helps you identify them. A **menu** shows their items and prices. A circle may already have a cut while its menu is still unpublished.
+Use **Circles** to search by day and filters, sync Circle.ms favorites, read menus continuously, find menus from social profiles, and check the map or exhibitors. You do not need Circle.ms or AI to add items manually or join a team. The hosted web app requires a network connection to open. For initial setup, see [Getting Started](Getting-Started.md).
 
-| Looking for | Open |
-|---|---|
-| Creator, title or booth number | Circles |
-| Items and prices, one menu at a time | Menus |
-| Corporate booths | Exhibitors |
-| Booths shared by friends | [Team list](Team.md) |
-| Your next table at the venue | Map |
+[Circle.ms Sign-In and Extension Setup](#circlems-sign-in-and-extension-setup) · [Local vs. Online Search, Filters, and Favorites](#local-vs-online-search-filters-and-favorites) · [Continuous Browsing and Social Menu Search](#continuous-browsing-and-social-menu-search) · [Manual Entry, Map, and Exhibitors](#manual-entry-map-and-exhibitors)
 
-## Find your first circle
+## Circle.ms Sign-In and Extension Setup
 
-1. Check **Settings → Event and display**. Official catalog access and booth locations currently focus on C109.
-2. Return to Personal view. In the Windows, Mac, iOS or Android app, choose **Circle.ms → Log in to Circle.ms**. Use the dedicated window to sign in. It closes automatically after sign-in.
-3. Open **Circles**, choose a day, enter a circle name, creator or title and tap **Search**. Scroll to load more. Switch between **Large image**, **Small image** and **Detailed list**. Image cards also let you hide extra promotional art.
-4. Online, the list shows booths in the order returned by Circle.ms. Offline, you can search saved circles, booth numbers, notes and requested items, or filter by favorites, hall or preferences.
+Sign-in depends on your platform. On the desktop and mobile apps, select **Log in to Circle.ms** to sign in inside a local window that closes automatically once connected, syncing favorites, colors, and notes. On the hosted web app, direct connection works in desktop Chrome or Edge. Mobile browsers and Safari do not support direct connection, though you can still use **Select official CSV** to import favorites.
 
-**Directory cache.** The apps and connected web clients save each batch in Circle.ms order. Your device remembers up to 24 recent positions, keeping events, days, searches and filters separate. When you return or restart the app, the list resumes at the same row if the circle is still cached. Without a saved position, the list starts at the first batch. Favorites stay in their original positions. Local and hosted web clients use the extension in the current browser.
+Install the extension in desktop Chrome or Edge.
+1. Select [Download Chrome extension](https://github.com/lpp12138/CMComp/releases/latest/download/CMComp-X.zip) and unzip the archive to find the `CMComp-X` folder.
+2. Open `chrome://extensions` (Edge · `edge://extensions`) in your browser and turn on Developer mode.
+3. Choose Load unpacked and select the `CMComp-X` folder.
+4. Return to CMComp and select **Connect to Circle.ms**. When you see "Browser extension connected" and "Circle.ms connected. The catalog will load in the background.", setup is complete. Select **Disconnect extension** anytime to disconnect.
 
-**Standalone iPhone and Android apps (preview).** Choose **Circle.ms → Log in to Circle.ms** and sign in through the official site on your device. The window closes when the app detects the catalog. Choose **Refresh from Circle** in Menus or search in **Circles**. Zoom into individual booths to load pictures in view. You can skip desktop pairing and extensions, and your team server doesn't need your password.
+## Local vs. Online Search, Filters, and Favorites
 
-**Mobile web and Safari.** You can view saved data and teammates' records. These versions can't directly reuse a Circle.ms login from another page. The app and browser store data separately. Back up before switching and restore on the new device.
+Without a Circle.ms connection, search only checks your local imported or manually added booths. Once connected, you can search the live official catalog by circle name, creator, genre, or booth number, such as `星屑工房` or `東1 ケ54a`.
 
-**Chrome and Edge on desktop.** Connect using the extension.
+Switch between **All** and specific days at the top, then narrow results with **Only starred**, **With menus**, or sort options. Select the star icon on any card to save favorites, and use **Refresh from Circle** to sync updates. For long lists, select **Add bookmark** to save your place, **Go to bookmark** to return, or **Delete bookmark** to remove it. Select **Load more** at the bottom to fetch the next screen.
 
-1. Download and extract [CMComp-X.zip](https://github.com/lpp12138/CMComp/releases/latest/download/CMComp-X.zip). Upgrade an existing extension to 1.3.4 or later.
-2. In the browser profile you use for CMComp, open extension management, turn on Developer mode and select **Load unpacked**. Choose the CMComp-X folder containing manifest.json. To update, replace the contents of the existing folder and reload the extension.
-3. Reopen CMComp, choose **Circle.ms → Connect to Circle.ms** and approve in the extension window. If prompted, sign in on the official site and return to CMComp. The connection is specific to this window. Choose **Disconnect extension** or close the window to end it.
+## Continuous Browsing and Social Menu Search
 
-Without a connection, use **Add booth** to record requests manually.
+**Menus → Find menus on social media**
 
-## Navigate the map
+Without setting up a model, you can still use **Web reader** with **Preview only** to check public Bluesky posts and link a post and image by hand. Reading X posts requires signing in to X. In the installed app, click **Connect to X webpage** or **Log in X and continue**, sign in inside the opened window, and it will close automatically once connected. On the hosted web app, turn on developer mode on Chrome's extensions page, load the unpacked CMComp-X folder from the release package, click **Use signed-in Chrome**, and click the extension icon until it shows ON.
 
-Click the map, then use arrow keys to move. Hold Shift to move faster. The sidebar icon on the right of the map header toggles the booth list. CMComp remembers the choice. Visible thumbnails load once the shorter side of a booth reaches roughly 64 pixels.
+Go to Menus and select Find menus on social media. Check Only starred and Missing menus only to narrow the search, then select Preview only. Open the results under Verified or Review and click View original post to check the post and image before saving. Once verified, select Apply verified matches or Link to original post to apply the menu.
 
-## Already have favorites on Circle.ms?
+Open **Continuous browsing** to review menus one booth at a time. Note that a menu image lists items and prices, while a circle cut is the catalog thumbnail. Press `←` and `→` to switch booths, press `M` to toggle **Mark as read**, and turn on **Only unread** to hide seen booths. Select **Zoom in on menu** to inspect details, then select **Add items** right from the viewer. For example, for `星屑工房` at C109 Day 1 `東1 ケ54a`, record two new books at ¥500 each plus one badge at ¥300 for a total of ¥1,300.
 
-In **Menus**, choose **Refresh from Circle** to sync available favorites, colors, official notes, circle cuts and social profiles. **Updated visible favorites only** means only some records were accessible. Check sign-in and retry.
+[Menu assistant](Assistant.md)
 
-The heart changes favorites on your actual account when connected. Choose **Edit Circle note and color** in a linked booth to update the official entry. Use local notes for private reminders. Each linked personal booth has one favorite status. You can change favorites offline. Edits are saved locally and sync when Circle.ms reconnects. Choose **Retry** if a change fails. Manually added booths and exhibitors support local marks. Team marks leave your Circle.ms account unchanged.
+## Manual Entry, Map, and Exhibitors
 
-## Browse one menu at a time
+Select **Add booth** to enter a circle manually without Circle.ms. Select **Locate** on any card to highlight its spot on the map. Open **Exhibitors** at the top to browse corporate booths, filter by hall or **Star**, and select **Refresh** after signing in to Circle.ms to load the latest list.
 
-1. Select a date and filters in **Menus**, then choose **Continuous browsing**. Switch booths with Left/Right or J/K. Press M to mark as read. Next time, try **Only unread**.
-2. For missing pictures, check the booth's social profiles, then choose **Find menus on social media**. Select **Only starred** and **Missing menus only**. Use **Preview only** to review results first or **Find missing menus** to fill gaps automatically. For multiple images or an unclear event, expand candidates and check the original post.
-3. Automatic searches use Bluesky and a signed-in X session, checking up to 10 new accounts per batch. Tap **Resume search** for more. Connect via **Settings → Social media → Connect to X webpage**. The static web app uses the connected Chrome extension.
-4. Tap **Add items** to record a request. If available at the bottom of a full-size image, use it to add items and return to the image after saving. On older versions, close the image and add from booth details. Use Enter for new rows or paste multiple lines into the name field. Check quantities and totals and save together. See [Multiple items](Shopping.md).
-
-## Find corporate booths or import a directory
-
-In **Exhibitors**, choose a day and search by name or booth number. Connect to Circle.ms in personal mode to load the official directory. Only records already saved on this device are available offline. Open details to add items or share with teammates. If an official map ID is available, use the location link to open the official map. Otherwise open the venue guide.
-
-Use **Import directory** for your own spreadsheet. The first four columns are circle name, day, hall and booth number, in that order. For older favorite files exported from the official site, open **Circle.ms** and choose the existing CSV import option.
-
-## Confirm a location on site
-
-Tap **Locate** on a circle card or **View on map** in details. Check day and hall, then zoom in for table numbers and cuts. For split booths, tap the correct a or b half. Block letters can be case-sensitive. A and a may be in different places.
-
-If pictures are missing, check layers and zoom. Uncached cuts require an official connection. Save important pictures to your device before leaving. Follow staff instructions for aisles and queues on site.
-
-[Guide home](Home.md) · [Menu assistant](Assistant.md) · [Troubleshooting](Troubleshooting.md)
+[Back to Home](Home.md)

@@ -1,68 +1,58 @@
-# Share a shopping list with friends
+# Team Collaboration
 
-**Setting up Google Sheets?** Follow the [team lead walkthrough](Apps-Script.md) from copying the template and authorizing it to inviting a friend and checking both orders.
+When you team up, everyone shares live booth progress while managing their own purchase requests. Creating or joining a team does not require Circle.ms or AI. You only need a network connection to open the hosted web app.
 
-**Received an invite?** Open the link, check the event and choose a nickname unique to this team. Once you see **Linked**, open **Team list**. You'll need internet access the first time. You can skip Circle.ms sign-in.
+> **Google Sheets · Apps Script**
+>
+> To join a team with an invite, go to My team → Google Sheets → Apps Script without needing to sign in to Google. Paste the full Team connection link, enter a unique Team nickname, and press Add to join and create your sheet. Afterward, check the Team list to make sure you are viewing the same event and day as your teammates.
 
-Phone can't open a link containing `localhost` or `127.0.0.1`? That address points back to the device opening it. For Google Sheets, open CMComp on your phone, go to **My team → Google Sheets → Apps Script**, paste the **entire invite**, enter your nickname and tap **Add**. For a team server, ask the lead for an address your phone can reach.
+[Choose a Team Mode](#choose-a-team-mode) · [Create and Join a Team](#create-and-join-a-team) · [Keep Links and Credentials Safe](#keep-links-and-credentials-safe) · [Ask a friend to pick up just the books](#ask-a-friend-to-pick-up-just-the-books) · [Edits and On-Site Queueing](#edits-and-on-site-queueing) · [Offline Edits and Reconnecting](#offline-edits-and-reconnecting)
 
-## How do I share what I want?
+## Choose a Team Mode
 
-1. In Personal view, open a booth in **Menus** and choose **Purchase needs → Add items**. Give each product a row and save them together. You can also add booths directly in **Team list** without favoriting them.
-2. Tap **Add to team list** in your personal library. This shares **the booth and all your requests there**. To share just one item, add that request directly in Team list and leave the rest private.
-3. Ask a friend to pick the same day in **Team list**, search the booth number and check your nickname and quantities. **Remove from team list** in your personal library withdraws your contribution while keeping other members' requests.
+Open **Team service** and pick the option that fits your group.
 
-## At the venue
+- **Team server** — Best when your group runs a reachable server. Progress updates live, and offline edits queue until you reconnect.
+- **Google Sheets (Apps Script)** — The lead deploys a script and shares one link so teammates join without signing in to Google. See the [Apps Script guide](Apps-Script.md).
+- **Google Sheets (Your OAuth client)** — Enter your own Google OAuth client ID in settings and sign in with Google to read and write your personal sheet.
+- **GitHub encrypted table** — Each member uses a **Personal GitHub token** and a **Team shared key** to encrypt data locally. You can also open the last saved snapshot offline in read-only mode.
 
-| Situation | What to do in Team list |
-|---|---|
-| Heading to a booth | Search for the circle or product. Check the latest status and time. Tap the booth number to locate it and confirm side a or b. |
-| Joined the queue | Tap **In line**. Friends can see who changed it. |
-| Some items were unavailable | Choose **Other**, note what's missing and record [partial quantities](Shopping.md). |
-| Everyone's items are bought | Tap **Purchased** and check each person's expenses in Team view under **Shopping**. |
+## Create and Join a Team
 
-**Preview features.** If you see **Save and share with team**, use it to do both together. Filter by **Open** or **In line**. In the example, 甲 is queuing for three books costing ¥1,500. The X icon on the map card opens the social profile. In older versions, open Team list to update status or follow links.
+1. Open **Team service**, select **Create team**, and fill in **Team server**, **Team name**, and **Your nickname**.
+2. Open **My team** and select **Copy invite link** to invite teammates.
+3. Teammates open the link or choose **Join team** and enter their nickname.
 
-<img src="images/map.png" width="340" alt="East 1 booth ケ54a on the map, with social links, queue status, editor and quantity">
+For Google Sheets with Apps Script, paste the full link into **Team connection link**, enter a unique **Team nickname**, and select **Add**. You are connected once the **Team list** shows your teammates and shared booths.
 
-## Which setup should the lead choose?
+## Keep Links and Credentials Safe
 
-Start from **My team** in Personal view. Everyone should use the same method.
-
-| Your situation | Choose |
-|---|---|
-| Lead has Google Sheets, members just want a link | Google Sheets → Apps Script |
-| You have a reachable team server and want live updates | Create team |
-| Everyone can edit the spreadsheet and has Google authorization set up | Google Sheets → Your OAuth client |
-| Everyone uses GitHub and you want encrypted lists in a shared repo | GitHub encrypted table |
-
-### One Google spreadsheet
-
-The lead sets up once on a computer. Members can join by phone without a Google account.
-
-1. Under **Google Sheets → Apps Script → First-time setup for team leads**, tap **Copy Google Sheets template**. Make **one copy for the whole team**. If unavailable, install manually as shown or ask the site owner to configure the template.
-2. In the copy, open **Extensions → Apps Script**. Choose **Deploy → New deployment → Web app**. Run as **Me**, allow **Anyone** and authorize the deployment. Keep the spreadsheet private.
-3. Copy the web app URL ending in `/exec`. Refresh the spreadsheet, choose **CMComp → Set up and view connection** and paste the URL. Menu language follows your Google account.
-4. Paste the complete result including `#key=` into **Team connection link** in CMComp, enter a nickname and tap **Add**. Use **Copy team invite link** and send it privately. Anyone with this link can read and edit team data.
-
-Each member has a tab. The summary combines matching items. To edit the spreadsheet directly, request edit access. Choose **CMComp → Set my editor name** in the copy, then use the column H status dropdown and column R notes on your tab. Status choices match the headers. The app displays them in each person's language. Keep tab names, headers and ID columns intact.
-
-**Slow sync?** Close the dialog and keep working. CMComp checks roughly once per minute in the foreground. You can also use **Pull full team table**. Offline edits wait locally for a retry. After closing the page, reconnect with your original link and nickname. If edits conflict, check the latest entries before reapplying any missing changes.
-
-### Team server
-
-Tap **Create team**, check the **Team server** address and enter a team name and nickname. Once you're in, tap the team name and **Copy invite link** to invite friends. They can also use **Join team** with the same address, invitation code and their nickname. A static website needs a separate team service.
-
+- **Invite links and team keys** — An Apps Script link contains the team key, which grants read and write access. Share it only with teammates.
 - **Personal recovery link** — In **My team**, choose **Copy personal recovery link**. Open it on the other device or paste it into **Restore identity** and confirm the server. Older codes still work with a server address. Keep the link as private as a password.
 - **Sync personal purchases** — Enable sync on the original device and wait for confirmation. Select sync when restoring on the other device to merge purchases for this event. Teammates cannot see unshared requests. Server administrators can read them. Photos and personal notes stay local. Use **Sync now** in **My team** to retry and check the last successful sync. If the same item differs without a common sync history, choose which edits to keep.
 - **Team priority** — Shared booths use the lowest nonzero Circle favorite color number among contributors. 1 is highest. You can override the number, clear priority or return to automatic updates.
+- **GitHub token and shared key** — Never share your **Personal GitHub token**. The **Team shared key** stays only in the current session.
 
-### Your own Google authorization
+## Ask a friend to pick up just the books
 
-In **Settings → Google Sheets · Your OAuth client**, save the team's public client ID. Go to **My team → Google Sheets → Your OAuth client**. Paste the shared spreadsheet URL, enter a unique nickname as your tab ID and tap **Add**. Authorize with an editor account. Choose **Set up spreadsheet** or **Create my sheet** as prompted. Reconnect when authorization expires. With OAuth alone, direct edits in Sheets won't automatically record the editor and time. Update status in CMComp instead.
+Using Save and share with team or Add to team list from your personal list syncs every item you recorded for that booth. If you only want your teammate to buy the two ¥500 new books at 星屑工房 (C109 Day 1 東1 ケ54a) and not the ¥300 badge, keep the booth unshared by choosing Save privately. Switch to your team workspace, open the Team list, and use Add items directly on that booth to enter only the two books.
 
-### Encrypted GitHub table
+**Menus → Remove from team list** · [Shopping](Shopping.md)
 
-Prepare a private repository with at least one file, grant teammates read/write access and agree privately on a team key. In **GitHub encrypted table**, everyone enters the same repository, branch and key, plus their **own** repository read/write token. The first connection only reads data. Choose **Select and publish my table**, review selected booths and notes, then publish. Offline snapshots are read-only. Reconnect to edit.
+## Edits and On-Site Queueing
 
-[Purchases and expenses](Shopping.md) · [Guide home](Home.md) · [Circles and menus](Catalog.md) · [Troubleshooting](Troubleshooting.md)
+Once a booth is shared, any items you add or edit later in personal mode sync automatically. On site, open **Team list** or **Map** and filter by member, hall, or status, or tap **Open** to view remaining booths.
+
+Tap **In line** while queueing and **Purchased** when done. Teammates immediately see the new status and who updated it.
+
+<img src="images/map.png" width="340" alt="Map view showing the on-site queue for 3 books at 星屑工房">
+
+## Offline Edits and Reconnecting
+
+**Team server**
+
+If hall reception drops, the banner shows **Offline**, and you can still switch between **Pending**, **In line**, and **Purchased**. When signal returns, multiple edits collapse into one update and sync automatically.
+
+If a teammate removed a booth while you were offline, your unsynced change stays on your device for review. Tap **Delete this local record** to clear it. To return to your previous group, select **Enter last team** in **Team service**. For sync errors, check [Troubleshooting](Troubleshooting.md).
+
+[Back to Home](Home.md)
