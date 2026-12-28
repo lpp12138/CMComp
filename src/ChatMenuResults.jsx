@@ -3,7 +3,7 @@ import { menuState, menuTotals } from "./chatMenuGroup.js";
 import { tr } from "./i18n.js";
 
 const states = {
-  hit: "模型命中",
+  hit: "命中",
   review: "待核实",
   incomplete: "未完成",
   empty: "未找到",
@@ -54,9 +54,17 @@ export function ChatMenuResults({ group }) {
               </small>
               {row.candidates?.map((c, i) => (
                 <div key={i} className="ac-menu-links">
+                  {row.candidates.length > 1 && (
+                    <small>
+                      {i + 1} / {row.candidates.length}
+                    </small>
+                  )}
                   <span>
                     {tr(c.classification === "matches" ? "命中" : "待核实")}
                   </span>
+                  {c.sharedAccount && (
+                    <strong>{tr("同一账号关联多个摊位")}</strong>
+                  )}
                   {c.conflict && (
                     <strong>{tr("日期或摊位冲突，需核实")}</strong>
                   )}
@@ -65,6 +73,25 @@ export function ChatMenuResults({ group }) {
                   </a>
                   {c.image && (
                     <a target="_blank" rel="noreferrer" href={c.image}>
+                      {row.candidates.length > 1 &&
+                        /^https:\/\/pbs\.twimg\.com\/media\//.test(c.image) && (
+                          <img
+                            src={c.image}
+                            width="64"
+                            height="80"
+                            loading="lazy"
+                            style={{
+                              objectFit: "contain",
+                              verticalAlign: "middle",
+                              marginRight: 6,
+                            }}
+                            alt={row.name + " " + (i + 1)}
+                            referrerPolicy="no-referrer"
+                            onError={(e) => {
+                              e.currentTarget.hidden = true;
+                            }}
+                          />
+                        )}
                       {tr("查看配图")}
                     </a>
                   )}

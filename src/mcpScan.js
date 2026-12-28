@@ -1,3 +1,4 @@
+import { menuFinding, menuConflict } from "./menuFinding.js";
 import { conflictingMenu, evidence } from "../agent/assess.js";
 import { profile } from "./browserScan.js";
 import { menuProvider } from "./menuSearch.js";
@@ -32,12 +33,16 @@ function accountKeys(booth) {
   const { socialUrl, description, menuUrl, imageUrl, circleUrl, rawRow } =
     booth;
   const links = Array.isArray(booth.socialUrls) ? booth.socialUrls : undefined;
+  const profiles = Array.isArray(booth.profileUrls)
+    ? booth.profileUrls
+    : undefined;
   const csv = rawRow?.[14];
   // Most passive directory rows have no account data. Avoid retaining
   // per-booth snapshots for those rows.
   if (
     !socialUrl &&
     !links?.length &&
+    !profiles?.length &&
     !csv &&
     !(rawRow?.length > 22) &&
     !description?.includes("://")
@@ -53,12 +58,15 @@ function accountKeys(booth) {
     cached.circleUrl === circleUrl &&
     cached.csv === csv &&
     sameLinks(links, 0, cached.links) &&
+    sameLinks(profiles, 0, cached.profiles) &&
     sameLinks(rawRow, 22, cached.extra)
   )
     return cached.keys;
 
   const keys = [];
-  for (const { href, label } of socialLinks(booth)) {
+  const sources = socialLinks(booth);
+  if (profiles?.length) sources.push(...socialLinks({ socialUrls: profiles }));
+  for (const { href, label } of sources) {
     if (label !== "X" && label !== "Bluesky") continue;
     const key = profile(href)?.join("/");
     if (key) keys.push(key);
@@ -71,6 +79,7 @@ function accountKeys(booth) {
     circleUrl,
     csv,
     links: links?.slice(),
+    profiles: profiles?.slice(),
     extra: rawRow?.length > 22 ? rawRow.slice(22) : undefined,
     keys,
   });
@@ -149,19 +158,46 @@ export function compactCandidate(candidate, booth, event, shared) {
   };
 }
 
-export function scanState({ candidates, status }) {
-  if (candidates.length)
-    return status === "ready" &&
-      candidates.filter((c) => c.confident).length === 1
-      ? "confident"
-      : "review";
-  return status === "empty" ? "empty" : "incomplete";
+export function scanState(
+  { candidates, status, errors, unread, fallback },
+  preview = true,
+) {
+  const partial = fallback || errors?.length || unread?.length;
+  if (!candidates.length)
+    return status === "empty" && !partial ? "empty" : "incomplete";
+  if (status !== "ready") return "review";
+  // Finding a page is positive evidence even when a different account
+  // failed. Auto-fill still needs a complete scan with one safe choice.
+  if (preview && candidates.some((c) => c.finding)) {
+    // Distinct pages can be shown together. The same attachment attributed
+    // to different posts is still ambiguous, as is a fallback-only scan.
+    const pages = new Map();
+    for (const c of candidates) {
+      if (!c.finding) continue;
+      for (const url of c.images) {
+        const key = URL.parse(url)?.pathname || url;
+        if (pages.has(key) && pages.get(key) !== c.menuUrl) return "review";
+        pages.set(key, c.menuUrl);
+      }
+    }
+    return fallback ? "review" : "confident";
+  }
+  return !partial && candidates.filter((c) => c.confident).length === 1
+    ? "confident"
+    : "review";
 }
 
 // The two buckets preserve stable order without sorting or retaining a long
 // timeline. Never skip a potential match before the top three are confident:
 // even a late second match must veto automatic saving.
-export function previewCandidates(posts, booth, event, shared, visual) {
+export function previewCandidates(
+  posts,
+  booth,
+  event,
+  shared,
+  visual = false,
+  applying = false,
+) {
   const matches = [],
     others = [];
   let candidateCount = 0;
@@ -171,20 +207,36 @@ export function previewCandidates(posts, booth, event, shared, visual) {
     if (
       matches.length === 3 ||
       (others.length === 3 &&
-        (visual ? post.classification !== "matches" : post.confident !== true))
+        !visual &&
+        post.confident !== true &&
+        (applying || !post.verified || !post.images?.length))
     )
       continue;
     const item = compactCandidate(post, booth, event, shared);
+    if (visual) item.confident = false;
     if (
-      visual ? post.images?.length === 1 && visual(item, event) : item.confident
-    )
-      matches.push(item);
+      !applying &&
+      (visual || (!item.confident && post.verified === true)) &&
+      item.menuUrl &&
+      item.images.length > 0
+    ) {
+      item.conflict = menuConflict(post, booth, event);
+      item.finding = menuFinding(post, booth, event, shared);
+      if (item.finding) {
+        if (item.classification === "review") {
+          item.modelClassification = item.classification;
+          item.classification = "matches";
+        }
+        item.reason =
+          item.finding === "image" ? "模型命中" : "作者已发布本届品书";
+      }
+    }
+    if (item.confident || item.finding) matches.push(item);
     else if (others.length < 3) others.push(item);
   }
   return {
     candidates: matches.concat(others).slice(0, 3),
     candidateCount,
-    unique: matches.length === 1,
   };
 }
 
@@ -204,6 +256,7 @@ export function identity(b) {
     b.menuUrl,
     b.imageUrl,
     socialLinks(b),
+    b.profileUrls,
   ]);
 }
 
@@ -299,15 +352,11 @@ export async function runMenuScan(args, ctx, signal, applyMenus) {
       b,
       event,
       shared,
+      mode === "tools",
+      args.apply,
     );
     const status = row.status || (candidates.length ? "ready" : "incomplete");
-    // Partial coverage cannot establish that a match is unique.
-    const partial = row.fallback || row.errors?.length || row.unread?.length;
-    const state = partial
-      ? candidates.length
-        ? "review"
-        : "incomplete"
-      : scanState({ candidates, status });
+    const state = scanState({ ...row, candidates, status }, !args.apply);
     summary[state]++;
     if (args.apply && b.marked && state === "confident") {
       const patch = menuPatch(b, candidates);

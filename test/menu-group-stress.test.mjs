@@ -36,7 +36,15 @@ function scenario(booths = [{ ...sample }]) {
     capabilities: { scan: true, menuAgent: true },
     async scan([b]) {
       log.scans.push(b.id);
-      return [{ id: b.id, status: "ready", candidates: [{ ...post }] }];
+      const candidate =
+        b.socialUrl === "https://x.com/kumo"
+          ? {
+              ...post,
+              menuUrl: b.socialUrl + "/status/43",
+              images: ["https://pbs.twimg.com/media/kumo"],
+            }
+          : { ...post };
+      return [{ id: b.id, status: "ready", candidates: [candidate] }];
     },
     async api(path, method, data) {
       if (path === "team") return ctx.t;
@@ -197,13 +205,19 @@ test("an unresolved, stale, mixed-edition or contradictory candidate is never pr
     { text: "C109 お品書きは準備中" },
   ];
   const { ctx, log, options } = scenario(
-    variants.map((_, id) => ({ ...sample, id: String(id) })),
+    variants.map((_, id) => ({
+      ...sample,
+      id: String(id),
+      socialUrl: "https://x.com/sample_" + id,
+    })),
   );
   ctx.scan = async ([b]) => [
     {
       id: b.id,
       status: "ready",
-      candidates: [{ ...post, ...variants[+b.id] }],
+      candidates: [
+        { ...post, menuUrl: b.socialUrl + "/status/42", ...variants[+b.id] },
+      ],
     },
   ];
   options.approve = async (proposal) => {
@@ -265,7 +279,14 @@ test("approval is invalid if the authoritative workspace changed before save", a
 test("a roster refresh can invalidate one proposal without losing the other", async () => {
   const { ctx, options, log } = scenario([
     { ...sample },
-    { ...sample, id: "b", webId: "12", space: "イ12a", name: "雲" },
+    {
+      ...sample,
+      id: "b",
+      webId: "12",
+      space: "イ12a",
+      name: "雲",
+      socialUrl: "https://x.com/kumo",
+    },
   ]);
   const api = ctx.api;
   ctx.api = async (...args) =>
@@ -305,7 +326,14 @@ test("switching a member mid-scan discards results without publishing to the nex
 test("switching the event after one patch stops a second approved write", async () => {
   const { ctx, options, log } = scenario([
     { ...sample },
-    { ...sample, id: "b", webId: "12", space: "イ12a", name: "雲" },
+    {
+      ...sample,
+      id: "b",
+      webId: "12",
+      space: "イ12a",
+      name: "雲",
+      socialUrl: "https://x.com/kumo",
+    },
   ]);
   const api = ctx.api;
   ctx.api = async (...args) => {
@@ -335,5 +363,110 @@ test("cancelling during lookup never offers a save or publishes a late result", 
   assert.deepEqual(
     log.groups.flatMap((g) => g.results),
     [],
+  );
+});
+
+const otherDay = {
+  ...sample,
+  id: "day2",
+  day: 2,
+  space: "イ12b",
+  webId: "99",
+  socialUrl: "https://twitter.com/AME",
+};
+
+test("one ambiguous image across two days is displayed but never offered for bulk approval", async () => {
+  const { log, options } = scenario([{ ...sample }, { ...otherDay }]);
+  const result = await runMenuGroup(apply, options);
+  assert.deepEqual(
+    result.results.map((r) => r.candidates[0].classification),
+    ["review", "review"],
+  );
+  assert.deepEqual(log.writes, []);
+  assert.deepEqual(log.approvals, []);
+  assert.equal(result.updated, 0);
+});
+
+test("a second owner outside the filter blocks saving before, during and after approval", async () => {
+  for (const stage of ["lookup", "approval", "team"]) {
+    const { ctx, log, options } = scenario();
+    const extra = { ...otherDay, marked: false };
+    if (stage === "lookup") {
+      const scan = ctx.scan;
+      ctx.scan = async (rows) => {
+        ctx.t.booths.push(extra);
+        return scan(rows);
+      };
+    } else if (stage === "approval") {
+      options.approve = async (proposal) => {
+        log.approvals.push(proposal);
+        ctx.t.booths.push(extra);
+        return true;
+      };
+    } else {
+      const api = ctx.api;
+      ctx.api = async (...args) =>
+        args[0] === "team"
+          ? { ...ctx.t, booths: [...ctx.t.booths, extra] }
+          : api(...args);
+    }
+    const result = await runMenuGroup({ ...apply, day: 1 }, options);
+    assert.equal(log.approvals.length, stage === "lookup" ? 0 : 1, stage);
+    assert.equal(result.updated, 0, stage);
+    assert.equal(
+      result.results[0].candidates[0].classification,
+      "review",
+      stage,
+    );
+    assert.equal(result.results[0].candidates[0].sharedAccount, true, stage);
+    assert.deepEqual(log.writes, [], stage);
+  }
+});
+
+test("one booth keeps both menu pages from the same post or separate posts without choosing one to save", async () => {
+  const image = "https://pbs.twimg.com/media/second";
+  for (const candidates of [
+    [{ ...post, images: [...post.images, image] }],
+    [post, { ...post, images: [image] }],
+    [
+      post,
+      { ...post, menuUrl: "https://x.com/ame/status/43", images: [image] },
+    ],
+    [post, { ...post, classification: "review", images: [image] }],
+  ]) {
+    const { ctx, log, options } = scenario();
+    ctx.scan = () => [{ id: "a", status: "ready", candidates }];
+    const result = await runMenuGroup(apply, options);
+    assert.deepEqual(
+      result.results[0].candidates.map((c) => c.image),
+      [post.images[0], image],
+    );
+    assert.equal(result.updated, 0);
+    assert.deepEqual(log.writes, []);
+    assert.deepEqual(log.approvals, []);
+  }
+});
+
+test("an account shared during the first PATCH cannot receive a second write", async () => {
+  const { ctx, options, log } = scenario([
+    { ...sample },
+    {
+      ...sample,
+      id: "b",
+      socialUrl: "https://x.com/kumo",
+      menuUrl: "https://x.com/i/status/43",
+    },
+  ]);
+  const api = ctx.api;
+  ctx.api = async (...args) => {
+    const response = await api(...args);
+    if (args[0] === "booths/a")
+      ctx.t.booths.push({ ...otherDay, socialUrl: "https://twitter.com/KUMO" });
+    return response;
+  };
+  await assert.rejects(runMenuGroup(apply, options), /收藏范围已变化/);
+  assert.deepEqual(
+    log.writes.map(([path]) => path),
+    ["booths/a"],
   );
 });

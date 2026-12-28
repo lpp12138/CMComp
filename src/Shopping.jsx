@@ -15,9 +15,57 @@ function PurchaseLimit({ product: p }) {
   );
 }
 
-export function Totals({ t, day, locate, mine }) {
+function useDailyBudget(t, day) {
   const key = "cmcomp.budget." + JSON.stringify([t.event, t.id, t.me.id, day]);
   const [budget, set] = useState(() => localStorage[key] || "");
+  const [failed, setFailed] = useState(false);
+  const input = (
+    <label>
+      我的当日预算（円）
+      <input
+        type="text"
+        inputMode="numeric"
+        placeholder="未设置"
+        value={budget}
+        onChange={(e) => {
+          const v = e.target.value.normalize("NFKC").replace(/,/g, "");
+          if (v === "" || (/^\d+$/.test(v) && Number.isSafeInteger(+v))) {
+            try {
+              if (v) localStorage[key] = v;
+              else localStorage.removeItem(key);
+              set(v);
+              setFailed(false);
+            } catch {
+              setFailed(true);
+            }
+          }
+        }}
+      />
+      {failed && (
+        <small role="alert">
+          {tr("预算未保存，请检查本机存储空间后重试。")}
+        </small>
+      )}
+    </label>
+  );
+  return { budget, input };
+}
+
+export function BudgetSettings({ t, day }) {
+  const { input } = useDailyBudget(t, day);
+  return (
+    <section className="panel agent-box">
+      <h3>
+        <Wallet />
+        {tr("当日预算")} · Day {day}
+      </h3>
+      {input}
+    </section>
+  );
+}
+
+export function Totals({ t, day, locate, mine }) {
+  const { budget, input } = useDailyBudget(t, day);
   const { members, products } = settlement(t, day, mine);
   const me = members.find((m) => m.id === t.me.id);
   const funds = dailyBudget(budget, me);
@@ -32,23 +80,7 @@ export function Totals({ t, day, locate, mine }) {
           </b>
         )}
       </summary>
-      <label>
-        我的当日预算（円）
-        <input
-          type="text"
-          inputMode="numeric"
-          placeholder="未设置"
-          value={budget}
-          onChange={(e) => {
-            const v = e.target.value.normalize("NFKC").replace(/,/g, "");
-            if (v === "" || (/^\d+$/.test(v) && Number.isSafeInteger(+v))) {
-              set(v);
-              if (v) localStorage[key] = v;
-              else localStorage.removeItem(key);
-            }
-          }}
-        />
-      </label>
+      {input}
       {funds?.shortfall > 0 && funds.remaining >= 0 && (
         <div className="danger budget-warning" role="status">
           {tr("全部买齐将超出预算")} {yen(funds.shortfall)}

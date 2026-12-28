@@ -97,79 +97,120 @@ export default function Discovery({
             多个词组用逗号或换行分隔。修改后自动开启偏好优先，关闭可查看全部社团。
           </small>
         </div>
-        <div className="discovery-text">
-          <label>
-            优先显示
-            <textarea
-              rows={2}
-              placeholder="例如 原画集、写真集、アクリル"
-              value={preferences.include || ""}
-              onChange={(e) => tune({ include: e.target.value })}
-            />
-          </label>
-          <label>
-            暂时隐藏
-            <textarea
-              rows={2}
-              placeholder="不想看到的词组"
-              value={preferences.exclude || ""}
-              onChange={(e) => tune({ exclude: e.target.value })}
-            />
-          </label>
-        </div>
-        <div
-          className="discovery-colors"
-          role="group"
-          aria-label="优先显示的收藏颜色"
-        >
-          <span>偏好颜色</span>
-          {swatches.map(
-            (hex, n) =>
-              n > 0 && (
-                <button
-                  type="button"
-                  key={n}
-                  aria-label={"色号 " + n}
-                  aria-pressed={colors.includes(n)}
-                  style={{ "--swatch": hex }}
-                  onClick={() =>
-                    tune({
-                      colors: colors.includes(n)
-                        ? colors.filter((c) => c !== n)
-                        : [...colors, n],
-                    })
-                  }
-                >
-                  {colors.includes(n) && <Check />}
-                  {n}
-                </button>
-              ),
-          )}
-        </div>
-        <div className="discovery-bottom">
-          <label className="check">
-            <input
-              type="checkbox"
-              checked={!!preferences.learn}
-              onChange={(e) => tune({ learn: e.target.checked })}
-            />
-            参考星标社团、作者、题材和颜色
-          </label>
-          <button
-            className="flat"
-            type="button"
-            onClick={() => setExpanded(false)}
-          >
-            收起设置
-          </button>
-        </div>
-        {preferences.learn && (!marks || marks === booths.length) && (
-          <small>
-            当前社团的星标状态都一样。区分星标后，排序会参考你的选择。
-          </small>
-        )}
+        <PreferenceFields
+          preferences={preferences}
+          tune={tune}
+          marks={marks}
+          total={booths.length}
+          onClose={() => setExpanded(false)}
+        />
       </div>
     </section>
+  );
+}
+
+export function CirclePreferenceSettings({
+  preferences = {},
+  onPreferences,
+  booths = [],
+  unsaved,
+}) {
+  return (
+    <section className="panel agent-box">
+      <h3>
+        <SlidersHorizontal />
+        社团偏好
+      </h3>
+      <small>{tr("多个词组用逗号或换行分隔。偏好会立即保存，在社团列表开启「偏好优先」后生效。")}</small>
+      <PreferenceFields
+        preferences={preferences}
+        tune={(patch) => onPreferences({ ...preferences, ...patch })}
+        marks={booths.filter((b) => b.marked).length}
+        total={booths.length}
+      />
+      {unsaved && (
+        <small role="alert">
+          {tr("社团偏好尚未保存，本次修改仅在当前页面生效。")}
+        </small>
+      )}
+    </section>
+  );
+}
+
+function PreferenceFields({ preferences, tune, marks, total, onClose }) {
+  const colors = preferences.colors || [];
+  return (
+    <>
+      <div className="discovery-text">
+        <label>
+          优先显示
+          <textarea
+            rows={2}
+            placeholder="例如 原画集、写真集、アクリル"
+            value={preferences.include || ""}
+            onChange={(e) => tune({ include: e.target.value })}
+          />
+        </label>
+        <label>
+          暂时隐藏
+          <textarea
+            rows={2}
+            placeholder="不想看到的词组"
+            value={preferences.exclude || ""}
+            onChange={(e) => tune({ exclude: e.target.value })}
+          />
+        </label>
+      </div>
+      <div
+        className="discovery-colors"
+        role="group"
+        aria-label="优先显示的收藏颜色"
+      >
+        <span>偏好颜色</span>
+        {swatches.map(
+          (hex, n) =>
+            n > 0 && (
+              <button
+                type="button"
+                key={n}
+                aria-label={"色号 " + n}
+                aria-pressed={colors.includes(n)}
+                style={{ "--swatch": hex }}
+                onClick={() =>
+                  tune({
+                    colors: colors.includes(n)
+                      ? colors.filter((c) => c !== n)
+                      : [...colors, n],
+                  })
+                }
+              >
+                {colors.includes(n) && <Check />}
+                {n}
+              </button>
+            ),
+        )}
+      </div>
+      <div className="discovery-bottom">
+        <label className="check">
+          <input
+            type="checkbox"
+            checked={!!preferences.learn}
+            onChange={(e) => tune({ learn: e.target.checked })}
+          />
+          参考星标社团、作者、题材和颜色
+        </label>
+        {onClose && (
+          <button className="flat" type="button" onClick={onClose}>
+            收起设置
+          </button>
+        )}
+      </div>
+      {preferences.learn && (!marks || marks === total) && (
+        <small>
+          当前社团的星标状态都一样。区分星标后，排序会参考你的选择。
+        </small>
+      )}
+    </>
   );
 }
 

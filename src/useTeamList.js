@@ -69,6 +69,69 @@ export function linkedShareAction(row, booth, personal, remove = false) {
   return payload;
 }
 
+function itemsByBooth(items) {
+  const products = new Map();
+  for (const item of items) {
+    if (!products.has(item.boothId)) products.set(item.boothId, []);
+    products.get(item.boothId).push(item);
+  }
+  return products;
+}
+
+// Use a single personal snapshot and the same durable share operation as a
+// single toggle. Never overwrite a current share when retrying a partial batch.
+export async function updateTeamShares(
+  booths,
+  personal,
+  { shared, send, refresh, active, remove = false, aliases, cloudStore },
+) {
+  const latest = new Map(personal.booths.map((b) => [b.id, b]));
+  const products = itemsByBooth(personal.items);
+  const sources = new Map();
+  if (remove && aliases)
+    for (const [source, id] of aliases) sources.set(id, source);
+  const pending = new Map();
+  if (remove && cloudStore)
+    for (const action of await cloudStore.list())
+      if (action.path === "share") pending.set(action.data.source, action.data);
+  const sent = new Set();
+  let queued = false;
+  try {
+    for (const b of booths) {
+      if (!active()) throw Error("请先连接队伍");
+      if (sent.has(b.id) || shared(b) !== remove) continue;
+      // Virtual companies have no personal record until their first edit.
+      const payload = shareAction(
+        latest.get(b.id) || b,
+        {
+          event: personal.event,
+          items: products.get(b.id) || [],
+        },
+        remove,
+      );
+      if (remove && cloudStore) {
+        const saved =
+          pending.get(b.id) ||
+          JSON.parse((await cloudStore.read("follow:" + b.id)) || "null");
+        if (saved?.items) payload.previous = saved.items;
+        if (!active()) throw Error("请先连接队伍");
+      } else if (remove) {
+        payload.source = sources.get(b.id) || b.id;
+        delete payload.previous;
+      }
+      const result = await send(newAction("share", "POST", payload));
+      sent.add(b.id);
+      if (result?.queued) queued = true;
+    }
+  } finally {
+    // Show successful server writes even when a later booth was rejected.
+    if (sent.size && active()) await refresh?.();
+  }
+  if (!active()) throw Error("请先连接队伍");
+  if (queued) return "离线 · 更改待同步";
+  return remove ? "已移出队伍列表" : "已加入队伍列表";
+}
+
 // Keep the local library mounted while the team roster follows SSE or table pulls.
 // Only members explicitly opting a booth into sharing create a follow record.
 export function useTeamList({
@@ -234,7 +297,11 @@ export function useTeamList({
     if (method === "GET" && path === "team")
       return cloud ? connection.current.team : board.get();
     const action = newAction(path, method, data);
-    if (data && Object.hasOwn(data, "priorityOverride") && path.startsWith("booths/")) {
+    if (
+      data &&
+      Object.hasOwn(data, "priorityOverride") &&
+      path.startsWith("booths/")
+    ) {
       const b = current.booths.find((row) => row.id === path.slice(7));
       action.data.expectedPriority = b?.priorityOverride ?? null;
     }
@@ -244,36 +311,23 @@ export function useTeamList({
     }
     return send(action);
   }
-  async function setShared(b, include) {
+  async function shareMany(booths, remove = false) {
     if (!target || !store) throw Error("请先连接队伍");
     const personal = await personalApi("team", "GET", undefined, event);
-    if (include === shared(b))
-      return include ? "已加入队伍列表" : "已移出队伍列表";
-    const remove = !include;
-    // A combined save and share must include the just-committed products.
-    const latest = personal.booths.find((v) => v.id === b.id) || b;
-    const payload = shareAction(latest, personal, remove);
-    if (remove && !cloud) {
-      for (const [source, id] of aliases)
-        if (id === b.id) payload.source = source;
-      delete payload.previous;
-    }
-    if (remove && cloud) {
-      const pending = (await store.list()).findLast(
-        (a) => a.path === "share" && a.data.source === b.id,
-      );
-      const saved = pending
-        ? pending.data
-        : JSON.parse((await store.read("follow:" + b.id)) || "null");
-      if (saved?.items) payload.previous = saved.items;
-    }
-    const result = await send(newAction("share", "POST", payload));
-    if (board) await board.get();
-    return result?.queued
-      ? "离线 · 更改待同步"
-      : remove
-        ? "已移出队伍列表"
-        : "已加入队伍列表";
+    return updateTeamShares(booths, personal, {
+      remove,
+      aliases,
+      cloudStore: cloud ? store : null,
+      shared,
+      send,
+      refresh: board?.get,
+      active: () =>
+        active.current?.store === store &&
+        active.current.targetId === target.id,
+    });
+  }
+  async function setShared(b, include) {
+    return shareMany([b], !include);
   }
   async function refresh() {
     if (busy || !store) return;
@@ -291,7 +345,7 @@ export function useTeamList({
       }
     }
   }
-  active.current = { store, refresh, busy };
+  active.current = { store, refresh, busy, targetId: target?.id };
   useEffect(() => {
     report("");
   }, [store]);
@@ -359,11 +413,7 @@ export function useTeamList({
       localStorage[eventKey("cmcomp.personalSync", event)] ===
         syncIdentity(event, root, auth);
     const initial = restoring && new Map(team.booths.map((b) => [b.id, b]));
-    const products = new Map();
-    for (const item of personal.items) {
-      if (!products.has(item.boothId)) products.set(item.boothId, []);
-      products.get(item.boothId).push(item);
-    }
+    const products = itemsByBooth(personal.items);
     for (const row of target.shares || []) {
       if (row.memberId !== target.me.id) continue;
       let saved = pending.has(row.source)
@@ -454,6 +504,7 @@ export function useTeamList({
     shared,
     sharedBooths,
     setShared,
+    shareMany,
     status,
     sheets,
     sheetWorking: !!store && sheetWorking === store,

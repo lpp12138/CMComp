@@ -542,7 +542,9 @@ function Reader({ booths, storageKey, ...props }) {
 
   return (
     <section className="menu-reader" aria-label="连续浏览品书">
+      {props.renderSelection?.(stories)}
       <div className="mr-bar">
+        {props.toolbar}
         {!props.renderProgress && (
           <>
             <div className="mr-progress">

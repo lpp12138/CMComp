@@ -102,6 +102,7 @@ import {
 } from "lucide-react";
 import { importCatalog, personalApi } from "./personal";
 import BatchItems from "./BatchItems";
+import { useGallerySelection } from "./GallerySelection.jsx";
 import MenuReader from "./MenuReader";
 import Venue from "./Venue";
 import { PrintMap } from "./PrintMap.jsx";
@@ -120,6 +121,10 @@ import "./next.css";
 import "./field.css";
 import { Circles, revealDirectoryFocus } from "./Circles.jsx";
 import { useRelease } from "./useRelease.js";
+import { AccountSettings, TripSettings } from "./WorkspaceSettings.jsx";
+import { ChatMemorySettings } from "./ChatMemory.jsx";
+import { BrowsingSettings } from "./BrowsingSettings.jsx";
+import { CirclePreferenceSettings } from "./Discovery.jsx";
 import { LocalSettings } from "./LocalSettings.jsx";
 import { useSettingsReturn } from "./useSettingsReturn.js";
 import { canExpand, findWords } from "./queryExpansion.js";
@@ -761,7 +766,28 @@ function App() {
   const invoke = useRef();
   const updates = useRelease();
   const [settingsTab, setSettingsTab] = useState("model");
+  const [settingsDay, setSettingsDay] = useState(day);
+  const mapDay = page === 4 ? settingsDay : day;
+  function changePrefs(next) {
+    setPrefs(next);
+    setPrefsUnsaved(!saveCirclePreferences(next));
+  }
+  function changeView(key, value, apply) {
+    try {
+      localStorage[key] = value;
+      apply();
+    } catch {
+      notify("显示设置未保存，请检查本机存储空间后重试。", "error");
+    }
+  }
+  function changeReading(next) {
+    changeView("cmcomp.reading", next ? "on" : "off", () => setReading(next));
+  }
+  function changeHideList(next) {
+    changeView("cmcomp.map.hideList", next ? "1" : "0", () => setHideList(next));
+  }
   function settingsPage() {
+    if (page !== 4) setSettingsDay(day);
     setSettingsTab(
       sessionStorage["cmcomp.googleSetup"] === "1" ? "connections" : "model",
     );
@@ -1125,7 +1151,7 @@ function App() {
     return [...counts].sort(([a], [b]) => halls.indexOf(a) - halls.indexOf(b));
   }, [todays]);
   const hasListFilters = !!(query || stars || hallFilter || quick || color);
-  const { list, mapRows, listTotal } = React.useMemo(() => {
+  const { list, mapRows, listTotal, library } = React.useMemo(() => {
     const matches = boothMatcher(query);
     const include = (b) =>
       (!hallFilter || b.hall === hallFilter) &&
@@ -1142,13 +1168,12 @@ function App() {
       (!color || b.color === color) &&
       (!stars || b.marked) &&
       matches(b);
-    let listTotal = 0;
-    const rows = todays.filter((v) => {
-      if (page === 1 && isLocal && !inLibrary(v, entries.has(v.id))) return false;
-      listTotal++;
-      return include(v);
-    });
-    if (page !== 0) return { list: rows, listTotal };
+    const library = page === 1 && isLocal
+      ? todays.filter((v) => inLibrary(v, entries.has(v.id)))
+      : todays;
+    let listTotal = library.length;
+    const rows = library.filter(include);
+    if (page !== 0) return { list: rows, listTotal, library };
     const mapRows = rows.concat(extra.filter(include));
     if (query) listTotal += extra.length;
     return { list: query ? mapRows : rows, mapRows, listTotal };
@@ -1164,6 +1189,22 @@ function App() {
     color,
     stars,
   ]);
+  const batch = useGallerySelection({
+    scope:
+      page === 1 && canShare
+        ? JSON.stringify([
+            t.id, t.event, day, linkedTeam.id, linkedTeam.me.id, git?.client.teamId,
+          ])
+        : null,
+    booths: library,
+    sharing: sharingList,
+    busy,
+    submit: (rows, remove, done) =>
+      run(async () => {
+        notify(await sharingList.shareMany(rows, remove));
+        done();
+      }),
+  });
   const venueBooths = React.useMemo(
     () => mapRows?.map(enrichBooth),
     [mapRows, entries, isLocal, sharingList.sharedBooths, seen],
@@ -2042,7 +2083,7 @@ function App() {
               aria-current={page === 4 ? "page" : undefined}
               title="本地设置"
               aria-label="本地设置"
-              onClick={settingsPage}
+              onClick={() => page !== 4 && settingsPage()}
             >
               <Settings size={18} />
               {updates.available && <i className="update-dot" title={tr("发现新版本")} />}
@@ -2165,6 +2206,44 @@ function App() {
             updates={updates}
             checkingTransport={checkingTransport}
             section={settingsTab}
+            memorySettings={
+              <ChatMemorySettings t={t} local={isLocal} viewGit={viewGit} base={options.base} />
+            }
+            accountSettings={
+              <AccountSettings
+                onCircle={() => open("Circle.ms")}
+                onTeam={() => isLocal ? open("组队服务") : viewGit ? manageGit() : open("我的队伍")}
+                onSheet={isLocal && git ? manageGit : null}
+                backend={backend}
+                linkTitle={linkTitle}
+                privateList={!git && !modal && privateList.available ? privateList : null}
+              />
+            }
+            catalogSettings={
+              <>
+                <BrowsingSettings
+                  reading={reading}
+                  setReading={changeReading}
+                  hideList={hideList}
+                  setHideList={changeHideList}
+                />
+                <CirclePreferenceSettings
+                  preferences={prefs}
+                  onPreferences={changePrefs}
+                  booths={t.booths}
+                  unsaved={prefsUnsaved}
+                />
+              </>
+            }
+            tripSettings={
+              <TripSettings
+                t={t}
+                local={isLocal}
+                day={settingsDay}
+                selectDay={setSettingsDay}
+                onMap={() => need("地图设置")}
+              />
+            }
             select={setSettingsTab}
             local={isLocal}
             t={t}
@@ -2483,10 +2562,7 @@ function App() {
                 change={criteriaChange}
                 prefs={prefs}
                 prefsUnsaved={prefsUnsaved}
-                setPrefs={(v) => {
-                  setPrefs(v);
-                  setPrefsUnsaved(!saveCirclePreferences(v));
-                }}
+                setPrefs={changePrefs}
                 onOpen={(v) => {
                   setDetailOrder({
                     ids: circles.map((row) => row.id),
@@ -2541,12 +2617,7 @@ function App() {
                         title={
                           hideList ? tr("展开摊位列表") : tr("收起摊位列表")
                         }
-                        onClick={() => {
-                          localStorage["cmcomp.map.hideList"] = hideList
-                            ? "0"
-                            : "1";
-                          setHideList(!hideList);
-                        }}
+                        onClick={() => changeHideList(!hideList)}
                       >
                         {hideList ? <PanelRightOpen /> : <PanelRightClose />}
                       </button>
@@ -2705,16 +2776,14 @@ function App() {
                         清除筛选
                       </button>
                     )}
+                    {batch?.start}
                     {page === 1 && (
                       <div className="reader-switch">
                         {["网格", "连续浏览"].map((label, i) => (
                           <button
                             key={tr(label)}
                             aria-pressed={reading === !!i}
-                            onClick={() => {
-                              setReading(!!i);
-                              localStorage["cmcomp.reading"] = i ? "on" : "off";
-                            }}
+                            onClick={() => changeReading(!!i)}
                           >
                             {tr(label)}
                           </button>
@@ -2723,6 +2792,7 @@ function App() {
                     )}
                     {page === 0 && viewGit && <small>按成员合并</small>}
                   </div>
+                  {(!reading || !list.length) && batch?.toolbar?.(list)}
                   {page === 1 && reading && list.length > 0 ? (
                     <MenuReader
                       key={t.id + ":" + day}
@@ -2732,7 +2802,8 @@ function App() {
                       onLocate={showOnMap}
                       onAdd={(v) => addItem(v.id)}
                       readOnly={viewGit}
-                      renderTeam={teamButton}
+                      renderTeam={batch?.choice || teamButton}
+                      renderSelection={batch?.toolbar}
                       onBrowse={browse}
                       onUpdated={isLocal && canBrowse ? load : null}
                     />
@@ -2759,7 +2830,8 @@ function App() {
                           >
                             <button
                               className="flat row"
-                              onClick={() => active(v.id)}
+                              disabled={!!batch?.toggle && busy}
+                              onClick={() => batch?.toggle ? batch.toggle(v) : active(v.id)}
                             >
                               <Art b={v} menu={page === 1} details={page === 1} />
                               <div className="grow">
@@ -2815,7 +2887,7 @@ function App() {
                                     )}
                                   </button>
                                 )}
-                                {teamButton(v)}
+                                {batch?.choice ? batch.choice(v) : teamButton(v)}
                               </div>
                             )}
                             {page === 0 && c109(t.event) && (
@@ -3164,10 +3236,11 @@ function App() {
                 booths={[b]}
                 event={t.event}
                 scan={scan}
-                apply={async (rows) => {
+                roster={ctx.t.booths}
+                apply={async (rows, menuGuard) => {
                   lock(true);
                   try {
-                    return await applyMenus(rows, ctx);
+                    return await applyMenus(rows, { ...ctx, menuGuard });
                   } finally {
                     lock(false);
                   }
@@ -3183,10 +3256,11 @@ function App() {
                 booths={page === 3 ? circles : page === 4 ? t.booths : list}
                 event={t.event}
                 scan={scan}
-                apply={async (rows) => {
+                roster={ctx.t.booths}
+                apply={async (rows, menuGuard) => {
                   lock(true);
                   try {
-                    return await applyMenus(rows, ctx);
+                    return await applyMenus(rows, { ...ctx, menuGuard });
                   } finally {
                     lock(false);
                   }
@@ -3902,7 +3976,7 @@ function App() {
               <>
                 <p>
                   {modal === "地图设置"
-                    ? "替换 Day " + day + " 的本地底图后，请核对各摊位的位置。"
+                    ? "替换 Day " + mapDay + " 的本地底图后，请核对各摊位的位置。"
                     : "图片仅保存在当前设备。队友可以通过共享的原帖和图片链接查看品书。"}
                 </p>
                 <label>
@@ -3915,7 +3989,7 @@ function App() {
                       if (file)
                         mutate(
                           modal === "地图设置"
-                            ? "map?day=" + day
+                            ? "map?day=" + mapDay
                             : "booths/" + b.id + "/image",
                           "POST",
                           file,
@@ -3923,12 +3997,12 @@ function App() {
                     }}
                   />
                 </label>
-                {modal === "地图设置" && t.maps?.[day] && (
+                {modal === "地图设置" && t.maps?.[mapDay] && (
                   <button
                     type="button"
                     onClick={() => {
                       if (confirm("移除当天底图？"))
-                        mutate("map?day=" + day, "DELETE");
+                        mutate("map?day=" + mapDay, "DELETE");
                     }}
                   >
                     恢复示意图

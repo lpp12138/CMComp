@@ -1,11 +1,13 @@
+import { officialAccount, menuConflict, menuText } from "./menuFinding.js";
+import { sharedAccounts } from "./mcpScan.js";
 import { publicImageURL } from "../agent/publicImage.js";
 import { desktop } from "./runtime.js";
 import { verifyPosts } from "../agent/menuSearch.js";
 import { agentRequest } from "./agent.js";
-import { socialLinks } from "./social.js";
+import { menuProfileLinks } from "./menuProfiles.js";
 import { profile } from "./browserScan.js";
 import { statusLink } from "../agent/xMenus.js";
-import { assessMenus, conflictingMenu, evidence } from "../agent/assess.js";
+import { assessMenus, evidence } from "../agent/assess.js";
 
 function cleanUrl(value) {
   const url = URL.parse(value);
@@ -276,7 +278,7 @@ export async function verifyMenuPost(
   if (ref.site === "x" && ref.handle !== "i" && post.author !== ref.handle)
     conflicts.push("链接账号与原帖作者不符");
   const handles = booth
-    ? socialLinks(booth).flatMap(({ href }) => {
+    ? menuProfileLinks(booth).flatMap(({ href }) => {
         const link = cleanUrl(href);
         const account = link && profile(href);
         const home = ref.site === "x" ? /^\/\w+\/?$/ : /^\/profile\/[^/]+\/?$/;
@@ -289,20 +291,31 @@ export async function verifyMenuPost(
     ? handles.some((h) => h === post.author || h === post.did)
     : null;
   if (authorMatch === false) conflicts.push("原帖作者与已知账号不符");
-  if (booth && conflictingMenu(post, booth))
+  if (booth && menuConflict(post, booth, t.event, false))
     conflicts.push("参展日期或摊位不符");
-  const editions = [...new Set(evidence(post).labels.map((n) => "C" + n))];
+  const caption = { ...post, text: menuText(post.text, t.event) };
+  const editions = [...new Set(evidence(caption).labels.map((n) => "C" + n))];
   if (t.event && editions.some((event) => event !== t.event))
     conflicts.push("涉及其他届次");
   const [row] = assessMenus(
     { booths: [booth || {}], event: t.event },
-    [{ candidates: [post] }],
+    // Publication is independent of the choice of attachment to save.
+    [{ candidates: [{ ...caption, images: caption.images.slice(0, 1) }] }],
     () => [ref.site, post.author],
   );
   const candidate = row.candidates[0];
+  const shared = authorMatch && sharedAccounts(t.booths);
+  const published =
+    !conflicts.length &&
+    authorMatch === true &&
+    candidate.confident &&
+    officialAccount(booth, ref.site, post.author, post.did) &&
+    !shared.has(ref.site + "/" + post.author) &&
+    !(post.did && shared.has(ref.site + "/" + post.did));
   return {
     ...base,
-    status: conflicts.length ? "conflict" : "review",
+    status: conflicts.length ? "conflict" : published ? "hit" : "review",
+    ...(published && { finding: "post" }),
     postVerified: true,
     ...post,
     text: post.text.slice(0, 1500),
@@ -312,6 +325,7 @@ export async function verifyMenuPost(
     conflicts,
     reason:
       conflicts.join("、") ||
+      (published && "已关联账号明确发布本届品书，未识别图中商品") ||
       (!candidate.confident
         ? candidate.reason
         : authorMatch !== true

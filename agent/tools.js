@@ -104,7 +104,7 @@ export const tools = [
     },
     ['id'],
   ),
-  tool('scan_menus', '按本地摊位 ID 查找品书候选，省略 ids 扫描全部星标。建议小批预览。confident 为唯一高置信候选，review 需核对原帖，empty 为未找到，incomplete 为未完成。仅用户明确要求更新时设 apply=true，自动补齐星标品书并保留已有图片。', {
+  tool('scan_menus', '按本地摊位 ID 查找品书候选，省略 ids 扫描全部星标。建议小批预览。预览 confident 表示已命中，分帖按社团合并。自动补齐仍需唯一高置信候选。review 需核对原帖，empty 为未找到，incomplete 为未完成。仅用户明确要求更新时设 apply=true，自动补齐星标品书并保留已有图片。', {
     ids: { type: 'array', minItems: 1, items: id, description: '来自 search_circles 的本地 ID，去重后按传入顺序返回' },
     mode: {
       type: 'string', enum: ['auto', 'reader', 'name', 'explore', 'tools'], default: 'auto',

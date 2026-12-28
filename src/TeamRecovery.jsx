@@ -142,9 +142,7 @@ function PurchaseConflicts({ privateList }) {
   );
 }
 
-export function CopyRecovery({ event, token, run, privateList }) {
-  const [copied, setCopied] = useState(false);
-  const [manual, setManual] = useState("");
+export function PersonalSyncSettings({ privateList }) {
   return (
     <>
       <label className="check">
@@ -177,6 +175,16 @@ export function CopyRecovery({ event, token, run, privateList }) {
         </button>
       )}
       {privateList.conflict && <PurchaseConflicts privateList={privateList} />}
+    </>
+  );
+}
+
+export function CopyRecovery({ event, token, run, privateList }) {
+  const [copied, setCopied] = useState(false);
+  const [manual, setManual] = useState("");
+  return (
+    <>
+      <PersonalSyncSettings privateList={privateList} />
       <button
         type="button"
         onClick={() =>

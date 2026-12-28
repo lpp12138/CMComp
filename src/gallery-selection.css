@@ -1,0 +1,118 @@
+.gallery-selection {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 10px clamp(10px, 2vw, 20px);
+  background: #f5f5ff;
+  border-block: 1px solid var(--line);
+  color: var(--blue);
+}
+.gallery-selection strong {
+  margin-right: auto;
+  font-variant-numeric: tabular-nums;
+}
+.gallery-selection small {
+  flex-basis: 100%;
+  color: #545972;
+  overflow-wrap: anywhere;
+}
+.gallery-selection button {
+  white-space: normal;
+  overflow-wrap: anywhere;
+  padding: 8px 10px;
+}
+.gallery-choice {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 40px;
+  width: 100%;
+  border-radius: 9px;
+  color: var(--blue);
+  background: #efefff;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.gallery-choice {
+  cursor: pointer;
+}
+.gallery-choice input {
+  width: 18px;
+  height: 18px;
+  margin: 0;
+  accent-color: var(--blue);
+}
+.gallery-choice[data-shared="true"] {
+  color: #347061;
+  background: #eaf7f2;
+  font-size: 12px;
+}
+.gallery :is(.entry, .mr-story):has(.gallery-choice input:checked) {
+  box-shadow: inset 0 0 0 2px var(--blue);
+  background: #f6f6ff;
+}
+.gallery-selection-tools {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: 1 1 21rem;
+  min-width: 0;
+}
+.gallery-selection-tools strong {
+  overflow-wrap: anywhere;
+}
+.gallery-selection-actions {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+  flex: 1 1 24rem;
+  min-width: 0;
+}
+.gallery-selection-actions button {
+  min-height: 42px;
+  padding-inline: 5px;
+  gap: 4px;
+  font-variant-numeric: tabular-nums;
+}
+.gallery-selection-actions .gallery-withdraw {
+  color: #a22b3b;
+  background: #fff5f6;
+  border-color: #e8b9c1;
+}
+.gallery-selection-actions button:disabled {
+  opacity: 0.5;
+}
+:root[data-theme="dark"] .gallery-selection-actions .gallery-withdraw {
+  background: #432732;
+  color: #ffbdc7;
+  border-color: #955764;
+}
+@media (min-height: 560px) {
+  .gallery > .panel:has(> .gallery-selection) {
+    overflow: clip;
+  }
+  .gallery > .panel > .gallery-selection {
+    position: sticky;
+    top: 0;
+    z-index: 3;
+  }
+}
+:root[data-theme="dark"]
+  .gallery
+  :is(
+    .gallery-choice,
+    .gallery-selection,
+    .entry:has(.gallery-choice input:checked),
+    .mr-story:has(.gallery-choice input:checked)
+  ) {
+  background: #2a2e4a;
+}
+:root[data-theme="dark"] .gallery-selection small {
+  color: #ced2e8;
+}
+:root[data-theme="dark"] .gallery-choice[data-shared="true"] {
+  color: #a6ead5;
+  background: #213c3c;
+}

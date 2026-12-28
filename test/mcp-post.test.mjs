@@ -65,11 +65,12 @@ test("post lookup requires an original link, no arbitrary hosts or unknown local
   assert.equal(calls.length, 0);
 });
 
-test("X syndication lookup validates the original but never confirms a menu", async (t) => {
+test("X confirms publication by the linked account without claiming to read the image", async (t) => {
   const calls = tweet(t);
   const result = await verifyMenuPost({ url, id: "a" }, ctx);
   assert.equal(calls.length, 2);
-  assert.equal(result.status, "review");
+  assert.equal(result.status, "hit");
+  assert.equal(result.finding, "post");
   assert.equal(result.authorMatch, true);
   assert.equal(result.postVerified, true);
   assert.equal(result.menuVerified, false);
@@ -81,6 +82,7 @@ test("X syndication lookup validates the original but never confirms a menu", as
     { url: "https://x.com/i/web/status/123" },
     ctx,
   );
+  assert.equal(noBooth.status, "review");
   assert.equal(noBooth.authorMatch, null);
   assert.equal(noBooth.author, "alice");
 });
@@ -141,8 +143,29 @@ test("Bluesky resolves identity and checks exact record, excluding quoted images
   };
   const result = await verifyMenuPost(input, ctx);
   assert.equal(result.authorMatch, true);
-  assert.equal(result.status, "review");
+  assert.equal(result.status, "hit");
+  assert.equal(result.finding, "post");
   assert.deepEqual(result.images, [img]);
   author = { did, handle: "bob.example" };
   assert.equal((await verifyMenuPost(input, ctx)).status, "unavailable");
+});
+
+test("multiple attachments prove publication but do not select an image or transfer a shared account", async (t) => {
+  tweet(t, {
+    photos: [{ url: image }, { url: "https://pbs.twimg.com/media/second.jpg" }],
+  });
+  const result = await verifyMenuPost({ url, id: "a" }, ctx);
+  assert.equal(result.status, "hit");
+  assert.equal(result.images.length, 2);
+  assert.equal(result.menuVerified, false);
+  for (const booths of [
+    [booth, { ...booth, id: "b", day: 2 }],
+    [{ ...booth, socialUrl: "", description: booth.socialUrl }],
+  ]) {
+    const row = await verifyMenuPost(
+      { url, id: "a" },
+      { t: { event: "C109", booths } },
+    );
+    assert.equal(row.status, "review");
+  }
 });

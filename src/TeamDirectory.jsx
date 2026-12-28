@@ -102,6 +102,29 @@ export function TeamDirectory({
   const filtered =
     groups[phase] ??
     matching.filter((b) => (b.progress || "pending") === phase);
+  const toolbar = rows.length > 0 && (
+    <div className="team-phases">
+      {["", "open", "queued"].map((id) => (
+        <button
+          key={id}
+          type="button"
+          aria-pressed={phase === id}
+          onClick={() => update({ phase: id })}
+        >
+          {tr(id ? phases[id] : "全部")} <span>{groups[id].length}</span>
+        </button>
+      ))}
+      <button
+        type="button"
+        aria-label="按优先级排序"
+        aria-pressed={byPriority}
+        onClick={() => update({ byPriority: !byPriority })}
+      >
+        <ArrowDownNarrowWide size={16} />
+        {tr("优先级")}
+      </button>
+    </div>
+  );
   return (
     <div className="team-list panel">
       <div className="team-filters">
@@ -176,31 +199,9 @@ export function TeamDirectory({
           </button>
         )}
       </div>
-      {rows.length > 0 && (
-        <div className="team-phases">
-          {["", "open", "queued"].map((id) => (
-            <button
-              key={id}
-              type="button"
-              aria-pressed={phase === id}
-              onClick={() => update({ phase: id })}
-            >
-              {tr(id ? phases[id] : "全部")} <span>{groups[id].length}</span>
-            </button>
-          ))}
-          <button
-            type="button"
-            aria-label="按优先级排序"
-            aria-pressed={byPriority}
-            onClick={() => update({ byPriority: !byPriority })}
-          >
-            <ArrowDownNarrowWide size={16} />
-            {tr("优先级")}
-          </button>
-        </div>
-      )}
       {filtered.length ? (
         <MenuReader
+          toolbar={toolbar}
           scope={"team:" + team.id + ":" + day}
           booths={filtered}
           onOpen={onOpen}
@@ -260,11 +261,14 @@ export function TeamDirectory({
           renderItems={renderItems}
         />
       ) : (
-        <p className="empty">
-          {rows.length
-            ? "没有匹配的摊位"
-            : "本日尚无共享摊位。添加摊位，或从个人品书库加入队伍列表。"}
-        </p>
+        <>
+          {toolbar}
+          <p className="empty">
+            {rows.length
+              ? "没有匹配的摊位"
+              : "本日尚无共享摊位。添加摊位，或从个人品书库加入队伍列表。"}
+          </p>
+        </>
       )}
     </div>
   );

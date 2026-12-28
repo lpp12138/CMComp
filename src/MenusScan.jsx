@@ -1,3 +1,6 @@
+import { menuFinding } from "./menuFinding.js";
+import { identity, sharedAccounts } from "./mcpScan.js";
+import { profile } from "./browserScan.js";
 import { menuScope } from "./menuSearch.js";
 import { usePreview } from "./ImagePreview.jsx";
 import { menuPatch, samePost } from "./menuDecision.js";
@@ -8,6 +11,18 @@ import { XConnection } from "./XConnection.jsx";
 import React, { useState, useRef, useEffect } from "react";
 import { ExternalLink, Sparkles, Settings2 } from "lucide-react";
 import "./scan.css";
+
+// An existing /i/status link can hide the handle of the matched post.
+function sharedPost(item, candidates, shared) {
+  return (
+    shared.has(profile(item.menuUrl)?.join("/")) ||
+    candidates?.some(
+      (p) =>
+        samePost(p.menuUrl, item.menuUrl) &&
+        shared.has(profile(p.menuUrl)?.join("/")),
+    )
+  );
+}
 
 const labels = {
   incomplete: "搜索未完成",
@@ -29,12 +44,20 @@ function Photo({ url, ...props }) {
   return <img ref={ref} src={src} {...props} />;
 }
 
-function Saved({ b, post }) {
+function Saved({ b, posts }) {
+  const extras = posts.flatMap((post) =>
+    post.images
+      .filter((url) => url !== b.imageUrl)
+      .map((url) => ({ url, post })),
+  );
+  const images = [b.imageUrl, ...extras.map((item) => item.url)].filter(
+    Boolean,
+  );
   const preview = usePreview();
   const src = useMenuImage(b.imageUrl);
   return (
     <div className="ms-post">
-      <a href={post.menuUrl} target="_blank" rel="noreferrer">
+      <a href={b.menuUrl} target="_blank" rel="noreferrer">
         {tr("查看原帖")} <ExternalLink size={14} />
       </a>
       {b.imageUrl ? (
@@ -52,7 +75,7 @@ function Saved({ b, post }) {
             className="preview-image"
             type="button"
             aria-label={tr("放大品书") + " · " + b.name}
-            onClick={() => preview(b, [b.imageUrl], 0, "品书原图")}
+            onClick={() => preview(b, images, 0, "品书原图")}
           >
             <img
               style={{ maxHeight: 320, objectFit: "contain" }}
@@ -64,11 +87,49 @@ function Saved({ b, post }) {
       ) : (
         <small>{tr("已关联原帖，暂未取得配图")}</small>
       )}
+      {extras.map(({ url, post }, i) => (
+        <div key={post.menuUrl + url}>
+          <a href={post.menuUrl} target="_blank" rel="noreferrer">
+            {tr("查看原帖")} <ExternalLink size={14} />
+          </a>
+          <button
+            className="preview-image"
+            type="button"
+            aria-label={
+              tr("放大品书") +
+              " · " +
+              b.name +
+              " " +
+              (i + Number(!!b.imageUrl) + 1)
+            }
+            onClick={() =>
+              preview(b, images, i + Number(!!b.imageUrl), "品书原图")
+            }
+          >
+            <Photo
+              url={url}
+              loading="lazy"
+              referrerPolicy="no-referrer"
+              style={{ maxHeight: 320, objectFit: "contain" }}
+              alt={b.name + " " + (i + Number(!!b.imageUrl) + 1)}
+            />
+          </button>
+        </div>
+      ))}
     </div>
   );
 }
 
-function Candidate({ post, b, save, busy, pendingItem, changePhoto }) {
+function Candidate({
+  post,
+  b,
+  save,
+  busy,
+  pendingItem,
+  changePhoto,
+  shared,
+  multiple,
+}) {
   const [localImage, setLocalImage] = useState(
     post.images.length === 1 || post.confident ? post.images[0] : "",
   );
@@ -83,6 +144,17 @@ function Candidate({ post, b, save, busy, pendingItem, changePhoto }) {
     else setLocalImage(url);
   }
   const [failed, setFailed] = useState([]);
+  const [checking, check] = useState("");
+  const choice = JSON.stringify([
+    b.id,
+    b.day,
+    b.hall,
+    b.space,
+    b.name,
+    post.menuUrl,
+    image,
+  ]);
+  const needsConfirmation = shared || multiple;
   const keep = uploaded(b.imageUrl);
   return (
     <div className="ms-post">
@@ -132,21 +204,44 @@ function Candidate({ post, b, save, busy, pendingItem, changePhoto }) {
         </div>
       )}
       {keep && <small>保留上传的品书图</small>}
+      {keep &&
+        post.images.map((src, i) => (
+          <a key={src} href={src} target="_blank" rel="noreferrer">
+            {tr("查看配图")} {i + 1}
+          </a>
+        ))}
+      {shared && <small>{tr("同一账号关联多个摊位")}</small>}
+      {needsConfirmation && checking === choice && (
+        <strong>
+          {b.name} · D{b.day} {b.hall} {b.space}
+        </strong>
+      )}
       <button
         type="button"
         disabled={busy}
-        onClick={() =>
-          save([
-            {
-              id: b.id,
-              menuUrl: post.menuUrl,
-              ...(!keep && image ? { imageUrl: image } : {}),
-            },
-          ])
-        }
+        onClick={() => {
+          if (needsConfirmation && checking !== choice) return check(choice);
+          check("");
+          save(
+            [
+              {
+                id: b.id,
+                menuUrl: post.menuUrl,
+                ...(!keep && image ? { imageUrl: image } : {}),
+              },
+            ],
+            { confirmed: shared && checking === choice },
+          );
+        }}
       >
-        {b.menuUrl && b.menuUrl !== post.menuUrl ? "替换原帖" : "关联原帖"}
-        {!keep && image ? "和所选配图" : ""}
+        {needsConfirmation && checking === choice ? (
+          tr("确认修改")
+        ) : (
+          <>
+            {b.menuUrl && b.menuUrl !== post.menuUrl ? "替换原帖" : "关联原帖"}
+            {!keep && image ? "和所选配图" : ""}
+          </>
+        )}
       </button>
     </div>
   );
@@ -156,6 +251,7 @@ export default function MenusScan({
   provider,
   model,
   booths,
+  roster = booths,
   event,
   scan,
   apply,
@@ -184,11 +280,21 @@ export default function MenusScan({
   const counts = {};
   for (const row of rows) counts[row.status] = (counts[row.status] || 0) + 1;
   const busy = !!phase;
+  const latestRoster = useRef(roster);
+  React.useLayoutEffect(() => {
+    latestRoster.current = roster;
+  }, [roster]);
+  const candidatesById = new Map(rows.map((r) => [r.id, r.candidates]));
+  const shared = React.useMemo(
+    () => (rows.length ? sharedAccounts(roster) : new Set()),
+    [rows, roster],
+  );
   const actionable = pending.filter((item) => {
     const b = byId.get(item.id);
     return (
       b &&
       !b.imageUrl &&
+      !sharedPost(item, candidatesById.get(item.id), shared) &&
       (!b.menuUrl || (item.imageUrl && samePost(b.menuUrl, item.menuUrl)))
     );
   });
@@ -203,7 +309,7 @@ export default function MenusScan({
       }),
     );
   }
-  const groups = { fill: [], saved: [], review: [], other: [] };
+  const groups = { fill: [], saved: [], hit: [], review: [], other: [] };
   for (const row of rows) {
     if (!byId.has(row.id)) continue;
     const b = byId.get(row.id);
@@ -213,8 +319,24 @@ export default function MenusScan({
       !available.has(row.id) &&
       (b.imageUrl || !linked.images.length)
     ) {
-      groups.saved.push({ ...row, candidates: [linked] });
+      groups.saved.push(row);
       continue;
+    }
+    if (row.status === "ready" && !available.has(row.id)) {
+      const candidates = row.candidates.map((post) => {
+        const finding = menuFinding(post, b, event, shared);
+        return finding
+          ? {
+              ...post,
+              finding,
+              reason: finding === "image" ? "模型命中" : "命中",
+            }
+          : post;
+      });
+      if (candidates.some((p) => p.finding)) {
+        groups.hit.push({ ...row, candidates });
+        continue;
+      }
     }
     groups[
       !row.candidates.length
@@ -228,11 +350,13 @@ export default function MenusScan({
     ? group
     : groups.fill.length
       ? "fill"
-      : groups.saved.length
-        ? "saved"
-        : groups.review.length
-          ? "review"
-          : "other";
+      : groups.hit.length
+        ? "hit"
+        : groups.saved.length
+          ? "saved"
+          : groups.review.length
+            ? "review"
+            : "other";
   function reset() {
     setRows([]);
     stage([]);
@@ -241,12 +365,23 @@ export default function MenusScan({
     fail("");
   }
 
-  async function save(batch, request = null) {
+  async function save(
+    batch,
+    { request = null, confirmed = false, sources = candidatesById } = {},
+  ) {
     if (controller.current !== request) return;
     setPhase("写入中…");
     fail("");
     try {
-      const count = await apply(batch);
+      // Build the ownership index once from the fresh team read, even if
+      // another client changed a different day after the preview.
+      const menuGuard = (current) => {
+        const owners = sharedAccounts(current);
+        return (item, booth) =>
+          identity(byId.get(item.id)) === identity(booth) &&
+          (confirmed || !sharedPost(item, sources.get(item.id), owners));
+      };
+      const count = await apply(batch, menuGuard);
       if (count) show("saved");
       say(count ? "已更新 " + count + " 个摊位。" : "未发生更改");
     } catch (err) {
@@ -293,15 +428,19 @@ export default function MenusScan({
           : row,
       );
       const batch = [];
+      const owners = sharedAccounts(latestRoster.current);
       for (const { id, candidates } of results) {
-        const b = byId.get(id);
-        const patch = menuPatch(b, candidates);
-        if (patch) batch.push(patch);
+        const patch = menuPatch(byId.get(id), candidates);
+        if (patch && !sharedPost(patch, candidates, owners)) batch.push(patch);
       }
       setRows(nextRows);
       stage(batch);
       show("");
-      if (auto && batch.length) await save(batch, request);
+      if (auto && batch.length)
+        await save(batch, {
+          request,
+          sources: new Map(results.map((r) => [r.id, r.candidates])),
+        });
       else
         say(
           auto
@@ -520,6 +659,7 @@ export default function MenusScan({
           {Object.entries({
             fill: "可补齐",
             ...(groups.saved.length ? { saved: "已关联" } : {}),
+            ...(groups.hit.length ? { hit: "命中" } : {}),
             review: "需核对",
             other: "其他摊位",
           }).map(([id, title]) => (
@@ -563,21 +703,25 @@ export default function MenusScan({
                 {tr(
                   active === "saved"
                     ? "已关联"
-                    : b.imageUrl
-                      ? "已有品书"
-                      : active === "fill"
-                        ? "可补齐"
-                        : "待核对",
+                    : active === "hit"
+                      ? "命中"
+                      : b.imageUrl
+                        ? "已有品书"
+                        : active === "fill"
+                          ? "可补齐"
+                          : "待核对",
                 )}
               </summary>
               {active === "saved" ? (
-                <Saved b={b} post={r.candidates[0]} />
+                <Saved b={b} posts={r.candidates} />
               ) : (
                 r.candidates.map((p) => (
                   <Candidate
                     key={p.menuUrl + (p.images[0] || "")}
                     b={b}
                     post={p}
+                    shared={sharedPost(p, r.candidates, shared)}
+                    multiple={r.candidates.length > 1 || p.images.length > 1}
                     pendingItem={pendingById.get(b.id)}
                     changePhoto={changePhoto}
                     busy={busy}

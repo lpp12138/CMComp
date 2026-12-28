@@ -38,7 +38,7 @@ function preview(name, base, description, required = []) {
 }
 
 export const tools = [
-  preview('preview_menus', 'scan_menus', '只读查找指定摊位的新品书。用 search_circles 返回的本地 ids，每次最多 10 个。查全部或一组收藏优先用 find_group_menus。未完成或未找到不能证明未发布。', ['ids']),
+  preview('preview_menus', 'scan_menus', '只读查找指定摊位的新品书。用 search_circles 返回的本地 ids，每次最多 10 个。查全部或一组收藏优先用 find_group_menus。state=confident 可直接报告，finding=post 为作者原帖，image 为视觉证据。未完成或未找到不能证明未发布。', ['ids']),
   preview('search_catalog', 'web_catalog', 'web_catalog 的只读查询。查本轮 Circle.ms 目录一屏，社团原名或作者单独传 query，省略 query 和 day 读取当前屏。webId 仅用于 get_catalog_profile。'),
   readTool('get_context', '查看当前工作区类型、届次和日期、可用能力、写权限与星标分布。无需传入密钥。', {
     includePreferences: {type:'boolean', description:'仅当用户要求按个人偏好推荐或查看偏好时，读取偏好关键词和排除词。不得直接转交外部搜索。'}

@@ -49,6 +49,12 @@ export function read(key, backup) {
     return backup;
   }
 }
+export function readWalkSettings(key) {
+  const saved = read(key + ".walk", emptyRoute);
+  return saved.mode === "accessible"
+    ? { ...emptyRoute, ...saved, mode: "short", accessible: true }
+    : { ...emptyRoute, ...saved };
+}
 export function mapBooths(booths, detail, todo) {
   const marked = new Map(),
     destinations = [],

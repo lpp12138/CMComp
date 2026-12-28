@@ -17,6 +17,8 @@ import {
   Brain,
   Database,
   Palette,
+  MapPin,
+  LayoutGrid,
   Search,
   ArrowLeft,
   Sparkles,
@@ -46,6 +48,8 @@ const sections = [
   ["connections", "服务连接", Plug],
   ["cache", "缓存", Database],
   ["display", "界面", Palette],
+  ["catalog", "浏览偏好", LayoutGrid],
+  ["trip", "地图与预算", MapPin],
   ["updates", "更新", RefreshCw],
 ];
 
@@ -137,6 +141,10 @@ function newKey() {
   ).join("");
 }
 export function LocalSettings({
+  memorySettings,
+  accountSettings,
+  catalogSettings,
+  tripSettings,
   updates,
   checkingTransport,
   section,
@@ -536,6 +544,12 @@ export function LocalSettings({
                 }
               </small>
             </section>
+            {memorySettings && (value.base || "") !== (options.base || "") && (
+              <small role="status">
+                {tr("接口地址尚未保存。下方仍是原服务的本地记忆。")}
+              </small>
+            )}
+            {memorySettings}
           </div>
           <div
             role="tabpanel"
@@ -646,6 +660,7 @@ export function LocalSettings({
             aria-labelledby="tab-connections"
             hidden={section !== "connections"}
           >
+            {section === "connections" && accountSettings}
             <section className="panel agent-box">
               <h3>
                 <RefreshCw />
@@ -820,6 +835,22 @@ export function LocalSettings({
               preference={preference}
               onLanguage={onLanguage}
             />
+          </div>
+          <div
+            role="tabpanel"
+            id="panel-catalog"
+            aria-labelledby="tab-catalog"
+            hidden={section !== "catalog"}
+          >
+            {section === "catalog" && catalogSettings}
+          </div>
+          <div
+            role="tabpanel"
+            id="panel-trip"
+            aria-labelledby="tab-trip"
+            hidden={section !== "trip"}
+          >
+            {section === "trip" && tripSettings}
           </div>
           <div
             role="tabpanel"
