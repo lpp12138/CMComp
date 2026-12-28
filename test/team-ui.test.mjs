@@ -191,7 +191,7 @@ test("手机邀请入队、跨成员推送、离线重连、同步个人需求�
   await click(guest, "个人版");
   const companyTab = button(guest.locator(".top .days"), "企业摊");
   await companyTab.tap();
-  await visible(guest, /Day 1.*本日尚未添加企业摊位/);
+  await visible(guest, "尚未添加企业摊位");
   assert.equal(await companyTab.getAttribute("aria-pressed"), "true");
   for (const day of [2, 1]) {
     await dates.nth(day - 1).tap();
@@ -200,6 +200,8 @@ test("手机邀请入队、跨成员推送、离线重连、同步个人需求�
       .filter({ hasText: "Day " + day })
       .waitFor();
     await companyTab.tap();
+    if (day === 1)
+      await visible(guest.locator(".company-grid"), "Demo Booth");
     await click(guest.locator(".top"), "添加摊位");
     const dialog = guest.locator("dialog[open]");
     await dialog.locator('[name="name"]').fill("Demo Booth");
@@ -208,6 +210,8 @@ test("手机邀请入队、跨成员推送、离线重连、同步个人需求�
     await visible(guest.locator(".company-grid"), "Demo Booth");
     await guest.locator('.company-grid a[href*=".pdf#page=10"]').waitFor();
   }
+  assert.equal(await guest.locator(".company-grid article").count(), 1);
+  assert.equal(await guest.locator(".company-filter small").innerText(), "1 个摊位");
   await guest.getByPlaceholder("企业名称或摊位号").fill("Demo Booth");
   async function addItem(name) {
     await guest.getByPlaceholder("物品名称").first().fill(name);
@@ -779,6 +783,16 @@ test("corporate tab reads the signed-in viewport, preserves personal stars and c
   await click(grid, "星标 Example 11");
   await button(grid, "取消星标 Example 11").waitFor();
   await visible(grid, "Example 12");
+  const days = page.locator(".top .days");
+  await days.getByRole("button", { name: /Day 2/ }).click();
+  await click(days, "企业摊");
+  await click(page.locator(".company-filter"), "星标");
+  await button(grid, "取消星标 Example 11").waitFor();
+  assert.equal(await grid.locator("article").count(), 1);
+  await click(grid, "添加物品");
+  assert.equal(await page.getByLabel("购买日期").inputValue(), "2");
+  await page.keyboard.press("Escape");
+  await click(page.locator(".company-filter"), "星标");
   login = true;
   await click(page.locator(".company-session"), "刷新");
   await visible(page, "登录 Circle.ms 后自动读取企业摊");
@@ -789,6 +803,7 @@ test("corporate tab reads the signed-in viewport, preserves personal stars and c
   await grid.locator(pin).waitFor();
   await grid.locator(".company-name").click();
   await page.locator("dialog[open]").locator(pin).waitFor();
+  assert.doesNotMatch(await page.locator("dialog[open] .detail").innerText(), /Day [123]/);
   await page.addInitScript(() => Object.defineProperty(navigator, "onLine", {value:false}));
   await page.goto(base);
   await click(page.locator(".top .days"), "企业摊");
@@ -841,11 +856,14 @@ test("corporate directory survives tab changes, delayed images and a timed-out r
   await click(days, "企业摊");
   await visible(grid, "Booth 127");
   assert.equal(await grid.locator("article").count(), 127);
+  assert.equal(await page.locator(".company-filter small").innerText(), "127 个摊位");
   await page.locator(".company-filter input").fill("Booth 127");
+  assert.equal(await page.locator(".company-filter small").innerText(), "1 个摊位");
   assert.equal(await grid.locator("article").count(), 1);
   await days.getByRole("button", { name: /Day 2/ }).click();
   await click(days, "企业摊");
   await visible(grid, "Booth 127");
+  assert.equal(await page.locator(".company-filter small").innerText(), "127 个摊位");
   resolve();
   await session.getByText(/127\/127/).waitFor();
   assert.equal(await grid.locator("article").count(), 127);

@@ -4,6 +4,7 @@ export { CompanyMapLink };
 import { locale, tr } from "./i18n";
 import React, { useState } from "react";
 import { MapPin, Star, ShoppingBag, Search } from "lucide-react";
+import { companyCards } from "./companies.js";
 import { boothMatcher, locate } from "./layout";
 import "./companies.css";
 
@@ -24,7 +25,14 @@ export function Companies({
   const [q, search] = useState(""),
     [area, hall] = useState(""),
     [marked, only] = useState(false);
-  const booths = rows.filter((b) => b.corporate || locate(b)?.corporate);
+  const booths = React.useMemo(
+    () =>
+      companyCards(
+        rows.filter((b) => b.corporate || locate(b)?.corporate),
+        day,
+      ),
+    [rows, day],
+  );
   const { status, progress, images, total, message } = feed?.frame || {};
   const login = !feed?.enabled || status === "login";
   const cache = feed?.cache;
@@ -33,16 +41,16 @@ export function Companies({
     status === "error" ||
     status === "timeout" ||
     (status === "ready" && images < total);
-  const hasHalls = booths.some((b) => b.hall);
+  const hasHalls = booths.some(({ booth }) => booth.hall);
   const matches = boothMatcher(q);
   const matched = booths
     .filter(
-      (b) =>
+      ({ booth: b }) =>
         (!hasHalls || !area || b.hall?.startsWith(area)) &&
         (!marked || b.marked) &&
         matches(b),
     )
-    .sort((a, b) => Number(a.space) - Number(b.space));
+    .sort((a, b) => Number(a.booth.space) - Number(b.booth.space));
   return (
     <section className="company-directory">
       {onHall && (
@@ -119,12 +127,8 @@ export function Companies({
         </a>
       </div>
       {!booths.length &&
-        (status === "ready" ||
-          status === "empty" ||
-          (feed && navigator.onLine === false)) && (
-          <p className="empty">
-            Day {day} · {tr("本日尚未添加企业摊位")}
-          </p>
+        (!feed || ["idle", "ready", "empty"].includes(status)) && (
+          <p className="empty">{tr("尚未添加企业摊位")}</p>
         )}
       {!!booths.length && (
         <div className="company-filter">
@@ -148,14 +152,11 @@ export function Companies({
             <Star size={16} />
             星标
           </button>
-          <small>
-            Day {day} · {matched.length}
-            {tr("个摊位")} · 10:30–{day === 3 ? "16" : "17"}:00
-          </small>
+          <small>{tr("{n} 个摊位").replace("{n}", matched.length)}</small>
         </div>
       )}
       <div className="company-grid">
-        {matched.map((b) => (
+        {matched.map(({ booth: b, purchase }) => (
           <article key={b.id} data-settings-id={b.id}>
             {(b.thumbnailUrl || b.imageUrl) && <Art b={b} standalone />}
             <button className="company-name" onClick={() => open(b.id)}>
@@ -175,7 +176,7 @@ export function Companies({
                 <CompanyMapLink b={b} />
               )}
               {!readOnly && (
-                <button title="添加物品" onClick={() => buy(b.id)}>
+                <button title="添加物品" onClick={() => buy(purchase)}>
                   <ShoppingBag size={16} />
                   添加物品
                 </button>

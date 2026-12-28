@@ -1824,6 +1824,12 @@ function App() {
   }
   const fromList = useRef(false);
   function addItem(id) {
+    if (page === 5 && b?.corporate && id === b.id && b.day !== day) {
+      // Details can show a saved star from a different purchase day.
+      const target = [...todays, ...extra].find((row) => row.corporate && sameCompany(row, b));
+      if (target) id = target.id;
+      else date(b.day);
+    }
     fromList.current = !modal && [0, 1, 6].includes(page);
     select(id);
     setEdit(null);
@@ -2798,12 +2804,12 @@ function App() {
                 }}
                 readOnly={!canBuy}
                 teamButton={teamButton}
-                rows={[...todays, ...extra]}
+                rows={[...t.booths, ...extra]}
                 day={day}
                 entries={entries}
                 open={active}
                 map={showOnMap}
-                buy={addItem}
+                buy={directoryBuy}
                 star={viewGit ? null : star}
               />
             ) : page === 3 ? (
@@ -3957,7 +3963,7 @@ function App() {
                       <small role="status">{tr("正在更新")}</small>
                     )}
                     <small>
-                      Day {b.day} · {b.hall} {b.space}
+                      {!b.corporate && `Day ${b.day} · `}{b.hall} {b.space}
                     </small>
                   </div>
                   {viewGit || b.mapOnly ? (

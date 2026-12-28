@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {
   companyById,
+  companyCards,
   displayCompany,
   missingCompanies,
   receiveCompanies,
@@ -78,4 +79,20 @@ test("a signed-in screen fills saved positions once across days without persisti
   assert.equal(saved[1].space, "999");
   assert.equal(saved[1].hall, "南3·4");
   assert.equal(saved[2].space, "1450");
+});
+
+test("one event-wide company card keeps the star and targets the selected purchase day", () => {
+  const first = { id: "a", boothId: "11", day: 1, marked: true };
+  const second = { id: "b", boothId: "11", day: 2 };
+  const manual = { id: "c", hall: "西3·4", space: "1101", day: 3 };
+  const other = { id: "d", hall: "南3·4", space: "1101", day: 2 };
+  assert.deepEqual(companyCards([second, first, manual, other], 2), [
+    { booth: first, purchase: second },
+    { booth: manual, purchase: manual },
+    { booth: other, purchase: other },
+  ]);
+  assert.equal(
+    companyCards([manual, { ...manual, hall: "西34", day: 1 }], 1).length,
+    1,
+  );
 });

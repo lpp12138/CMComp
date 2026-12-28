@@ -41,14 +41,38 @@ export function companyById(id) {
   return record;
 }
 
-function companyKey(b) {
+function companyKey(b, day = b.day) {
   if (!b.space) return b.id;
   const hall = String(b.hall)
     .normalize("NFKC")
     .replace(/[\s・·馆館]/g, "")
     .replace(/^([西南])[34]$/, "$134");
-  return b.day + "-" + hall + "-" + b.space;
+  return day + "-" + hall + "-" + b.space;
 }
+// One exhibitor card per event. Keep the actual daily records intact so
+// purchases can still target the selected day, even for a star on another day.
+export function companyCards(rows, day) {
+  const byDesk = new Map();
+  for (const row of rows) {
+    if (row.boothId && row.space)
+      byDesk.set(companyKey(row, ""), String(row.boothId));
+  }
+  const cards = new Map();
+  for (const row of rows) {
+    const desk = companyKey(row, "");
+    const id = row.boothId || byDesk.get(desk);
+    const key = id ? "ms-" + id : desk;
+    const card = cards.get(key);
+    if (!card) {
+      cards.set(key, { booth: row, purchase: row });
+      continue;
+    }
+    if (row.day === day) card.purchase = row;
+    if (row.marked && !card.booth.marked) card.booth = row;
+  }
+  return [...cards.values()];
+}
+
 export function sameCompany(a, b) {
   if (a.boothId || b.boothId) return a.boothId === b.boothId;
   return !!a.space && a.hall === b.hall && a.space === b.space;
