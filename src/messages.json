@@ -690,6 +690,8 @@
   "官网加载超时，请在目录窗口查看": ["Circle.ms timed out. Check the catalog window.","読み込みがタイムアウトしました。カタログ画面をご確認ください。","官網載入逾時，請在目錄視窗查看","공식 사이트 로딩 시간이 초과되었습니다. 카탈로그 창을 확인하세요"],
   "Circle.ms 已限流，请稍后再试": ["Circle.ms is limiting requests. Try again later.","Circle.ms のアクセス制限中です。しばらくしてからお試しください。","Circle.ms 已限流，請稍後再試","Circle.ms 요청 한도를 초과했습니다. 잠시 후 다시 시도하세요"],
   "请选择 1 至 18 的收藏色": ["Select a favorite color from 1 to 18.","お気に入りの色を 1～18 から選んでください。","請選擇 1 至 18 的收藏色","관심 서클 색상을 1~18 중에서 선택하세요"],
+  "Circle.ms 回读的收藏色不一致，未确认同步": ["The favorite color on Circle.ms differs. Sync is unconfirmed.","Circle.ms のお気に入りの色が一致しないため、同期を確認できませんでした。","Circle.ms 讀回的收藏色不一致，未確認同步","Circle.ms의 관심 서클 색상이 달라 동기화를 확인하지 못했습니다"],
+  "Circle.ms 回读的官网备注不一致，未确认同步": ["The note on Circle.ms differs. Sync is unconfirmed.","Circle.ms のメモが一致しないため、同期を確認できませんでした。","Circle.ms 讀回的官網備註不一致，未確認同步","Circle.ms의 메모가 달라 동기화를 확인하지 못했습니다"],
   "Circle.ms 回读结果与修改不一致，未确认同步": ["Circle.ms returned different values. Sync is unconfirmed.","Circle.ms の読み取り結果が異なるため、同期を確認できませんでした。","Circle.ms 讀取結果與修改不一致，未確認同步","Circle.ms에서 다시 읽은 결과가 변경 사항과 달라 동기화를 확인하지 못했습니다"],
   "已购买 {paid} / {total} 摊 · 已花": ["Purchased at {paid} of {total} booths · Spent","購入済み {paid} / {total} スペース · 支出","已購買 {paid} / {total} 攤 · 已花","구매 완료 {paid}/{total}개 부스 · 지출"],
   "当天暂无购买需求": ["Nothing to buy on this day.","この日の購入予定はありません。","當天暫無購買需求","해당 날짜의 구매 요청이 없습니다"],

@@ -105,6 +105,7 @@ export async function editor({ id, patch }) {
         : "";
     const value = { webId: id, marked: !!color, color, circleNote };
     if (previous === color && circleNote === note) return { value };
+    const settle = () => new Promise((resolve) => setTimeout(resolve, 600));
     if (previous !== color) {
       const icon = () =>
         visible(".favorite-color-icon.text-favorite" + (color || previous), p);
@@ -113,6 +114,13 @@ export async function editor({ id, patch }) {
       await until(() => current() === color);
     }
     if (color && note !== circleNote) {
+      // An optimistic heart can change before the color response redraws
+      // the memo. Give that edit its own settling interval before typing.
+      if (previous !== color) {
+        await settle();
+        if (current() !== color)
+          throw Error("Circle.ms 回读的收藏色不一致，未确认同步");
+      }
       p = await open();
       const memo = await until(() => visible("textarea", p));
       memo.focus();
@@ -122,12 +130,13 @@ export async function editor({ id, patch }) {
       ).set.call(memo, circleNote);
       memo.dispatchEvent(new Event("input", { bubbles: true }));
       memo.dispatchEvent(new Event("change", { bubbles: true }));
+      await Promise.resolve();
       memo.blur();
       button(p, /^(保存|更新|メモを保存)$/)?.click();
     }
     if (panel()) button(panel(), /^閉じる$/)?.click();
     // Allow debounced blur handlers to dispatch before closing the tab.
-    await new Promise((resolve) => setTimeout(resolve, 600));
+    await settle();
     return { value, changed: true };
   } catch (error) {
     return { error: error.message };

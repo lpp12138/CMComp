@@ -102,8 +102,20 @@ test("mobile app reads synthetic Circle pages, retains scroll and verifies favor
    </div>
    <div data-webcatalog-wcid="44"><div>2日目 西「え」18a</div><div>More</div></div>
    <section hidden class="menu-favorite-card-root"><textarea onblur="localStorage.memo=this.value"></textarea>
+    <i class="favorite-color-icon text-favorite4"></i>
     <button onclick="this.parentElement.hidden=true">閉じる</button>
-   </section><script>document.querySelector("textarea").value=localStorage.memo||"";</script>`;
+   </section><script>const memo=document.querySelector("textarea");
+    const heart=document.querySelector(".menu-favorite");
+    memo.value=localStorage.memo||"";
+    if(localStorage.color)heart.className="menu-favorite text-favorite"+localStorage.color;
+    document.querySelector("i").onclick=()=>{
+      const oldMemo=memo.value;
+      heart.className="menu-favorite text-favorite4";
+      setTimeout(()=>{
+        localStorage.color="4";
+        localStorage.memo=memo.value=oldMemo;
+      },150);
+    };</script>`;
   let signedIn = false;
   await context.route("**/*", (r) =>
     r.fulfill({
@@ -178,6 +190,10 @@ test("mobile app reads synthetic Circle pages, retains scroll and verifies favor
     calls.slice(-2).every((c) => c.slot === "work" && !c.show && !!c.url),
     true,
   );
+  // An optimistic heart can precede the response restoring the old memo.
+  const cleared = await run("favorite", { ...edit, color: 4, circleNote: "" });
+  assert.equal(cleared.color, 4);
+  assert.equal(cleared.circleNote, "");
   assert.equal((await run("resume")).status, "ready");
   assert.equal(await pages.list.evaluate(() => scrollY), scroll);
   assert.equal((await run("open")).status, "login");
@@ -232,6 +248,8 @@ test("native readback verifies the first lookup's identity and marked state for 
     { webId: "2" },
     { marked: false },
     { marked: undefined },
+    { color: 4 },
+    { circleNote: "old" },
   ]) {
     const calls = [];
     const plugin = {
@@ -253,7 +271,7 @@ test("native readback verifies the first lookup's identity and marked state for 
         plugin,
         reader,
       ),
-      /回读/,
+      mismatch.color ? /收藏色/ : mismatch.circleNote ? /官网备注/ : /回读/,
     );
     assert.equal(calls.length, 2);
     assert.equal(calls[1].webId, "1");

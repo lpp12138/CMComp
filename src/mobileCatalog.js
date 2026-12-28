@@ -193,11 +193,13 @@ export async function mobileCatalog(input, signal, plugin, reader) {
       });
       if (
         confirmed.webId !== value.webId ||
-        confirmed.marked !== value.marked ||
-        confirmed.color !== value.color ||
-        confirmed.circleNote !== value.circleNote
+        confirmed.marked !== value.marked
       )
         throw Error("Circle.ms 回读结果与修改不一致，未确认同步");
+      if (confirmed.color !== value.color)
+        throw Error("Circle.ms 回读的收藏色不一致，未确认同步");
+      if (confirmed.circleNote !== value.circleNote)
+        throw Error("Circle.ms 回读的官网备注不一致，未确认同步");
       check();
       return confirmed;
     }
