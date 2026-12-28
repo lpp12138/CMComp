@@ -37,30 +37,16 @@ const pages = [
 ];
 const files = new Map();
 const sidebar = [];
-const notices = {
-  ko: "다른 주제는 영어 가이드에서 확인하세요.",
-  "zh-CN":
-    "指南以公开网页版和 release-11 为准。标为「新版预览」的操作还未发布。",
-  "zh-TW":
-    "指南以公開網頁版和 release-11 為準。標示「新版預覽」的操作尚未發布。",
-  ja: "公開ウェブ版と release-11 を対象にしています。プレビューと記載した機能は未公開です。",
-  en: "This guide covers the public web app and release-11. Features marked as previews are not yet released.",
-};
 for (const lang of languages) {
   const folder = folders[lang];
   const dir = join(root, folder);
-  const topics = pages.filter(
-    (page) => lang !== "ko" || wikiUrl(page, lang) !== wikiUrl(page, "en"),
-  );
-  if (
-    readdirSync(dir).filter((f) => f.endsWith(".md")).length !== topics.length
-  )
+  if (readdirSync(dir).filter((f) => f.endsWith(".md")).length !== pages.length)
     throw Error("Page count mismatch in " + dir);
-  for (const page of topics) {
+  for (const page of pages) {
     const path = join(dir, page + ".md");
     files.set(path, { page, lang, url: wikiUrl(page, lang) });
   }
-  const links = topics.map((page) => {
+  const links = pages.map((page) => {
     const heading = readFileSync(join(dir, page + ".md"), "utf8")
       .split("\n")[0]
       .replace(/^# /, "");
@@ -78,15 +64,24 @@ function write(name, content) {
   if (out) writeFileSync(join(out, name + ".md"), content);
 }
 const maintenance = resolve(root, "../maintenance.md");
-const anchors = readFileSync(maintenance, "utf8")
-  .split("\n")
-  .filter((l) => l.startsWith("#"))
-  .map((l) => l.replace(/^#+ /, "").toLowerCase().replaceAll(" ", "-"));
+function hasHeading(path, anchor) {
+  return readFileSync(path, "utf8")
+    .split("\n")
+    .filter((line) => /^#{1,6} /.test(line))
+    .some(
+      (line) =>
+        line
+          .replace(/^#+ /, "")
+          .trim()
+          .toLowerCase()
+          .replace(/[^\p{L}\p{M}\p{N} _-]/gu, "")
+          .replaceAll(" ", "-") === decodeURIComponent(anchor),
+    );
+}
 for (const [path, { page, lang, url }] of files) {
   const dir = dirname(path);
   const source = readFileSync(path, "utf8");
   const nav = languages
-    .filter((id) => files.has(join(root, folders[id], page + ".md")))
     .map((id) =>
       id === lang
         ? "**" + languageNames[id] + "**"
@@ -97,16 +92,25 @@ for (const [path, { page, lang, url }] of files) {
     .replace(/\]\(([^)]+)\)/g, (match, href) => {
       if (href.startsWith("https://")) return match;
       const [file, anchor] = href.split("#");
-      const target = resolve(dir, file);
+      const target = file ? resolve(dir, file) : path;
       if (target === resolve(root, "../../README.md")) return "](" + repo + ")";
-      if (target === maintenance && anchors.includes(anchor))
+      const readme = "README." + (folders[lang] || lang) + ".md";
+      if (target === resolve(root, "../../" + readme) && existsSync(target))
+        return "](" + repo + "/blob/release/" + readme + ")";
+      if (target === maintenance && hasHeading(maintenance, anchor))
         return (
           "](" + repo + "/blob/release/docs/maintenance.md#" + anchor + ")"
         );
       const entry = files.get(target);
-      if (!entry || entry.lang !== lang || anchor)
+      if (
+        !entry ||
+        entry.lang !== lang ||
+        (anchor && !hasHeading(target, anchor))
+      )
         throw Error(path + " → " + href);
-      return "](" + entry.url + ")";
+      return file
+        ? "](" + entry.url + (anchor ? "#" + anchor : "") + ")"
+        : match;
     })
     .replace(/src="([^"]+)"/g, (_, src) => {
       const image = join(dir, src);
@@ -122,8 +126,7 @@ for (const [path, { page, lang, url }] of files) {
         '"'
       );
     });
-  const top = page === "Home" ? nav + "\n\n" + notices[lang] : nav;
-  body = body.replace(/^(# .+\n)/, "$1\n" + top + "\n");
+  body = body.replace(/^(# .+\n)/, "$1\n" + nav + "\n");
   write(url.split("/").pop(), body);
 }
 write(

@@ -1,51 +1,43 @@
 # Troubleshooting
 
-**Missing your data? Keep browser data and the app intact.** Check the device, app and event before restoring a backup over existing records.
+When a list looks empty, totals look off, or a connection fails, check the symptoms below before clearing browser data. Manual shopping lists and joining a team do not require Circle.ms or an AI model.
 
-## Yesterday's list disappeared
+[Your list looks missing](#your-list-looks-missing) · [Wrong event or active filters](#wrong-event-or-active-filters) · [Menu images versus circle cuts](#menu-images-versus-circle-cuts) · [Offline use and sync conflicts](#offline-use-and-sync-conflicts) · [Broken team invitation](#broken-team-invitation) · [Share to team failed](#share-to-team-failed) · [Partial purchase totals look wrong](#partial-purchase-totals-look-wrong) · [Missing CMComp menu in Google Sheets](#missing-cmcomp-menu-in-google-sheets) · [Model connection fails](#model-connection-fails)
 
-1. Return to the original phone, browser and URL. The standalone app and mobile web app keep separate lists. If a new home-screen icon opens an empty list, check the original browser too.
-2. Tap the gear at the top right and check **Event and display → Event**. Switch to Personal view, choose the correct day and clear searches and filters.
-3. Once you find your data, [export a personal backup](Offline.md). If the data was deleted, restore an existing backup.
+## Your list looks missing
 
-## Circles is empty or new circles are missing
+Do not clear site data first. Switch between **Personal** and **Team list**, then check the selected event and day. If you want a safety copy before making changes, open **Circle.ms → Backup or migrate personal data** and click **Export personal backup** (keys are never included). If filters are active, click **Clear filters** to bring hidden booths back. See [Getting Started](Getting-Started.md).
 
-On mobile, open **More → Circles**. Offline search covers only the records saved on this device. On first use, try adding a booth manually in **Menus**.
+## Wrong event or active filters
 
-For C109, [connect to Circle.ms](Catalog.md) in Personal view. Mobile browsers can't directly reuse a login from another page. Use the standalone mobile app or back up your personal library on a connected computer and restore it on your phone. For other events, check whether the catalog is open.
+In **Team list** or **Circles**, a search term, member, hall, progress status, or **Only starred** filter can hide booths. If you look for **星屑工房** (東1 ケ54a) on C109 Day 1 and see no matching booths, verify the event and day, then click **Clear filters**. Your booths appear right away.
 
-## The map shows only numbers, or menus are missing
+## Menu images versus circle cuts
 
-1. Check day and hall, clear map search and filters, enable **Booth thumbnail** in **Map layers** and zoom into individual booths.
-2. Tap the correct a or b half and confirm the circle name. Thumbnails identify a booth. Look in booth details or **Menus** for items and prices.
-3. Follow available social links to check the original post. For pictures missing only offline, see the [offline checklist](Offline.md). A circle may have a cut before publishing a menu.
+A **Circle cut** or **Circle thumbnail** comes from the catalog or **Import circle image pack** because official CSV files contain no images. A **Menu** is the booth price sheet added manually or found in the [Menu assistant](Assistant.md). Missing images right after a CSV import are expected. See [Catalog](Catalog.md).
 
-## My phone can't open an invite
+## Offline use and sync conflicts
 
-An address containing `127.0.0.1` or `localhost` points to your own phone. Check which method the lead chose.
+The hosted web app needs a network connection to open. Before entering the venue, save your list and images in **Offline pack**. If you see **Not enough device storage**, remove old scopes or click **Clear all offline images** and try again. If you edited a booth offline that a teammate deleted, reconnect to review the note and click **Delete this local record** to dismiss it. See [Offline](Offline.md).
 
-- **Google Sheets with Apps Script.** Open a copy of CMComp reachable from your phone, then **My team → Google Sheets → Apps Script**. Paste the complete invite in **Team connection link**, enter your nickname and tap **Add**.
-- **Team server.** Ask for a reachable server address and invitation code. Existing members moving devices should choose **Have a member identity? Recover across devices** to avoid a duplicate identity.
+## Broken team invitation
 
-## Friends can't see my requests
+Paste the full team connection link and make sure the invitation event matches your current event. Clear the invitation link before restoring your identity with a token. For a custom server, enter the address under **Advanced settings** in **Join team**. See [Team](Team.md).
 
-1. Check that both devices show the same team name and event under **My team**. Find the booth in your personal **Menus**. Tap **Add to team list** once to share all your requests there. If it already says **Remove from team list**, leave it alone.
-2. Ask a friend to open **Team list**, select the same day, clear the search and select **All members**, **All halls** and **All statuses**. The newer **Open** filter hides purchased booths.
-3. If sharing failed but the personal save succeeded, retry only sharing. Adding the items again would duplicate them. In Google Sheets teams, use **Pull full team table** in team management. Check editor, time and quantities before resolving conflicting edits.
-4. Matching items and quantities at the same booth confirm the sync. Your personal notes stay private.
+## Share to team failed
 
-## The amount looks wrong after a partial purchase
+When you click **Save and share with team**, items save to your personal list first. If sharing fails due to a drop in connection, do not add the items again. Open **Booth details** and click **Add to team list** to retry. You will see the booth appear in **Team list** once it succeeds.
 
-In **Shopping**, tap each pencil and check unit price and **Quantity bought so far**. A zero contributes nothing even if the booth is **Purchased**. Clear the field to follow the booth's status. See [Partial purchases and expenses](Shopping.md).
+## Partial purchase totals look wrong
 
-## The CMComp menu is missing from Google Sheets
+**Daily budget and settlement** uses **Quantity bought so far** first and falls back to whole-booth progress when that field is blank. For **星屑工房** (東1 ケ54a) with two new books at ¥500 each and one badge at ¥300 (¥1,300 total), open **Edit items** and set **Quantity bought so far** to 1 if you only bought one book. Spent totals update to ¥500 immediately. See [Shopping](Shopping.md).
 
-On a computer, open the lead's **copy of the template**, refresh and wait. If multiple signed-in accounts prevent the editor opening, retry in a window signed in only as the lead. Use the spreadsheet URL for editing, deployment URL for setup and invitation for joining. See the [team lead's link guide](Apps-Script.md).
+## Missing CMComp menu in Google Sheets
 
-Old copies keep their original script. After the lead [updates the script (Chinese)](../../maintenance.md#google-表格) and redeploys, choose **CMComp → Refresh summary** to convert older statuses. Keep the original spreadsheet. Copying a blank template leaves past data behind.
+After saving the script and deploying the web app in Apps Script, refresh the spreadsheet tab so the CMComp menu appears in the toolbar. Follow [Apps Script](Apps-Script.md) to finish initialization and copy the full link.
 
-## I can't open the web version offline
+## Model connection fails
 
-Opening the web version requires an internet connection. For offline access, [transfer your list to the standalone app](Offline.md) before leaving.
+Open **Settings** under **Model**, verify **API address**, **Model name**, and your key, then click **Test model connection**. A working setup shows a connected status. Direct browser requests require the endpoint to allow cross-origin access. Keys are not saved after closing the tab unless you enable remembering them on this device. See [Menu assistant](Assistant.md).
 
-[Guide home](Home.md) · [Assistant connection help](Assistant.md)
+[Back to Home](Home.md)

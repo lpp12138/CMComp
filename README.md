@@ -1,87 +1,49 @@
-# CMComp · A shopping companion for Comic Market
+# CMComp · Comic Market Shopping Companion
 
-**English** · [简体中文](README.zh-CN.md) · [繁體中文](README.zh-Hant.md) · [日本語](README.ja.md) · [한국어](README.ko.md)
+[简体中文](README.zh-CN.md) · **English** · [日本語](README.ja.md) · [繁體中文](README.zh-Hant.md) · [한국어](README.ko.md)
 
-Find circles’ menus on X and Bluesky, ask AI to read the prices, and split the shopping with friends. Before you go, print your booth map and shopping list together or save a searchable map for your phone.
+Organize booths, collect creator menus, coordinate team shopping, and export offline maps and lists in one place.
 
-[**Open the web app**](https://lpp12138.github.io/CMComp/) · [Download the app](https://github.com/lpp12138/CMComp/releases/latest) · [Quick start](docs/wiki/en/Getting-Started.md) · [Wiki](https://github.com/lpp12138/CMComp/wiki/Home-en) · [MCP setup guide](docs/wiki/en/MCP.md)
+[Open web](https://lpp12138.github.io/CMComp/) · [Get app](https://github.com/lpp12138/CMComp/releases/latest) · [Guide](docs/wiki/en/Home.md) · [MCP setup guide](docs/wiki/en/MCP.md)
 
-| What would you like to do? | Start here |
-| --- | --- |
-| [Find menus](#find-menus) | Check which Circle.ms favorites are still missing a menu. |
-| [Connect AI](#connect-ai) | Read menus and estimate costs with the built-in assistant, or connect Codex via MCP. |
-| [Shop as a team](#shop-as-a-team) | Invite friends, group requests by person, and see who’s in line. |
-| [Export maps and lists](#export-maps-and-lists) | Print on A4, save images, search an interactive map, or settle expenses with a CSV. |
+**Shopping on your own?** No login, AI, or Circle.ms account is needed. Select **Add your first booth**, enter **星屑工房** and **C109 · Day 1 · 東1 · ケ54a**, then choose **Save and add items**. Add two new books at ¥500 each and one badge at ¥300 to see the ¥1,300 total right away. See [Getting Started](docs/wiki/en/Getting-Started.md).
 
-**First time here?** You can add items manually and join a team in the web app without signing in to Circle.ms or setting up AI. The default event is **C109**. Select the day you’ll attend first.
+**Got an invite?** Open the team link from your lead, enter a unique **Team nickname**, and switch to the same event day to view shared requests without any login or AI setup. See [Team](docs/wiki/en/Team.md).
 
-## Find menus
+## Collect and Browse Menus
 
-A **circle cut** is the catalog thumbnail for a creator or group. A **menu** is the image they post showing new releases, merchandise, and prices. If you have a long list of favorites, you can limit your search to booths still missing a menu.
+- A menu is a creator's price image, distinct from a catalog cut.
+- Open **Menus** and select **Find menus on social media** to search across your signed-in X session and Bluesky, then choose **Preview only** to verify original posts before saving.
+- Use **Continuous browsing** with arrow keys and M to mark seen booths quickly. See [Catalog and Menus](docs/wiki/en/Catalog.md).
 
-1. **Choose booths.** In **Menus**, select **Refresh from Circle** to sync your favorites. You can also add a booth manually and enter the circle’s X or Bluesky profile URL.
-2. **Search in bulk.** Open **Find menus on social media**, check **Only starred** and **Missing menus only**, then select **Preview only**. Open the original posts to check the event, booth number, and images.
-3. **Build your list as you browse.** Switch to **Continuous browsing**. Use ← and → to move between booths and press M to mark a menu as read. Select **Add items** to enter several purchases at once. Next time, check **Only unread** to pick up where you left off.
+<img src="docs/images/en/menus.png" width="520" alt="Finding, previewing, and continuously browsing booth menus from social media">
 
-<p align="center">
-  <img src="docs/images/en/menus.png" width="520" alt="Menu search with a model connected and both filters selected to preview starred booths with missing menus">
-</p>
+## Optional AI Menu Assistant
 
-You can preview public Bluesky posts without a model. Searching X requires signing in. The hosted web app also needs the browser extension for X. To sync Circle.ms favorites on a phone, use the standalone app. You’ll need to sign the iPhone app yourself. [Choose a platform](docs/wiki/en/Getting-Started.md) · [Connect accounts and find menus](docs/wiki/en/Catalog.md)
+**Settings → Model** · API address / API Key / Model name
 
-## Connect AI
+- Ask natural questions such as what new books 星屑工房 sells, and the assistant checks your local list and public pages with built-in tools.
+- It asks before sending a full-size menu or editing your data, and you should never share your API key. Run **Test model connection** to verify setup. The full local version gives MCP clients read-only access by default. See [Assistant](docs/wiki/en/Assistant.md) and [Agent Guide](docs/agent.md).
 
-**Built-in Menu Assistant**
+<img src="docs/images/en/model.png" width="600" alt="Model interface settings with a passing connection test">
 
-Open **Settings → Model** and enter your provider’s API address and API key. Select **Fetch models** to choose a model or enter its ID manually. Select **Test model connection**, then **Save and open Menu Assistant**. The address and model ID below are examples.
+## Team Shopping on the Floor
 
-<p align="center">
-  <img src="docs/images/en/model.png" width="600" alt="Model settings with a sample API address and model ID and an empty API key field">
-</p>
+- Team leads can set up a shared sheet using the [Apps Script Guide](docs/wiki/en/Apps-Script.md).
+- Choosing **Save and share with team** syncs all of your requests at that booth, including the badge, so nothing gets missed.
+- Track queues and partial pickups on the floor, such as buying both new books while the badge is sold out. See [Shopping](docs/wiki/en/Shopping.md).
 
-| Try asking | What you’ll need |
-| --- | --- |
-| Read my first starred menu and list the items and prices. | Choose a model that can read images. Check the preview before confirming the upload. |
-| Group the items I still need by circle. How much cash should I bring in yen? | Enter unit prices, quantities requested, and quantities already purchased. |
-| Search Circle for Blue Archive circles on Day 2. | Connect to the Circle.ms catalog in your personal workspace. |
+<img src="docs/wiki/en/images/gas-team.png" width="460" alt="Shared booth requests and live queue progress for a team">
 
-AI can also **check multiple posts at once**. Return to **Find menus on social media**, preview the results, and select **Apply verified matches**. If your provider supports web search, you can also search by circle name. When names overlap, check the account and booth number.
+## Print Maps and Offline Prep
 
-The connection test checks basic chat only. To query your list, the model must support tool calling through a Chat Completions-compatible API. Your questions and query results go to the model provider you choose. [Assistant setup and examples](docs/wiki/en/Assistant.md)
+**Map → Print map** · **Shopping list → Export filtered list as CSV**
 
-**External AI clients**
+- Open the print view from the map to export print-ready PDF, PNG images, clickable **Interactive HTML**, or a filtered CSV list.
+- Because the hosted web app requires a network connection to open, export offline files before event day and keep a separate backup on another device. See [Offline and Backup](docs/wiki/en/Offline.md).
 
-In the full local version, open **Settings → Links → MCP tool connection**. Enable the connection, copy the configuration, and keep the window open. Access is read-only by default. [Connect Codex or another MCP client](docs/agent.md)
-
-## Shop as a team
-
-- **Team leaders** — Open **My team → Google Sheets → Apps Script**, follow the [setup walkthrough](docs/wiki/en/Apps-Script.md), and share the invite link. Each member gets a separate sheet. The summary sheet combines everyone’s requests automatically.
-- **Team members** — Open the invite link and choose a nickname unique to your team. No Google account is required. In **Menus**, selecting **Add to team list** shares **all your requests for that booth**. To ask for just one item, add it directly in **Team list**.
-- **At the venue** — Select **In line** when you join a queue so teammates know who’s waiting. If you only get part of the order, [record the quantity purchased for each item](docs/wiki/en/Shopping.md). Update those counts when you get the rest, then select **Purchased**. [Other ways to set up a team](docs/wiki/en/Team.md)
-
-<p align="center">
-  <img src="docs/wiki/en/images/gas-team.png" width="460" alt="Options to create or join a team, use Google Sheets, or share an encrypted spreadsheet through GitHub">
-</p>
-
-## Export maps and lists
-
-Open **Map → Print map** to combine map pages and shopping lists in one document. Choose **Text only** or **With thumbnails** for the list. Add a text box with your meeting time and location.
-
-<p align="center">
-  <img src="docs/images/en/export.png" width="900" alt="Print preview of East Halls 1–3 with Interactive HTML selected as the export format">
-</p>
-
-| Goal | Choose | Result |
-| --- | --- | --- |
-| Bring a paper map | Print or A4 PDF | The current page or the full set of maps and shopping lists |
-| Share maps in a group chat | PNG | One image for a single page or a ZIP archive for multiple pages |
-| Find a booth on your phone | Interactive HTML | A file you can zoom and search by booth or item |
-| Settle expenses | Shopping list → Export filtered list as CSV | Filtered rows showing who requested each item, unit price, quantities purchased and remaining, and amount spent |
-
-**Changing devices or moving from the web app to the standalone app?** Each stores its own personal library. Open **Circle.ms → Backup or migrate personal data → Export personal backup** to save a JSON file for each event. No sign-in is required. The backup includes your personal list, notes, and locally saved images. Model keys and team credentials stay out of the backup. [Restore a backup and check offline access](docs/wiki/en/Offline.md)
+<img src="docs/images/en/export.png" width="900" alt="Print map layout with PDF, PNG, and Interactive HTML export options">
 
 ---
 
-[Troubleshooting](docs/wiki/en/Troubleshooting.md) · [Development and deployment](docs/maintenance.md) · [MIT license](LICENSE)
-
-CMComp is an unofficial project. The [venue materials](docs/venue.md), [corporate exhibitor catalog](docs/corporate.md), and circle images belong to their respective rights holders.
+Need help? Check [Troubleshooting](docs/wiki/en/Troubleshooting.md) or [Development](docs/maintenance.md). This is an unofficial project released under the [MIT License](LICENSE). Third-party venue maps and exhibitor rights belong to the [venue](docs/venue.md) and [rights holders](docs/corporate.md).

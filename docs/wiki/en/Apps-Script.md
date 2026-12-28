@@ -1,106 +1,72 @@
-# Team lead walkthrough — one Google spreadsheet for everyone
+# Google Apps Script Team Lead Guide
 
-The lead sets up the team once on a computer with a Google account. **Make one copy for the whole team.** Each member gets a tab when they join. A summary tab combines orders by product. Members using CMComp can skip Google accounts, OAuth client IDs and Circle.ms sign-in.
+When your team uses Google Sheets, each member maintains their own personal tab while the summary sheet totals matching items and costs automatically. Open the hosted [CMComp web app](https://lpp12138.github.io/CMComp/) with an internet connection. Adding booths manually and joining a team require no Circle.ms account or AI. For other collaboration options, see [Team Collaboration](Team.md).
 
-Already have an invite? [Join and share requests](Team.md). This example uses a C109 team called 冬日小队 (Winter Team). Screenshots use sample data. Diagrams highlight the important controls. Use your own generated links throughout.
+[1. Open Team Service and Prepare the Sheet](#1-open-team-service-and-prepare-the-sheet) · [2. Deploy as a Web App](#2-deploy-as-a-web-app) · [3. Initialize and Tell the Three Links Apart](#3-initialize-and-tell-the-three-links-apart) · [4. Connect and Invite a Teammate](#4-connect-and-invite-a-teammate) · [5. Two-Person Order and Verifying Totals](#5-two-person-order-and-verifying-totals) · [6. Updating the Script Later](#6-updating-the-script-later)
 
-## 1. Open the team lead settings
+## 1. Open Team Service and Prepare the Sheet
 
-Open [CMComp on the web](https://lpp12138.github.io/CMComp/) on your computer and check that the event is C109. Tap **My team**, then **Google Sheets**.
+**My team → Google Sheets → Apps Script**
 
-<img src="images/gas-team.png" width="400" alt="Select Google Sheets below Create team and Join team">
+In CMComp, open "Team service" and select "Google Sheets".
 
-Choose **Apps Script**. Expand **First-time setup for team leads** at the bottom. Leave the link and nickname blank for now. If your app opens the connection form directly, expand the same section there.
+<img src="images/gas-team.png" width="400" alt="Google Sheets option inside the Team service menu">
 
-<img src="images/gas-setup.png" width="415" alt="Expand First-time setup for team leads and choose Copy Google Sheets template">
+Expand "First-time setup for team leads" and click "Copy Google Sheets template" to save a copy to your [Google account](https://drive.google.com/). The copy already includes the script. You can keep the spreadsheet private and never need to share it publicly.
 
-## 2. Copy the template into the lead's account
+<img src="images/gas-setup.png" width="415" alt="First-time setup for team leads with the template copy button">
 
-1. Choose **Copy Google Sheets template**. Check that you're signed in with the Google account you'll use to manage the team.
-2. Confirm the copy on Google's page. If you see a read-only preview, choose **File → Make a copy**.
-3. Open your own copy and rename it 冬日小队. Keep the spreadsheet private. Leave both CMComp and the spreadsheet open.
-4. In **your copy**, choose **Extensions → Apps Script**. The template includes the script. Go straight to step 3 when the editor opens.
+If you cannot copy the template, expand "Can’t copy the template? Install the script manually", click "Create a spreadsheet", open "Extensions → Apps Script", then click "Copy deployment script", replace the sample code, and save.
 
-<details>
-<summary>Missing the template button or unable to copy it?</summary>
+## 2. Deploy as a Web App
 
-Look for **Create a spreadsheet** under **First-time setup for team leads**. If the template button is present, first expand **Can’t copy the template? Install the script manually**.
+In your spreadsheet copy, open "Extensions → Apps Script" and choose "Deploy → New deployment → Web app".
 
-1. Create a blank spreadsheet and open **Extensions → Apps Script**.
-2. Return to CMComp and click **Copy deployment script**. If clipboard access fails, expand Code.gs and select and copy its contents.
-3. Replace the sample code in Code.gs in the **new blank project**, then save. Existing teams should follow the [upgrade instructions in Chinese](../../maintenance.md#google-表格) to preserve data.
+When deploying the web app, choose to execute as yourself and allow access to anyone, then review the permission prompts to finish Google authorization. Never try to bypass organization restrictions if a work or school account blocks public web apps, and switch to a personal Google account instead. Copy only the published web app URL ending in /exec rather than a /dev test URL or library URL, because teammates cannot connect through /dev links.
 
-</details>
+<img src="images/gas-deploy.png" width="560" alt="Apps Script web app deployment and access permission settings">
 
-## 3. Deploy and authorize
+Copy the resulting web app URL ending in `/exec`.
 
-At the top right of the Apps Script editor, choose **Deploy → New deployment**. Click the gear beside **Select type** and choose **Web app**.
+## 3. Initialize and Tell the Three Links Apart
 
-<img src="images/gas-deploy.png" width="560" alt="Web app settings with Execute as set to Me and Who has access set to Anyone">
+Return to your spreadsheet, reload the page, and open "CMComp → Set up and view connection". Paste the `/exec` URL when prompted.
 
-- **Execute as → Me.** The script accesses this spreadsheet for the team. Only the lead needs to authorize the deployment.
-- **Who has access → Anyone.** Choosing “Anyone with a Google account” would require members to sign in. This controls access to the web app. Leave spreadsheet sharing unchanged.
+<img src="images/gas-init.png" width="560" alt="CMComp menu in Google Sheets showing the setup option">
 
-Click **Deploy**. If prompted, select **Authorize access**, choose the account that copied the template, check the project and permissions and click **Allow**. If Google says it hasn't verified the app, check that the project belongs to the copy you just made. Review the code and permissions. Only if you trust that project, open **Advanced** and select it to continue. If organization policy blocks deployment or **Anyone** is missing, restart from step 2 with an account that permits it or [choose a different team setup](Team.md).
+The dialog displays your connection link. Keep these three links distinct.
 
-When deployment finishes, click **Copy** under **Web app → URL**. The address ends in `/exec`. The deployment ID, library URL and `/dev` test URL won't work here. If you closed the dialog, use **Deploy → Manage deployments** to find the URL again.
+- **Web app URL** — ends in `/exec` and is only pasted into the spreadsheet setup menu
+- **Team connection link** — generated by the spreadsheet menu, contains the team key, and is pasted into CMComp
+- **Team invite link** — copied from "Copy team invite link" after you connect, ready to send to teammates
 
-For details, see Google's [web app deployment guide](https://developers.google.com/apps-script/guides/web?hl=en) and [authorization instructions](https://developers.google.com/apps-script/guides/services/authorization?hl=en).
+<img src="images/gas-links.png" width="560" alt="Comparison of the web app URL, team connection link, and team invite link">
 
-## 4. Generate a team connection link in the spreadsheet
+Both the connection link and invite link contain the team key. Anyone with them can view and edit shared data, so send them only to teammates.
 
-Refresh the 冬日小队 spreadsheet and wait for **CMComp** in the top menu. Choose **Set up and view connection**, paste the `/exec` URL and click **OK**. If another authorization prompt appears, review and complete it, then open the same menu again.
+## 4. Connect and Invite a Teammate
 
-<img src="images/gas-init.png" width="530" alt="In the copy, choose Set up and view connection from CMComp and paste the web app URL ending in /exec">
+Back in CMComp, paste the link into "Team connection link". Enter a unique "Team nickname" (for example, Xiaoxia) and click "Add". Use the same nickname whenever you rejoin.
 
-In **CMComp · Team connection**, click the text box, select all and copy the **entire link including `#key=` and the key after it**. Look for the summary tab named **CMComp 总表**, even when your column headings are in English. Personal tabs appear as members join.
+<img src="images/gas-join.png" width="410" alt="Entering the team connection link and team nickname">
 
-The menu follows your Google account language. Look for “初始化并查看连接信息” in Simplified Chinese, “初期設定と接続情報” in Japanese or “初始化並查看連線資訊” in Traditional Chinese. The language at initial setup determines spreadsheet headers and status options. Each person can choose their own CMComp interface language.
+Once the status shows "Linked", click "Copy team invite link" and send it to your teammate Xiaolin. Xiaolin opens the link, enters "Xiaolin", and clicks "Add".
 
-<img src="images/gas-links.png" width="560" alt="Paste deployment URL into Sheets, keyed connection link into CMComp, and share the invite copied from CMComp with teammates">
+<img src="images/gas-invite.png" width="420" alt="Linked team management panel with the Copy team invite link button">
 
-## 5. Join as the team lead
+## 5. Two-Person Order and Verifying Totals
 
-Return to the CMComp window from step 1. Paste the complete link into **Team connection link**, enter 小夏 as the example nickname and tap **Add**.
+Suppose both members order from 星屑工房 (C109 Day 1, 東1 ケ54a).
 
-<img src="images/gas-join.png" width="410" alt="Enter the connection link with its key and nickname 小夏, then choose Add">
+- Xiaoxia manually adds 2 new books (¥500 each) and 1 badge (¥300) for a subtotal of ¥1,300, then clicks "Select and publish my table" and "Publish to personal page"
+- Xiaolin adds 1 of the same new book (¥500) and publishes to their own sheet
 
-Look for the green **Linked** badge, team name 冬日小队 and **CM·小夏**. Zero booths is normal for a new team. Return to the spreadsheet and check that your personal tab has appeared.
+Click "Pull full team table" and check the summary sheet in Google Sheets. You will see 3 new books (¥1,500: Xiaoxia × 2, Xiaolin × 1) and 1 badge (¥300: Xiaoxia × 1), totaling ¥1,800.
 
-## 6. Invite a teammate
+<img src="images/gas-summary.png" width="560" alt="Summary sheet showing combined totals for Xiaoxia and Xiaolin at 星屑工房">
 
-In the linked team panel, tap **Copy team invite link**. Send it privately to teammates. Anyone with the complete invite can read and edit team data. Keep it and screenshots containing the key out of public channels.
+## 6. Updating the Script Later
 
-<img src="images/gas-invite.png" width="420" alt="Check Linked and the personal tab, then copy the team invite. Below are controls to open the summary and pull the team table.">
+When a newer script is available, follow the [upgrade instructions](../../maintenance.md#google-表格) to update the code and deploy a new version. If the `/exec` URL changes, run "CMComp → Update web app URL" in the spreadsheet.
 
-1. Ask a friend to open the invite, check the event, enter 小林 and tap **Add**. CMComp clears the key from the address bar. To forward the invitation, use **Copy team invite link** again.
-2. If the link opened a browser but your friend prefers the app, choose the same event in the app and open **My team → Google Sheets**. Paste the **entire original invite** into **Team connection link**, enter the nickname and tap **Add**.
-3. Check the spreadsheet for both **CM·小夏** and **CM·小林**. **Use a different nickname for each person and reuse your own when changing devices.** Identical names share a tab. Choose 1–32 characters using letters, numbers, periods, underscores or hyphens.
-
-## 7. Try a two-person order before the event
-
-Choose the same day and booth. You can substitute your own items for the sample order.
-
-1. 小夏 opens the booth in **Menus → Purchase needs → Add items**. Enter two rows for **New book** (two at ¥500 each) and **Badge** (one at ¥300). Save, then choose **Add to team list**.
-2. 小林 opens the same booth in **Team list** and requests one book with the same name and ¥500 price. Include variants in product names so they're easy to tell apart.
-3. 小夏 opens the team panel, taps **Pull full team table**, then **Open Google Sheets · Real-time summary**. Check both personal tabs against the summary.
-
-<img src="images/gas-summary.png" width="560" alt="Two books and a badge for 小夏 plus one book for 小林. Summary shows three books and one badge, four items totaling ¥1,800.">
-
-**Expected result.** Two product rows, three books and one badge, **4 items totaling ¥1,800**. 小夏 has three items on one tab and 小林 has one on the other.
-
-Ask 小林 to set the booth to **In line**. After refreshing, 小夏 should see the nickname 小林 and the time of the change. For a [partial purchase](Shopping.md), record quantities by row. Mark the booth **Purchased** once everyone has everything.
-
-## Common questions
-
-**Can we edit directly in Sheets?** Give spreadsheet edit access individually to people who need it. Each editor should choose **CMComp → Set my editor name** and enter their team nickname. Change status in column H or progress notes in R on your own tab. Wait for the script to record the time in S and name in Z. Price or quantity changes alone leave the status time unchanged. Keep headers, IDs and tab names intact. The script updates the summary automatically.
-
-**Missing the CMComp menu?** Open your own copy in a desktop browser, refresh and wait. If several accounts are signed in, try a window signed in only as the lead. For manual installation, confirm that the script was saved in the project attached to this spreadsheet.
-
-**Can't join or prompted to sign in?** Recheck both deployment options in step 3. Copy the full link with its key again from the spreadsheet menu. Viewing connection details again reuses the existing key. A spreadsheet URL or plain `/exec` URL alone can't join a team.
-
-**Missing new data?** Check the team, event and day on both devices. Confirm the requests were shared. The foreground app checks roughly every minute. You can also use **Pull full team table**. Check rows and timestamps before adding anything again.
-
-**Do I need a new team when the script changes?** Back up the spreadsheet and script, then [update the bound script (Chinese)](../../maintenance.md#google-表格). Under **Deploy → Manage deployments**, select the existing deployment, click the pencil, choose a new version and deploy to keep the URL. If you created another deployment, use **CMComp → Update web app URL** in Sheets, enter the new `/exec` URL, reconnect and send fresh invites. Changing the URL keeps the existing key. Follow [Google's deployment instructions](https://developers.google.com/apps-script/concepts/deployments?hl=en) to archive unused deployments.
-
-[Team guide](Team.md) · [Purchases and expenses](Shopping.md) · [Guide home](Home.md)
+[Back to Home](Home.md)

@@ -1,29 +1,38 @@
-# Your first shopping list
+# Getting started
 
-[Open CMComp in your browser](https://lpp12138.github.io/CMComp/) to try this example. If someone has already sent you an invite, you can [join their team](Team.md) first.
+You can build a shopping plan in CMComp without logging in to Circle.ms or setting up AI. Adding booths manually, listing items, and joining a team all work right away.
 
-## Add one booth
+## Choose your platform
 
-1. Open **Menus**. Check for **C109** at the top left and select the day you plan to attend. Change events with the gear under **Settings → Event and display**. The same table may have a different circle on day 2.
-2. Tap **Add booth**. Try 星屑工房, Day 1, East 1, booth ケ54a. Leave the URL and notes blank. The circle and items in this example are fictional.
-3. Tap **Save**, open the circle in **Menus** and choose **Purchase needs → Add items**. If you see **Save and add items**, use it to skip reopening the booth.
-4. Enter **New book**, quantity **2**, unit price **500**. Tap **Add another row** and enter **Badge**, quantity **1**, unit price **300**. Enter the price of one item in yen.
-5. Check the bottom for **2 types, 3 items, ¥1,300 total**. Tap **Add all to list**. If there are two save options, choose **Save privately** for this exercise.
+To try CMComp right away, open the [hosted web app](https://lpp12138.github.io/CMComp/). You need an internet connection to open the page. Desktop Chrome and Edge can connect directly to Circle.ms through the browser extension, while Safari and mobile browsers do not support direct connection.
 
-<img src="images/batch.png" width="330" alt="Entry form with two books and one badge at the same booth, totaling ¥1,300">
+For offline access or a full desktop setup, download an app from the [releases page](https://github.com/lpp12138/CMComp/releases/latest). Windows works out of the box. The Mac DMG package requires the [local service](../../maintenance.md#用源码启动) to run. Mobile builds include an Android APK and an unsigned iOS package. Read the [offline guide](Offline.md) for setup details.
 
-Open **Shopping** for the same day. Look for one 星屑工房 entry with two rows, as in the example above. The pencil edits the quantity on that row. To remove the practice entry, open the circle and choose **Edit → Delete booth**. This also deletes its items.
+## Add your first booth and items
 
-## Which version should I use?
+CMComp opens on C109 by default. Click **Add your first booth** to create a practice entry.
 
-| Goal or device | Recommendation |
-|---|---|
-| Keep a list, join a team or shop for friends | Use the [web app](https://lpp12138.github.io/CMComp/). Opening the web version requires an internet connection. |
-| Sync favorites on Android | Download the [Android preview APK](https://github.com/lpp12138/CMComp/releases/latest/download/CMComp-Android-preview.apk) and open it to install. Check your backup before upgrading. |
-| Sync favorites on iPhone | You'll need to sign the unsigned IPA yourself. Alternatively, use the web app for teams, sync on a computer and [transfer your list](Offline.md). |
-| Windows 10 or 11, x64 | Run the [Windows installer](https://github.com/lpp12138/CMComp/releases/latest/download/CMComp-Windows-x64-Setup.exe), follow the prompts and launch from Start. |
-| macOS, Linux or other desktops | For the official catalog, try the [Chrome or Edge extension](Catalog.md). The [Apple silicon DMG](https://github.com/lpp12138/CMComp/releases/latest/download/CMComp-macOS-arm64.dmg) also needs a [local service (Chinese)](../../maintenance.md#用源码启动). |
+1. Enter `星屑工房` in **Circle name**.
+2. Select **Day 1** under **Date**.
+3. Use the separate **Exhibition hall** and **Booth number** fields to enter `東1` and `ケ54a`. For C109, the booth number automatically matches the hall on the map, and uppercase and lowercase letters are treated differently.
+4. Click **Save and add items** to open the batch entry form.
 
-Each browser and the standalone app keep separate personal data. Mobile browsers can't use a Circle.ms session from another page directly. Lists are separate for each event. C110 booth coordinates are still pending.
+<img src="images/batch.png" width="330" alt="Batch item entry form showing item name, quantity, price in yen, and total">
 
-[Multiple items](Shopping.md) · [Share with friends](Team.md) · [Guide home](Home.md)
+5. On the first row, enter a new book with **Quantity** `2` and **Price (yen)** `500`.
+6. Press Enter or click **Add another row**, then enter a badge with **Quantity** `1` and **Price (yen)** `300`.
+7. Check that **Total** shows `¥1,300`, then click **Add all to list**. If you are in a team and want to keep this entry personal, choose **Save privately** instead.
+
+Once saved, the booth and both product lines (three items in total) appear immediately in your Day 1 shopping list.
+
+## Remove the practice entry
+
+When you are done practicing, open `星屑工房`, click **Edit**, scroll to the bottom, and click **Delete booth** to confirm.
+
+Deleting a booth permanently removes the booth along with every purchase record linked to it.
+
+## Next steps
+
+Explore more [shopping list features](Shopping.md), set up [catalog sync](Catalog.md), or coordinate with friends using [team features](Team.md).
+
+[Back to Home](Home.md)
