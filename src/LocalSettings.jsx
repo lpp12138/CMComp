@@ -1,3 +1,5 @@
+import { MenuScanSettings } from "./MenuScanTimeout.jsx";
+import { MenuReaderSettings } from "./MenuReaderSettings.jsx";
 import { currentTag, releaseNumber, releasePage } from "./release.js";
 import { OfflinePack } from "./OfflinePack.jsx";
 import { CacheSettings } from "./CacheSettings.jsx";
@@ -7,6 +9,8 @@ import {
   expansionTimes,
   expansionTimeout,
 } from "../agent/expansion.js";
+import { SearchHistorySettings } from "./SearchHistorySettings.jsx";
+import { WebSearchSettings } from "./WebSearchSettings.jsx";
 import { ModelPicker } from "./ModelPicker.jsx";
 import { tr } from "./i18n.js";
 import { desktop, mobile, modelProxy } from "./runtime.js";
@@ -37,7 +41,7 @@ import { agentRequest } from "./agent.js";
 import { McpEndpoint } from "./McpEndpoint.jsx";
 import { McpCheck } from "./McpCheck.jsx";
 import { tools } from "../agent/mcpTools.js";
-import { modelBase, reasoningPolicy } from "../agent/model.js";
+import { chatURL, modelBase, reasoningPolicy } from "../agent/model.js";
 import { Preferences, LanguagePreference } from "./Preferences.jsx";
 import { GoogleOAuthSettings } from "./SheetsTeam.jsx";
 import "./settings.css";
@@ -143,8 +147,10 @@ function newKey() {
 export function LocalSettings({
   memorySettings,
   accountSettings,
+  socialSettings,
   catalogSettings,
   tripSettings,
+  extensionStatus,
   updates,
   checkingTransport,
   section,
@@ -181,6 +187,7 @@ export function LocalSettings({
   const baseInput = useRef(null);
   const bridgeInput = useRef(null);
   const modelInput = useRef(null);
+  const keyInput = useRef(null);
   const activeTest = useRef(null);
   useEffect(() => () => activeTest.current?.abort(), []);
   async function store(afterSave) {
@@ -245,6 +252,7 @@ export function LocalSettings({
   }
   const baseError = modelBaseError(value.base);
   const invalidBase = !!baseError;
+  const endpoint = value.base && !invalidBase ? chatURL(value.base) : null;
   const modelReady = !!value.base && !invalidBase && !!value.model;
   function loadInfo() {
     found(undefined);
@@ -467,6 +475,14 @@ export function LocalSettings({
                   }}
                 />
               </label>
+              {endpoint && (
+                <small>
+                  POST{" "}
+                  <code className="model-endpoint">
+                    {endpoint.origin + endpoint.pathname}
+                  </code>
+                </small>
+              )}
               {invalidBase && (
                 <small id="model-base-error" role="alert">
                   {tr(baseError)}
@@ -483,6 +499,7 @@ export function LocalSettings({
                   />
                 </label>
                 <Secret
+                  inputRef={keyInput}
                   label="API Key"
                   value={value.key}
                   placeholder="本机免密服务可留空"
@@ -505,6 +522,13 @@ export function LocalSettings({
                 </small>
               )}
               <ModelPicker value={value} set={set} invalidBase={invalidBase} />
+              {section === "model" && (
+                <WebSearchSettings
+                  value={value}
+                  set={set}
+                  invalidBase={invalidBase}
+                />
+              )}
               <Thinking value={value} set={set} />
               <button disabled={testing || !modelReady} onClick={test}>
                 <Plug />
@@ -557,6 +581,29 @@ export function LocalSettings({
             aria-labelledby="tab-search"
             hidden={section !== "search"}
           >
+            {section === "search" && (
+              <section className="panel agent-box">
+                <h3>
+                  <Search />
+                  {tr("联网搜索协议")}
+                </h3>
+                <WebSearchSettings
+                  value={value}
+                  set={set}
+                  invalidBase={invalidBase}
+                  inSearch
+                  onConfigure={(field) => {
+                    choose("model");
+                    const input = {
+                      base: baseInput,
+                      model: modelInput,
+                      key: keyInput,
+                    }[field];
+                    requestAnimationFrame(() => input.current?.focus());
+                  }}
+                />
+              </section>
+            )}
             <section className="panel agent-box">
               <h3>
                 <Search />
@@ -642,6 +689,7 @@ export function LocalSettings({
                   <ChevronRight />
                 </button>
               )}
+              {onScan && section === "search" && <MenuScanSettings />}
               {onScan && (
                 <button disabled={saving} onClick={() => store(onScan)}>
                   <Sparkles size={16} />
@@ -653,6 +701,7 @@ export function LocalSettings({
                 启动技能时会保存当前设置。自动关联仅补全可确定届次和来源的空白品书。
               </small>
             </section>
+            {section === "search" && <SearchHistorySettings />}
           </div>
           <div
             role="tabpanel"
@@ -666,16 +715,15 @@ export function LocalSettings({
                 <RefreshCw />
                 社交媒体
               </h3>
+              {socialSettings}
               {!mobile && (
                 <>
                   <small>
-                    {!globalThis.cmcompNativeLinks &&
-                      "已登录的 Chrome 可通过扩展读取社团原帖和配图。"}
                     {globalThis.cmcompNativeLinks
                       ? "使用「连接 X 网页」时，专用窗口会在登录成功后自动关闭。"
-                      : "在本站点击扩展图标，开启 X 和 Circle.ms 网页连接。"}
+                      : "已登录的 Chrome 可通过扩展读取社团原帖和配图。"}
                   </small>
-                  <XConnection />
+                  <XConnection extensionStatus={extensionStatus} />
                 </>
               )}
               <small>
@@ -843,6 +891,7 @@ export function LocalSettings({
             hidden={section !== "catalog"}
           >
             {section === "catalog" && catalogSettings}
+            {section === "catalog" && <MenuReaderSettings />}
           </div>
           <div
             role="tabpanel"
@@ -868,6 +917,11 @@ export function LocalSettings({
 
 function ReleaseSettings({
   auto,
+  days,
+  setDays,
+  online,
+  nextCheck,
+  storageError,
   toggle,
   check,
   latest,
@@ -885,13 +939,16 @@ function ReleaseSettings({
       <div>
         {tr("当前版本")} · {numbered ? currentTag : tr("未标记的构建")}
       </div>
+      {!numbered && (
+        <small>{tr("此构建没有版本标签，无法自动比较版本。")}</small>
+      )}
       {latest && (
         <div>
           {tr("最新发布")} · {latest}
           {checked > 0 && (
             <small>
               {" "}
-              · {tr("上次检查")} {new Date(checked).toLocaleString()}
+              · {tr("上次成功检查")} {new Date(checked).toLocaleString()}
             </small>
           )}
         </div>
@@ -901,23 +958,30 @@ function ReleaseSettings({
           ? tr("正在检查更新…")
           : status === "error"
             ? tr("检查更新失败，请稍后重试。")
-            : available
-              ? tr("发现新版本")
-              : numbered && latest
-                ? tr("暂无新版本")
-                : null}
+            : !latest
+              ? tr("尚未检查更新")
+              : available
+                ? tr("发现新版本")
+                : numbered && latest
+                  ? tr("暂无新版本")
+                  : null}
       </div>
       <button
         type="button"
         className="primary"
-        disabled={status === "checking"}
+        disabled={!online || status === "checking"}
         onClick={check}
       >
         <RefreshCw />
         {tr("检查更新")}
       </button>
+      {!online && (
+        <small role="status">{tr("当前离线，联网后再检查更新。")}</small>
+      )}
       <a
-        href={releasePage + (latest ? "/tag/" + latest : "")}
+        href={
+          releasePage + (latest && status !== "error" ? "/tag/" + latest : "")
+        }
         target="_blank"
         rel="noopener noreferrer"
       >
@@ -929,8 +993,33 @@ function ReleaseSettings({
           checked={auto}
           onChange={(e) => toggle(e.target.checked)}
         />
-        {tr("每天自动检查 GitHub 更新")}
+        {tr("自动检查 GitHub 更新")}
       </label>
+      {auto && (
+        <>
+          <label>
+            {tr("检查频率")}
+            <select
+              className="model-choice"
+              value={days}
+              onChange={(e) => setDays(Number(e.target.value))}
+            >
+              <option value={1}>{tr("每天")}</option>
+              <option value={7}>{tr("每周")}</option>
+            </select>
+          </label>
+          {online && status !== "checking" && nextCheck > Date.now() && (
+            <small>
+              {tr("下次自动检查")} · {new Date(nextCheck).toLocaleString()}
+            </small>
+          )}
+        </>
+      )}
+      {storageError && (
+        <small role="alert">
+          {tr("更新设置未能保存，仅在本次使用期间生效。")}
+        </small>
+      )}
       <small>{tr("仅在使用时检查，设置立即生效。不会自动下载或安装。")}</small>
     </section>
   );

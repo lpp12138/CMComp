@@ -11,3 +11,11 @@
 .browsing-settings [role="alert"] {
   grid-column: 1 / -1;
 }
+.browsing-settings .directory-behavior {
+  align-items: start;
+}
+.directory-behavior > div {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+}

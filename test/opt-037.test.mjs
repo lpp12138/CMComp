@@ -33,6 +33,8 @@ function directory(feedOverrides = {}, filter = {}, online = true) {
     localStorage: {},
     directoryInset: () => 0,
     DirectoryBookmarks: stub,
+    CatalogViewControls: stub,
+    useCatalogView: () => ({ size: "large", prCount: 3 }),
     useDirectoryPosition: () => ({ count: 40, shown: [] }),
     useState: React.useState,
     useRef: React.useRef,

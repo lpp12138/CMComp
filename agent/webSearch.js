@@ -45,10 +45,10 @@ export function searchProvider({ base, searchMode = "auto" } = {}) {
   if (["openai", "xai"].includes(searchMode)) return searchMode;
   if (searchMode === "auto") return providers[origin] || chinaProvider(origin);
 }
-export function supportsWebSearch(config = {}) {
+export function missingSearchSetting(config = {}) {
   const provider = searchProvider(config);
-  if (provider === "exa") return true;
-  if (!provider) return false;
+  if (provider === "exa") return null;
+  if (!provider) return "provider";
   if (
     !config.key?.trim() &&
     !(
@@ -58,11 +58,15 @@ export function supportsWebSearch(config = {}) {
       )
     )
   )
-    return false;
-  return (
-    ["ollama", "deepseek", "perplexity", "kimi", "glm"].includes(provider) ||
-    !!config.model?.trim()
-  );
+    return "key";
+  return ["ollama", "deepseek", "perplexity", "kimi", "glm"].includes(
+    provider,
+  ) || config.model?.trim()
+    ? null
+    : "model";
+}
+export function supportsWebSearch(config) {
+  return missingSearchSetting(config) === null;
 }
 async function directSearch(provider, { base, model, key, query }, signal) {
   const [path, body] = {

@@ -1,4 +1,5 @@
 import { activeEvent } from "./events.js";
+import { scopeKey as encodeScope, rangeError } from "./offlineScope.js";
 import {
   imageDatabase,
   packKeys,
@@ -142,6 +143,29 @@ export async function saveScope(
   return id;
 }
 
+// Older snapshots can have an arbitrary label instead of a canonical filter.
+// Never guess a selection from a localized label.
+function savedFilter(id) {
+  if (typeof id !== "string" || !id.startsWith("scope:")) return;
+  try {
+    const [, key] = JSON.parse(id.slice(6));
+    const [day, hall, block, from, to, query, starred, color] = JSON.parse(key);
+    const scope = {
+      day: String(day || ""),
+      hall,
+      block,
+      from: String(from || ""),
+      to: String(to || ""),
+      query,
+      starred,
+      color: String(color || ""),
+    };
+    if (!rangeError(scope) && encodeScope(scope) === key) return scope;
+  } catch {
+    // The snapshot is still usable, just omit the filter shortcut.
+  }
+}
+
 // Streaming the legacy store avoids retaining every saved range while
 // settings are open. Only the expanded range needs a copy of its booths.
 export async function loadScopeSummaries(t) {
@@ -153,7 +177,13 @@ export async function loadScopeSummaries(t) {
       const cursor = request.result;
       if (!cursor) return;
       const { id, label, booths, savedAt } = cursor.value;
-      summaries.push({ id, label, count: booths.length, savedAt });
+      summaries.push({
+        id,
+        label,
+        count: booths.length,
+        savedAt,
+        filter: savedFilter(id),
+      });
       cursor.continue();
     };
   });

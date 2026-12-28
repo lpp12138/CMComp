@@ -1,3 +1,4 @@
+import { MenuScanTimeout, useMenuScanTimeout } from "./MenuScanTimeout.jsx";
 import { menuFinding } from "./menuFinding.js";
 import { identity, sharedAccounts } from "./mcpScan.js";
 import { profile } from "./browserScan.js";
@@ -35,6 +36,37 @@ const labels = {
   empty: "近期未找到品书",
   ready: "有候选",
 };
+// A reader may ignore cancellation. Stop waiting and reject late progress
+// before a previous batch can reach automatic writes or replace a retry.
+async function searchBatch(request, seconds, scan, progress) {
+  const { signal } = request;
+  const expired = () =>
+    request.abort(new DOMException("timeout", "TimeoutError"));
+  const deadline = seconds && Date.now() + seconds * 1000;
+  const timer = seconds ? setTimeout(expired, seconds * 1000) : undefined;
+  let searching = true;
+  let stop;
+  const stopped = new Promise((_, reject) => {
+    stop = () => reject(signal.reason);
+    signal.addEventListener("abort", stop, { once: true });
+  });
+  try {
+    const rows = await Promise.race([
+      stopped,
+      scan((phase) => {
+        if (searching && !signal.aborted) progress(phase);
+      }),
+    ]);
+    if (deadline && Date.now() >= deadline) expired();
+    signal.throwIfAborted();
+    return rows;
+  } finally {
+    searching = false;
+    clearTimeout(timer);
+    signal.removeEventListener("abort", stop);
+  }
+}
+
 const uploaded = (url) =>
   /^(blob:|\/media\/|https?:\/\/(?!pbs\.twimg\.com\/)[^/]+\/media\/)/.test(url);
 
@@ -258,6 +290,7 @@ export default function MenusScan({
   onSettings,
   onClose,
 }) {
+  const timeout = useMenuScanTimeout();
   const [source, setSource] = useState("auto");
   const canSearch = provider && provider !== "reader";
   const online = canSearch && source !== "reader";
@@ -401,10 +434,16 @@ export default function MenusScan({
     say("");
     setPhase("正在寻找品书…");
     try {
-      const results = await scan(
-        target ? [target] : scope,
-        request.signal,
-        target ? "name" : online ? source : "reader",
+      const results = await searchBatch(
+        request,
+        timeout.seconds,
+        (progress) =>
+          scan(
+            target ? [target] : scope,
+            request.signal,
+            target ? "name" : online ? source : "reader",
+            progress,
+          ),
         setPhase,
       );
       request.signal.throwIfAborted();
@@ -448,7 +487,9 @@ export default function MenusScan({
             : "已完成预览，未写入。",
         );
     } catch (err) {
-      if (request.signal.aborted) say("已停止查找，可从缓存继续。");
+      if (request.signal.reason?.name === "TimeoutError")
+        fail("本批查找超时，未写入。请延长时间或缩小范围后重试。");
+      else if (request.signal.aborted) say("已停止查找，可从缓存继续。");
       else fail(err.name === "TimeoutError" ? "品书搜索超时" : err.message);
     } finally {
       controller.current = null;
@@ -531,6 +572,7 @@ export default function MenusScan({
           ))}
         </select>
       )}
+      <MenuScanTimeout timeout={timeout} disabled={busy} />
       {canSearch && (
         <div className="ms-groups">
           {Object.entries({
@@ -668,7 +710,16 @@ export default function MenusScan({
               type="button"
               aria-pressed={active === id}
               disabled={!groups[id].length}
-              onClick={() => show(id)}
+              onClick={(event) => {
+                show(id);
+                // Keep the selected group and its first preview visible on
+                // short screens so lazy image loading can start.
+                const groups = event?.currentTarget.parentElement;
+                if (groups)
+                  requestAnimationFrame(() => {
+                    if (groups.isConnected) groups.scrollIntoView({ block: "start" });
+                  });
+              }}
             >
               {tr(title)} <b>{groups[id].length}</b>
             </button>

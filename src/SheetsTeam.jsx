@@ -25,10 +25,12 @@ function authorize(client_id, native) {
 export function GoogleOAuthSettings({ onSave }) {
   const [saved, change] = useState(googleClientId);
   const [value, edit] = useState(saved);
-  const [invalid, warn] = useState(false);
+  const [result, report] = useState("");
+  const [copied, setCopy] = useState("");
   // The team dialog can also be opened over an already mounted settings page.
   const requested = !onSave && sessionStorage["cmcomp.googleSetup"] === "1";
   const [open, setOpen] = useState(requested);
+  const dirty = saved !== value;
   const panel = React.useRef(null);
   useEffect(() => {
     if (!requested) return;
@@ -42,51 +44,113 @@ export function GoogleOAuthSettings({ onSave }) {
       panel.current?.querySelector("input")?.focus({ preventScroll: true });
     });
   }, [requested, open]);
+  useEffect(() => {
+    if (copied !== "ok") return;
+    const reset = setTimeout(() => setCopy(""), 2500);
+    return () => clearTimeout(reset);
+  }, [copied]);
+  function draft(next) {
+    edit(next);
+    report("");
+  }
   function save() {
     const client = value.trim();
     if (client && !/^[\w-]+\.apps\.googleusercontent\.com$/i.test(client)) {
-      warn(true);
+      report("invalid");
       return;
     }
-    if (client) localStorage["cmcomp.client"] = client;
-    else localStorage.removeItem("cmcomp.client");
+    try {
+      if (client) localStorage["cmcomp.client"] = client;
+      else localStorage.removeItem("cmcomp.client");
+    } catch {
+      report("failed");
+      return;
+    }
     change(client);
     edit(client);
+    report(client ? "" : "cleared");
     onSave?.(client);
   }
+  async function copyOrigin() {
+    try {
+      await navigator.clipboard.writeText(location.origin);
+      setCopy("ok");
+    } catch {
+      setCopy("manual");
+    }
+  }
   return (
-    <details className="oauth-settings" ref={panel} open={open} onToggle={(e) => setOpen(e.currentTarget.open)}>
-      <summary>Google 表格 · 自用 OAuth</summary>
-      <div className="pref-options">
-        <label>
-          Google OAuth 客户端 ID
-          <input
-            autoComplete="off"
-            value={value}
-            onChange={(e) => {
-              edit(e.target.value);
-              warn(false);
-            }}
-            placeholder="….apps.googleusercontent.com"
-          />
-        </label>
-        <button type="button" disabled={saved === value} onClick={save}>
-          保存到本机
-        </button>
-      </div>
-      {invalid ? (
-        <p role="alert">
-          请输入以 .apps.googleusercontent.com 结尾的 Web 客户端 ID。
-        </p>
-      ) : saved && saved === value ? (
-        <p role="status">已保存在本机，连接 Google 表格时会自动使用。</p>
-      ) : null}
-      <small>
-        {
-          "启用 Google Sheets API，将下方地址添加到 Web 客户端的已授权 JavaScript 来源。只需填写公开的客户端 ID，留空保存可清除。"
-        }
-      </small>
-      <code>{location.origin}</code>
+    <details
+      className="oauth-settings"
+      ref={panel}
+      open={open}
+      onToggle={(e) => setOpen(e.currentTarget.open)}
+    >
+      <summary>
+        <span>Google 表格 · 自用 OAuth</span> ·{" "}
+        {dirty ? "尚未保存" : saved ? "已保存" : "未设置"}
+      </summary>
+      {open && (
+        <>
+          <small>
+            {
+              "启用 Google Sheets API，将下方地址添加到 Web 客户端的已授权 JavaScript 来源。只需填写公开的客户端 ID，留空保存可清除。"
+            }
+          </small>
+          <code>{location.origin}</code>
+          <div className="agent-buttons">
+            <button type="button" onClick={copyOrigin}>
+              复制 JavaScript 来源
+            </button>
+            {copied && (
+              <small role="status">
+                {copied === "ok" ? "已复制" : "请选中上方地址手动复制"}
+              </small>
+            )}
+          </div>
+          <small>
+            {
+              "使用弹窗登录，无需填写重定向 URI。安装原生宏还需启用 Apps Script API。"
+            }
+          </small>
+          <div className="pref-options">
+            <label>
+              Google OAuth 客户端 ID
+              <input
+                autoComplete="off"
+                spellCheck={false}
+                value={value}
+                aria-invalid={result === "invalid"}
+                onChange={(e) => draft(e.target.value)}
+                placeholder="….apps.googleusercontent.com"
+              />
+            </label>
+            {value && (
+              <button type="button" onClick={() => draft("")}>
+                清空客户端 ID
+              </button>
+            )}
+            <button type="button" disabled={!dirty} onClick={save}>
+              保存到本机
+            </button>
+          </div>
+          {result === "invalid" ? (
+            <p role="alert">
+              请输入以 .apps.googleusercontent.com 结尾的 Web 客户端 ID。
+            </p>
+          ) : result === "failed" ? (
+            <p role="alert">
+              客户端 ID 未保存，请检查本机存储权限和空间后重试。
+            </p>
+          ) : dirty ? (
+            <p role="status">请单独点击「保存到本机」应用 OAuth 更改。</p>
+          ) : saved ? (
+            <p role="status">已保存在本机，连接 Google 表格时会自动使用。</p>
+          ) : result === "cleared" ? (
+            <p role="status">已清除本机客户端 ID。</p>
+          ) : null}
+        </>
+      )}
     </details>
   );
 }
@@ -159,7 +223,9 @@ export function SheetsFields({ run, done, event = "C109", onSettings }) {
       const cached = pending.current?.identity === identity && pending.current;
       const confirmationKey = localKey + "." + key + ".confirmed";
       const approved =
-        confirm && cached ? cached.memberIdentity : localStorage[confirmationKey];
+        confirm && cached
+          ? cached.memberIdentity
+          : localStorage[confirmationKey];
       const mode =
         confirm && cached
           ? setup === "existing"
@@ -301,13 +367,15 @@ export function SheetsFields({ run, done, event = "C109", onSettings }) {
                           连接后，发布清单会覆盖此分页。若是队友的分页，请改用其他昵称。
                         </span>
                       </>
-                    ) : setup === "member"
-                      ? "表格格式正确，还没有你的分页。创建后会更新总表公式。"
-                      : setup === "macro"
-                        ? "表格格式正确。你选择了原生宏，安装后将连接队伍。"
-                        : setup === "missing"
-                          ? "这张表还没有本届队伍格式。请初始化总表和个人分页，已有购买记录会保留。"
-                          : "表格格式不匹配。请初始化以修复表头和汇总公式，已有购买记录会保留。"}
+                    ) : setup === "member" ? (
+                      "表格格式正确，还没有你的分页。创建后会更新总表公式。"
+                    ) : setup === "macro" ? (
+                      "表格格式正确。你选择了原生宏，安装后将连接队伍。"
+                    ) : setup === "missing" ? (
+                      "这张表还没有本届队伍格式。请初始化总表和个人分页，已有购买记录会保留。"
+                    ) : (
+                      "表格格式不匹配。请初始化以修复表头和汇总公式，已有购买记录会保留。"
+                    )}
                   </span>
                   <button
                     type="button"

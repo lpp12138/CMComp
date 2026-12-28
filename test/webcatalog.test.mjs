@@ -666,7 +666,61 @@ test(
   },
 );
 
-test("private directory reads every label in a batch, leaves lazy images alone and waits for an append", async () => {
+test("visible cuts release a partial batch promptly and allow a slow retry", async () => {
+  let now = 0;
+  const images = [0, 4000].map((ready) => ({
+    src: "https://webcatalog.circle.ms/Spa/CachedImage/" + ready,
+    loading: "lazy",
+    get complete() {
+      return now >= ready;
+    },
+    get naturalWidth() {
+      return this.complete ? 60 : 0;
+    },
+  }));
+  const cards = images.map((image, i) => ({
+    getClientRects: () => [{}],
+    getAttribute: () => String(i + 1),
+    querySelector: () => ({
+      textContent: "1日目 東「ア」16" + (i ? "b" : "a"),
+    }),
+    querySelectorAll: () => [image],
+  }));
+  const read = runInNewContext("(" + catalogPanel.toString() + ")", {
+    URL,
+    location: new URL("https://webcatalog.circle.ms/circle/list"),
+    getComputedStyle: () => ({ visibility: "visible" }),
+    Date: { now: () => now },
+    setTimeout(fn, ms) {
+      now += ms;
+      fn();
+    },
+    document: {
+      title: "C109",
+      querySelector: () => null,
+      querySelectorAll: (s) => (s === "[data-webcatalog-wcid]" ? cards : []),
+    },
+  });
+  const run = (visibleCuts) =>
+    read({
+      action: "mapCuts",
+      ...mapRequest({ day: 1, spaces: ["ア16"], visibleCuts }),
+    });
+  const partial = await run(true);
+  assert.deepEqual([...partial.targetIds], ["1", "2"]);
+  assert.ok(now >= 500 && now < 650);
+  assert.equal(images[1].loading, "eager");
+  assert.equal(images[1].complete, false);
+  now = -3000;
+  await run(true);
+  assert.ok(now >= -500 && now < -400);
+  now = 0;
+  await run(false);
+  assert.ok(now >= 4000 && now < 4100);
+  assert.equal(images[1].complete, true);
+});
+
+test("private directory reads every label without waiting for artwork and waits for an append", async () => {
   const url = "https://webcatalog.circle.ms/circle/list";
   const list = {
     scrollHeight: 12000,

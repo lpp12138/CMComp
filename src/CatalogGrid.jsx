@@ -2,7 +2,7 @@ import { usePreview } from "./ImagePreview.jsx";
 import { useMenuImage } from "./menuCache.js";
 import { tr, language } from "./i18n.js";
 import { activeEvent } from "./events.js";
-import React, { memo, useLayoutEffect, useMemo, useRef, useState } from "react";
+import React, { memo, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { ChevronDown, Heart, MapPin, ShoppingBag } from "lucide-react";
 import { swatches } from "./circle.js";
 import { locate } from "./layout.js";
@@ -32,7 +32,7 @@ function locationLabel(b, placement, language) {
   );
 }
 
-function Cut({ src, name, menu = false }) {
+function Cut({ src, menu = false }) {
   const ref = useRef(null);
   const poster = useMenuImage(src, ref, menu, { releaseDistant: true });
   const [loaded, setLoaded] = useState();
@@ -50,7 +50,7 @@ function Cut({ src, name, menu = false }) {
       onError={() => fail(true)}
     />
   ) : (
-    <span className="cg-fallback">{Array.from(name)[0]}</span>
+    <span className="cg-fallback cut-error">{tr("加载失败")}</span>
   );
 }
 
@@ -167,6 +167,7 @@ const Card = memo(function Card({
   );
   const double = doubleDesk(b);
   const color = b.marked && swatches[b.color];
+  const statusId = useId();
   return (
     <article
       data-cut-id={b.id}
@@ -180,17 +181,19 @@ const Card = memo(function Card({
         className="cg-open"
         aria-keyshortcuts={gridKeys}
         aria-label={space + " " + b.name}
+        aria-describedby={statusId}
         title={b.name}
         onClick={() => actions.current.onOpen(actions.current.rows[index])}
       >
         <span className="cg-images">
           {images.length ? (
             images.map((src, i) => (
-              <Cut key={i + src} src={src} name={b.name} menu={menu} />
+              <Cut key={i + src} src={src} menu={menu} />
             ))
           ) : (
             <span className="cg-fallback">{Array.from(b.name)[0]}</span>
           )}
+          <span className="directory-cut-status" id={statusId} />
         </span>
         <span className="cg-space">{space}</span>
         <span className="cg-name">{b.name}</span>

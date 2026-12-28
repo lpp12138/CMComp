@@ -44,14 +44,29 @@ final class DirectoryTests: NSObject, WKScriptMessageHandlerWithReply {
     }
 
     private var offline = false
+    private var firstCutReads = 0
     private var offsets: [Int] = []
     private var held: ((Any?, String?) -> Void)?
     private let list = "https://webcatalog.circle.ms/circle/list"
     func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage,
                                replyHandler: @escaping (Any?, String?) -> Void) {
         guard let request = message.body as? [String:Any],
-              let input = request["input"] as? [String:Any],
-              request["slot"] as? String == "list" else {
+              let input = request["input"] as? [String:Any] else {
+            replyHandler(["status":"idle", "rows":[]],nil)
+            return
+        }
+        if !offline, request["slot"] as? String == "work",
+           let target = input["target"] as? [String:Any],
+           let spaces = target["spaces"] as? [String], spaces.contains("ア01") {
+            // No cuts arrive through the list. Force a transient empty result
+            // before returning an image over the real WK message channel.
+            firstCutReads += 1
+            let pixel = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII="
+            let row: [String:Any] = ["webId":"1", "name":"WK 1", "day":1, "space":"ア01a", "images":[pixel]]
+            replyHandler(["status":"ready", "rows":firstCutReads == 1 ? [] : [row]],nil)
+            return
+        }
+        guard request["slot"] as? String == "list" else {
             replyHandler(["status":"idle", "rows":[]],nil)
             return
         }
@@ -80,7 +95,12 @@ final class DirectoryTests: NSObject, WKScriptMessageHandlerWithReply {
             config.websiteDataStore = store
             config.applicationNameForUserAgent = "CMCompMac/test"
             config.userContentController.addScriptMessageHandler(self, contentWorld:.page, name:"cmcompSession")
-            config.userContentController.addUserScript(WKUserScript(source: "window.cmcompNativeLinks=true",
+            // Detached WKWebViews report a hidden document. Simulate a reader
+            // in the foreground without displaying a window over the user.
+            config.userContentController.addUserScript(WKUserScript(source: """
+                window.cmcompNativeLinks=true;
+                Object.defineProperty(document, "hidden", {value:false, configurable:true});
+                """,
                 injectionTime:.atDocumentStart, forMainFrameOnly:true))
             let page = WKWebView(frame:NSRect(x:0,y:0,width:1200,height:800),configuration:config)
             page.load(URLRequest(url:Bridge.local))
@@ -123,6 +143,10 @@ final class DirectoryTests: NSObject, WKScriptMessageHandlerWithReply {
             }
             for n in (cold ? [200] : [100,200]) {
                 until("document.querySelectorAll('[data-web-id]').length === \(n)")
+                if n == 100 {
+                    until("document.querySelector('[data-web-id=\"1\"] .cg-images img')?.naturalWidth === 1")
+                    precondition(firstCutReads == 2)
+                }
                 precondition(evaluate("Array.from(document.querySelectorAll('[data-web-id]')).every((b,i)=>b.dataset.webId===String(i+1))"))
                 until("(()=>{let b=document.querySelector('.wc-end button:enabled');if(!b)return false;b.click();return true})()")
             }
@@ -137,6 +161,9 @@ final class DirectoryTests: NSObject, WKScriptMessageHandlerWithReply {
             })()
             """)
             precondition(evaluate("window.scrollTo(0,0); window.lastChecked = 0; true"))
+            if cold {
+                until("document.querySelector('[data-web-id=\"1\"] .cg-images img')?.naturalWidth === 1")
+            }
             until("""
             (() => {
               const cards = Array.from(document.querySelectorAll('.directory .cg-booth[data-web-id]'));

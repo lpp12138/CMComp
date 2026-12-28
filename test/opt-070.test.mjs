@@ -2,6 +2,9 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 import React from "react";
+import { profile } from "../src/browserScan.js";
+import { sharedAccounts, identity } from "../src/mcpScan.js";
+import { menuFinding } from "../src/menuFinding.js";
 import { transformWithOxc } from "vite";
 import { menuScope } from "../src/menuSearch.js";
 import { menuPatch, samePost } from "../src/menuDecision.js";
@@ -9,7 +12,7 @@ import { menuPatch, samePost } from "../src/menuDecision.js";
 // Exercise the real scan handlers with persistent hook slots and deferred scans.
 const source = readFileSync(new URL("../src/MenusScan.jsx", import.meta.url), "utf8");
 const { code } = await transformWithOxc(
-  source.slice(source.indexOf("const labels")).replace("export default ", ""),
+  source.slice(source.indexOf("function sharedPost")).replace("export default ", ""),
   "MenusScan.jsx", { jsx: { runtime: "classic" } },
 );
 function setup() {
@@ -23,7 +26,10 @@ function setup() {
     }];
   }
   const deps = {
-    React, menuScope, menuPatch, samePost, useState, useEffect() {},
+    MenuScanTimeout: () => null,
+    useMenuScanTimeout: () => ({seconds: 0}),
+    React: { ...React, useLayoutEffect: effect => effect(), useMemo: compute => compute() },
+    sharedAccounts, identity, profile, menuFinding, menuScope, menuPatch, samePost, useState, useEffect() {},
     useRef: current => useState({ current })[0], tr: x => x,
     Sparkles: "i", Settings2: "i", searchNames: {},
   };

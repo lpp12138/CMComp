@@ -17,7 +17,12 @@ export { mapRequest };
 // Executed on WebCatalog (also serialized for the extension). The map uses
 // a printed catalog index and a separate WCID -> grid rectangle index.
 // Keep the joined index only for the lifetime of the warm map page.
-export async function mapTiles({ day, spaces, tileSpaces = spaces }) {
+export async function mapTiles({
+  day,
+  spaces,
+  tileSpaces = spaces,
+  visibleCuts,
+}) {
   if (
     location.origin !== "https://webcatalog.circle.ms" ||
     document.querySelector(
@@ -78,14 +83,30 @@ export async function mapTiles({ day, spaces, tileSpaces = spaces }) {
   const tiles = new Map();
   const controller = new AbortController();
   let limited = false;
+  let retryAfter;
+  const waiting = [];
+  let active = 0;
   async function tile(path) {
-    const response = await fetch(path, { signal: controller.signal });
-    if (response.status === 429) {
-      limited = true;
-      controller.abort();
+    // Sparse search results can span dozens of unrelated map tiles.
+    // Keep their fetches and decodes bounded even on HTTP/2 connections.
+    if (visibleCuts && active >= 6)
+      await new Promise((resolve) => waiting.push(resolve));
+    else active++;
+    try {
+      if (controller.signal.aborted) throw Error("tile");
+      const response = await fetch(path, { signal: controller.signal });
+      if (response.status === 429) {
+        limited = true;
+        retryAfter ??= response.headers?.get?.("retry-after");
+        controller.abort();
+      }
+      if (!response.ok) throw Error("tile");
+      return await createImageBitmap(await response.blob());
+    } finally {
+      const next = waiting.shift();
+      if (next) next();
+      else active--;
     }
-    if (!response.ok) throw Error("tile");
-    return createImageBitmap(await response.blob());
   }
   try {
     let index = globalThis.cmcompMapIndex;
@@ -120,7 +141,12 @@ export async function mapTiles({ day, spaces, tileSpaces = spaces }) {
     const wanted = tileSpaces.flatMap(
       (code) => desks.get(day + "/" + code) || [],
     );
-    const timeout = setTimeout(() => controller.abort(), 5000);
+    // Publish completed previews promptly. Explicit map reads and retries
+    // retain the full window for a slow connection.
+    const timeout = setTimeout(
+      () => controller.abort(),
+      visibleCuts ? 2500 : 5000,
+    );
     try {
       const rows = (
         await Promise.all(
@@ -143,10 +169,17 @@ export async function mapTiles({ day, spaces, tileSpaces = spaces }) {
           }),
         )
       ).filter(Boolean);
-      if (limited) return { status: "limited", rows: [] };
+      if (limited)
+        return {
+          status: "limited",
+          rows: [],
+          ...(retryAfter != null ? { retryAfter } : {}),
+        };
       return rows.length ? { status: "ready", rows } : null;
     } finally {
       clearTimeout(timeout);
+      // A failed seam may settle a crop while its other pieces are queued.
+      if (active) controller.abort();
     }
   } catch {
     return null;
@@ -234,6 +267,7 @@ export function readCards({
   pageStart,
   focusId,
   targetIds,
+  passive,
 }) {
   const first = document.querySelector(selector);
   let container = first?.parentElement;
@@ -322,13 +356,15 @@ export function readCards({
     visibleIds.push(webId);
     cards.push({ card, webId });
   }
-  if (paged && focusId) {
-    const target = cards.find(({ webId }) => webId === focusId);
-    if (target) {
-      const rect = target.card.getBoundingClientRect();
-      if (rect.bottom <= y0 || rect.top >= y1)
-        target.card.scrollIntoView({ block: "center", behavior: "instant" });
-    }
+  const focus =
+    paged && !passive && focusId
+      ? cards.findIndex(({ webId }) => webId === focusId)
+      : -1;
+  if (focus >= 0) {
+    const target = cards[focus].card;
+    const rect = target.getBoundingClientRect();
+    if (rect.bottom <= y0 || rect.top >= y1)
+      target.scrollIntoView({ block: "center", behavior: "instant" });
   }
   // The official list may briefly reach its end before adding a new page.
   // Probe readiness without encoding the same cuts on every check.
@@ -351,6 +387,11 @@ export function readCards({
       container.querySelectorAll('[aria-busy="true"], [role="progressbar"]'),
     ).some((el) => el.getClientRects().length);
   let changed = 0;
+  // A hidden WebView may never trigger native lazy loading. Follow the
+  // reader's focus, not all 100 mounted cards, and never wait for a cut
+  // before returning the labels. A subsequent watch picks up the new URL.
+  const wakeStart = Math.max(0, focus - 8);
+  let wakeBudget = paged && !passive ? 24 : 0;
   return {
     total,
     visibleIds,
@@ -366,7 +407,7 @@ export function readCards({
         'a[href*="auth2.circle.ms/Account/Login"],input[type=password]',
       ),
     cards: cards
-      .map(({ card, webId }) => {
+      .map(({ card, webId }, index) => {
         if (changed >= limit) return null;
         const images = [],
           loaded = [];
@@ -386,12 +427,13 @@ export function readCards({
             : undefined;
         const urls = new Set();
         for (const img of card.querySelectorAll("img")) {
-          if (
-            !img.complete ||
-            !img.naturalWidth ||
-            (!targets && (!img.clientWidth || !img.clientHeight))
-          )
-            continue;
+          const wake =
+            !img.complete &&
+            img.loading === "lazy" &&
+            wakeBudget > 0 &&
+            index >= wakeStart &&
+            index < wakeStart + 20;
+          if (!wake && (!img.complete || !img.naturalWidth)) continue;
           const url = URL.parse(img.currentSrc || img.src);
           if (
             url?.origin !== location.origin ||
@@ -403,6 +445,12 @@ export function readCards({
             urls.has(url.href)
           )
             continue;
+          if (wake) {
+            wakeBudget--;
+            img.loading = "eager";
+            continue;
+          }
+          if (!targets && (!img.clientWidth || !img.clientHeight)) continue;
           urls.add(url.href);
           loaded.push(img);
           if (loaded.length === 2) break;
@@ -525,6 +573,7 @@ export async function catalogPanel({
   spaces,
   profileId,
   lookup,
+  visibleCuts,
 }) {
   const wait = (ms) => new Promise((r) => setTimeout(r, ms));
   const visible = (el) =>
@@ -806,12 +855,23 @@ export async function catalogPanel({
     const cuts = [...targets.values()].flatMap((card) => [
       ...card.querySelectorAll(cutSelector),
     ]);
-    if (cuts.length)
+    if (cuts.length) {
+      // A single stalled cut must not hold a whole screen for ten seconds.
+      // Once usable artwork arrives allow nearby images to finish too.
+      // A retry or an explicit map read still gets the full time budget.
+      let firstReady;
       await until(
-        () =>
-          cuts.every((img) => img.complete && !!(img.currentSrc || img.src)),
-        10000,
+        () => {
+          if (cuts.every((img) => img.complete && (img.currentSrc || img.src)))
+            return true;
+          if (!visibleCuts) return false;
+          if (cuts.some((img) => img.complete && img.naturalWidth))
+            firstReady ??= Date.now();
+          return firstReady != null && Date.now() - firstReady >= 500;
+        },
+        visibleCuts ? 2500 : 10000,
       );
+    }
     return { status: "ready", targetIds: [...targets.keys()] };
   }
   const exportButton = () =>
@@ -1138,8 +1198,11 @@ export function createWebCatalog(
   const blankLists = new WeakMap();
   function recordLimit(response) {
     if (response.status() !== 429) return;
+    cooldown(response.headers()["retry-after"]);
+  }
+  function cooldown(retryAfter) {
     limited = true;
-    const value = response.headers()["retry-after"]?.trim();
+    const value = retryAfter?.trim();
     if (value) {
       const until = /^\d+$/.test(value)
         ? now() + Number(value) * 1000
@@ -1169,7 +1232,7 @@ export function createWebCatalog(
           if (
             response.status() === 429 &&
             URL.parse(response.url())?.origin === origin &&
-            ["xhr", "fetch"].includes(response.request().resourceType())
+            ["xhr", "fetch", "image"].includes(response.request().resourceType())
           )
             recordLimit(response);
         });
@@ -1409,10 +1472,7 @@ export function createWebCatalog(
             }
             const result = await source.evaluate(mapTiles, target);
             signal?.throwIfAborted();
-            if (result?.status === "limited") {
-              limited = true;
-              if (!(next > now())) next = now() + 60000;
-            }
+            if (result?.status === "limited") cooldown(result.retryAfter);
             checkLimit();
             if (result?.rows.length) {
               keep = true;
@@ -1726,6 +1786,7 @@ export function createWebCatalog(
         await remember(chat ? last : page.url(), next, true);
         checkLimit();
       }
+      if (next > now()) opts.passive = true;
       const snapshot = await page.evaluate(readCards, opts);
       if (
         snapshot.login ||

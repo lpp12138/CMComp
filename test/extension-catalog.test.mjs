@@ -357,7 +357,7 @@ test("map tiles reuse a loaded official tab without navigating it or bypassing l
     url: () => origin + "/map",
     async evaluate(func, target) {
       reads.push([func.name, target.day, ...target.spaces]);
-      return { status, rows };
+      return { status, rows, retryAfter: "123" };
     },
   });
   const input = {
@@ -369,7 +369,9 @@ test("map tiles reuse a loaded official tab without navigating it or bypassing l
   assert.deepEqual((await run(input)).rows, rows);
   assert.deepEqual(reads, [["mapTiles", 3, "L19"]]);
   status = "limited";
-  await assert.rejects(run(input), /已限流/);
+  await assert.rejects(run(input), /已限流.*123 秒/);
+  await assert.rejects(run(input), /已限流.*123 秒/);
+  assert.equal(reads.length, 2);
   assert.equal(created.length, 0);
   assert.equal(tabs.size, 1);
 });

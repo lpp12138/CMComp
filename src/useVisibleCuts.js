@@ -1,5 +1,7 @@
 import { useEffect, useRef } from "react";
 import { fetchMapCuts } from "./circleSync.js";
+import { setCutState } from "./cutState.js";
+import { resolveSpace } from "./layout.js";
 import { hasCompleteCut } from "./mapCuts.js";
 
 export function missingVisibleCut(b) {
@@ -11,113 +13,236 @@ export function missingVisibleCut(b) {
   );
 }
 
-// An incomplete AB response can save its first image, triggering a reload
-// and a fresh observer. Share a short cooldown across the reader and grids.
+// Share deadlines with the reader, including across partial AB saves.
 const attempts = new Map();
-const retryDelays = [30000, 60000];
+const retryDelays = [1000, 3000, 8000];
+let limitedUntil = 0;
 const cutKey = (b) =>
   JSON.stringify([b.day, b.space, b.id || b.webId || b.sourceId]);
 
+function stopped(result) {
+  return (
+    ["login", "wrongEvent", "paused"].includes(result?.status) ||
+    /请.*登录/.test(result?.message || "")
+  );
+}
+
+function noteResult(pending, result, failed, isCurrent) {
+  const now = Date.now();
+  const message = result?.message || "";
+  const status = result?.status;
+  const limited =
+    status === "limited" || status === 429 || /限流|\b429\b/.test(message);
+  if (limited) {
+    const retry = String(
+      result?.retryAfter ?? message.match(/请在 (\d+) 秒后/)?.[1] ?? "",
+    );
+    const until = /^\d+$/.test(retry)
+      ? now + Number(retry) * 1000
+      : Date.parse(retry);
+    limitedUntil = Math.max(
+      limitedUntil,
+      Number.isFinite(until) && until > now ? until : now + 60000,
+    );
+  }
+  const stop = stopped(result);
+  const missing = result?.missingSpaces && new Set(result.missingSpaces);
+  for (const [key, row] of pending) {
+    if (isCurrent && !isCurrent(row)) continue;
+    const desk = missing && resolveSpace(row.space, row.day)?.code;
+    const invalid = missing && !desk;
+    const incomplete = missing
+      ? invalid || missing.has(desk)
+      : failed || result?.missing > 0 || (status && status !== "ready");
+    const previous = attempts.get(key)?.failures || 0;
+    // An exhausted card can start another cycle only on a fresh viewport read.
+    const failures = !incomplete
+      ? 0
+      : stop || invalid
+        ? retryDelays.length + 1
+        : previous > retryDelays.length
+          ? 1
+          : previous + 1;
+    const delay = retryDelays[failures - 1] ?? 30000;
+    attempts.delete(key);
+    attempts.set(key, {
+      until: limited ? limitedUntil : now + delay,
+      failures,
+      cutRetry:
+        failures > 0 &&
+        failures <= retryDelays.length &&
+        !limited &&
+        status !== "idle",
+    });
+  }
+  while (attempts.size > 1500) attempts.delete(attempts.keys().next().value);
+}
+
 export async function fetchVisibleCuts(rows, options, read = fetchMapCuts) {
   const now = Date.now();
+  if (now < limitedUntil) return { status: "limited" };
+  limitedUntil = 0;
   const pending = new Map();
+  let cutRetry = false;
   for (const b of rows) {
     if (!missingVisibleCut(b)) continue;
     const key = cutKey(b);
-    if (now < attempts.get(key)?.until) continue;
-    pending.set(key, b.space);
+    const attempt = attempts.get(key);
+    if (now < attempt?.until) continue;
+    if (attempt?.cutRetry) cutRetry = true;
+    pending.set(key, b);
   }
   if (!pending.size) return {};
-  let failed = true;
+  const targets = [...pending.values()];
   try {
     const result = await read({
       ...options,
-      day: rows[0].day,
-      spaces: [...new Set(pending.values())],
+      day: targets[0].day,
+      spaces: [...new Set(targets.map((b) => b.space))],
+      targets,
+      visibleCuts: true,
+      cutRetry,
     });
-    failed =
-      result?.missing > 0 || (result?.status && result.status !== "ready");
+    if (!options.signal?.aborted)
+      noteResult(pending, result, false, options.isCurrent);
     return result;
-  } finally {
-    if (!options.signal?.aborted) {
-      for (const key of pending.keys()) {
-        const previous = attempts.get(key)?.failures || 0;
-        // After exhaustion only a fresh viewport read can start another cycle.
-        const next = previous > retryDelays.length ? 1 : previous + 1;
-        const failures = failed ? next : 0;
-        const delay = retryDelays[failures - 1];
-        attempts.delete(key);
-        attempts.set(key, {
-          until: Date.now() + (delay ?? 30000),
-          failures,
-        });
-      }
-      while (attempts.size > 1500)
-        attempts.delete(attempts.keys().next().value);
-    }
+  } catch (error) {
+    if (!options.signal?.aborted)
+      noteResult(pending, error, true, options.isCurrent);
+    throw error;
   }
 }
 
-// The observer reads only the visible collection. Appending local search
-// results must not start a second catalog pagination loop.
-export function useVisibleCuts(enabled, booths, reload, scope) {
+const collection = (scope) =>
+  scope?.current || document.querySelector(".directory, .gallery .rows");
+
+// A successful block can update booths before the other blocks arrive.
+// Reconcile the mounted cards without cancelling the active request.
+export function useVisibleCuts(
+  enabled,
+  booths,
+  reload,
+  scope,
+  recentLookup = false,
+) {
   const latest = useRef(reload);
   latest.current = reload;
+  const session = useRef();
   useEffect(() => {
     if (!enabled || !globalThis.IntersectionObserver) return;
-    return observeVisibleCuts(booths, () => latest.current?.(), scope);
-  }, [enabled, booths, scope]);
+    const parent = collection(scope);
+    if (parent !== session.current?.parent) {
+      session.current?.();
+      session.current = parent
+        ? observeVisibleCuts(booths, (saved) => latest.current?.(saved), {
+            current: parent,
+            // The explicit placement lookup already requested these desks.
+            // Give a missing cut the same grace period as a first miss.
+            notBefore: recentLookup ? Date.now() + retryDelays[0] : 0,
+          })
+        : undefined;
+    } else session.current?.update(booths);
+  }, [enabled, booths, scope, recentLookup]);
+  useEffect(
+    () => () => {
+      session.current?.();
+      session.current = undefined;
+    },
+    [enabled, scope, recentLookup],
+  );
 }
 
 export function observeVisibleCuts(booths, reload, scope, read = fetchMapCuts) {
-  const missing = new Map();
-  for (const b of booths) if (missingVisibleCut(b)) missing.set(b.id, b);
-  if (!missing.size) return;
-  const observed = new WeakMap();
-  const visible = new Set();
+  const parent = collection(scope);
+  if (!parent) return;
+  const byId = new Map();
+  const observed = new Map();
+  const nearby = new Set();
   let timer,
+    retryTimer,
     active,
     dirty = false,
-    updated = false;
-  let disposed = false;
-  function nextRetry(row) {
-    if (!missingVisibleCut(row)) return;
-    const entry = attempts.get(cutKey(row));
-    if (entry?.failures && entry.failures <= retryDelays.length)
-      return entry.until;
+    disposed = false;
+
+  function isCurrent(row) {
+    for (const el of nearby) if (observed.get(el) === row.id) return true;
+    return false;
   }
+
+  function refresh(el) {
+    const row = byId.get(observed.get(el));
+    if (!row) return;
+    const attempt = attempts.get(cutKey(row));
+    const state =
+      limitedUntil > Date.now()
+        ? "limited"
+        : active?.ids.has(row.id)
+          ? "loading"
+          : attempt?.failures > retryDelays.length
+            ? "unavailable"
+            : attempt?.failures
+              ? "retry"
+              : "pending";
+    setCutState(el, state);
+  }
+
   function wakeForRetry() {
     if (disposed || active || timer != null || document.hidden) return;
     let due = Infinity;
-    for (const element of visible) {
-      const row = missing.get(element.dataset.cutId);
-      due = Math.min(due, nextRetry(row) ?? Infinity);
+    for (const element of nearby) {
+      refresh(element);
+      const row = byId.get(observed.get(element));
+      if (!missingVisibleCut(row)) continue;
+      const entry = attempts.get(cutKey(row));
+      if (entry?.failures && entry.failures <= retryDelays.length)
+        due = Math.min(due, entry.until);
     }
+    if (limitedUntil > Date.now()) due = limitedUntil;
     if (due !== Infinity)
-      timer = setTimeout(() => collect(true), Math.max(0, due - Date.now()));
+      retryTimer = setTimeout(
+        () => collect(true),
+        Math.min(2147483647, Math.max(0, due - Date.now())),
+      );
   }
+
   async function collect(retrying = false) {
-    timer = null;
+    timer = retryTimer = null;
     if (document.hidden || disposed) return;
-    const days = new Map();
+    const firstReads = new Map();
+    const retries = new Map();
+    const ordered = [];
     let overlaps = false;
-    for (const element of visible) {
+    for (const element of nearby) {
       if (!element.isConnected) {
-        visible.delete(element);
-        observed.delete(element);
-        observer.unobserve(element);
+        drop(element);
         continue;
       }
-      const row = missing.get(element.dataset.cutId);
-      if (!row || (retrying && nextRetry(row) == null)) continue;
+      const row = byId.get(observed.get(element));
+      if (!missingVisibleCut(row)) continue;
       if (active?.ids.has(row.id)) overlaps = true;
-      if (!days.has(row.day)) days.set(row.day, []);
-      days.get(row.day).push(row);
+      const entry = attempts.get(cutKey(row));
+      if (
+        entry?.until > Date.now() ||
+        (retrying &&
+          entry &&
+          (!entry.failures || entry.failures > retryDelays.length))
+      )
+        continue;
+      // One expanded observer keeps nearby reads alive. Prioritize actual
+      // viewport cards, then the closest prefetch candidates on either side.
+      const rect = element.getBoundingClientRect?.();
+      const distance = rect
+        ? Math.max(0, -rect.bottom, rect.top - innerHeight)
+        : 0;
+      ordered.push({ row, distance, retry: !!entry?.cutRetry });
     }
-    // Keep an overlapping batch, but don't make a new viewport wait for
-    // offscreen desks. Some transports settle well after cancellation.
     if (active) {
-      if (overlaps) {
+      // Only a slow retry yields to a newly visible first read. Normal
+      // requests can finish while their cards stay inside the prefetch halo.
+      const urgent =
+        active.retry &&
+        ordered.some(({ distance, retry }) => !distance && !retry);
+      if (overlaps && !urgent) {
         dirty = true;
         return;
       }
@@ -125,76 +250,117 @@ export function observeVisibleCuts(booths, reload, scope, read = fetchMapCuts) {
     }
     dirty = false;
     const ctrl = new AbortController();
-
+    // Do not turn an entire screen into slow per-block repairs just
+    // because a single desk is due for another attempt.
+    for (const { row, retry } of ordered.sort(
+      (a, b) => a.distance - b.distance,
+    )) {
+      const days = retry ? retries : firstReads;
+      if (!days.has(row.day)) days.set(row.day, { rows: [], retry });
+      days.get(row.day).rows.push(row);
+    }
+    const batches = [...firstReads.values(), ...retries.values()];
+    let failure;
     try {
-      for (const rows of days.values()) {
-        active = { ctrl, ids: new Set(rows.map((row) => row.id)) };
+      while (batches.length) {
+        const { rows, retry } = batches.shift();
+        active = {
+          ctrl,
+          ids: new Set(rows.map((row) => row.id)),
+          retry,
+        };
+        nearby.forEach(refresh);
         const result = await fetchVisibleCuts(
           rows,
           {
             signal: ctrl.signal,
-            onBatch: () => {
-              if (!ctrl.signal.aborted) updated = true;
+            isCurrent,
+            onBatch: (saved) => {
+              // A viewport move may cancel the network read during the
+              // IndexedDB commit. Still publish a committed patch in this view.
+              if (!disposed && (!ctrl.signal.aborted || saved))
+                return reload(saved);
             },
           },
           read,
         );
         if (ctrl.signal.aborted) return;
-        if (result.status && result.status !== "ready") break;
+        if (result.status && result.status !== "ready") {
+          failure = result;
+          break;
+        }
         if (dirty) break;
       }
-    } catch {
-      // A failed batch backs off independently of newly visible desks.
+    } catch (error) {
+      failure = error;
     } finally {
       if (ctrl.signal.aborted) return;
-      active = null;
-      if (updated) {
-        updated = false;
-        await reload();
+      // A signed-out or manually closed reader cannot service the next
+      // day either. Its unstarted cards must leave the pending state.
+      if (batches.length && stopped(failure)) {
+        const waiting = batches.flatMap(({ rows }) =>
+          rows.map((row) => [cutKey(row), row]),
+        );
+        noteResult(waiting, { status: "paused" }, true, isCurrent);
       }
-      if (!disposed && !active && dirty) {
-        dirty = false;
-        schedule();
-      } else wakeForRetry();
+      active = null;
+      if (dirty) schedule();
+      else wakeForRetry();
     }
   }
+
   function schedule() {
-    clearTimeout(timer);
-    timer = setTimeout(collect, 240);
+    // Throttle instead of resetting a trailing debounce on every scroll.
+    if (disposed || timer != null) return;
+    clearTimeout(retryTimer);
+    timer = setTimeout(
+      collect,
+      Math.max(100, (scope?.notBefore || 0) - Date.now()),
+    );
   }
-  const observer = new IntersectionObserver((entries) => {
-    if (disposed) return;
-    let changed = false;
-    for (const { target, isIntersecting } of entries) {
-      // Entries queued before a virtual row was removed may still arrive.
-      if (!observed.has(target) || isIntersecting === visible.has(target))
-        continue;
-      if (isIntersecting) visible.add(target);
-      else visible.delete(target);
-      changed = true;
-    }
-    if (changed) schedule();
-  });
-  const parent =
-    scope?.current || document.querySelector(".directory, .gallery .rows");
-  if (!parent) return;
+  const margin = globalThis.navigator?.connection?.saveData
+    ? 0
+    : globalThis.innerHeight || 0;
+  const observer = new IntersectionObserver(
+    (entries) => {
+      if (disposed) return;
+      for (const { target, isIntersecting } of entries) {
+        if (!observed.has(target) || isIntersecting === nearby.has(target))
+          continue;
+        if (isIntersecting) nearby.add(target);
+        else nearby.delete(target);
+        schedule();
+      }
+    },
+    { rootMargin: margin + "px 0px" },
+  );
   function track(el) {
     const id = el.dataset.cutId;
-    if (!missing.has(id) || observed.has(el)) return;
+    if (observed.has(el) || !missingVisibleCut(byId.get(id))) return;
     observed.set(el, id);
+    refresh(el);
     observer.observe(el);
   }
   function drop(el) {
     if (!observed.delete(el)) return;
+    setCutState(el);
     observer.unobserve(el);
-    if (visible.delete(el)) schedule();
+    if (nearby.delete(el)) schedule();
+  }
+  function update(rows) {
+    // Normalizing a desk can be expensive. Check it only for mounted cards.
+    byId.clear();
+    for (const b of rows) byId.set(b.id, b);
+    for (const [el, id] of observed)
+      if (id !== el.dataset.cutId || !missingVisibleCut(byId.get(id))) drop(el);
+    if (byId.size) parent.querySelectorAll("[data-cut-id]").forEach(track);
   }
   function visit(node, action) {
     if (node.nodeType !== 1) return;
     if (node.dataset.cutId != null) action(node);
     else node.querySelectorAll("[data-cut-id]").forEach(action);
   }
-  parent.querySelectorAll("[data-cut-id]").forEach(track);
+  update(booths);
   const changes = new MutationObserver((records) => {
     if (disposed) return;
     for (const record of records) {
@@ -218,13 +384,17 @@ export function observeVisibleCuts(booths, reload, scope, read = fetchMapCuts) {
     attributeFilter: ["data-cut-id"],
   });
   document.addEventListener("visibilitychange", schedule);
-  return () => {
+  function dispose() {
     disposed = true;
     active?.ctrl.abort();
     observer.disconnect();
     changes.disconnect();
-    visible.clear();
+    nearby.clear();
+    for (const element of observed.keys()) setCutState(element);
+    observed.clear();
     clearTimeout(timer);
+    clearTimeout(retryTimer);
     document.removeEventListener("visibilitychange", schedule);
-  };
+  }
+  return Object.assign(dispose, { update, parent });
 }

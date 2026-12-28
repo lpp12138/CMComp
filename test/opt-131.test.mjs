@@ -50,6 +50,7 @@ test("model settings identify missing inputs, discard stale tests and reject inv
       }
     `,
     "../agent/mcpTools.js": "export const tools=[]",
+    "./SearchHistorySettings.jsx": "export const SearchHistorySettings=()=>null",
     "./OfflinePack.jsx": "export const OfflinePack=()=>null",
     "./XConnection.jsx": "export const XConnection=()=>null",
     "./SheetsTeam.jsx": "export const GoogleOAuthSettings=()=>null",

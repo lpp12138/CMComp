@@ -31,6 +31,7 @@ export function TeamDirectory({
   entries,
   day,
   onOpen,
+  socialCard,
   onAdd,
   onLocate,
   readOnly,
@@ -204,6 +205,7 @@ export function TeamDirectory({
           toolbar={toolbar}
           scope={"team:" + team.id + ":" + day}
           booths={filtered}
+          socialCard={socialCard}
           onOpen={onOpen}
           onAdd={onAdd}
           onLocate={onLocate}

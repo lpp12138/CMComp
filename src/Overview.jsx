@@ -57,7 +57,27 @@ export function LayerPanel({
   failed,
   close,
   showRadius,
+  detail = showRadius,
+  hasRoute,
 }) {
+  const { layers } = value;
+  const hints = {
+    摊位:
+      detail && !layers.numbers && layers.markedNumbers
+        ? "请同时开启「摊位号」以显示标记摊位的编号。"
+        : detail && layers.thumbnails
+          ? "放大地图可查看摊位缩略图，读取官网图片需要连接 Circle.ms。"
+          : null,
+    企业区:
+      detail &&
+      !layers.companies &&
+      (layers.companyNames || layers.companyMenus) &&
+      "请同时开启「企业摊」以显示企业名称和图片。",
+    路线:
+      !hasRoute &&
+      (layers.route || layers.stops || layers.next || layers.distances) &&
+      "请先在地图「路线」中设置起点和终点。",
+  };
   function apply(id) {
     saveLayers({
       ...value,
@@ -154,6 +174,9 @@ export function LayerPanel({
               {tr(label)}
             </label>
           ))}
+          {hints[name] && (
+            <small className="atlas-layer-hint">{tr(hints[name])}</small>
+          )}
         </fieldset>
       ))}
       <small>
@@ -182,14 +205,16 @@ export function pointName(p) {
 function Destination({ name, point, options, set, day }) {
   const [text, type] = useState(null);
   const q = text?.normalize("NFKC").toLowerCase().trim();
+  // A12 and a12 are different halls. Resolve the printed address before
+  // applying case-insensitive matching to circle and facility names.
+  const cell = day && q && resolveSpace(text, day);
   const filtered = options
-    .filter(
-      (p) => !q || pointName(p).normalize("NFKC").toLowerCase().includes(q),
-    )
+    .filter((p) => {
+      if (cell && p.code !== cell.code) return false;
+      return !q || pointName(p).normalize("NFKC").toLowerCase().includes(q);
+    })
     .slice(0, 35);
-  const cell = day && q && resolveSpace(q, day);
-  if (cell && !filtered.some((p) => p.code === cell.code))
-    filtered.unshift(desks.get(cell.code));
+  if (cell && !filtered.length) filtered.push(desks.get(cell.code));
   return (
     <div className="atlas-destination">
       <label>
@@ -240,6 +265,52 @@ function Destination({ name, point, options, set, day }) {
 
 function toggle(arr, v) {
   return arr.includes(v) ? arr.filter((x) => x !== v) : [...arr, v];
+}
+
+export function RouteEndpoints({
+  settings,
+  update,
+  points,
+  pointsById,
+  detail,
+  day,
+}) {
+  const { start, end, via, autoStops = [] } = settings;
+  const get = (id) => pointsById.get(id);
+  return (
+    <div className="atlas-endpoints">
+      <div>
+        <Destination
+          day={detail ? day : null}
+          name="起点"
+          point={get(start)}
+          set={(p) => update(manualStop(settings, "start", p.id))}
+          options={points}
+        />
+        <Destination
+          day={detail ? day : null}
+          name="终点"
+          point={get(end)}
+          set={(p) => update(manualStop(settings, "end", p.id))}
+          options={points}
+        />
+      </div>
+      <button
+        title="交换起终点"
+        disabled={!get(start) || !get(end)}
+        onClick={() =>
+          update({
+            start: end,
+            end: start,
+            via: [...via].reverse(),
+            autoStops: autoStops.filter((id) => id !== end),
+          })
+        }
+      >
+        <ArrowRightLeft />
+      </button>
+    </div>
+  );
 }
 
 export function WalkPreferences({ settings, update, detail, block }) {
@@ -365,37 +436,9 @@ export function WalkPanel({
       <small>
         按公开场馆资料估算，非实时通行指引。出入口、无障碍通行及管制以现场为准。
       </small>
-      <div className="atlas-endpoints">
-        <div>
-          <Destination
-            day={detail ? day : null}
-            name="起点"
-            point={get(start)}
-            set={(p) => update(manualStop(settings, "start", p.id))}
-            options={points}
-          />
-          <Destination
-            day={detail ? day : null}
-            name="终点"
-            point={get(end)}
-            set={(p) => update(manualStop(settings, "end", p.id))}
-            options={points}
-          />
-        </div>
-        <button
-          title="交换起终点"
-          onClick={() =>
-            update({
-              start: end,
-              end: start,
-              via: [...via].reverse(),
-              autoStops: autoStops.filter((id) => id !== end),
-            })
-          }
-        >
-          <ArrowRightLeft />
-        </button>
-      </div>
+      <RouteEndpoints
+        {...{ settings, update, points, pointsById, detail, day }}
+      />
       <div className="atlas-quick">
         <button onClick={() => add(!adding)}>添加必经点</button>
         <button

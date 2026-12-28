@@ -1,4 +1,5 @@
 import { tr } from "./i18n.js";
+import { directoryPaging } from "./BrowsingSettings.jsx";
 import { eventKey, activeEvent, dayNumbers } from "./events.js";
 import React, { useState, useRef, useEffect } from "react";
 import { Search } from "lucide-react";
@@ -485,14 +486,24 @@ export function useFeed(active, booths, load, options, clearFilters) {
         }
       }
       if (result.rows.length) {
-        await personalApi(
+        // A watch often delivers only the few cuts that finished since the
+        // last frame. Keep pagination and new records on the full read path.
+        const incremental =
+          action === "watch" && result.rows.every((row) => byId.has(row.webId));
+        const saved = await personalApi(
           "webcatalog",
           "POST",
-          { rows: result.rows, directory: true },
+          {
+            rows: result.rows,
+            directory: true,
+            ...(incremental ? { visibleCuts: true } : {}),
+          },
           event,
         );
-        if (ctrl.signal.aborted) return;
-        await last.current.load();
+        // A user can advance while the transaction is committing. Replaced
+        // blob URLs have already been revoked, even if the watch was aborted.
+        if (ctrl.signal.aborted && !incremental) return;
+        await last.current.load(incremental ? saved : undefined);
       }
       if (ctrl.signal.aborted) return;
       readerAddress.current = { key: result.url, href: readerHref };
@@ -687,14 +698,27 @@ export function useFeed(active, booths, load, options, clearFilters) {
   }, [active]);
   useEffect(() => {
     if (!active || !frame.order?.pageSize) return;
-    let settle;
+    let settle, deadline;
+    const followFocus = () => {
+      clearTimeout(settle);
+      clearTimeout(deadline);
+      deadline = undefined;
+      latestRun.current("watch");
+    };
     const follow = () => {
       clearTimeout(settle);
-      settle = setTimeout(() => latestRun.current("watch"), 180);
+      settle = setTimeout(followFocus, 180);
+      // Keep the hidden reader near the viewport even during a long fling.
+      // Only wake it early if there are outstanding cuts in the mounted rows.
+      deadline ??= setTimeout(() => {
+        deadline = undefined;
+        if (document.querySelector(".directory [data-cut-state]")) followFocus();
+      }, 700);
     };
     window.addEventListener("scroll", follow, { passive: true });
     return () => {
       clearTimeout(settle);
+      clearTimeout(deadline);
       window.removeEventListener("scroll", follow);
     };
   }, [active, frame.order?.pageSize]);
@@ -922,6 +946,12 @@ export function useEndScroll(more, busy, next, scope) {
     wake = useRef(null);
   opts.current = { more, busy, next };
   useEffect(() => {
+    // Both directories retain their explicit Load more buttons.
+    try {
+      if (directoryPaging() === "manual") return;
+    } catch {
+      // Keep the default scroll behavior when storage is unavailable.
+    }
     let previous = window.scrollY,
       previousAt = performance.now(),
       touch = 0,

@@ -1,3 +1,4 @@
+import { searchMapByTouch } from "./search-input.mjs";
 import { mockCatalogExtension } from "./catalog-extension-fixture.mjs";
 import assert from "node:assert/strict";
 import test from "node:test";
@@ -1499,5 +1500,67 @@ test("after a SQLite restore overtakes the phone, a price edit cannot zero purch
   const saved = await api("personal", token);
   assert.equal(saved.items[0].purchased, 2);
   assert.equal(saved.items[0].price, 650);
+  assert.deepEqual(errors, []);
+});
+
+test("队伍社团卡片通过个人目录自动补全链接，不修改队伍记录", async (t) => {
+  const ctx = await setup(t);
+  if (!ctx) return;
+  const { api, token, snapshot, member, base, errors } = ctx;
+  const row = { name: "Team Circle", day: 1, space: "ケ54a", hall: "东1" };
+  await api("booths", token, row);
+  const before = await snapshot();
+  const page = await member(1280);
+  await mockCatalogExtension(page);
+  await page.addInitScript((key) => {
+    localStorage["cmcomp.mode"] = "team";
+    localStorage["cmcomp.token"] = key;
+  }, token);
+  const reads = [];
+  const pixiv = "https://www.pixiv.net/users/777";
+  const x = "https://x.com/teamcircle";
+  await page.route("**/api/agent/webcatalog", (route) => {
+    const input = route.request().postDataJSON();
+    if (input.tiles || input.action !== "mapCuts")
+      return route.fulfill({ json: { status: "empty", rows: [] } });
+    reads.push(input.profileId || "desk");
+    const profile = { ...row, webId: "12345" };
+    const rows = input.profileId
+      ? [{ ...profile, socialUrls: [pixiv] }]
+      : [{ ...profile, webId: "12346", space: "ケ54b" }, profile];
+    return route.fulfill({ json: { status: "ready", rows } });
+  });
+  await page.route("**/api/agent/public-profile", (route) =>
+    route.fulfill({ json: { links: [x] } }));
+  await page.goto(base);
+  await click(page, "队伍列表");
+  const card = page.locator(".mr-name").first();
+  await card.click();
+  const sheet = page.locator("dialog[open].booth-sheet");
+  await sheet.locator('a[href="' + x + '"]').waitFor();
+  await sheet.locator('a[href="' + pixiv + '"]').waitFor();
+  await page.keyboard.press("Escape");
+  await sheet.waitFor({ state: "detached" });
+  await page.locator('.mr-pane a[href="' + x + '"]').waitFor();
+  await card.click();
+  await sheet.locator('a[href="' + x + '"]').waitFor();
+  const refreshed = page.waitForRequest((r) =>
+    r.url().endsWith("/api/agent/webcatalog") && r.postDataJSON().profileId === "12345"
+  );
+  await sheet.locator(".mr-refresh-links").click();
+  await refreshed;
+  await sheet.locator(".mr-refresh-links:enabled").waitFor();
+  assert.deepEqual(reads, ["desk", "12345", "12345"]);
+  // Reload clears in-memory request coalescing. The team map should use
+  // the saved personal identity and links without a second desk lookup.
+  await page.reload();
+  const inspected = page.waitForRequest((r) =>
+    r.url().endsWith("/api/agent/webcatalog") && r.postDataJSON().profileId === "12345"
+  );
+  await searchMapByTouch(page, row.space);
+  await inspected;
+  await page.locator('.cv-info .cv-circle a[href="' + x + '"]').waitFor();
+  assert.deepEqual(reads, ["desk", "12345", "12345", "12345"]);
+  assert.deepEqual((await snapshot()).booths, before.booths);
   assert.deepEqual(errors, []);
 });

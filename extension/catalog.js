@@ -40,16 +40,17 @@
         ?.find((h) => h.name.toLowerCase() === "retry-after")
         ?.value?.trim();
 
-      const end = /^\d+$/.test(retry)
-        ? Date.now() + Number(retry) * 1000
-        : Date.parse(retry);
-      cooldown(end);
+      cooldown(retry);
     },
-    { urls: [origin + "/*"], types: ["main_frame", "xmlhttprequest"] },
+    { urls: [origin + "/*"], types: ["main_frame", "xmlhttprequest", "image"] },
     ["responseHeaders"],
   );
-  function cooldown(end) {
+  function cooldown(retryAfter) {
     const now = Date.now();
+    const retry = retryAfter?.trim();
+    const end = /^\d+$/.test(retry)
+      ? now + Number(retry) * 1000
+      : Date.parse(retry);
     until = Math.max(
       until,
       Number.isFinite(end) && end > now ? end : now + 60_000,
@@ -246,6 +247,7 @@
       limit: paged ? directorySize : 60,
       pageStart: paged ? offset : undefined,
       focusId: paged && action === "watch" ? input.focusId : undefined,
+      passive: until > Date.now(),
       known: known || {},
     });
     check();
@@ -582,7 +584,7 @@
           if (tab) {
             // A tab may close mid-read or have no C109 index yet.
             const tiles = await runIn(tab, mapTiles, target).catch(() => null);
-            if (tiles?.status === "limited") await cooldown();
+            if (tiles?.status === "limited") await cooldown(tiles.retryAfter);
             checkLimit();
             if (tiles?.status === "ready") return tiles;
           }

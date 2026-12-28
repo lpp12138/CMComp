@@ -237,8 +237,9 @@ final class SessionPage: NSObject, WKNavigationDelegate, WKUIDelegate, NSWindowD
             self.read(id: id, script: script, input: input, show: show)
         }
         if let url {
+            let target = input["target"] as? [String: Any]
             readOnCommit = !social && !show && input["action"] as? String == "mapCuts" &&
-                (input["target"] as? [String: Any])?["profileId"] is String
+                (target?["profileId"] is String || target?["visibleCuts"] as? Bool == true)
             loaded = read
             navigation = page.load(URLRequest(url: url))
         } else if page.url == nil || page.url?.scheme == "about" {
@@ -272,8 +273,8 @@ final class SessionPage: NSObject, WKNavigationDelegate, WKUIDelegate, NSWindowD
             }
         }
     }
-    // A circle profile can be read as soon as its information panel renders.
-    // Unrelated resources such as banner images may finish much later.
+    // Both readers wait for the specific cards or profile they need. Don't
+    // wait for every unrelated banner and image to finish loading first.
     func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
         guard readOnCommit, navigation === self.navigation,
               webView.url?.host == "webcatalog.circle.ms" else { return }
@@ -297,6 +298,17 @@ final class SessionPage: NSObject, WKNavigationDelegate, WKUIDelegate, NSWindowD
     func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction,
                  decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
         decisionHandler(Bridge.allowedNavigation(action.request.url) ? .allow : .cancel)
+    }
+    func webView(_ webView: WKWebView, decidePolicyFor response: WKNavigationResponse,
+                 decisionHandler: @escaping (WKNavigationResponsePolicy) -> Void) {
+        guard !social, response.isForMainFrame, navigation != nil,
+              let http = response.response as? HTTPURLResponse,
+              http.url?.host == "webcatalog.circle.ms", http.statusCode == 429 else {
+            decisionHandler(.allow)
+            return
+        }
+        finish(["status": "limited", "retryAfter": http.value(forHTTPHeaderField: "Retry-After") ?? ""])
+        decisionHandler(.cancel)
     }
     func webView(_ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration,
                  for action: WKNavigationAction, windowFeatures: WKWindowFeatures) -> WKWebView? {

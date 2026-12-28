@@ -27,6 +27,7 @@ import {
 import { fetchVisibleCuts, missingVisibleCut } from "./useVisibleCuts.js";
 import { socialDisplayLinks, socialLinks } from "./social.js";
 import { MenuZoom } from "./MenuZoom.jsx";
+import { readerPreferences } from "./menuReaderPreferences.js";
 import "./menu-reader.css";
 
 function saved(key, fallback) {
@@ -93,7 +94,7 @@ export function SocialLinks({
     )
       links.push({ label: "Circle.ms", href });
   }
-  if (!links.length) return null;
+  if (!links.length && !children) return null;
   return (
     <span className="mr-links">
       {socialDisplayLinks(links).map(({ label, href }) => (
@@ -133,6 +134,7 @@ const Story = memo(function Story({
   booth: b,
   current,
   onOpen,
+  socialCard,
   onAdd,
   onLocate,
   readOnly,
@@ -209,7 +211,9 @@ const Story = memo(function Story({
                   ))}
                 </span>
               )}
-              <small>{hasMenuLink ? "可前往原帖查看品书" : "暂未收录品书"}</small>
+              <small>
+                {hasMenuLink ? "可前往原帖查看品书" : "暂未收录品书"}
+              </small>
             </>
           )}
         </button>
@@ -235,7 +239,7 @@ const Story = memo(function Story({
                 <ExternalLink />
               </a>
             )}
-            <SocialLinks b={b} />
+            <SocialLinks b={socialCard ? socialCard(b) : b} />
           </div>
           {onBrowse && !b.corporate && (
             <button
@@ -296,6 +300,16 @@ function restoreOffset(pane, card, offset) {
 
 function Reader({ booths, storageKey, ...props }) {
   const pane = useRef(null);
+  const [{ resume, preload, fillCuts }] = useState(readerPreferences);
+  // Keep layout restoration working during this visit even if resume is off.
+  const position = useRef(null);
+  const remember = useCallback(
+    (anchor) => {
+      if (resume) store(storageKey + ".anchor", anchor);
+      else position.current = anchor;
+    },
+    [resume, storageKey],
+  );
   const recoveries = useRef(new Map());
   const [seen, setSeen] = useState(() => loadMenuSeen(storageKey));
   const [unread, filter] = useState(
@@ -306,7 +320,7 @@ function Reader({ booths, storageKey, ...props }) {
     if (!props.renderProgress) store(storageKey + ".unread", unread);
   }, [unread, storageKey, props.renderProgress]);
   const [cursor, setCursor] = useState(() =>
-    saved(storageKey + ".cursor", null),
+    resume ? saved(storageKey + ".cursor", null) : null,
   );
   const stories = useMemo(
     () => (unread ? booths.filter((b) => !hasSeenMenu(seen, b)) : booths),
@@ -335,6 +349,7 @@ function Reader({ booths, storageKey, ...props }) {
   const afterUpdate = useRef(null);
   afterUpdate.current = props.onUpdated;
   const missingCut = !!(
+    fillCuts &&
     props.onUpdated &&
     !props.renderProgress &&
     missingVisibleCut(current)
@@ -365,7 +380,7 @@ function Reader({ booths, storageKey, ...props }) {
   const src1 = stories[index + 1]?.imageUrl,
     src2 = stories[index - 1]?.imageUrl;
   useEffect(() => {
-    if (navigator.connection?.saveData || document.hidden) return;
+    if (!preload || navigator.connection?.saveData || document.hidden) return;
     const timer = setTimeout(() => {
       for (const url of new Set([src1, src2].filter(Boolean))) {
         if (/^https?:/i.test(url)) {
@@ -380,7 +395,7 @@ function Reader({ booths, storageKey, ...props }) {
       }
     }, 220);
     return () => clearTimeout(timer);
-  }, [src1, src2]);
+  }, [preload, src1, src2]);
   const jump = useCallback(
     (i) => {
       if (!stories[i]) return;
@@ -407,18 +422,20 @@ function Reader({ booths, storageKey, ...props }) {
       if (unread && next.has(id)) {
         const successor = afterRead(stories, id);
         // An old scroll offset may belong to a previous visit to the successor.
-        store(storageKey + ".anchor", null);
+        remember(null);
         setCursor(successor);
       }
       setSeen(next);
       store(storageKey + ".seen", [...next]);
     },
-    [seen, unread, stories, storageKey],
+    [seen, unread, stories, storageKey, remember],
   );
 
   // Follow the existing desk across filter changes and periodic team refreshes.
   useLayoutEffect(() => {
-    const anchor = saved(storageKey + ".anchor", null);
+    const anchor = resume
+      ? saved(storageKey + ".anchor", null)
+      : position.current;
     jump(index);
     if (anchor?.id === stories[index]?.id && anchor?.id && anchor.offset > 0)
       pane.current.scrollTop += restoreOffset(
@@ -428,8 +445,8 @@ function Reader({ booths, storageKey, ...props }) {
       );
   }, [order]);
   useEffect(() => {
-    if (cursor != null) store(storageKey + ".cursor", cursor);
-  }, [storageKey, cursor]);
+    if (resume && cursor != null) store(storageKey + ".cursor", cursor);
+  }, [storageKey, cursor, resume]);
 
   // Rotation can turn two columns into one. The old pixel position may
   // then point at an unrelated booth, even before the resize callback.
@@ -443,7 +460,9 @@ function Reader({ booths, storageKey, ...props }) {
       dimensions.current = { width, height };
       if (last.width == null || !stories[index]) return;
       const card = node.children[index];
-      const anchor = saved(storageKey + ".anchor", null);
+      const anchor = resume
+        ? saved(storageKey + ".anchor", null)
+        : position.current;
       const offset = anchor?.id === stories[index].id ? anchor.offset : 0;
       node.scrollTop = card.offsetTop + restoreOffset(node, card, offset);
     }
@@ -452,7 +471,7 @@ function Reader({ booths, storageKey, ...props }) {
     const observer = new ResizeObserver(align);
     observer.observe(node);
     return () => observer.disconnect();
-  }, [index, stories, storageKey]);
+  }, [index, stories, storageKey, resume]);
 
   function track() {
     const node = pane.current;
@@ -477,7 +496,7 @@ function Reader({ booths, storageKey, ...props }) {
     if (node.children[index].offsetTop === top) first = index;
     else if (first && node.children[first - 1].offsetTop === top) first--;
     if (stories[first].id !== cursor) setCursor(stories[first].id);
-    store(storageKey + ".anchor", {
+    remember({
       id: stories[first].id,
       offset: node.scrollTop - node.children[first].offsetTop,
     });

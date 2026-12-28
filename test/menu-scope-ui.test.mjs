@@ -19,7 +19,14 @@ test("menu filters preserve single-circle selection through preview, exclusion a
     ];
     window.calls = [];
     const client = {
-      async scan(targets) {
+      async scan(targets, signal, mode, progress) {
+        if (window.delay) {
+          window.pending = { signal, progress };
+          await new Promise(resolve => window.pending.release = resolve);
+          return targets.map(({id}) => ({id, status:"ready", candidates:[{
+            confident:true, menuUrl:"https://example.invalid/stale", images:[],
+          }]}));
+        }
         window.calls.push(["scan", ...targets.map(b => b.id)]);
         return targets.map(({ id }) => ({
           id, status: "ready",
@@ -117,5 +124,60 @@ test("menu filters preserve single-circle selection through preview, exclusion a
   ]);
   await select.selectOption("");
   await check("", 3);
+  // Timeout applies to the whole batch, even with a reader that ignores abort.
+  const timeout = page.getByLabel("本批品书查找超时");
+  assert.equal(await timeout.inputValue(), "0");
+  await timeout.selectOption("30");
+  await page.reload();
+  await page.addScriptTag({
+    type: "module",
+    content: output.find((f) => f.isEntry).code,
+  });
+  assert.equal(await timeout.inputValue(), "30");
+  await page.clock.install();
+  await page.evaluate(() => (window.delay = true));
+  await fill.click();
+  await page.waitForFunction(() => window.pending);
+  assert.ok(await timeout.isDisabled());
+  await page.clock.fastForward(28000);
+  assert.equal(await page.evaluate(() => pending.signal.aborted), false);
+  await page.clock.fastForward(3000);
+  await page
+    .getByRole("alert")
+    .filter({ hasText: /本批查找超时/ })
+    .waitFor();
+  assert.equal(
+    await page.evaluate(() => pending.signal.reason.name),
+    "TimeoutError",
+  );
+  assert.deepEqual(await page.evaluate(() => calls), []);
+  assert.ok(await fill.isEnabled());
+  await timeout.selectOption("120");
+  await page.evaluate(() => (window.delay = false));
+  await fill.click();
+  await page.waitForFunction(() => calls.length === 2);
+  await page.evaluate(() => {
+    pending.progress("stale progress");
+    pending.release();
+  });
+  await page.clock.fastForward(1000);
+  assert.deepEqual(await page.evaluate(() => calls), [
+    ["scan", "a", "d"],
+    [
+      "apply",
+      { id: "a", menuUrl: "https://example.invalid/a" },
+      { id: "d", menuUrl: "https://example.invalid/d" },
+    ],
+  ]);
+  assert.ok(await timeout.isEnabled());
+  assert.equal(await page.getByText("stale progress").count(), 0);
+  await page.evaluate(() => {
+    Storage.prototype.setItem = () => {
+      throw Error("quota");
+    };
+  });
+  await timeout.selectOption("60");
+  await page.getByText(/超时设置未能保存/).waitFor();
+  assert.equal(await timeout.inputValue(), "60");
   assert.deepEqual(errors, []);
 });

@@ -42,6 +42,7 @@ test("settings keep the assistant closed after a failed cache save and allow ret
     "./agent.js":
       "export const agentRequest=()=>{throw Error('Unexpected request')}",
     "../agent/mcpTools.js": "export const tools=[]",
+    "./SearchHistorySettings.jsx": "export const SearchHistorySettings=()=>null",
     "./OfflinePack.jsx": "export const OfflinePack=()=>null",
     "./ModelPicker.jsx": "export const ModelPicker=()=>null",
     "./XConnection.jsx": "export const XConnection=()=>null",

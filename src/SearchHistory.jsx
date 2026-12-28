@@ -2,7 +2,12 @@ import React, { useState, useEffect, useRef } from "react";
 import { createPortal } from "react-dom";
 import { X, History } from "lucide-react";
 import { tr } from "./i18n.js";
-import { recentSearches, forgetSearch, saveSearch } from "./searchHistory.js";
+import {
+  recentSearches,
+  forgetSearch,
+  saveSearch,
+  watchSearchHistory,
+} from "./searchHistory.js";
 import "./searchHistory.css";
 export { saveSearch };
 
@@ -15,6 +20,7 @@ export function SearchHistory({ onPick }) {
   const open = !!items.length;
   function remove(item, index) {
     const remaining = forgetSearch(item);
+    if (!remaining) return;
     const buttons = popup.current.querySelectorAll(".recent-pick + button");
     const neighbor =
       remaining.length && (buttons[index + 1] || buttons[index - 1]);
@@ -51,6 +57,11 @@ export function SearchHistory({ onPick }) {
   useEffect(() => {
     if (!open) return;
     const input = anchor.current.previousElementSibling;
+    // A blur can save a query while the user is clicking a suggestion.
+    // Keep that target stable until the next focus.
+    const stop = watchSearchHistory((added) => {
+      if (!added) setItems(recentSearches());
+    });
     const viewport = window.visualViewport;
     function align() {
       const rect = input.getBoundingClientRect();
@@ -99,6 +110,7 @@ export function SearchHistory({ onPick }) {
     window.addEventListener("resize", align);
     viewport?.addEventListener("resize", align);
     return () => {
+      stop();
       document.removeEventListener("pointerdown", outside, true);
       document.removeEventListener("focusin", outside, true);
       window.removeEventListener("keydown", escape, true);

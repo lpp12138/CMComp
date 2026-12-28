@@ -1,3 +1,4 @@
+import { socialTimeout } from "./socialTimeout.js";
 import { publicImage } from "./publicImage.js";
 import { publicProfile } from "./publicProfile.js";
 import { menuSearch, verifyPosts } from "./menuSearch.js";
@@ -92,8 +93,9 @@ export function createGateway() {
       if (path === "/api/agent/public-profile") {
         if (
           !data ||
-          Object.keys(data).length !== 1 ||
-          !Object.hasOwn(data, "pixivId")
+          !Object.hasOwn(data, "pixivId") ||
+          Object.keys(data).some((key) => key !== "pixivId" && key !== "timeoutSeconds") ||
+          ("timeoutSeconds" in data && !socialTimeout(data.timeoutSeconds))
         )
           return json(400, { error: "请只提供 Pixiv 作者 ID" });
         if (Date.now() < pixivRetry)

@@ -12,6 +12,7 @@ test("mounted catalog cuts release distant Blob URLs and restore from the pack",
     import {createRoot} from "react-dom/client";
     import CatalogGrid from "/src/CatalogGrid.jsx";
     import {savePack} from "/src/offline.js";
+    import {cacheMenuImage} from "/src/menuCache.js";
     const rows = Array.from({length: 120}, (_, id) => ({
       id, name: "Circle "+id, hall:"西1", day:1, space:"a01a",
       thumbnailUrl: "https://cuts.invalid/" + id
@@ -31,6 +32,28 @@ test("mounted catalog cuts release distant Blob URLs and restore from the pack",
     };
     const root = createRoot(document.querySelector("main"));
     window.dispose = () => root.unmount();
+    window.testPosters = () => {
+      const posters = rows.map(({thumbnailUrl,...b}) => ({
+        ...b, imageUrl:"https://posters.invalid/"+b.id
+      }));
+      window.started = [];
+      window.aborted = [];
+      const reply = () => new Response(bytes, {headers:{"content-type":"image/gif"}});
+      window.fetch = (url, {signal}) => {
+        const id = Number(new URL(url).pathname.slice(1));
+        started.push(id);
+        if (id >= 10) return Promise.resolve(reply());
+        return new Promise((resolve,reject) => {
+          if (id === 0) window.finishShared = () => resolve(reply());
+          signal.addEventListener("abort", () => {
+            aborted.push(id);
+            reject(signal.reason);
+          });
+        });
+      };
+      window.shared = cacheMenuImage(posters[0].imageUrl);
+      root.render(React.createElement(CatalogGrid, {rows:posters}));
+    };
     savePack("synthetic",entries).then(()=>root.render(React.createElement(CatalogGrid, {rows})));
   `;
   const { output } = await build({
@@ -121,6 +144,26 @@ test("mounted catalog cuts release distant Blob URLs and restore from the pack",
     true,
   );
   assert.deepEqual(unexpected, []);
+  // A page with no official cuts falls back to menu posters. Fill all
+  // slots with stalled transfers and jump far beyond the first viewport.
+  await page.evaluate(() => window.testPosters());
+  await page.waitForFunction(
+    () => started.length === 3 && !!window.finishShared,
+  );
+  await visit(70);
+  await page.waitForFunction(() => aborted.length === 2);
+  assert.equal(await page.evaluate(() => aborted.includes(0)), false);
+  assert.equal(
+    await page.evaluate(() => started.filter((i) => i < 10).length),
+    3,
+  );
+  assert.equal(
+    await page.evaluate(() => {
+      finishShared();
+      return window.shared;
+    }),
+    true,
+  );
   await page.evaluate(() => window.dispose());
   await page.waitForFunction(() => window.live.size === 0);
 });

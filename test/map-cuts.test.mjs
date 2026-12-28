@@ -370,3 +370,244 @@ test("HD upgrades replace both AB previews together without changing favorites o
     false,
   );
 });
+
+test("a visible tile request spans blocks, protects favorites and rejects a wrong WCID or side", async () => {
+  const target = [
+    { ...row("ケ47a", "4701"), name: "Locally renamed", favoriteColor: 4 },
+    row("コ09b", "902"),
+    row("ア17ab", "1701"),
+  ].map(({ images, ...b }) => b);
+  await personalApi("webcatalog", "POST", { rows: target });
+  const calls = [],
+    batches = [];
+  const image = row().images[0];
+  const result = await fetchMapCuts({
+    day: 1,
+    visibleCuts: true,
+    spaces: target.map((b) => b.space),
+    targets: target,
+    request: async (_, input) => {
+      calls.push(input);
+      return {
+        status: "ready",
+        rows: [
+          row("ケ47a", "4701"),
+          row("ケ47a", "4702"),
+          row("コ09a", "902"),
+          row("コ09b", "902"),
+          { ...row("ア17ab", "1701"), images: [image, image] },
+        ].map((b) => ({
+          ...b,
+          mapPreview: true,
+          circleNote: "must not merge",
+        })),
+      };
+    },
+    onBatch: (saved) => batches.push(saved),
+  });
+  assert.deepEqual(calls, [
+    {
+      action: "mapCuts",
+      day: 1,
+      block: "ケ",
+      spaces: ["ケ47", "コ09", "ア17"],
+      tiles: true,
+      visibleCuts: true,
+    },
+  ]);
+  assert.deepEqual(result.missingSpaces, []);
+  assert.equal(result.matched, 3);
+  assert.equal(batches.length, 1);
+  const updated = batches[0].cutUpdates;
+  assert.equal(updated.length, 3);
+  const saved = updated.find((b) => b.webId === "4701");
+  assert.equal(saved.marked, true);
+  assert.equal(saved.color, 4);
+  assert.equal(saved.name, target[0].name);
+  assert.notEqual(saved.circleNote, "must not merge");
+  assert.ok(updated.find((b) => b.webId === "1701").secondThumbnailUrl);
+  assert.equal(
+    (await personalApi("team")).booths.some((b) => b.webId === "4702"),
+    false,
+  );
+});
+
+test("partial tiles publish immediately then repair only missing sides, including decode failures", async () => {
+  const targets = [
+    row("ケ42a", "1"),
+    row("ケ42b", "2"),
+    row("コ10a", "3"),
+    row("ア18a", "4"),
+  ];
+  const events = [];
+  const result = await fetchMapCuts({
+    day: 1,
+    visibleCuts: true,
+    targets,
+    spaces: targets.map((b) => b.space),
+    request: async (_, body) => {
+      events.push(body.spaces);
+      if (body.tiles)
+        return {
+          status: "ready",
+          rows: [targets[0], targets[2], targets[3]].map((b) => ({
+            ...b,
+            mapPreview: true,
+          })),
+        };
+      if (body.block === "ケ") return { status: "ready", rows: [targets[0]] };
+      return { status: "ready", rows: [targets[3]] };
+    },
+    api: async (_, __, data) => {
+      assert.equal(data.visibleCuts, true);
+      return {
+        matched: data.rows.length,
+        missingCuts: data.rows[0].mapPreview ? ["ア18"] : [],
+      };
+    },
+    onBatch: async (saved) => {
+      await Promise.resolve();
+      events.push(saved.matched);
+    },
+  });
+  assert.deepEqual(events, [
+    ["ケ42", "コ10", "ア18"],
+    3,
+    ["ケ42"],
+    ["ア18"],
+    1,
+  ]);
+  assert.deepEqual(result.missingSpaces, ["ケ42"]);
+  assert.equal(result.missing, 1);
+});
+
+test("cold readers warm once, legacy readers fall back by block, and retries do not reopen closed tabs", async () => {
+  const targets = [row("ケ41a", "1"), row("コ09a", "2"), row("ア18a", "3")];
+  for (const mode of ["native", "legacy", "retry"]) {
+    const calls = [];
+    const result = await fetchMapCuts({
+      day: 1,
+      visibleCuts: true,
+      targets,
+      spaces: targets.map((b) => b.space),
+      cutRetry: mode === "retry",
+      retry: true,
+      request: async (_, body) => {
+        assert.equal(body.retry, undefined);
+        assert.equal(body.visibleCuts, mode === "retry" ? undefined : true);
+        calls.push(body.spaces);
+        const warm = mode === "native" && calls.length > 1 && body.tiles;
+        return {
+          status: "ready",
+          rows: targets
+            .filter((b) =>
+              warm
+                ? body.spaces.includes(b.space.slice(0, -1))
+                : b.space.startsWith(body.block),
+            )
+            .map((b) => ({ ...b, mapPreview: warm })),
+        };
+      },
+      api: async () => ({ matched: 1 }),
+    });
+    assert.deepEqual(result.missingSpaces, []);
+    assert.deepEqual(
+      calls,
+      mode === "retry"
+        ? [["ケ41"], ["コ09"], ["ア18"]]
+        : mode === "legacy"
+          ? [["ケ41", "コ09", "ア18"], ["コ09", "ア18"], ["ア18"]]
+          : [
+              ["ケ41", "コ09", "ア18"],
+              ["コ09", "ア18"],
+            ],
+    );
+  }
+});
+
+test("partial progress survives rate limits, disconnection and sign-out without further fallback", async () => {
+  for (const status of ["limited", "login", "throw"]) {
+    let calls = 0,
+      updates = 0;
+    const read = fetchMapCuts({
+      day: 1,
+      visibleCuts: true,
+      spaces: ["ケ41a", "コ09a", "ア18a"],
+      request: async () => {
+        if (++calls === 1)
+          return { status: "ready", rows: [row("ケ41a", "1")] };
+        if (status === "throw") throw Error("offline");
+        return { status, retryAfter: 36 };
+      },
+      api: async () => ({ matched: 1 }),
+      onBatch: () => updates++,
+    });
+    if (status === "throw") {
+      await assert.rejects(read, {
+        message: "offline",
+        missingSpaces: ["コ09", "ア18"],
+      });
+    } else {
+      const result = await read;
+      assert.equal(result.status, status);
+      assert.equal(result.retryAfter, 36);
+      assert.deepEqual(result.missingSpaces, ["コ09", "ア18"]);
+      assert.equal(result.matched, 1);
+    }
+    assert.equal(calls, 2);
+    assert.equal(updates, 1);
+  }
+});
+
+test("after a scroll keeps one card, stale fallback blocks yield to current desks", async () => {
+  const targets = [row("ケ41a", "1"), row("コ09a", "2"), row("ア18a", "3")];
+  const current = new Set(targets);
+  const calls = [];
+  const result = await fetchMapCuts({
+    day: 1,
+    visibleCuts: true,
+    targets,
+    spaces: targets.map((b) => b.space),
+    isCurrent: (target) => current.has(target),
+    request: async (_, body) => {
+      calls.push(body.spaces);
+      return {
+        status: "ready",
+        rows: targets.filter((b) => b.space.startsWith(body.block)),
+      };
+    },
+    api: async () => ({ matched: 1 }),
+    onBatch: () => current.delete(targets[1]),
+  });
+  assert.deepEqual(calls, [["ケ41", "コ09", "ア18"], ["ア18"]]);
+  assert.equal(result.matched, 2);
+  assert.deepEqual(result.missingSpaces, ["コ09"]);
+});
+
+test("large prefetches publish at most 80 desks per batch and honor cancellation between batches", async () => {
+  const targets = Array.from({ length: 81 }, (_, i) =>
+    row("ア" + String(i + 1).padStart(2, "0") + "a", String(i + 1)),
+  );
+  const ctrl = new AbortController();
+  const calls = [];
+  await assert.rejects(
+    fetchMapCuts({
+      day: 1,
+      visibleCuts: true,
+      signal: ctrl.signal,
+      targets,
+      spaces: targets.map((b) => b.space),
+      request: async (_, body) => {
+        calls.push(body.spaces.length);
+        return { status: "ready", rows: targets };
+      },
+      api: async (_, __, { rows }) => ({ matched: rows.length }),
+      onBatch: (saved) => {
+        assert.equal(saved.matched, 80);
+        ctrl.abort();
+      },
+    }),
+    { name: "AbortError" },
+  );
+  assert.deepEqual(calls, [80]);
+});

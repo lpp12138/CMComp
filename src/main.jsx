@@ -37,7 +37,9 @@ import { useOrderView } from "./useOrderView.js";
 import { CircleRefresh } from "./Buyer.jsx";
 import { SocialLinks } from "./MenuReader.jsx";
 import { DirectoryNeighbors } from "./DirectoryNeighbors.jsx";
-import { crossSocial } from "./crossSocial.js";
+import { personalProfiles, resolveTeamProfile, withPersonalLinks } from "./teamSocial.js";
+import { SocialLookupSettings, useSocialLookup } from "./SocialLookupSettings.jsx";
+import { crossSocial, timedSocialRequest } from "./crossSocial.js";
 import { useFavoriteSync } from "./useFavoriteSync.js";
 import { useTeamList } from "./useTeamList.js";
 import {
@@ -480,6 +482,7 @@ function App() {
     [notice, tell] = useState("");
   const [sessionRevision, refreshSession] = useState(0);
   const version = useRef(0),
+    readingTeam = useRef(null),
     dialog = useRef(null);
   useEffect(() => {
     function switched(e) {
@@ -564,11 +567,11 @@ function App() {
       window.removeEventListener("cmcomp-extension", refresh);
     };
   }, []);
-  const canBrowse =
+  const catalogAvailable =
     activeEvent() === "C109" &&
-    isLocal &&
     connected &&
     (nativeCatalog || !!(extension && extensionStatus.directoryPages));
+  const canBrowse = isLocal && catalogAvailable;
   function gitUpdated(next, message) {
     setGit(next);
     gitMode(true);
@@ -698,17 +701,23 @@ function App() {
     },
     [connected, extension],
   );
-  const [cuts, keepCuts] = useState(new Map());
+  const [{ cuts, profileFor }, keepCuts] = useState({ cuts: new Map() });
+  // Loading new cuts must not cancel and restart a pending profile request.
+  const profiles = useRef(null);
+  profiles.current = isLocal ? null : profileFor;
   const base = viewGit ? git.team : team || loadingTeam;
   useEffect(() => {
     if (isLocal || !c109(base.event)) return;
     let gone = false;
     personalApi("team")
       .then((state) => {
-        if (!gone) keepCuts(indexCuts(state.booths));
+        if (!gone) keepCuts({
+          cuts: indexCuts(state.booths),
+          profileFor: personalProfiles(state.booths),
+        });
       })
       .catch(() => {
-        if (!gone) keepCuts(new Map());
+        if (!gone) keepCuts({ cuts: new Map() });
       });
     return () => {
       gone = true;
@@ -864,12 +873,6 @@ function App() {
     );
   }, [options.enabled, options.bridgeKey]);
 
-  useVisibleCuts(
-    canBrowse && !modal && ((page === 1 && !reading) || page === 3),
-    t.booths,
-    load,
-    page,
-  );
   const [typedQuery, setTypedQuery] = useState("");
   const [expanded, setExpanded] = useState(null);
   const expandLocal =
@@ -908,9 +911,21 @@ function App() {
   const feed = useFeed(
     canBrowse && page === 3 && (!modal || directoryDetail) && !!team,
     t.booths,
-    load,
+    showSavedCuts,
     options,
     () => criteriaChange({}),
+  );
+  // A placement search uses the same native work view as a cut repair.
+  // Never let background artwork supersede an explicit lookup.
+  const placementSearch = page === 3 && !!feed.placement;
+  useVisibleCuts(
+    canBrowse && !modal &&
+      ((page === 1 && !reading) ||
+        (page === 3 && !(placementSearch && (feed.busy || feed.waiting)))),
+    t.booths,
+    showSavedCuts,
+    page,
+    placementSearch,
   );
   // Only the local list applies personal filters and sorting.
   const directoryFilter = canBrowse ? {} : criteria;
@@ -1209,41 +1224,64 @@ function App() {
     () => mapRows?.map(enrichBooth),
     [mapRows, entries, isLocal, sharingList.sharedBooths, seen],
   );
+  const socialLookup = useSocialLookup();
+  const canInspect = catalogAvailable && c109(t.event);
+  const socialCard = React.useCallback(
+    (booth) => isLocal || !c109(t.event)
+      ? booth
+      : withPersonalLinks(booth, profileFor?.(booth)),
+    [isLocal, t.event, profileFor],
+  );
   const [updating, setUpdating] = useState(null);
   const [socialFailure, setSocialFailure] = useState(null);
   const [socialRefresh, setSocialRefresh] = useState(0);
   const lastRefresh = useRef(0);
   const readSocial = React.useCallback(async (booth, signal, force) => {
+    const request = timedSocialRequest(agentRequest, socialLookup.seconds);
     const failed = (stage) => {
       if (!signal.aborted) setSocialFailure({ id: booth.id, stage });
     };
+    const start = () => {
+      setSocialFailure(null);
+      setUpdating({ id: booth.id, signal });
+    };
+    const refresh = () => currentPersonal.current
+      ? currentPersonal.current()
+      : refreshCuts((n) => n + 1);
     try {
+      let target = { booth };
+      if (!isLocal) {
+        start();
+        target = await resolveTeamProfile({
+          booth, signal, request, refresh, profileFor: profiles.current,
+        });
+        if (!target) return failed();
+      }
       const changed = await fetchBoothSocial({
-        booth,
+        ...target,
         signal,
         force,
         onUnavailable: failed,
+        request,
         enrich: crossSocial,
-        onDirect: () => currentPersonal.current?.(),
-        onStart: () => {
-          setSocialFailure(null);
-          setUpdating({ id: booth.id, signal });
-        },
+        onDirect: refresh,
+        onStart: start,
       });
-      // A committed PATCH can outlive the view. Refresh the local store even
-      // if we switched booths, or reopening can hit a stale one-minute cache.
-      if (changed) await currentPersonal.current?.();
-    } catch {
-      failed();
+      if (changed) await refresh();
+    } catch (error) {
+      failed(error?.name === "TimeoutError" ? "timeout" : undefined);
     } finally {
       setUpdating((current) => current?.signal === signal ? null : current);
     }
-  }, []);
+  }, [isLocal, socialLookup.seconds]);
   const socialRead = useRef(null);
   const inspectSocial = React.useCallback(
     async (booth, owner, force = false) => {
       if (owner.aborted) return;
-      const key = JSON.stringify([booth.id, booth.webId, booth.day, booth.space]);
+      const key = JSON.stringify([
+        isLocal, t.id, booth.id, booth.webId, booth.day, booth.space,
+        !isLocal && booth.name, !isLocal && booth.circleUrl,
+      ]);
       let read = socialRead.current;
       if (read?.key !== key || read.controller.signal.aborted) {
         read?.controller.abort();
@@ -1266,7 +1304,7 @@ function App() {
         if (socialRead.current === read) socialRead.current = null;
       }
     },
-    [readSocial],
+    [readSocial, isLocal, t.id],
   );
   function showOnMap(v) {
     if (v.corporate && !locate(v)) return directoryOpen(v);
@@ -1287,14 +1325,14 @@ function App() {
     t.booths.find((v) => v.id === selected) ||
     extra.find((v) => v.id === selected);
   useEffect(() => {
-    if (!canBrowse || modal !== "摊位详情" || !b?.webId || b.corporate) return;
+    if (!canInspect || modal !== "摊位详情" || !b || (isLocal && !b.webId) || b.corporate) return;
     const ctrl = new AbortController();
     const start = () => {
       if (document.hidden) return;
       document.removeEventListener("visibilitychange", start);
       const force = lastRefresh.current !== socialRefresh;
       lastRefresh.current = socialRefresh;
-      inspectSocial(b, ctrl.signal, force);
+      if (force || socialLookup.auto) inspectSocial(b, ctrl.signal, force);
     };
     if (document.hidden) document.addEventListener("visibilitychange", start);
     else start();
@@ -1302,7 +1340,10 @@ function App() {
       document.removeEventListener("visibilitychange", start);
       ctrl.abort();
     };
-  }, [canBrowse, modal, b?.id, b?.webId, b?.space, b?.day, b?.corporate, inspectSocial, socialRefresh]);
+  }, [
+    canInspect, isLocal, modal, !isLocal && b?.name, !isLocal && b?.circleUrl,
+    b?.id, b?.webId, b?.space, b?.day, b?.corporate, inspectSocial, socialRefresh, socialLookup.auto,
+  ]);
   const groups = React.useMemo(
     () =>
       page !== 2
@@ -1482,8 +1523,28 @@ function App() {
     clearTimeout(noticeTimer.current);
     noticeTimer.current = setTimeout(() => tell(""), 3200);
   }
+  async function showSavedCuts(saved) {
+    // A full read already in flight might publish a snapshot without this
+    // commit. Supersede it in that case, or when the import added booths.
+    if (!currentPersonal.current || activeEvent() !== "C109") return;
+    if (!saved?.cutUpdates || readingTeam.current === version.current)
+      return currentPersonal.current();
+    if (saved.cutUpdates.length) {
+      const updates = new Map(saved.cutUpdates.map((row) => [row.id, row]));
+      setTeam((prev) =>
+        prev?.personal && prev.event === "C109"
+          ? {
+              ...prev,
+              booths: prev.booths.map((row) => updates.get(row.id) ?? row),
+            }
+          : prev,
+      );
+    }
+    return true;
+  }
   async function load(reason) {
     const seq = ++version.current;
+    readingTeam.current = seq;
     try {
       const next = await api("team");
       if (version.current === seq) {
@@ -1501,6 +1562,8 @@ function App() {
         if (reason === "saved") setSavedRefreshFailed(true);
         setOffline(e.code === "TEAM_HTTPS_REQUIRED" ? "https" : true);
       }
+    } finally {
+      if (readingTeam.current === seq) readingTeam.current = null;
     }
   }
   function logout() {
@@ -2203,6 +2266,10 @@ function App() {
         {!modal && refreshWarning}
         {page === 4 ? (
           <LocalSettings
+            socialSettings={
+              <SocialLookupSettings prefs={socialLookup} available={canInspect} event={t.event} />
+            }
+            extensionStatus={extensionStatus}
             updates={updates}
             checkingTransport={checkingTransport}
             section={settingsTab}
@@ -2499,6 +2566,7 @@ function App() {
                 team={t}
                 day={day}
                 rows={todays}
+                socialCard={socialCard}
                 entries={entries}
                 onOpen={directoryOpen}
                 onAdd={directoryBuy}
@@ -2662,7 +2730,9 @@ function App() {
                         selectedId={b?.id}
                         onSelect={active}
                         updatingId={updating?.id}
-                        onInspect={canBrowse && !modal ? inspectSocial : null}
+                        socialCard={socialCard}
+                        onInspect={canInspect && socialLookup.auto && !modal ? inspectSocial : null}
+                        socialTimeoutId={socialFailure?.stage === "timeout" ? socialFailure.id : null}
                         renderFieldActions={fieldActions}
                         placing={placing}
                         onPlace={(x, y) => {
@@ -2866,7 +2936,7 @@ function App() {
                             </button>
                             {page === 1 && (
                               <div className="menu-extras">
-                                <SocialLinks b={v} includeMenu />
+                                <SocialLinks b={socialCard(v)} includeMenu />
                                 {canBuy && (
                                   <button
                                     type="button"
@@ -3667,8 +3737,8 @@ function App() {
                     </button>
                   )}
                 </div>
-                <SocialLinks b={b} includeMenu includeCircle>
-                  {canBrowse && b.webId && !b.corporate && (
+                <SocialLinks b={socialCard(b)} includeMenu includeCircle>
+                  {canInspect && (b.webId || !isLocal) && !b.corporate && (
                     <button
                       type="button"
                       className="mr-refresh-links"
@@ -3680,11 +3750,13 @@ function App() {
                     </button>
                   )}
                 </SocialLinks>
-                {canBrowse && socialFailure?.id === b.id && (
+                {canInspect && socialFailure?.id === b.id && (
                   <small role="status">
-                    {socialFailure.stage === "cross"
-                      ? tr("官网链接已保留，跨平台补全暂不可用")
-                      : tr("未能核对官网链接，请重试")}
+                    {socialFailure.stage === "timeout"
+                      ? tr("社交链接查找超时。可点「刷新链接」重试，或在本地设置 → 服务连接调整超时。")
+                      : socialFailure.stage === "cross"
+                        ? tr("官网链接已保留，跨平台补全暂不可用")
+                        : tr("未能核对官网链接，请重试")}
                   </small>
                 )}
                 {progressControl(b)}

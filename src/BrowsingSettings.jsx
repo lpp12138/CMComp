@@ -2,16 +2,36 @@ import React, { useState } from "react";
 import { tr } from "./i18n.js";
 import "./browsing-settings.css";
 
+const keys = {
+  size: "cmcomp.cards",
+  prCount: "cmcomp.pr",
+  paging: "cmcomp.directory.paging",
+  bookmarks: "cmcomp.directory.bookmarksVisible",
+};
+
+export function directoryPaging() {
+  return localStorage.getItem(keys.paging) === "manual" ? "manual" : "auto";
+}
+
 function readCatalogView() {
   try {
-    const size = localStorage.getItem("cmcomp.cards");
-    const count = localStorage.getItem("cmcomp.pr");
+    const size = localStorage.getItem(keys.size);
+    const count = localStorage.getItem(keys.prCount);
     return {
+      paging: directoryPaging(),
+      bookmarks:
+        localStorage.getItem(keys.bookmarks) === "hide" ? "hide" : "show",
       size: ["large", "small", "list"].includes(size) ? size : "large",
       prCount: /^[0-3]$/.test(count) ? Number(count) : 3,
     };
   } catch {
-    return { size: "large", prCount: 3, failed: true };
+    return {
+      size: "large",
+      prCount: 3,
+      paging: "auto",
+      bookmarks: "show",
+      failed: true,
+    };
   }
 }
 
@@ -21,10 +41,7 @@ export function useCatalogView(preserveLayout) {
   const [view, setView] = useState(readCatalogView);
   function change(key, value) {
     try {
-      localStorage.setItem(
-        key === "size" ? "cmcomp.cards" : "cmcomp.pr",
-        value,
-      );
+      localStorage.setItem(keys[key], value);
     } catch {
       setView({ ...view, failed: true });
       return;
@@ -110,6 +127,53 @@ export function BrowsingSettings({
             <option value="hide">{tr("隐藏")}</option>
           </select>
         </label>
+      </div>
+      {view.size === "list" && (
+        <small>
+          {tr("详细列表不显示 PR 图片。选择大图或小图可调整 PR 数量。")}
+        </small>
+      )}
+      <div className="pref-options directory-behavior">
+        <div>
+          <label>
+            {tr("目录翻页方式")}
+            <select
+              value={view.paging}
+              aria-describedby="directory-paging-hint"
+              onChange={(e) => view.change("paging", e.target.value)}
+            >
+              <option value="auto">{tr("滚动时自动加载")}</option>
+              <option value="manual">{tr("仅点击加载")}</option>
+            </select>
+          </label>
+          <small id="directory-paging-hint">
+            {tr(
+              view.paging === "auto"
+                ? "社团和企业摊目录接近底部时会自动加载下一屏。"
+                : "在社团或企业摊目录底部点击「加载下一屏」继续浏览。",
+            )}
+          </small>
+        </div>
+        <div>
+          <label>
+            {tr("社团目录浮动书签")}
+            <select
+              value={view.bookmarks}
+              aria-describedby="directory-bookmark-hint"
+              onChange={(e) => view.change("bookmarks", e.target.value)}
+            >
+              <option value="show">{tr("显示")}</option>
+              <option value="hide">{tr("隐藏")}</option>
+            </select>
+          </label>
+          <small id="directory-bookmark-hint">
+            {tr(
+              view.bookmarks === "show"
+                ? "点击书签加号标记屏幕中间一行。拖动箭头可调整位置，离开后点击回转箭头跳回。"
+                : "隐藏按钮和箭头，保留已存书签。",
+            )}
+          </small>
+        </div>
       </div>
     </section>
   );

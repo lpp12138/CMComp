@@ -9,6 +9,18 @@ let viewport = 0;
 let cancelViewport;
 let loginRequired = false;
 let loginVisible = false;
+let limitedUntil = 0;
+
+// Native list, tile and work views use the same Circle.ms session. Check at
+// dispatch time so queued reads also respect a limit seen in another view.
+function checkLimit() {
+  const remaining = limitedUntil - Date.now();
+  if (remaining > 0)
+    throw Object.assign(
+      Error("Circle.ms 已限流，请在 " + Math.ceil(remaining / 1000) + " 秒后再试"),
+      { status: 429, retryAfter: Math.ceil(remaining / 1000) },
+    );
+}
 
 function searchUrl(query, day) {
   const url = new URL(list);
@@ -48,6 +60,7 @@ export async function mobileCatalog(input, signal, plugin, reader) {
     reader ??= (await import("virtual:mobile-reader")).default;
     if (sequence && sequence !== viewport) return idle;
     async function page(body, url, show = false) {
+      checkLimit();
       // Once a write starts, drain both the edit and its confirmation.
       if (action !== "favorite" || !body.patch.inspect) check();
       const listRead =
@@ -86,11 +99,21 @@ export async function mobileCatalog(input, signal, plugin, reader) {
         if (cancelViewport === cancel) cancelViewport = undefined;
         if (requestId) signal?.removeEventListener("abort", cancel);
       }
+      if (result?.status === "limited") {
+        const retry = String(result.retryAfter ?? "").trim();
+        const now = Date.now();
+        const end = /^\d+$/.test(retry)
+          ? now + Number(retry) * 1000
+          : Date.parse(retry);
+        limitedUntil = Math.max(
+          limitedUntil,
+          Number.isFinite(end) && end > now ? end : now + 60_000,
+        );
+        checkLimit();
+      }
       if (action !== "favorite") check();
       if (sequence && sequence !== viewport) return idle;
       if (result?.error) throw Error(result.error);
-      if (result?.status === "limited")
-        throw Error("Circle.ms 已限流，请稍后再试");
       if (!result) throw Error("无法读取官网，请确认目录已加载");
       if (result.status === "login") {
         loginRequired = true;

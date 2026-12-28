@@ -3,7 +3,8 @@ import assert from "node:assert/strict";
 import { reader } from "../scripts/mobile-reader.mjs";
 import { mobileCatalog } from "../src/mobileCatalog.js";
 
-test("mobile serializes each page, skips stale map requests and propagates 429", async () => {
+test("mobile serializes each page, skips stale map requests and propagates 429", async (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: 100000 });
   const trace = [];
   const pending = Promise.withResolvers();
   const started = Promise.withResolvers();
@@ -42,8 +43,34 @@ test("mobile serializes each page, skips stale map requests and propagates 429",
   pending.resolve();
   await assert.rejects(first, { name: "AbortError" });
   assert.equal((await second).status, "idle");
-  assert.equal((await third).status, "ready");
+  await assert.rejects(third, /请在 60 秒后/);
+  assert.equal(trace.length, 2);
+  t.mock.timers.tick(60000);
+  assert.equal((await load("J33")).status, "ready");
   assert.equal(trace.length, 3);
+});
+
+test("native visible cuts honor both forms of Retry-After across slots", async (t) => {
+  const now = Date.now();
+  t.mock.timers.enable({ apis: ["Date"], now });
+  const { mobileCatalog: read } = await import("../src/mobileCatalog.js?cooldown");
+  const input = { action: "mapCuts", visibleCuts: true, day: 1, spaces: ["J31"] };
+  let calls = 0;
+  const run = async () => {
+    calls++;
+    const retryAfter = ["7", new Date(now + 17000).toUTCString()][calls - 1];
+    return { result: retryAfter ? { status: "limited", retryAfter } : { status: "ready" } };
+  };
+  const load = (body = input) => read(body, null, { run }, reader);
+  await assert.rejects(load(), { status: 429, retryAfter: 7 });
+  t.mock.timers.tick(6000);
+  await assert.rejects(load({ action: "watch" }), { status: 429, retryAfter: 1 });
+  assert.equal(calls, 1);
+  t.mock.timers.tick(1000);
+  await assert.rejects(load(), { status: 429, retryAfter: 10 });
+  t.mock.timers.tick(10000);
+  assert.equal((await load()).status, "ready");
+  assert.equal(calls, 3);
 });
 
 test("mobile app reads synthetic Circle pages, retains scroll and verifies favorite changes", async (t) => {
