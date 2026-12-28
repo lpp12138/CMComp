@@ -121,7 +121,7 @@ test("mobile app reads synthetic Circle pages, retains scroll and verifies favor
       setTimeout(()=>{
         localStorage.color="4";
         localStorage.memo=memo.value=oldMemo;
-      },150);
+      },850);
     };</script>`;
   let signedIn = false;
   await context.route("**/*", (r) =>
@@ -198,7 +198,10 @@ test("mobile app reads synthetic Circle pages, retains scroll and verifies favor
     true,
   );
   // An optimistic heart can precede the response restoring the old memo.
+  const beforeEdit = calls.length;
   const cleared = await run("favorite", { ...edit, color: 4, circleNote: "" });
+  // Color, guarded memo-only update on a fresh page, final verification.
+  assert.equal(calls.length - beforeEdit, 3);
   assert.equal(cleared.color, 4);
   assert.equal(cleared.circleNote, "");
   assert.equal((await run("resume")).status, "ready");

@@ -165,7 +165,7 @@ export async function mobileCatalog(input, signal, plugin, reader) {
           throw Error(result.message || "未识别官网收藏状态，请确认已登录");
         return result;
       }
-      const { value, changed } = await lookup(input);
+      const { value, changed, memoAfterColor } = await lookup(input);
       if (
         typeof value.webId !== "string" ||
         !/^\d+$/.test(value.webId) ||
@@ -176,6 +176,16 @@ export async function mobileCatalog(input, signal, plugin, reader) {
       if (!changed) {
         check();
         return value;
+      }
+      if (typeof memoAfterColor === "string") {
+        check();
+        await lookup({
+          ...input,
+          webId: value.webId,
+          color: value.color,
+          circleNote: value.circleNote,
+          memoAfterColor,
+        });
       }
       const { value: confirmed } = await lookup({
         ...input,

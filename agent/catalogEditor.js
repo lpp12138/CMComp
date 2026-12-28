@@ -82,7 +82,7 @@ export async function editor({ id, patch }) {
   };
   if (panel()) return { error: "请先关闭官网收藏面板" };
   try {
-    let p = await open();
+    const p = await open();
     const previous = current();
     const note = previous
       ? (await until(() => visible("textarea", p))).value.replace(
@@ -111,23 +111,60 @@ export async function editor({ id, patch }) {
         : "";
     const value = { webId: id, marked: !!color, color, circleNote };
     if (previous === color && circleNote === note) return { value };
-    const settle = () => new Promise((resolve) => setTimeout(resolve, 600));
+    // The second visit is memo-only. A failed or stale color read must
+    // never dispatch another toggle, or overwrite a concurrent note edit.
+    if (patch.memoAfterColor != null) {
+      if (previous !== color || String(patch.webId) !== String(id))
+        throw Error("Circle.ms 回读的收藏色不一致，未确认同步");
+      if (note !== patch.memoAfterColor)
+        throw Error("Circle.ms 回读的官网备注不一致，未确认同步");
+    }
     if (previous !== color) {
       const icon = () =>
         visible(".favorite-color-icon.text-favorite" + (color || previous), p);
       if (!icon()) (await until(() => button(p, /^18色$/))).click();
-      (await until(icon)).click();
-      await until(() => current() === color);
-    }
-    if (color && note !== circleNote) {
-      // An optimistic heart can change before the color response redraws
-      // the memo. Give that edit its own settling interval before typing.
-      if (previous !== color) {
-        await settle();
+      const choice = await until(icon);
+      const mixed = !!color && note !== circleNote;
+      // Resource timing works in isolated extension worlds without replacing
+      // the site's fetch/XHR. Treat it only as a wake-up hint. If a WebView
+      // hides timing or the endpoint changes, the deadline starts a fresh
+      // read, never a blind memo write against the optimistic heart.
+      let observer, timer;
+      try {
+        const completed = mixed && new Promise((resolve) => {
+          timer = setTimeout(resolve, 4000);
+          if (!globalThis.PerformanceObserver) return;
+          try {
+            const start = performance.now();
+            observer = new PerformanceObserver((list) => {
+              for (const entry of list.getEntries()) {
+                if (
+                  entry.startTime >= start &&
+                  ["fetch", "xmlhttprequest"].includes(entry.initiatorType) &&
+                  entry.name.startsWith(location.origin + "/") &&
+                  /favou?rite/i.test(new URL(entry.name).pathname)
+                ) resolve();
+              }
+            });
+            observer.observe({ entryTypes: ["resource"] });
+          } catch {
+            // Some embedded browsers expose only a subset of entry types.
+          }
+        });
+        choice.click();
+        await until(() => current() === color);
+        if (mixed) await completed;
+      } finally {
+        observer?.disconnect();
+        clearTimeout(timer);
+      }
+      if (mixed) {
         if (current() !== color)
           throw Error("Circle.ms 回读的收藏色不一致，未确认同步");
+        return { value, changed: true, memoAfterColor: note };
       }
-      p = await open();
+    }
+    if (color && note !== circleNote) {
       const memo = await until(() => visible("textarea", p));
       memo.focus();
       Object.getOwnPropertyDescriptor(
@@ -142,7 +179,7 @@ export async function editor({ id, patch }) {
     }
     if (panel()) button(panel(), /^閉じる$/)?.click();
     // Allow debounced blur handlers to dispatch before closing the tab.
-    await settle();
+    await new Promise((resolve) => setTimeout(resolve, 600));
     return { value, changed: true };
   } catch (error) {
     return { error: error.message };

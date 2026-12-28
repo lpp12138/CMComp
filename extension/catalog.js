@@ -354,8 +354,16 @@
       (!Number.isInteger(+patch.color) || +patch.color < 1 || +patch.color > 18)
     )
       throw Error("请选择 1 至 18 的收藏色");
-    const { value, changed } = await lookup(patch, checkGrant);
+    const { value, changed, memoAfterColor } = await lookup(patch, checkGrant);
     if (!changed) return value;
+    if (typeof memoAfterColor === "string")
+      await lookup({
+        ...patch,
+        webId: value.webId,
+        color: value.color,
+        circleNote: value.circleNote,
+        memoAfterColor,
+      }, checkGrant);
     // Once dispatched, finish only the read-back even if disconnected.
     const { value: confirmed } = await lookup({
       ...patch,
