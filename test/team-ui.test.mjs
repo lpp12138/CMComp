@@ -838,6 +838,10 @@ test("corporate directory survives tab changes, delayed images and a timed-out r
       return route.fulfill({ json: { status: "ready", rows, snapshot: true, more: true } });
     if (requests.length === 4)
       return route.fulfill({ json: { status: "timeout", rows: [], more: false } });
+    if (requests.length === 5)
+      return route.fulfill({ json: {
+        status: "ready", snapshot: true, more: false, total: 15, rows: rows.slice(0, 15),
+      } });
     await promise;
     return route.fulfill({
       json: {
@@ -875,8 +879,12 @@ test("corporate directory survives tab changes, delayed images and a timed-out r
   await visible(session, "企业列表加载超时，请重试");
   assert.equal(await grid.locator("article").count(), 127);
   await click(session, "重试");
-  await session.getByText(/127\/127/).waitFor();
-  assert.deepEqual(requests, [false, true, true, false, false]);
+  await visible(session, "官网企业摊 15/127");
+  assert.equal(await grid.locator("article").count(), 127);
+  await visible(grid, "Booth 127");
+  await click(session, "重试");
+  await button(session, "刷新").waitFor();
+  assert.deepEqual(requests, [false, true, true, false, false, false]);
   assert.deepEqual(errors, []);
 });
 

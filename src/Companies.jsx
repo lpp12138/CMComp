@@ -34,12 +34,14 @@ export function Companies({
     [rows, day],
   );
   const { status, progress, images, total, message } = feed?.frame || {};
+  const { received, expected } = feed?.frame || {};
   const login = !feed?.enabled || status === "login";
   const cache = feed?.cache;
   const busy = status === "busy";
   const retry =
     status === "error" ||
     status === "timeout" ||
+    status === "partial" ||
     (status === "ready" && images < total);
   const hasHalls = booths.some(({ booth }) => booth.hall);
   const matches = boothMatcher(q);
@@ -77,6 +79,11 @@ export function Companies({
         )}
         {feed && navigator.onLine === false && <span>{tr("离线")}</span>}
         {busy && progress != null && <span>{progress}%</span>}
+        {received < expected && (
+          <span>
+            {tr("官网企业摊")} {received}/{expected}
+          </span>
+        )}
         {!!total && (!cache?.total || feed.cacheError) && (
           <span>
             {tr("企业摊")} {total} · {tr("企业头图")} {images}/{total}

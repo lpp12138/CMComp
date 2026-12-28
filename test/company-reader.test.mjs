@@ -78,7 +78,9 @@ test("serialized booth reader reads offscreen metadata, skips hidden cards and n
   });
   const first = await page.evaluate(readCompanies);
   assert.equal(first.status, "ready");
-  assert.equal(first.more, false);
+  assert.equal(first.more, true);
+  assert.equal(first.total, 3);
+  assert.equal(first.verified, false);
   assert.equal(first.snapshot, true);
   assert.equal(first.rows.length, 2);
   const { thumbnailUrl, ...entry } = first.rows[0];
@@ -215,14 +217,55 @@ test("serialized booth reader reads offscreen metadata, skips hidden cards and n
       body: '<svg xmlns="http://www.w3.org/2000/svg" width="20" height="20"/>',
     });
   });
-  await page.evaluate(() => {
+  await page.evaluate(async () => {
+    const db = await new Promise((resolve) => {
+      const req = indexedDB.open("BoothBaseDatabase240");
+      req.onsuccess = () => resolve(req.result);
+    });
+    const tx = db.transaction("boothBase", "readwrite");
+    const store = tx.objectStore("boothBase");
+    store.clear();
+    store.add({
+      boothInfo: {
+        booths: Array.from({ length: 127 }, (_, i) => ({
+          boothId: i + 1,
+          displayNumber: 1100 + i,
+        })),
+      },
+    });
+    await new Promise((resolve) => (tx.oncomplete = resolve));
+    db.close();
     document.querySelector("main").innerHTML = Array.from(
-      { length: 127 },
+      { length: 15 },
       (_, i) =>
         `<article class="booth-cell"><img alt="Company ${i + 1}" src="/Spa/BoothImage/${i + 1}/5/1234"></article>`,
     ).join("");
   });
-  let result = await page.evaluate(readCompanies);
+  const partial = await page.evaluate(readCompanies);
+  assert.equal(partial.rows.length, 15);
+  assert.equal(partial.total, 127);
+  assert.equal(partial.verified, false);
+  const drained = await page.evaluate(readCompanies, { next: true });
+  assert.equal(
+    drained.more,
+    true,
+    "all 15 images loaded but the list is incomplete",
+  );
+  await page.evaluate(() => {
+    document
+      .querySelector("main")
+      .insertAdjacentHTML(
+        "beforeend",
+        Array.from(
+          { length: 112 },
+          (_, i) =>
+            `<article class="booth-cell"><img alt="Company ${i + 16}" src="/Spa/BoothImage/${i + 16}/5/1234"></article>`,
+        ).join(""),
+      );
+  });
+  let result = await page.evaluate(readCompanies, { next: true });
+  assert.equal(result.verified, true);
+  assert.equal(result.snapshot, true);
   assert.equal(result.rows.length, 127);
   assert.equal(result.rows.at(-1).name, "Company 127");
   assert.equal(result.rows.at(-1).thumbnailUrl, "");

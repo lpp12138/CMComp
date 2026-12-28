@@ -142,7 +142,7 @@ export function useCompanies(local, enabled, active, saved, refresh) {
         // Persist every batch, including the very first set of names. Only
         // a completed refresh may remove rows missing from the new list.
         const removed = [];
-        if (!more && !failed && ids.size && ids.size === result.total) {
+        if (!more && !failed && result.verified && ids.size && ids.size === result.total) {
           for (const id of directory.entries.keys()) {
             if (ids.has(id)) continue;
             directory.drop(id);
@@ -161,6 +161,14 @@ export function useCompanies(local, enabled, active, saved, refresh) {
           setCacheError(failed);
           if (!failed) setCache(stats);
         }
+        // Older readers use the number of rendered cards as their total.
+        // Keep the fuller cache if such a refresh ends with only a subset.
+        const expected = Math.max(result.total || 0, stats.total);
+        if (!more && ids.size < expected) {
+          loaded.current = false;
+          setFrame({ status: "partial", received: ids.size, expected });
+          return;
+        }
         if (snapshot == null && next && more && previous === ids.size) {
           setFrame({ status: "timeout" });
           return;
@@ -170,6 +178,8 @@ export function useCompanies(local, enabled, active, saved, refresh) {
           status: next ? "busy" : "ready",
           total: stats.total,
           images: stats.count,
+          received: ids.size,
+          expected,
         });
         if (
           snapshot !== false &&

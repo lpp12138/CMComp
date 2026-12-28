@@ -437,6 +437,7 @@
   "企业摊位置示意图": ["Approximate exhibitor layout","企業ブース配置概略図","企業攤位位置示意圖","기업 부스 배치 약도"],
   "暂无企业摊坐标": ["Exhibitor positions unavailable","企業ブースの位置情報がありません","暫無企業攤位座標","기업 부스 위치 정보 없음"],
   "企业摊缓存不可用，请检查本机存储": ["Corporate booth cache unavailable. Check device storage.","企業ブースのキャッシュを利用できません。端末の空き容量を確認してください。","企業攤位快取無法使用，請檢查本機儲存空間","기업 부스 캐시를 사용할 수 없습니다. 기기 저장 공간을 확인하세요."],
+  "官网企业摊": ["Circle.ms booths","公式の企業ブース","官網企業攤位","공식 사이트 기업 부스"],
   "企业列表加载超时，请重试": ["Corporate booth list timed out. Please retry.","企業ブース一覧の読み込みがタイムアウトしました。再試行してください。","企業清單載入逾時，請重試","기업 부스 목록을 불러오는 시간이 초과되었습니다. 다시 시도해 주세요."],
   "未读取到官网企业摊": ["No corporate booths found on Circle.ms","公式サイトの企業ブースを読み込めませんでした","未讀取到官網企業攤位","공식 사이트의 기업 부스를 읽지 못했습니다"],
   "请更新 CMComp 扩展至 1.3.3 或更高版本": ["Update the CMComp extension to version 1.3.3 or later","CMComp 拡張機能を 1.3.3 以降に更新してください","請更新 CMComp 擴充功能至 1.3.3 或更新版本","CMComp 확장 프로그램을 1.3.3 이상으로 업데이트하세요"],

@@ -42,6 +42,7 @@ export async function readCompanies({ next = false } = {}) {
   }
   async function placements(found) {
     const result = new Map();
+    let index;
     const request = (req) =>
       new Promise((resolve, reject) => {
         req.onsuccess = () => resolve(req.result);
@@ -88,6 +89,13 @@ export async function readCompanies({ next = false } = {}) {
       for (const base of bases) {
         const boothInfo = base?.boothInfo;
         if (!Array.isArray(boothInfo?.booths)) continue;
+        // Use the preferred version only. Unioning older snapshots would
+        // keep withdrawn booths in the expected set indefinitely.
+        if (!index) {
+          const ids = new Set(boothInfo.booths.map((b) => String(b?.boothId))
+            .filter((id) => /^\d+$/.test(id)));
+          if (ids.size) index = ids;
+        }
         const halls = new Map();
         if (Array.isArray(boothInfo.areas))
           for (const area of boothInfo.areas)
@@ -108,7 +116,7 @@ export async function readCompanies({ next = false } = {}) {
     } finally {
       db?.close();
     }
-    return result;
+    return { desks: result, index };
   }
   function thumbnail(img) {
     if (!img.complete || !img.naturalWidth) return "";
@@ -192,13 +200,15 @@ export async function readCompanies({ next = false } = {}) {
         if (first) {
           // The site may finish writing its optional index just after paint.
           const end = Date.now() + 1000;
-          let desks = await placements(found);
-          while (desks.size < found.size && Date.now() < end) {
+          let base = await placements(found);
+          while (base.desks.size < found.size && Date.now() < end) {
             await wait(150);
-            desks = await placements(found);
+            base = await placements(found);
           }
-          session.desks = desks;
-          session.deadline = Date.now() + 120000;
+          session.desks = base.desks;
+          session.index = base.index;
+          session.imageDeadline ??= Date.now() + 120000;
+          session.deadline = session.imageDeadline;
         }
         // Send every name and address immediately. Limit JPEG payloads per
         // bridge call and let the website load its own lazy images.
@@ -230,13 +240,20 @@ export async function readCompanies({ next = false } = {}) {
           session.waiting = waiting;
           waiting.scrollIntoView({ block: "center", behavior: "instant" });
         }
-        const more = pending || session.sent.size < found.size;
+        // A stable DOM can still be just the first batch. Do not turn
+        // the rendered count into a purported official catalog total.
+        const expected = session.index?.size || 0;
+        const incomplete = expected > found.size;
+        if (incomplete && !first && !waiting && !rows.length)
+          cards[cards.length - 1].scrollIntoView({ block: "end", behavior: "instant" });
+        const more = incomplete || pending || session.sent.size < found.size;
         if (first || rows.length || !more || Date.now() >= until) {
           return {
             status: "ready",
             rows,
             more,
-            total: found.size,
+            total: Math.max(expected, found.size),
+            verified: expected === found.size && [...found.keys()].every((id) => session.index.has(id)),
             snapshot: first,
           };
         }
