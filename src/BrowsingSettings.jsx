@@ -149,8 +149,8 @@ export function BrowsingSettings({
           <small id="directory-paging-hint">
             {tr(
               view.paging === "auto"
-                ? "社团和企业摊目录接近底部时会自动加载下一屏。"
-                : "在社团或企业摊目录底部点击「加载下一屏」继续浏览。",
+                ? "社团目录接近底部时会自动加载下一屏。"
+                : "在社团目录底部点击「加载下一屏」继续浏览。企业摊始终自动加载。",
             )}
           </small>
         </div>

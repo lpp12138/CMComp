@@ -2,8 +2,9 @@ import assert from "node:assert/strict";
 import { existsSync } from "node:fs";
 import test from "node:test";
 import { build } from "vite";
+import { mockCatalogExtension } from "./catalog-extension-fixture.mjs";
 
-test("browsing settings and the directory share view and PR choices across navigation", async (t) => {
+test("browsing settings share view and PR choices while paging applies only to circles", async (t) => {
   const { chromium } = await import("playwright-core").catch(() => ({}));
   if (!chromium || !existsSync(chromium.executablePath()))
     return t.skip("Install Chromium first");
@@ -27,21 +28,23 @@ test("browsing settings and the directory share view and PR choices across navig
           import {BrowsingSettings} from "/src/BrowsingSettings.jsx";
           import {Circles} from "/src/Circles.jsx";
           import {Companies} from "/src/Companies.jsx";
+          import {useCompanies} from "/src/useCompanies.js";
+          import {missingCompanies} from "/src/companies.js";
           window.turns = [];
           const feed = {
             keyword:"", day:1, more:true, frame:{more:true},
-            read:next=>turns.push(["companies",next]),
             next:lead=>turns.push(["circles",!!lead]),
           };
           function App() {
             const [directory,open] = useState(false);
             const [company,setCompany] = useState(false);
+            const companies = useCompanies(true, true, company, [], React.useRef(null));
             const [reading,setReading] = useState(false);
             const [hideList,setHideList] = useState(false);
             return <>
               <button onClick={()=>open(!directory)}>switch</button>
               <button onClick={()=>setCompany(!company)}>companies</button>
-              {company ? <Companies rows={[]} day={1} feed={feed}/> : directory ?
+              {company ? <Companies rows={missingCompanies([], 1)} day={1} feed={companies} entries={new Map()}/> : directory ?
                 <Circles online filter={{}} feed={feed} change={()=>{}} results={[]} booths={[]} items={[]} /> :
                 <BrowsingSettings {...{reading,setReading,hideList,setHideList}} />}
               <output>{JSON.stringify([reading,hideList])}</output>
@@ -63,6 +66,23 @@ test("browsing settings and the directory share view and PR choices across navig
       body: "<!doctype html><main></main>",
     }),
   );
+  const companyRequests = [];
+  await mockCatalogExtension(page);
+  await page.route("**/api/agent/webcatalog", (route) => {
+    const { action, next } = route.request().postDataJSON();
+    assert.equal(action, "companies");
+    companyRequests.push(next);
+    return route.fulfill({
+      json: next
+        ? {
+            status: "ready",
+            snapshot: true,
+            rows: [{ boothId: "11", name: "Example booth" }],
+            more: false,
+          }
+        : { status: "loading", progress: 71, more: true },
+    });
+  });
   await page.goto("http://settings.invalid/");
   for (const file of output.filter((asset) => asset.fileName.endsWith(".css")))
     await page.addStyleTag({ content: file.source });
@@ -129,10 +149,17 @@ test("browsing settings and the directory share view and PR choices across navig
   });
   await paging.selectOption("manual");
   await bookmarks.selectOption("hide");
-  await page.getByText(/目录底部点击/).waitFor();
+  await page.getByText(/社团目录底部点击.*企业摊始终自动加载/).waitFor();
   await page.getByText(/保留已存书签/).waitFor();
   const load = page.getByRole("button", { name: "加载下一屏" });
-  const company = page.getByText("companies");
+  const company = page.getByRole("button", { name: "companies", exact: true });
+  const checkCompanies = async () => {
+    await company.click();
+    await page.locator(".company-grid").getByText("Example booth").waitFor();
+    assert.equal(await load.count(), 0);
+    assert.deepEqual(companyRequests, [false, true]);
+    await company.click();
+  };
   const wheel = async () => {
     await load.dispatchEvent("wheel", { deltaY: 150 });
     await page.evaluate(
@@ -145,16 +172,13 @@ test("browsing settings and the directory share view and PR choices across navig
   await toggle.click();
   assert.equal(await page.locator(".db-tools").count(), 0);
   await wheel();
+  assert.deepEqual(await page.evaluate(() => turns), []);
   await load.click();
+  assert.deepEqual(await page.evaluate(() => turns), [["circles", false]]);
   await toggle.click();
-  await company.click();
-  await wheel();
-  await load.click();
-  await company.click();
-  assert.deepEqual(await page.evaluate(() => turns), [
-    ["circles", false],
-    ["companies", true],
-  ]);
+  // Manual paging applies only to circles. Companies finish without input.
+  assert.deepEqual(companyRequests, []);
+  await checkCompanies();
   assert.equal(await paging.inputValue(), "manual");
   await paging.selectOption("auto");
   await bookmarks.selectOption("show");
@@ -165,10 +189,10 @@ test("browsing settings and the directory share view and PR choices across navig
   await page.locator(".db-arrow").waitFor({ state: "detached" });
   await wheel();
   await toggle.click();
-  await company.click();
-  await wheel();
-  assert.deepEqual(await page.evaluate(() => turns.slice(2)), [
+  assert.deepEqual(await page.evaluate(() => turns), [
+    ["circles", false],
     ["circles", true],
-    ["companies", true],
   ]);
+  // Changing the circle paging preference must not restart the company feed.
+  await checkCompanies();
 });
