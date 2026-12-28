@@ -42,3 +42,13 @@ export function mapBoothFields(booth, decorate) {
     ? withDeferredCuts(decorate(entry.fields), entry.cuts)
     : decorate(booth);
 }
+
+// Shared sheets can retain the official link without a separate webId.
+export const officialId = (b) =>
+  String(
+    b.webId ||
+      b.circleUrl?.match(
+        /^https:\/\/webcatalog\.circle\.ms\/circle\/(\d+)\/?(?:[?#].*)?$/i,
+      )?.[1] ||
+      "",
+  );

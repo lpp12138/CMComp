@@ -12,8 +12,11 @@ import {
   needsCut,
   indexCuts,
   attachCuts,
+  mapNeighbors,
 } from "../src/mapCuts.js";
 import { inLibrary } from "../src/library.js";
+import { withDeferredCuts } from "../src/boothFields.js";
+import { filterWalkBooths, initialWalkFilter } from "../src/walkFilters.js";
 
 const row = (space, webId) => ({
   name: "同名",
@@ -24,6 +27,42 @@ const row = (space, webId) => ({
   favoriteColor: 0,
   menuUrl: "https://example.org/menu",
 });
+test("a team overlays only occupied halves on the same day", () => {
+  const personal = ["ケ54a", "ケ54b", "ケ55ab"].map((space) => ({
+    id: space, space, day: 1,
+  }));
+  personal.push({ ...personal[0], day: 2, id: "tomorrow" });
+  const spaces = (...shared) =>
+    mapNeighbors(personal, shared, 1).map((b) => b.space);
+  assert.deepEqual(spaces(), ["ケ54a", "ケ54b", "ケ55ab"]);
+  assert.deepEqual(spaces(personal[3]), spaces());
+  assert.deepEqual(spaces(personal[0]), ["ケ54b", "ケ55ab"]);
+  assert.deepEqual(spaces(personal[1]), ["ケ54a", "ケ55ab"]);
+  assert.deepEqual(spaces({ day: 1, space: "ケ54" }), ["ケ54b", "ケ55ab"]);
+  assert.deepEqual(spaces({ day: 1, space: "ケ54ab" }), ["ケ55ab"]);
+  assert.deepEqual(spaces(personal[0], personal[1], personal[2]), []);
+});
+
+test("team filtering excludes local neighbors without opening deferred thumbnails", () => {
+  const cuts = [{ blob: new Blob(["a"]) }, { blob: new Blob(["b"]) }];
+  const personal = withDeferredCuts({ day: 1, space: "ケ55ab", id: "private" }, cuts);
+  const shared = { day: 1, space: "ケ54a", team: true, id: "shared" };
+  const [neighbor] = mapNeighbors([personal], [shared], 1);
+  assert.notEqual(neighbor.id, personal.id);
+  assert.deepEqual(
+    filterWalkBooths([shared, neighbor], { ...initialWalkFilter, group: "team" }),
+    [shared],
+  );
+  assert.ok(cuts.every((entry) => entry.blob && !entry.url));
+  try {
+    assert.ok(neighbor.thumbnailUrl && neighbor.secondThumbnailUrl);
+    assert.equal(neighbor.thumbnailUrl, personal.thumbnailUrl);
+    assert.equal(neighbor.secondThumbnailUrl, personal.secondThumbnailUrl);
+  } finally {
+    for (const entry of cuts) if (entry.url) URL.revokeObjectURL(entry.url);
+  }
+});
+
 test("team cut fallback cannot replace a different WCID at the same desk", () => {
   const index = indexCuts([{ ...row("ケ54a", "111"), thumbnailUrl: "local" }]);
   const other = { ...row("ケ54a", "112"), thumbnailUrl: "team" };
@@ -31,6 +70,17 @@ test("team cut fallback cannot replace a different WCID at the same desk", () =>
   assert.equal(attachCuts(row("ケ54", "112"), index).thumbnailUrl, undefined);
   assert.equal(attachCuts(row("ケ54", undefined), index).thumbnailUrl, "local");
   assert.equal(attachCuts(row("ケ54", 111), index).thumbnailUrl, "local");
+});
+
+test("sheet aliases match a Circle URL only at the original placement", () => {
+  const index = indexCuts([{ ...row("ケ54a", "111"), thumbnailUrl: "local" }]);
+  const alias = {
+    name: "Alias", day: 1, space: "ケ54a",
+    circleUrl: "https://webcatalog.circle.ms/circle/111",
+  };
+  assert.equal(attachCuts(alias, index).thumbnailUrl, "local");
+  for (const change of [{ day: 2 }, { space: "ケ54b" }, { space: "ケ55a" }, { webId: "222" }])
+    assert.equal(attachCuts({ ...alias, ...change }, index).thumbnailUrl, undefined);
 });
 
 test("two unstarred namesakes retain distinct sides without populating a personal list", async () => {

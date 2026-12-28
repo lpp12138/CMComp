@@ -20,7 +20,7 @@ import { Art } from "./Art.jsx";
 import { MapListRows } from "./MapListRows.jsx";
 import { MenuGridRows } from "./MenuGridRows.jsx";
 import { useVisibleCuts } from "./useVisibleCuts.js";
-import { indexCuts, attachCuts } from "./mapCuts";
+import { indexCuts, attachCuts, mapNeighbors } from "./mapCuts";
 import { inLibrary } from "./library";
 import { activeEvent, events, eventKey, dayNumbers } from "./events.js";
 import { tr, prepareLanguage, syncLanguage, localDate, wikiUrl } from "./i18n.js";
@@ -713,17 +713,22 @@ function App() {
     },
     [connected, extension],
   );
-  const [{ cuts, profileFor }, keepCuts] = useState({ cuts: new Map() });
+  const [{ cuts, profileFor, personalRows }, keepCuts] = useState({ cuts: new Map() });
   // Loading new cuts must not cancel and restart a pending profile request.
   const profiles = useRef(null);
   profiles.current = isLocal ? null : profileFor;
   const base = viewGit ? git.team : team || loadingTeam;
   useEffect(() => {
-    if (isLocal || !c109(base.event)) return;
+    if (isLocal || !c109(base.event)) {
+      // Do not replay a stale personal favorite revision on the next switch.
+      keepCuts((prev) => prev.personalRows ? { cuts: new Map() } : prev);
+      return;
+    }
     let gone = false;
-    personalApi("team")
+    personalApi("team", "GET", {}, "C109")
       .then((state) => {
         if (!gone) keepCuts({
+          personalRows: state.booths,
           cuts: indexCuts(state.booths),
           profileFor: personalProfiles(state.booths),
         });
@@ -748,12 +753,19 @@ function App() {
   const currentPersonal = useRef(null);
   currentPersonal.current = isLocal ? load : null;
   const privateList = usePersonalSync(currentPersonal);
+  // A map favorite always belongs to the local Circle account, even when
+  // the selected desk has a separate team ID and shared orders.
+  const favoriteRefresh = useRef(null);
+  favoriteRefresh.current = isLocal ? load : () => refreshCuts((n) => n + 1);
+  const personalMap =
+    !isLocal && page === 0 && activeEvent() === "C109" && c109(workspace.event);
+  const syncFavorites = canBrowse || (personalMap && catalogAvailable);
   const favorites = useFavoriteSync({
-    booths: workspace.booths,
+    booths: isLocal ? workspace.booths : personalMap ? personalRows || [] : [],
     event: activeEvent(),
-    enabled: canBrowse,
-    local: isLocal,
-    refresh: currentPersonal,
+    enabled: syncFavorites,
+    local: isLocal || personalMap,
+    refresh: favoriteRefresh,
   });
   const localCompanies = isLocal && c109(workspace.event);
   const companyFeed = useCompanies(
@@ -982,6 +994,14 @@ function App() {
       open(linked(v) ? "修改 Circle 收藏" : "标记本地社团");
     } else star(v);
   }
+  function mapFavorite(v) {
+    if (isLocal) return favorite(v);
+    const localRow = profileFor?.(v);
+    if (busy || !localRow) return;
+    select(v.id);
+    setOfficialEdit(localRow);
+    open("修改 Circle 收藏");
+  }
   function directoryOpen(v) {
     date(v.day);
     active(v.id);
@@ -1095,14 +1115,23 @@ function App() {
     )
       feed.run("search", keyword, selectedDay, 0, undefined, {});
   }
-  // A company is virtual until the first purchase, note or progress change.
+  // Browsing the local catalog never publishes a booth or personal notes.
+  // Only an explicit order creates the matching shared entry.
   async function materialize(v) {
-    if (isLocal || !companies.includes(v)) return v;
+    const virtual = v.mapOnly ? extra.includes(v) : companies.includes(v);
+    if (isLocal || !virtual) return v;
+    const fields = shareFields(v);
+    const { name, day, space, hall, circleUrl } = fields;
     const created = await api("booths", "POST", {
-      ...shareFields(v),
+      ...(v.mapOnly && !v.corporate ? { name, day, space, hall, circleUrl } : fields),
       marked: false,
     });
-    select(created.id);
+    if (v.mapOnly && (!created?.id || boothKey(created) !== boothKey(v) ||
+        created.name?.trim() !== name.trim())) {
+      if (!viewGit) await load("saved");
+      throw Error("同一摊位的资料不一致");
+    }
+    if (!v.mapOnly) select(created.id);
     return created;
   }
   async function writeWorkspace(path, method = "GET", data) {
@@ -1129,8 +1158,10 @@ function App() {
     [t, day, page],
   );
   const extra = React.useMemo(
-    () => companies.filter((v) => v.day === day),
-    [companies, day],
+    () => personalMap && personalRows
+      ? mapNeighbors(personalRows, todays, day)
+      : companies.filter((v) => v.day === day),
+    [companies, day, personalMap, personalRows, todays],
   );
   const entries = React.useMemo(() => {
     const entries = new Map();
@@ -1152,7 +1183,7 @@ function App() {
     ),
     hasItems: entries.has(v.id),
     quantity: (entries.get(v.id) || []).reduce((n, i) => n + i.quantity, 0),
-    team: !isLocal || sharingList.shared(v),
+    team: !v.mapOnly && (!isLocal || sharingList.shared(v)),
     seen: hasSeenMenu(seen, v),
   }));
   const printDays = React.useMemo(
@@ -1180,8 +1211,22 @@ function App() {
   const stars = page === 0 ? walkFilter.starred : menuStars;
   const color = page === 0 ? walkFilter.colors : menuColor;
   const mapCatalog = React.useMemo(
-    () => page === 0 ? todays.concat(extra).map(enrichBooth) : [],
-    [page, todays, extra, entries, isLocal, sharingList.sharedBooths, seen],
+    () => {
+      if (page !== 0) return [];
+      return todays.concat(extra).map((booth) => {
+        const row = enrichBooth(booth);
+        if (!personalMap || row.mapOnly) return row;
+        const localRow = profileFor?.(row);
+        return localRow ? {
+          ...row,
+          teamMarked: !!row.marked,
+          marked: row.marked || localRow.marked,
+          color: localRow.color || row.color,
+          circleNote: localRow.circleNote || row.circleNote,
+        } : row;
+      });
+    },
+    [page, todays, extra, entries, isLocal, sharingList.sharedBooths, seen, personalMap, profileFor],
   );
   const hallCounts = React.useMemo(() => {
     if (page === 3) return [];
@@ -1208,14 +1253,14 @@ function App() {
       );
       // The route retains its explicit stops even in the pending-only preset.
       const visible = todo ? mapRows.filter(isPending) : mapRows;
-      const showCompanies = !!query || walkActive || !!hallFilter || todo;
-      const saved = showCompanies || !extra.length
+      const includeExtra = !isLocal || !!query || walkActive || !!hallFilter || todo;
+      const saved = includeExtra || !extra.length
         ? visible
         : visible.slice(0, todays.length);
       return {
         list: saved,
         mapRows,
-        listTotal: showCompanies ? mapCatalog.length : todays.length,
+        listTotal: includeExtra ? mapCatalog.length : todays.length,
         library: todays,
       };
     }
@@ -1458,11 +1503,11 @@ function App() {
   }
   function fieldActions(v) {
     const rows = entries.get(v.id);
-    if (!rows && !todays.some((row) => row.id === v.id)) return null;
-    if (!rows && isLocal && !canBuy) return null;
+    if (!v.mapOnly && !rows && !todays.some((row) => row.id === v.id)) return null;
+    if (!rows && (isLocal || v.mapOnly) && !canBuy) return null;
     return (
-      <div className={rows || !isLocal ? "field-order" : "field-empty"}>
-        {!isLocal && progressControl(v)}
+      <div className={rows || (!isLocal && !v.mapOnly) ? "field-order" : "field-empty"}>
+        {!isLocal && !v.mapOnly && progressControl(v)}
         <MapItems
           booth={v}
           rows={rows}
@@ -1470,7 +1515,7 @@ function App() {
           onAdd={canBuy ? addItem : null}
           busy={busy}
         />
-        {(rows || v.note) && boothNote(v)}
+        {v.mapOnly ? v.note && <small>{v.note}</small> : (rows || v.note) && boothNote(v)}
       </div>
     );
   }
@@ -1967,7 +2012,16 @@ function App() {
           }));
           const choice = extra.find((v) => v.id === data.boothId);
           if (choice && !isLocal) data.boothId = (await materialize(choice)).id;
-          await api("items/batch", "POST", { boothId: data.boothId, rows });
+          try {
+            await api("items/batch", "POST", { boothId: data.boothId, rows });
+          } catch (error) {
+            // A new desk can have committed even when its first order failed.
+            if (choice?.mapOnly) {
+              if (!viewGit) await load("saved");
+              select(data.boothId);
+            }
+            throw error;
+          }
           if (!viewGit) await load("saved");
           if (page === 2) clearOrdersFilter();
           if (shareOrder && b && b.id === data.boothId) {
@@ -2368,10 +2422,10 @@ function App() {
                 )}
               </span>
             )}
-            {!canBrowse && (
+            {!syncFavorites && (
               <span>{tr("Circle 收藏已保存在本机，连接后同步")}</span>
             )}
-            {canBrowse && favorites.failed.length > 0 && (
+            {syncFavorites && favorites.failed.length > 0 && (
               <>
                 <span>
                   {tr("同步失败")} · {favorites.failed[0].name} ·{" "}
@@ -2841,7 +2895,8 @@ function App() {
                           date(n);
                           reset();
                         }}
-                        onFavorite={isLocal ? favorite : null}
+                        onFavorite={isLocal || (personalMap && profileFor) ? mapFavorite : null}
+                        canFavorite={isLocal ? undefined : profileFor}
                         event={t.event}
                         team={!isLocal}
                         onViewport={viewport}
@@ -3046,6 +3101,7 @@ function App() {
                     >
                       {(v, i) => {
                         const requests = entries.get(v.id) || [];
+                        const starred = v.teamMarked ?? v.marked;
                         return (
                           <div
                             className={
@@ -3133,15 +3189,15 @@ function App() {
                                 {locate(v) ? <LocateFixed /> : "待核"}
                               </button>
                             )}
-                            {!viewGit && (
+                            {!viewGit && !v.mapOnly && (
                               <button
                                 className="flat fav"
-                                aria-label={v.marked ? "取消星标" : "星标摊位"}
-                                onClick={() => star(v)}
+                                aria-label={starred ? "取消星标" : "星标摊位"}
+                                onClick={() => star(v.teamMarked == null ? v : { ...v, marked: starred })}
                               >
                                 <Star
-                                  color={v.marked ? "#f5a623" : "#adb4c6"}
-                                  fill={v.marked ? "#ffbe3a" : "none"}
+                                  color={starred ? "#f5a623" : "#adb4c6"}
+                                  fill={starred ? "#ffbe3a" : "none"}
                                 />
                               </button>
                             )}
@@ -3886,7 +3942,7 @@ function App() {
                       Day {b.day} · {b.hall} {b.space}
                     </small>
                   </div>
-                  {viewGit ? (
+                  {viewGit || b.mapOnly ? (
                     <small>{b.owners?.join(" · ")}</small>
                   ) : (
                     <button type="button" onClick={() => need("编辑摊位")}>
@@ -3917,8 +3973,8 @@ function App() {
                         : tr("未能核对官网链接，请重试")}
                   </small>
                 )}
-                {progressControl(b)}
-                {(!isLocal || entries.get(b.id)?.length > 1) && (
+                {!b.mapOnly && progressControl(b)}
+                {!b.mapOnly && (!isLocal || entries.get(b.id)?.length > 1) && (
                   <BoothOrder booth={b} rows={entries.get(b.id)} />
                 )}
                 <div className="sectiontitle">
@@ -3948,7 +4004,7 @@ function App() {
                     {tr("题材")} {b.genre}
                   </small>
                 )}
-                {!viewGit && (
+                {!viewGit && !b.mapOnly && (
                   <div className="links">
                     <button type="button" onClick={() => star(b)}>
                       <Star fill={b.marked ? "#ffbe3a" : "none"} />
@@ -3970,7 +4026,7 @@ function App() {
                     </button>
                   </div>
                 )}
-                {boothNote(b)}
+                {b.mapOnly ? b.note && <p className="memo">{b.note}</p> : boothNote(b)}
                 {isLocal && (
                   <label className="check">
                     <input
@@ -4293,6 +4349,11 @@ function App() {
               </>
             )}
             {error && modal !== "摊位详情" && <p role="alert">{tr(error)}</p>}
+            {modal === "添加物品" && b?.mapOnly && (
+              <small className="order-team-hint">
+                <Users size={15} />{tr("此摊位的购买需求会同步到队伍")}
+              </small>
+            )}
             {modal === "添加物品" && canShare && b && (
               <small className="order-team-hint">
                 <Users size={15} />

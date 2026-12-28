@@ -1,17 +1,10 @@
+import { officialId } from "./boothFields.js";
 import { resolveSpace } from "./layout.js";
 import { socialLinks } from "./social.js";
 import { personalApi } from "./personal.js";
 import { agentRequest } from "./agent.js";
 
 const nameKey = (b) => (b.name || "").normalize("NFKC").replace(/\s/g, "");
-const officialId = (b) =>
-  String(
-    b.webId ||
-      b.circleUrl?.match(
-        /^https:\/\/webcatalog\.circle\.ms\/circle\/(\d+)\/?(?:[?#].*)?$/i,
-      )?.[1] ||
-      "",
-  );
 
 // Team storage has its own IDs. A shared circle URL survives most exports,
 // but older lists may only have a name and placement. Never pick a neighbour.

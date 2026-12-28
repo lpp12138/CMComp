@@ -470,6 +470,7 @@ function Atlas({
   sharedLayers,
   onAdd,
   onFavorite,
+  canFavorite,
   onViewport,
   connecting,
   onConnect,
@@ -488,6 +489,8 @@ function Atlas({
   const background = useMenuImage(imageUrl, undefined, false);
   const detail = c109(event),
     key = atlasKey(event, day, team, scope);
+  // The venue camera follows the visitor. Routes still use workspace IDs.
+  const cameraKey = detail && !imageUrl ? atlasKey(event, day, false) : key;
   const layerState = useMapLayers(sharedLayers);
   const { value: options, patchLayers } = layerState;
   const layers = options.layers;
@@ -495,14 +498,14 @@ function Atlas({
     settings: readWalkSettings(key),
   }));
   const { settings } = plan;
-  const [camera, move] = useState(() => read(key, null));
+  const [camera, move] = useState(() => read(cameraKey, read(key, null)));
   const lastCamera = useRef();
   if (camera?.floor) lastCamera.current = camera;
   useEffect(
     () => () => {
-      if (lastCamera.current) save(key, lastCamera.current);
+      if (lastCamera.current) save(cameraKey, lastCamera.current);
     },
-    [key],
+    [cameraKey],
   );
   const [history, remember] = useState(null);
   const [panel, show] = useState("");
@@ -642,9 +645,9 @@ function Atlas({
   }, [focus, ready]);
   useEffect(() => {
     if (!camera || !camera.floor) return;
-    const id = setTimeout(() => save(key, camera), 160);
+    const id = setTimeout(() => save(cameraKey, camera), 160);
     return () => clearTimeout(id);
-  }, [camera, key]);
+  }, [camera, cameraKey]);
   useEffect(() => {
     if (!expanded && !panel) return;
     const esc = (e) => {
@@ -873,7 +876,7 @@ function Atlas({
   );
   const membership = useMemo(
     () =>
-      team || restricted || layers.todo
+      restricted || layers.todo
         ? visible
             .split(",")
             .map((code) =>
@@ -884,7 +887,7 @@ function Atlas({
             )
             .join(",")
         : "",
-    [team, restricted, layers.todo, visible, marked],
+    [restricted, layers.todo, visible, marked],
   );
   useEffect(() => {
     if (!visible) {
@@ -896,7 +899,7 @@ function Atlas({
       .split(",")
       .filter(
         (code) =>
-          needsCut(marked.get(code), team || restricted || layers.todo) ||
+          needsCut(marked.get(code), restricted || layers.todo) ||
           marked.get(code)?.some(broken),
       )
       .sort((a, b) => distance(desks.get(a)) - distance(desks.get(b)));
@@ -917,7 +920,7 @@ function Atlas({
     );
     return () => clearTimeout(timer);
     // Saving a batch changes marked. It must not restart an in-flight read.
-  }, [visible, queue, retry, membership, team, restricted, layers.todo]);
+  }, [visible, queue, retry, membership, restricted, layers.todo]);
   // Inspect the actual displayed size, including old IndexedDB cuts saved
   // before we tracked previews. Zoom can change without changing desk IDs.
   useEffect(() => {
@@ -1130,7 +1133,7 @@ function Atlas({
       return;
     }
     const point = slots ? sidePoint(p, index ? "b" : "a") : p;
-    if (b && favorite && onFavorite) onFavorite(b);
+    if (b && favorite && onFavorite && (!canFavorite || canFavorite(b))) onFavorite(b);
     else if (touch && b?.hasItems && renderFieldActions) {
       // Keep the checklist in reach and the selected desk above it. The
       // circle name in the preview still opens the full detail dialog.
@@ -1736,13 +1739,13 @@ function Atlas({
                 aria-label={b.name}
               >
                 <button onClick={() => inspect(b)}>
-                  {(team || b.hasItems || b.progressAt) && (
+                  {((team && b.team) || b.hasItems || b.progressAt) && (
                     <Progress b={b} compact />
                   )}
                   {b.name} {locate(b)?.side}{" "}
                   {b.progress === "other" && b.progressNote}
                 </button>
-                {onFavorite && (
+                {onFavorite && (!canFavorite || canFavorite(b)) && (
                   <button
                     title={tr("编辑收藏色") + " " + b.name}
                     onClick={() => onFavorite(b)}

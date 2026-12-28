@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { once } from "node:events";
 import { existsSync } from "node:fs";
-import { copyFile, mkdtemp, rm } from "node:fs/promises";
+import { copyFile, mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createApp } from "../server.mjs";
@@ -1803,5 +1803,95 @@ test("队伍卡片按宽度并排，只能撤回自己的分享、独立订单�
   await api("items", peer, { boothId: raced.id, name: "刚添加的订单" });
   assert.equal((await deleteEmpty(raced.id, token)).status, 409);
   assert.ok((await snapshot()).items.some((i) => i.boothId === raced.id));
+  assert.deepEqual(errors, []);
+});
+
+test("队伍地图沿用个人目录，空桌和邻侧可加载，只有提交订单才新增队伍摊位", async (t) => {
+  const ctx = await setup(t);
+  if (!ctx) return;
+  const { api, token, snapshot, member, base, errors } = ctx;
+  await api("booths", token, { name: "Team A", day: 1, space: "ケ54a", hall: "东1" });
+  const before = await snapshot();
+  const page = await member(390);
+  await mockCatalogExtension(page);
+  await page.addInitScript((key) => {
+    localStorage["cmcomp.mode"] = "team";
+    localStorage["cmcomp.token"] = key;
+  }, token);
+  const image = "data:image/png;base64," +
+    (await readFile(new URL("../public/icon-180.png", import.meta.url))).toString("base64");
+  const desks = new Set();
+  const favorites = [];
+  await page.route("**/api/agent/webcatalog", (route) => {
+    const input = route.request().postDataJSON();
+    if (input.action === "favorite") {
+      favorites.push(input);
+      return route.fulfill({ json: { ...input, marked: true, circleNote: input.circleNote || "" } });
+    }
+    const rows = [];
+    if (input.action === "mapCuts" && !input.profileId && !input.lookup) {
+      for (const code of input.spaces || []) desks.add(code);
+      for (const [space, name, webId] of [
+        ["ケ54a", "Team A", "501"],
+        ["ケ54b", "Local B", "502"],
+        ["ケ55ab", "Local AB", "503"],
+      ]) {
+        if (input.spaces?.includes(space.slice(0, 3)))
+          rows.push({ day: 1, space, name, webId, favoriteColor: 0,
+            images: space.endsWith("ab") ? [image, image] : [image] });
+      }
+    }
+    return route.fulfill({ json: { status: "ready", rows } });
+  });
+  await page.goto(base);
+  await searchMapByTouch(page, "ケ54");
+  await page.waitForFunction(() =>
+    [...document.querySelectorAll(".atlas-photo img")].filter((i) => i.naturalWidth).length === 4);
+  assert.ok(desks.has("ケ55"));
+  assert.equal(await page.locator(".atlas-photo img[alt='Team A']").count(), 1);
+  assert.deepEqual((await snapshot()).booths, before.booths);
+  const filters = page.locator(".walk-filters");
+  await page.locator(".walk-filter-toggle").tap();
+  await click(filters, "队伍摊位");
+  await click(filters, "查看地图");
+  assert.equal(await page.locator(".atlas-photo img").count(), 1);
+  await page.locator(".walk-filter-toggle").tap();
+  await click(filters, "清除筛选");
+  await click(filters, "查看地图");
+  assert.equal(await page.locator(".atlas-photo img").count(), 4);
+  await searchMapByTouch(page, "ケ54b");
+  const neighbor = page.locator('.cv-circle[aria-label="Local B"]');
+  const dialog = page.locator("dialog[open]");
+  await neighbor.locator("button[title]").filter({ hasText: "收藏色" }).tap();
+  await dialog.getByRole("button", { name: "收藏色 6", exact: true }).tap();
+  await dialog.locator('[name="circleNote"]').fill("Private memo");
+  await dialog.locator("button.primary").last().tap();
+  await dialog.waitFor({ state: "hidden" });
+  await page.getByText(/正在同步 .* 个 Circle.ms 收藏/).waitFor({ state: "hidden" });
+  await neighbor.locator("button").first().tap();
+  await dialog.getByRole("heading", { name: "Local B" }).waitFor();
+  await page.keyboard.press("Escape");
+  await neighbor.locator("[data-add-item]").tap();
+  await dialog.waitFor();
+  await page.keyboard.press("Escape");
+  await dialog.waitFor({ state: "hidden" });
+  assert.deepEqual((await snapshot()).booths, before.booths);
+  await neighbor.locator("[data-add-item]").tap();
+  await dialog.locator('[name="name"]').first().fill("Book B");
+  assert.deepEqual((await snapshot()).booths, before.booths);
+  await dialog.locator("button.primary").last().tap();
+  await dialog.waitFor({ state: "hidden" });
+  const after = await snapshot();
+  assert.equal(after.booths.length, 2);
+  assert.equal(after.items[0].boothId, after.booths.find((b) => b.name === "Local B").id);
+  assert.equal(JSON.stringify(after).includes("Private memo"), false);
+  assert.deepEqual(favorites.map(({ webId, color }) => [webId, color]), [["502", 6]]);
+  await page.setViewportSize({ width: 1280, height: 850 });
+  await click(page, "个人版");
+  await page.locator(".atlas-photo img[alt='Local B']").waitFor();
+  await click(page, "队伍列表");
+  await click(page, "摊位地图");
+  await page.locator(".atlas-photo img[alt='Local B']").waitFor();
+  assert.equal(await page.locator(".atlas-photo img").count(), 4);
   assert.deepEqual(errors, []);
 });

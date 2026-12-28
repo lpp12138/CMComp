@@ -1,5 +1,5 @@
-import { hasThumbnail } from "./boothFields.js";
-import { resolveSpace, normalize } from "./layout.js";
+import { hasThumbnail, mapBoothFields, officialId } from "./boothFields.js";
+import { locate, resolveSpace, normalize } from "./layout.js";
 
 // A connector returns image data, while a saved booth has object URLs.
 export function hasCompleteCut(b) {
@@ -10,9 +10,9 @@ export function hasCompleteCut(b) {
 
 // The catalog export can omit "a" on a one-space entry. Never infer that a
 // matching image also covers the second half of the desk.
-export function needsCut(rows = [], sharedOnly = false) {
+export function needsCut(rows = [], filtered = false) {
   if (rows.some((b) => !hasCompleteCut(b))) return true;
-  if (sharedOnly) return false;
+  if (filtered) return false;
   if (rows.some((b) => b.secondThumbnailUrl)) return false;
   const sides = new Set(rows.map((b) => resolveSpace(b.space, b.day)?.side));
   return !(sides.has("a") && sides.has("b"));
@@ -49,22 +49,26 @@ export function indexCuts(rows) {
   const index = new Map();
   for (const b of rows) {
     if (!hasThumbnail(b)) continue;
-    if (b.webId) index.set("web:" + b.webId, b);
+    const id = officialId(b);
+    if (id) index.set("web:" + id, b);
     for (const id of new Set([key(b, true), key(b, false)]))
       index.set(id, index.has(id) ? null : b);
   }
   return index;
 }
 export function attachCuts(b, index) {
+  const id = officialId(b);
   const local =
-    (b.webId && index.get("web:" + b.webId)) ||
+    (id && index.get("web:" + id)) ||
     index.get(key(b, true)) ||
     index.get(key(b, false));
   // A matching name and desk cannot override a conflicting official ID.
-  if (!local || (b.webId && local.webId && String(b.webId) !== String(local.webId)))
-    return b;
-  const a = resolveSpace(b.space, b.day)?.side,
-    c = resolveSpace(local.space, local.day)?.side;
+  if (!local || local.day !== b.day) return b;
+  const localId = officialId(local);
+  if (id && localId && id !== localId) return b;
+  const point = locate(b), source = locate(local);
+  if (point?.code !== source?.code) return b;
+  const a = point?.side, c = source?.side;
   if (a && c && a !== c) return b;
   return {
     ...b,
@@ -72,4 +76,36 @@ export function attachCuts(b, index) {
     thumbnailUrl: local.thumbnailUrl,
     secondThumbnailUrl: local.secondThumbnailUrl || b.secondThumbnailUrl,
   };
+}
+
+// The team overlays occupied halves of the personal map. A missing suffix
+// follows deskSlots: the unlabelled circle can have an explicit b neighbour.
+export function mapNeighbors(personal, shared, day) {
+  const occupied = new Map();
+  const mask = (point, row) =>
+    point.side === "ab" || hasThumbnail(row, true) ? 3 : point.side === "b" ? 2 : 1;
+  for (const row of shared) {
+    const point = locate(row);
+    if (point && row.day === day)
+      occupied.set(point.code, (occupied.get(point.code) || 0) | mask(point, row));
+  }
+  const neighbors = [];
+  for (const row of personal) {
+    if (row.day !== day) continue;
+    const point = locate(row);
+    if (!point || (occupied.get(point.code) & mask(point, row))) continue;
+    // These are display rows only. Never inherit team progress, or use a
+    // personal primary key as the target of a team mutation.
+    neighbors.push(mapBoothFields(row, (b) => ({
+      ...b,
+      id: "local-map:" + b.id,
+      mapOnly: true,
+      team: false,
+      progress: "pending",
+      progressAt: null,
+      progressNote: "",
+      owner: "",
+    })));
+  }
+  return neighbors;
 }
