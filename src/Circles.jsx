@@ -792,7 +792,7 @@ function Directory({
           />
         )}
       </div>
-      {activeEvent() === "C109" && listDay > 0 && (
+      {activeEvent() === "C109" && listDay > 0 && !(online && address) && (
         <DirectoryFilters
           day={listDay}
           online={online}

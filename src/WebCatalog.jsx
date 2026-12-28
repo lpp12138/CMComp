@@ -7,7 +7,7 @@ import React, { useState, useRef, useEffect } from "react";
 import { Search } from "lucide-react";
 import { canExpand, findWords } from "./queryExpansion.js";
 import { boothQuery } from "./discovery.js";
-import { lookupBooth, UnavailableBlock } from "./lookupBooth.js";
+import { hasPlacement, lookupBooth, UnavailableBlock } from "./lookupBooth.js";
 import { SearchHistory, saveSearch } from "./SearchHistory.jsx";
 import { boothTargets } from "./boothSearch.js";
 import { agentRequest } from "./agent.js";
@@ -284,6 +284,7 @@ export function useFeed(active, booths, load, options, clearFilters) {
     setKeyword(query);
     window.scrollTo(0, 0);
     let incomplete;
+    let found = false;
     async function read(targets, other = false) {
       for (const [index, target] of targets.entries()) {
         signal.throwIfAborted();
@@ -308,6 +309,9 @@ export function useFeed(active, booths, load, options, clearFilters) {
         }
         signal.throwIfAborted();
         if (!rows.length) continue;
+        const matched = hasPlacement(rows, target);
+        if (other && !matched) continue;
+        if (matched) found = true;
         await personalApi(
           "webcatalog",
           "POST",
@@ -329,7 +333,7 @@ export function useFeed(active, booths, load, options, clearFilters) {
       }
     }
     await read(boothTargets(booth, selectedDay));
-    if (!incomplete && selectedDay && !ids.size && booth.day !== -1)
+    if (!incomplete && selectedDay && !found && booth.day !== -1)
       await read(
         boothTargets(booth, 0).filter((t) => t.day !== selectedDay),
         true,
@@ -427,7 +431,9 @@ export function useFeed(active, booths, load, options, clearFilters) {
       );
     }
     try {
-      if (action === "search" && !batch && !filtered) {
+      // A printed address starts a map lookup even when the previous
+      // directory page had a venue, block, genre or sort selected.
+      if (action === "search" && !batch) {
         const booth = boothQuery(query);
         if (booth?.day > 0) {
           selectedDay = booth.day;

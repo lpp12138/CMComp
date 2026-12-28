@@ -1,3 +1,17 @@
+import { matchesSide, resolveSpace } from "./layout.js";
+
+// Keep the official cards intact, but only count the requested desk and
+// half when deciding whether to check the printed list or another day.
+export function hasPlacement(rows, { day, code, side }) {
+  return rows.some((row) => {
+    if (Number(row.day) !== day) return false;
+    const seat = resolveSpace(row.space, day);
+    if (seat?.code !== code) return false;
+    if (side && side !== "ab" && !seat.side) return false;
+    return matchesSide(side, seat.side);
+  });
+}
+
 export class UnavailableBlock extends Error {}
 
 // A tile can succeed for just one half. Check the printed list once before
@@ -37,9 +51,7 @@ export async function lookupBooth(target, request, signal) {
   const { rows, preview } = await read(true);
   if (
     !preview ||
-    [...(side || "ab")].every((s) =>
-      rows.some((r) => r.space?.endsWith("ab") || r.space?.endsWith(s)),
-    )
+    [...(side || "ab")].every((s) => hasPlacement(rows, { day, code, side: s }))
   )
     return rows;
   const merged = new Map(rows.map((row) => [row.webId, row]));
