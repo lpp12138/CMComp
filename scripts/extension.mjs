@@ -1,3 +1,4 @@
+import { catalogSearchUrl } from "../src/directoryUrl.js";
 import { readCompanies } from "../agent/companyReader.mjs";
 import { matches, editor } from "../agent/catalogEditor.js";
 import { copyFile, mkdir, readFile, writeFile } from "node:fs/promises";
@@ -36,6 +37,7 @@ const catalog = await readFile(
 await writeFile(
   new URL("catalog.js", dir),
   [
+    catalogSearchUrl.toString(),
     matches.toString(),
     editor.toString(),
     mapRequest.toString(),

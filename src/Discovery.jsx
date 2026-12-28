@@ -1,5 +1,5 @@
 import { SearchHistory, saveSearch } from "./SearchHistory.jsx";
-import { directoryHall } from "./discovery.js";
+import { directoryArea, directoryHall } from "./discovery.js";
 import { tr, locale } from "./i18n.js";
 import React, { useId, useState } from "react";
 import {
@@ -227,6 +227,7 @@ export function QuickFilters({ booths, filter, onChange }) {
   const genreCounts = new Map();
   for (const booth of booths) {
     const hall = directoryHall(booth);
+    if (filter.area && directoryArea(booth) !== filter.area) continue;
     hallOptions.add(hall);
     if (filter.day && booth.day !== filter.day) continue;
     if (filter.hall && hall !== filter.hall) continue;

@@ -286,7 +286,11 @@ test("bookmarks restore local filters, isolate workspaces and handle missing tar
   );
   await load();
   await straight.waitFor();
-  await drag(590);
+  // Aim at the second card regardless of the height of the filter toolbar.
+  await page.evaluate(() => scrollBy(0, 100));
+  const second = page.locator('[data-cut-id="b2"]').first();
+  await page.waitForFunction(() => document.querySelector(".db-arrow").getBoundingClientRect().top < 480);
+  await drag((await second.boundingBox()).y + 65);
   await page.locator(".db-guide").waitFor({ state: "hidden" });
   const afterMove = await saved();
   assert.notEqual(afterMove[0].id, "b0");

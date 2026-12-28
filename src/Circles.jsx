@@ -1,3 +1,5 @@
+import DirectoryFilters from "./DirectoryFilters.jsx";
+import { venues } from "./directoryFilters.js";
 import { directoryRows } from "./directoryRows.js";
 import DirectoryBookmarks from "./DirectoryBookmarks.jsx";
 import PlacementSummary from "./PlacementSummary.jsx";
@@ -522,7 +524,7 @@ export function Circles({ scope = "personal", ...params }) {
     official ? "official" : "local",
     (official ? feed.day : filter.day) || 0,
     online ? (feed.applied ?? feed.keyword).trim() : filter.query?.trim() || "",
-    Object.entries(filter)
+    Object.entries(online ? feed.filters || {} : filter)
       .filter(([k, v]) => v && k !== "day" && k !== "query")
       .sort(),
   ]);
@@ -560,7 +562,12 @@ function Directory({
   // Use the selected list, never the day on a card from the all-days list.
   const listDay = (online ? feed.day : filter.day) || 0;
   const legacyKey = eventKey("cmcomp.directory.bookmarks." + scope);
-  const bookKey = legacyKey + (listDay ? ".day." + listDay : ".all");
+  const selectedFilters = online ? feed.filters || {} : { area: filter.area };
+  const scopeSuffix = ["area", "block", "genre", "sort"]
+    .filter((key) => selectedFilters[key])
+    .map((key) => "." + key + "." + selectedFilters[key])
+    .join("");
+  const bookKey = legacyKey + (listDay ? ".day." + listDay : ".all") + scopeSuffix;
   const [missing, setMissing] = useState("");
   React.useEffect(() => {
     if (!missing) return;
@@ -648,6 +655,7 @@ function Directory({
             ...filter,
             query: feed.applied,
             day: feed.day,
+            ...(feed.filters?.area ? { area: feed.filters.area } : {}),
           });
           sessionStorage.setItem(filterKey, encoded);
           localStorage.setItem(filterKey, encoded);
@@ -706,6 +714,7 @@ function Directory({
   const chips = [
     ["query", applied?.trim()],
     ["day", day ? "Day " + day : ""],
+    ["area", !online && filter.area && tr(venues[filter.area])],
     ["hall", tr(filter.hall)],
     ["genre", filter.genre],
     ["marked", filter.marked && tr("仅星标")],
@@ -729,15 +738,24 @@ function Directory({
     if (remote(key)) {
       const query = key === "day" ? applied : "";
       feed.setKeyword(query);
-      feed.searchDirectory(query, key === "query" ? day : 0);
+      const keepDay = key === "query" || (!key && scopeSuffix);
+      feed.searchDirectory(
+        query,
+        keepDay ? day : 0,
+        key === "query" ? feed.filters : {},
+      );
     }
     if (!online && (!key || key === "query")) onQuery("");
     if (!key) {
       if (online && !remote(key)) feed.setKeyword("");
-      change(filter.order ? { order: filter.order } : {});
+      change({
+        ...(filter.order && { order: filter.order }),
+        ...(!online && scopeSuffix && { day }),
+      });
     } else if (!remote(key)) {
       const next = { ...filter };
       if (key === "day" && address?.query) next.query = address.query;
+      if (key === "day") delete next.area;
       delete next[key];
       change(next);
     }
@@ -759,7 +777,7 @@ function Directory({
           <DirectoryBookmarks
             key={bookKey}
             storageKey={bookKey}
-            legacyKey={legacyKey}
+            legacyKey={scopeSuffix ? bookKey : legacyKey}
             day={listDay}
             root={root}
             positionRef={positionRef}
@@ -774,6 +792,15 @@ function Directory({
           />
         )}
       </div>
+      {activeEvent() === "C109" && listDay > 0 && (
+        <DirectoryFilters
+          day={listDay}
+          online={online}
+          feed={feed}
+          filter={filter}
+          change={change}
+        />
+      )}
       {missing && (
         <div className="db-toast" role="status">
           {tr("当前列表尚未加载到书签位置")}
@@ -866,11 +893,10 @@ function Directory({
             </select>
           </>
         )}
-        {!emptyScreen &&
-          (online || more || results.length > 0) &&
+        {(scopeSuffix || (!emptyScreen && (online || more || results.length > 0))) &&
           (chips.length > 0 || (online && feed.keyword)) && (
             <button type="button" className="flat" onClick={() => remove()}>
-              {tr(online ? "清空" : "清除筛选")}
+              {tr(scopeSuffix ? "重置筛选" : online ? "清空" : "清除筛选")}
             </button>
           )}
       </div>

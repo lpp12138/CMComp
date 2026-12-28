@@ -206,3 +206,17 @@ test("local notes, day and star filters still apply to saved records", () => {
   assert.deepEqual(searchCircles(rows, [], filter).map((b) => b.id).sort(), ["manual", "saved"]);
   assert.deepEqual(searchCircles(rows, [], { ...filter, marked: true }).map((b) => b.id), ["saved"]);
 });
+
+test("day and venue filters group local halls and infer missing halls from placement", () => {
+  const rows = [
+    { day: 1, hall: "東1" },
+    { day: 1, hall: "东3" },
+    { day: 2, hall: "东2" },
+    { day: 1, space: "Ｂ01a" },
+    { day: 1, space: "ｂ01a" },
+  ];
+  const list = (area) => searchCircles(rows, [], { day: 1, area });
+  assert.deepEqual(list("e123").map((b) => b.hall), ["東1", "东3"]);
+  assert.equal(list("e7")[0].space, "Ｂ01a");
+  assert.equal(list("s12")[0].space, "ｂ01a");
+});

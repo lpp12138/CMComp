@@ -1,3 +1,4 @@
+import { catalogSearchUrl } from "../src/directoryUrl.js";
 import { matches, editor } from "../agent/catalogEditor.js";
 import test from "node:test";
 import assert from "node:assert/strict";
@@ -15,6 +16,7 @@ import {
 } from "../agent/webcatalog.mjs";
 
 const source = [
+  catalogSearchUrl.toString(),
   matches.toString(),
   editor.toString(),
   mapRequest.toString(),
@@ -311,6 +313,14 @@ test("both readers collect favorite CSV and social data in a temporary tab witho
     const { run } = extension
       ? worker(context)
       : createWebCatalog(async () => context);
+    const filtered = await run({
+      action: "search", day: 2, query: "测试",
+      directoryFilters: { area: "s12", block: "a", sort: "0" },
+    });
+    const params = new URL(filtered.url).searchParams;
+    assert.equal(params.get("area"), "s12");
+    assert.equal(params.get("block"), "ａ");
+    assert.equal(params.get("sort"), "0");
     const start = await run({ action: "search", day: 2, query: "测试" });
     const result = await run({ action: "refreshFavorites" });
     assert.equal(result.status, "ready");

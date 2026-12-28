@@ -109,7 +109,7 @@ function installReader({ url, pixel, spaces, warm }) {
   window.webkit = { messageHandlers: { cmcompSession: { postMessage } } };
 }
 
-test("one Next after restoring 5100 cached circles reaches 5200 and preserves detail navigation", async (t) => {
+test("directory navigation with a native reader", async (t) => {
   const { chromium } = await import("playwright-core").catch(() => ({}));
   let browser;
   if (chromium)
@@ -127,6 +127,9 @@ test("one Next after restoring 5100 cached circles reaches 5200 and preserves de
     build: { write: false },
   });
   const assets = new Map(output.map((file) => ["/" + file.fileName, file]));
+  await t.test("day and venue filters request separate official lists", (t) =>
+    venues(t, browser, assets),
+  );
   for (const warm of [false, true]) {
     const reader = warm ? "verified cached prefix" : "restart at first page";
     for (const paging of ["manual", "auto"]) {
@@ -137,7 +140,7 @@ test("one Next after restoring 5100 cached circles reaches 5200 and preserves de
   }
 });
 
-async function exercise(t, browser, assets, warm, paging) {
+async function directoryPage(t, browser, assets) {
   const page = await browser.newPage({
     viewport: { width: 1280, height: 800 },
     serviceWorkers: "block",
@@ -168,6 +171,11 @@ async function exercise(t, browser, assets, warm, paging) {
         : "text/" + file.fileName.split(".").pop(),
     });
   });
+  return { page, errors };
+}
+
+async function exercise(t, browser, assets, warm, paging) {
+  const { page, errors } = await directoryPage(t, browser, assets);
   const spaces = Object.values(plans)
     .flatMap((plan) => plan.tables)
     .filter((cell) => available(cell, 1))
@@ -252,4 +260,95 @@ async function exercise(t, browser, assets, warm, paging) {
   await target.waitFor();
   assert.deepEqual(await page.evaluate(() => window.offsets), offsets);
   assert.deepEqual(errors, []);
+}
+
+async function venues(t, browser, assets) {
+  const { page, errors } = await directoryPage(t, browser, assets);
+  await page.addInitScript(
+    ({ url, pixel }) => {
+      window.cmcompNativeLinks = true;
+      window.cmcompDetailReader = true;
+      let current = url;
+      async function postMessage({ slot, input, url: target }) {
+        if (slot !== "list" || !input?.directory) return { status: "idle" };
+        if (target) current = target;
+        const p = new URL(current).searchParams;
+        const day = Number(p.get("day"));
+        const webId = String(
+          10000 +
+            day * 10 +
+            ["e123", "e7", "w12", "s12"].indexOf(p.get("area")),
+        );
+        const space =
+          { e7: "B01a", w12: "あ01a", s12: "a01a" }[p.get("area")] || "ア01a";
+        return {
+          url: current,
+          status: "ready",
+          visibleIds: [webId],
+          rows: [
+            {
+              webId,
+              day,
+              space,
+              name: "Circle " + webId,
+              images: [pixel],
+              revision: "1",
+            },
+          ],
+          atStart: true,
+          more: false,
+          pageSize: 100,
+        };
+      }
+      window.webkit = { messageHandlers: { cmcompSession: { postMessage } } };
+      localStorage["cmcomp.directorySource"] = JSON.stringify({ url });
+    },
+    { url, pixel },
+  );
+  await page.goto(origin + "/?event=C109");
+  await page
+    .getByRole("button", { name: "社团列表", exact: true })
+    .first()
+    .click();
+  async function check(query) {
+    await page.waitForFunction(
+      (q) =>
+        JSON.parse(sessionStorage.getItem("cmcomp.lastScreen"))?.url?.split(
+          "?",
+        )[1] === q,
+      query,
+    );
+    assert.deepEqual(errors, []);
+  }
+  await check("day=1&view=web");
+  await page.locator(".dir-venues button").nth(2).click();
+  await check("keyword=&day=1&area=e7&view=web&sort=1");
+  await page.locator('[data-web-id="10011"]').first().waitFor();
+  const fields = page.locator(".dir-refine select");
+  await fields.nth(0).selectOption("B");
+  await check("keyword=&day=1&area=e7&block=%EF%BC%A2&view=web&sort=1");
+  await fields.nth(1).selectOption("336");
+  await check(
+    "keyword=&genre=336&day=1&area=e7&block=%EF%BC%A2&view=web&sort=1",
+  );
+  await page.setViewportSize({ width: 360, height: 760 });
+  await page.locator(".days button").nth(1).click();
+  await page.getByRole("button", { name: "重置筛选" }).click();
+  await check("day=1&view=web");
+  await page.locator(".days button").nth(2).click();
+  await check("day=2&view=web");
+  await page.locator(".dir-venues button").nth(3).click();
+  await check("keyword=&day=2&area=w12&view=web&sort=1");
+  assert.equal(await fields.first().locator('option[value="き"]').count(), 0);
+  await page.locator(".days button").nth(3).click();
+  await check("keyword=&day=3&area=w12&view=web&sort=1");
+  await page.locator(".dir-venues button").nth(4).click();
+  await check("keyword=&day=3&area=s12&view=web&sort=1");
+  await fields.nth(2).selectOption("0");
+  await check("keyword=&day=3&area=s12&view=web&sort=0");
+  assert.ok(
+    await page
+      .locator(".dir-filters")
+      .evaluate((el) => el.scrollWidth <= el.clientWidth),
+  );
 }

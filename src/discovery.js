@@ -1,4 +1,4 @@
-import { matchesSide } from "./layout.js";
+import { groupForHall, matchesSide, locate } from "./layout.js";
 import { events, activeEvent } from "./events.js";
 
 // Normalize kana and text for free text only. A, a, ア and あ are four
@@ -212,12 +212,17 @@ export function directoryHall(booth) {
   return hall || desk(booth.space)?.hall || "";
 }
 
+export function directoryArea(booth) {
+  return groupForHall(directoryHall(booth)) || locate(booth)?.group;
+}
+
 // Official rows have already passed the remote keyword/day search. Preserve
 // the site's order and apply the same structured conditions as local search.
 const storedGenre = (booth) => booth.genre;
 export function matchesDirectory(b, filter, genreOf = storedGenre) {
   return (
     (!filter.day || b.day === filter.day) &&
+    (!filter.area || directoryArea(b) === filter.area) &&
     (!filter.hall || directoryHall(b) === filter.hall) &&
     (!filter.genre || genreOf(b) === filter.genre) &&
     (!filter.marked || !!b.marked) &&

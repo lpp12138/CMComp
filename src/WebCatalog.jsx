@@ -1,3 +1,5 @@
+import { catalogSearchUrl } from "./directoryUrl.js";
+import { cleanFilters, urlFilters } from "./directoryFilters.js";
 import { tr } from "./i18n.js";
 import { directoryPaging } from "./BrowsingSettings.jsx";
 import { eventKey, activeEvent, dayNumbers } from "./events.js";
@@ -194,6 +196,7 @@ export function useFeed(active, booths, load, options, clearFilters) {
   }
   const savedDay = Number(URL.parse(frame.url)?.searchParams.get("day"));
   const day = dayNumbers(event).includes(savedDay) ? savedDay : 0;
+  const filters = React.useMemo(() => urlFilters(frame.url), [frame.url]);
   const applied =
     frame.original || URL.parse(frame.url)?.searchParams.get("keyword") || "";
 
@@ -207,10 +210,11 @@ export function useFeed(active, booths, load, options, clearFilters) {
     setAliases([]);
     showExpansion("");
   }
-  function searchDirectory(query, selectedDay = day) {
+  function searchDirectory(query, selectedDay = day, selected = filters) {
     stopExpansion();
     clearFilters();
-    if (!canExpand(options, query)) return run("search", query, selectedDay);
+    if (!canExpand(options, query) || Object.keys(selected).length)
+      return run("search", query, selectedDay, 0, undefined, selected);
     const batch = {
       ctrl: new AbortController(),
       query,
@@ -341,7 +345,11 @@ export function useFeed(active, booths, load, options, clearFilters) {
     selectedDay = day,
     lead = 0,
     batch,
+    selected = filters,
   ) {
+    const requested =
+      action === "search" ? cleanFilters(selectedDay, selected) : filters;
+    const filtered = Object.keys(requested).length > 0;
     if (batch?.ctrl.signal.aborted) return;
     if (action === "search") cancelDraft();
     if (action === "search" && !batch) stopExpansion();
@@ -352,7 +360,7 @@ export function useFeed(active, booths, load, options, clearFilters) {
       !last.current.active &&
       event === "C109"
     ) {
-      pendingSearch.current = [query, selectedDay];
+      pendingSearch.current = [query, selectedDay, lead, batch, selected];
       setKeyword(query || "");
       return;
     }
@@ -393,7 +401,14 @@ export function useFeed(active, booths, load, options, clearFilters) {
     const switching =
       action === "search" && !query?.trim() && !batch;
     const target = switching
-      ? browsePreview(readOrders(orderKey), selectedDay)
+      ? filtered
+        ? restoreDirectory(
+            readOrders(orderKey),
+            { url: catalogSearchUrl("", selectedDay, requested) },
+            selectedDay,
+            dayNumbers(event),
+          )
+        : browsePreview(readOrders(orderKey), selectedDay)
       : null;
     if (target) setFrame(target);
     if (action === "search" && !batch?.prefix)
@@ -412,7 +427,7 @@ export function useFeed(active, booths, load, options, clearFilters) {
       );
     }
     try {
-      if (action === "search" && !batch) {
+      if (action === "search" && !batch && !filtered) {
         const booth = boothQuery(query);
         if (booth?.day > 0) {
           selectedDay = booth.day;
@@ -429,16 +444,10 @@ export function useFeed(active, booths, load, options, clearFilters) {
         action === "search" &&
         !target &&
         !batch?.prefix &&
-        (selectedDay !== day || query.trim() !== applied)
+        (selectedDay !== day || query.trim() !== applied || filtered || Object.keys(filters).length)
       ) {
-        const url = new URL("https://webcatalog.circle.ms/circle/list");
-        url.searchParams.set("keyword", query.trim());
-        if (selectedDay) {
-          url.searchParams.set("day", selectedDay);
-          url.searchParams.set("view", "web");
-        }
-        url.searchParams.set("sort", "2");
-        setFrame({ url: url.href, ids: [], more: false, preview: true });
+        const url = catalogSearchUrl(query, selectedDay, requested);
+        setFrame({ url, ids: [], more: false, preview: true });
       }
       const focusId = action === "watch" && frame.order?.pageSize ? visibleCircle() : undefined;
       const offset = directoryOffset(frame, action, focusId);
@@ -450,6 +459,7 @@ export function useFeed(active, booths, load, options, clearFilters) {
           query,
           day: selectedDay,
           known: knownRevisions(offset),
+          ...(action === "search" && filtered ? { directoryFilters: requested } : {}),
           directory: true,
           directoryUrl:
             canResume && readerAddress.current && readerAddress.current.key === frame.url
@@ -480,13 +490,15 @@ export function useFeed(active, booths, load, options, clearFilters) {
         !actual ||
         (action === "search" &&
           ((actual.searchParams.get("keyword") || "") !== (query?.trim() || "") ||
-            Number(actual.searchParams.get("day")) !== selectedDay))
+            Number(actual.searchParams.get("day")) !== selectedDay ||
+            JSON.stringify(urlFilters(result.url)) !==
+              JSON.stringify(urlFilters(catalogSearchUrl(query, selectedDay, requested)))))
       ) {
         // The reader's success message describes a page we cannot use.
         if (action !== "watch") {
           say({
             text: "官网返回了其他页面，请重试",
-            retry: action === "search" ? [query, selectedDay, 0, batch] : [applied, day],
+            retry: action === "search" ? [query, selectedDay, 0, batch, requested] : [applied, day],
           });
         }
         return;
@@ -530,7 +542,8 @@ export function useFeed(active, booths, load, options, clearFilters) {
         if (
           frame.preview && action !== "next" &&
           (browseDay(frame.url) === null
-            ? actual.searchParams.get("keyword") !== expected?.searchParams.get("keyword") ||
+            ? (actual.searchParams.get("keyword") || "") !== (expected?.searchParams.get("keyword") || "") ||
+              JSON.stringify(urlFilters(result.url)) !== JSON.stringify(filters) ||
               Number(actual.searchParams.get("day")) !== day
             : browseDay(result.url) !== day)
         ) {
@@ -620,7 +633,7 @@ export function useFeed(active, booths, load, options, clearFilters) {
       advanced = true;
       setFrame((prev) => {
         // Repeating a keyword can return different rows at the same URL.
-        const fresh = action === "search" && date === null;
+        const fresh = action === "search" && date === null && !target;
         // A paged resume reads the first batch even for a warm reader.
         // Reset only its live cursor. advanceDirectory retains the displayed
         // length iff the cached prefix still matches and the list continues.
@@ -707,7 +720,7 @@ export function useFeed(active, booths, load, options, clearFilters) {
               say("");
               return;
             }
-            run(action, query, selectedDay, lead, batch);
+            run(action, query, selectedDay, lead, batch, requested);
           },
           1000 * Number(wait[1]) + 200,
         );
@@ -835,6 +848,7 @@ export function useFeed(active, booths, load, options, clearFilters) {
     expansionStatus,
     pendingAliases: frame.more ? aliases.slice(series.current?.index ?? 0) : [],
     searchDirectory,
+    filters,
     rows: current ? officialRows : emptyRows,
     async searchForChat(query, selectedDay = 0, signal) {
       // Chat owns its viewport and cancellation. Only share the booth cache

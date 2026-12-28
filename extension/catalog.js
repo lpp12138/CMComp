@@ -15,17 +15,6 @@
   const official = (tab) => URL.parse(tab?.url)?.origin === origin;
   const listing = (tab) =>
     official(tab) && /^\/circle\/list\/?$/i.test(new URL(tab.url).pathname);
-  const searchUrl = (query, day) => {
-    const url = new URL(list);
-    if (query?.trim()) url.searchParams.set("keyword", query.trim());
-    if ([1, 2, 3].includes(day)) {
-      url.searchParams.set("day", day);
-      url.searchParams.set("view", "web");
-    }
-    if (query?.trim()) url.searchParams.set("sort", "2");
-    return url.href;
-  };
-
   let until = 0,
     busy,
     chatBusy,
@@ -130,7 +119,7 @@
       Promise.race([work, task.stop.promise.then(check)]);
     const search = action === "search";
     const url = search
-      ? searchUrl(query, day)
+      ? catalogSearchUrl(query, day, input.directoryFilters)
       : restore
         ? directoryUrl
         : listing({ url: saved.lastList })
@@ -322,7 +311,7 @@
     checkGrant?.();
     checkLimit();
     const work = await chrome.tabs.create({
-      url: searchUrl(patch.name, +patch.day),
+      url: catalogSearchUrl(patch.name, +patch.day),
       active: false,
     });
     try {
@@ -487,7 +476,7 @@
       until = Math.max(until, saved.limitedUntil || 0);
       if (!["open", "read", "watch"].includes(input.action)) checkLimit();
       if (chat) {
-        const url = searchUrl(input.query, input.day);
+        const url = catalogSearchUrl(input.query, input.day);
         const previous = saved.chatReader;
         let tab = previous && await chrome.tabs.get(previous.id).catch(() => null);
         // Leave a reader alone once the user takes it over.

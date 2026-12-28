@@ -1,3 +1,4 @@
+import { catalogSearchUrl as searchUrl } from "./directoryUrl.js";
 const origin = "https://webcatalog.circle.ms";
 const list = origin + "/circle/list";
 const login = "请在当前窗口登录 Circle.ms，登录后自动同步。";
@@ -20,17 +21,6 @@ function checkLimit() {
       Error("Circle.ms 已限流，请在 " + Math.ceil(remaining / 1000) + " 秒后再试"),
       { status: 429, retryAfter: Math.ceil(remaining / 1000) },
     );
-}
-
-function searchUrl(query, day) {
-  const url = new URL(list);
-  if (query?.trim()) url.searchParams.set("keyword", query.trim());
-  if ([1, 2, 3].includes(day)) {
-    url.searchParams.set("day", day);
-    url.searchParams.set("view", "web");
-  }
-  if (query?.trim()) url.searchParams.set("sort", "2");
-  return url.href;
 }
 
 // Native pages share the device session, never the scroll position.
@@ -216,7 +206,7 @@ export async function mobileCatalog(input, signal, plugin, reader) {
       // Remember explicit directory choices while the sign-in page owns
       // the native view. A background chat search must not replace them.
       if (action === "search" && input.directory)
-        lastList = searchUrl(query, day);
+        lastList = searchUrl(query, day, input.directoryFilters);
       return { ...idle, status: "login", message: login };
     }
     if (input.directory) {
@@ -240,7 +230,7 @@ export async function mobileCatalog(input, signal, plugin, reader) {
       )
         lastList = saved.href;
     }
-    if (search) lastList = searchUrl(query, day);
+    if (search) lastList = searchUrl(query, day, input.directoryFilters);
     const show = action === "resume" || action === "open";
     if (action === "open") lastList = list;
     let result = await page(

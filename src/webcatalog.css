@@ -116,3 +116,58 @@ main .top .actions .circle-result button {
 main .top .actions .circle-result button svg {
   display: block;
 }
+
+.dir-filters,
+.dir-venues,
+.dir-refine {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.dir-filters {
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 8px;
+  margin: 0 0 12px;
+}
+.dir-venues {
+  flex-wrap: wrap;
+}
+.dir-venues button,
+.dir-refine select {
+  font-size: 14px;
+  padding: 7px 10px;
+  min-height: 36px;
+  min-width: 0;
+}
+.dir-venues button[aria-pressed="true"] {
+  color: white;
+  background: var(--blue);
+  border-color: var(--blue);
+}
+.dir-refine select {
+  width: auto;
+  max-width: 210px;
+}
+@media (max-width: 700px) {
+  .dir-venues,
+  .dir-refine {
+    width: 100%;
+    gap: 4px;
+  }
+  .dir-venues button {
+    flex: auto;
+    padding: 6px 4px;
+    font-size: 13px;
+  }
+  .dir-refine select {
+    flex: 1;
+    width: 0;
+    padding: 6px 4px;
+    font-size: 13px;
+  }
+  .dir-refine select:nth-child(2) {
+    flex: 1.45;
+  }
+}

@@ -1,3 +1,4 @@
+import { catalogSearchUrl } from "../src/directoryUrl.js";
 import { stat, mkdir, readFile, writeFile, rename } from "node:fs/promises";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
@@ -1378,15 +1379,11 @@ export function createWebCatalog(
     const search = action === "search";
     const chat = input.chat === true && (search || action === "watch");
 
-    const url = new URL(search ? "/circle/list" : "/", origin);
-    if (search && query?.trim()) {
-      url.searchParams.set("keyword", query.trim());
-    }
-    if (search && [1, 2, 3].includes(day)) {
-      url.searchParams.set("day", String(day));
-      url.searchParams.set("view", "web");
-    }
-    if (search && query?.trim()) url.searchParams.set("sort", "2");
+    const url = new URL(
+      search
+        ? catalogSearchUrl(query, day, chat ? undefined : input.directoryFilters)
+        : origin,
+    );
     busy = Promise.withResolvers();
     try {
       if (!loaded && file) {

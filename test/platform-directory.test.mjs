@@ -1,3 +1,4 @@
+import { catalogSearchUrl } from "../src/directoryUrl.js";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
@@ -117,6 +118,7 @@ function extension(scope, inject, tab = { id: 1, url, status: "complete" }) {
     },
   };
   const env = {
+    catalogSearchUrl,
     chrome,
     URL,
     setTimeout,

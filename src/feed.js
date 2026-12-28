@@ -307,9 +307,11 @@ export function saveOrder(key, order, more = false) {
   // Keep ordinary browsing independent of recent searches. Drop older
   // lists first on small WebView storage quotas.
   let searches = 0;
-  const recent = orders.filter(
-    (o) => !URL.parse(o.url).searchParams.get("keyword") || ++searches <= 10,
-  );
+  const recent = orders.filter((o) => {
+    const params = URL.parse(o.url).searchParams;
+    return !["keyword", "genre", "block"].some((key) => params.get(key)) ||
+      ++searches <= 10;
+  });
   while (recent.length) {
     try {
       localStorage.setItem(key, JSON.stringify(recent));

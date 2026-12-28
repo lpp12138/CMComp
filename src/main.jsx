@@ -937,6 +937,7 @@ function App() {
     page === 3 &&
     activeEvent() === "C109" &&
     (feed.rows.length > 0 || feed.hasMoreCached()) &&
+    !Object.keys(feed.filters).length &&
     (criteria.day || 0) === feed.day &&
     (criteria.query || "").trim() === feed.applied &&
     Object.entries(criteria).every(
@@ -1074,12 +1075,13 @@ function App() {
     if (
       canBrowse &&
       !(
+        !Object.keys(feed.filters).length &&
         feed.applied === keyword &&
         feed.day === selectedDay &&
         feed.rows.length
       )
     )
-      feed.run("search", keyword, selectedDay);
+      feed.run("search", keyword, selectedDay, 0, undefined, {});
   }
   // A company is virtual until the first purchase, note or progress change.
   async function materialize(v) {
@@ -2371,12 +2373,12 @@ function App() {
                       }
                       if (target === 3) {
                         if (canBrowse) {
-                          feed.searchDirectory(feed.keyword.trim(), n);
+                          feed.searchDirectory(feed.keyword.trim(), n, n ? feed.filters : {});
                           return;
                         }
                         const query =
                           boothQuery(criteria.query)?.query || criteria.query;
-                        criteriaChange({ ...criteria, query, day: n });
+                        criteriaChange({ ...criteria, query, day: n, ...(!n && criteria.area && { area: "" }) });
                         return;
                       }
                       if (n === selectedDay) return;
