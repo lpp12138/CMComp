@@ -360,29 +360,30 @@ for (const platform of ["native", "extension"]) {
     );
 }
 
-test(
-  "extension day switch interrupts an outstanding read before its timeout",
-  { timeout: 2000 },
-  async () => {
-    const held = Promise.withResolvers(),
-      started = Promise.withResolvers();
-    let pause = true;
-    const run = extension(directory(), (func) => {
-      if (func.name === "directoryPaint" && pause) {
-        pause = false;
-        started.resolve();
-        return held.promise;
-      }
-    });
-    const search = (day) => run({ action: "search", directory: true, day });
-    const first = assert.rejects(search(1), /已切换/);
-    await started.promise;
-    const result = await search(2);
-    assert.equal(new URL(result.url).searchParams.get("day"), "2");
-    held.resolve(true);
-    await first;
-  },
-);
+for (const stage of ["directoryPaint", "readCards"])
+  test(
+    `extension day switch interrupts an outstanding ${stage} before its timeout`,
+    { timeout: 2000 },
+    async () => {
+      const held = Promise.withResolvers(),
+        started = Promise.withResolvers();
+      let pause = true;
+      const run = extension(directory(), (func) => {
+        if (func.name === stage && pause) {
+          pause = false;
+          started.resolve();
+          return held.promise;
+        }
+      });
+      const search = (day) => run({ action: "search", directory: true, day });
+      const first = assert.rejects(search(1), /已切换/);
+      await started.promise;
+      const result = await search(2);
+      assert.equal(new URL(result.url).searchParams.get("day"), "2");
+      held.resolve(true);
+      await first;
+    },
+  );
 
 test(
   "a pending append can finish with no new rows and must not reset the feed",

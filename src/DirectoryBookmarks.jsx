@@ -85,8 +85,7 @@ export default function DirectoryBookmarks({
   }, [context, mark, rows]);
   const geometry = () => directoryRows(root.current, positionRef.current);
   const lowest = () => innerHeight - (innerWidth <= 740 ? 84 : 12);
-  function point(y) {
-    const grid = geometry();
+  function point(y, grid = geometry()) {
     if (!grid || !rows.length) return;
     const start = inset(),
       end = lowest();
@@ -95,12 +94,12 @@ export default function DirectoryBookmarks({
     return { ...line, left: grid.left, width: grid.width };
   }
   function refresh() {
+    if (!mark) return;
     const grid = geometry();
-    if (!mark) return setCursor(null);
     const start = inset(),
       end = lowest();
     const line = drag.current?.moved
-      ? point(drag.current.y)
+      ? point(drag.current.y, grid)
       : resolved && grid?.locate(resolved);
     const above = !line || line.top + line.height <= start;
     const returning = above || line.top >= end;
@@ -128,6 +127,10 @@ export default function DirectoryBookmarks({
     cancelAnimationFrame(scrollFrame.current);
   }, [context, view, mark, disabled]);
   useEffect(() => {
+    if (!mark) {
+      setCursor(null);
+      return;
+    }
     let frame;
     const update = () => {
       cancelAnimationFrame(frame);

@@ -699,12 +699,17 @@ function Directory({
     feed.day,
     feed.applied,
     feed.url,
+    feed.filters?.area,
     feed.busy,
     feed.waiting,
   ]);
-  const byBooth = new Map();
-  for (const i of items)
-    byBooth.set(i.boothId, (byBooth.get(i.boothId) || 0) + 1);
+  const byBooth = React.useMemo(() => {
+    if (size !== "list") return;
+    const counts = new Map();
+    for (const i of items)
+      counts.set(i.boothId, (counts.get(i.boothId) || 0) + 1);
+    return counts;
+  }, [items, size]);
   const applied = online ? feed.keyword.trim() : filter.query;
   const day = online ? feed.day : filter.day;
   const address =

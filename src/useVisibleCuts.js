@@ -18,6 +18,8 @@ export function missingVisibleCut(b) {
 const attempts = new Map();
 const retryDelays = [1000, 3000, 8000];
 let limitedUntil = 0;
+const retryable = (entry) =>
+  (entry.failures > 0 || entry.limits > 0) && entry.failures <= retryDelays.length;
 const cutKey = (b) =>
   JSON.stringify([b.day, b.space, b.id || b.webId || b.sourceId]);
 
@@ -56,20 +58,23 @@ function noteResult(pending, result, failed, isCurrent) {
     const incomplete = missing
       ? invalid || missing.has(desk)
       : failed || result?.missing > 0 || (status && status !== "ready");
-    const previous = attempts.get(key)?.failures || 0;
     // An exhausted card can start another cycle only on a fresh viewport read.
+    const prior = attempts.get(key);
+    const cycle = prior?.failures > retryDelays.length ? null : prior;
+    // Rate limiting defers the current read, even if it was the final repair.
+    // Bound consecutive deferrals separately so a persistent 429 stops polling.
+    const limits = limited && incomplete ? (cycle?.limits || 0) + 1 : 0;
     const failures = !incomplete
       ? 0
-      : stop || invalid
+      : stop || invalid || limits > retryDelays.length
         ? retryDelays.length + 1
-        : previous > retryDelays.length
-          ? 1
-          : previous + 1;
+        : (cycle?.failures || 0) + (limited ? 0 : 1);
     const delay = retryDelays[failures - 1] ?? 30000;
     attempts.delete(key);
     attempts.set(key, {
       until: limited ? limitedUntil : now + delay,
       failures,
+      limits,
       cutRetry:
         failures > 0 &&
         failures <= retryDelays.length &&
@@ -213,7 +218,7 @@ export function observeVisibleCuts(booths, reload, scope, read = fetchMapCuts) {
       const row = byId.get(observed.get(element));
       if (!missingVisibleCut(row)) continue;
       const entry = attempts.get(cutKey(row));
-      if (entry?.failures && entry.failures <= retryDelays.length)
+      if (entry && retryable(entry))
         due = Math.min(due, entry.until);
     }
     if (limitedUntil > Date.now()) due = limitedUntil;
@@ -250,9 +255,7 @@ export function observeVisibleCuts(booths, reload, scope, read = fetchMapCuts) {
       const entry = attempts.get(cutKey(row));
       if (
         entry?.until > Date.now() ||
-        (retrying &&
-          entry &&
-          (!entry.failures || entry.failures > retryDelays.length))
+        (retrying && entry && !retryable(entry))
       )
         continue;
       ordered.push({ row, ...range, retry: !!entry?.cutRetry });

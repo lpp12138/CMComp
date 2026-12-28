@@ -374,7 +374,8 @@ export function useTeamList({
         });
     const timer =
       cloud || isLocal ? setInterval(run, cloud ? 60000 : 45000) : null;
-    window.addEventListener("online", run);
+    // The main workspace already refreshes a server team on reconnect.
+    if (cloud || isLocal) window.addEventListener("online", run);
     document.addEventListener("visibilitychange", run);
     return () => {
       stop?.();

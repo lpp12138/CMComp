@@ -91,7 +91,23 @@ test("bookmarks restore local filters, isolate workspaces and handle missing tar
   await add.waitFor();
   assert.equal(await arrow.count(), 0);
   assert.ok(await del.isDisabled());
-  await page.evaluate(() => scrollTo(0, 900));
+  // With no active bookmark, scroll anchoring needs only a binary search.
+  const reads = await page.evaluate(async () => {
+    const measure = Element.prototype.getBoundingClientRect;
+    let count = 0;
+    Element.prototype.getBoundingClientRect = function () {
+      if (this.classList.contains("cg-booth")) count++;
+      return measure.call(this);
+    };
+    try {
+      scrollTo(0, 900);
+      for (let i = 0; i < 3; i++) await new Promise(requestAnimationFrame);
+      return count;
+    } finally {
+      Element.prototype.getBoundingClientRect = measure;
+    }
+  });
+  assert.ok(reads < 40, "card measurements without bookmark: " + reads);
   await add.tap();
   await straight.waitFor();
   const initial = await saved();

@@ -1,8 +1,9 @@
+import { hasThumbnail } from "./boothFields.js";
 import { gridLines } from "./directoryRows.js";
 import { useLayoutEffect, useMemo, useRef, useState } from "react";
 
 export function doubleDesk(row) {
-  return !!row.secondThumbnailUrl || /ab$/i.test(row.space);
+  return /ab$/i.test(row.space) || hasThumbnail(row, true);
 }
 
 // Build a line index in source order. A PR can wrap separately from its
@@ -149,13 +150,22 @@ export function useCatalogWindow(
       const [before, after] = catalogMargins(
         innerHeight, pitch, columns, motion.current.direction, navigator.connection?.saveData,
       );
+      // An old window can still cover the viewport after a rotation but
+      // mount many more cards per line. Refit it even when no edge is near.
+      const last = motion.current;
+      const resized = last.columns !== columns || last.pitch !== pitch ||
+        last.height !== innerHeight;
+      if (resized) Object.assign(last, { columns, pitch, height: innerHeight });
       if (
+        !resized &&
         (first === 0 || top >= first + before) &&
         (end === total || bottom <= end - after)
       )
         return;
       // Two spare rows prevent a React window change on every row crossing.
-      setRange([Math.max(0, top - before - 2), Math.min(total, bottom + after + 2)]);
+      const from = Math.max(0, top - before - 2);
+      const to = Math.min(total, bottom + after + 2);
+      if (from !== first || to !== end) setRange([from, to]);
     };
     if (positionRef)
       positionRef.current = {
@@ -186,6 +196,10 @@ export function useCatalogWindow(
     entries,
     style: virtual
       ? {
+          // WebKit can clamp scrollY between removing the old cards and
+          // applying the new spacers. Keep the full extent during the swap.
+          boxSizing: "border-box",
+          minHeight: total * pitch - gap,
           paddingTop: start * pitch,
           paddingBottom: (total - stop) * pitch,
           "--cg-card-height": pitch - gap + "px",

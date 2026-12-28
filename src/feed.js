@@ -12,6 +12,22 @@ export function appendScreen(previous, frame) {
   return { ids: [...ids], url: frame.url, more: !!frame.more };
 }
 
+// A replay advances only the reader. Check the exact unique batch and its
+// boundaries so overlaps, reorderings and a shorter list take the normal path.
+export function matchesCachedBatch(frame, result) {
+  const order = frame.order;
+  if (
+    !result.pageSize || result.atStart || !result.more || !result.visibleIds?.length ||
+    !order || order.partial || order.pageSize !== result.pageSize ||
+    frame.url !== result.url || order.url !== result.url || !frame.more
+  ) return false;
+  const start = frame.ids.length;
+  const end = start + result.visibleIds.length;
+  const index = order.ends.indexOf(start);
+  return index >= 0 && order.ends[index + 1] === end &&
+    result.visibleIds.every((id, i) => order.ids[start + i] === id);
+}
+
 // Keep the live cursor separate from the cached reading order. Re-reading a
 // matching prefix validates it without discarding screens further down.
 export function advanceDirectory(previous, result, saved) {
@@ -53,8 +69,8 @@ export function advanceDirectory(previous, result, saved) {
       const page = Math.floor(offset / size);
       const start = pageEnds[page - 1] ?? 0;
       if (
-        result.more &&
-        page + 1 < pageEnds.length &&
+        (page + 1 < pageEnds.length ? result.more :
+          previous.url === result.url && previous.more === result.more) &&
         result.visibleIds?.length === pageEnds[page] - start &&
         result.visibleIds.every((id, i) => prefix[start + i] === id)
       )
@@ -64,6 +80,21 @@ export function advanceDirectory(previous, result, saved) {
         watchedEnd = pageEnds[page];
       pageEnds = pageEnds.slice(0, page);
     } else if (result.atStart) pageEnds = [];
+    else if (
+      matchesCachedBatch(previous, result) &&
+      !(saved?.ids.length > old.ids.length)
+    ) {
+      const end = prefix.length + result.visibleIds.length;
+      return {
+        ...previous,
+        ids: prefix.concat(result.visibleIds),
+        pageEnds: [...pageEnds, end],
+        more: !!result.more,
+        through: previous.through < prefix.length
+          ? previous.through
+          : Math.max(end, previous.through || 0),
+      };
+    }
   }
   const live = appendScreen(
     same ? { ids: prefix, url: result.url } : { ids: [] },

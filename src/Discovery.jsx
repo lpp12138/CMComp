@@ -29,7 +29,10 @@ export default function Discovery({
   }
   const settingsId = useId();
   const colors = preferences.colors || [];
-  const marks = booths.filter((b) => b.marked).length;
+  const marks = React.useMemo(
+    () => booths.reduce((n, b) => n + (b.marked ? 1 : 0), 0),
+    [booths],
+  );
 
   const hasSignal = Boolean(
     preferences.include?.trim() ||
@@ -216,24 +219,28 @@ function PreferenceFields({ preferences, tune, marks, total, onClose }) {
 
 export function QuickFilters({ booths, filter, onChange }) {
   const edit = (patch) => onChange({ ...filter, ...patch });
-  const options = new Set(booths.map((b) => b.color).filter(Boolean));
   const optionOrder = React.useMemo(
     () => new Intl.Collator(locale, { numeric: true }),
     [locale],
   );
   const choices = (values, active) =>
     [...new Set([...values, active].filter(Boolean))].sort(optionOrder.compare);
-  const hallOptions = new Set();
-  const genreCounts = new Map();
-  for (const booth of booths) {
-    const hall = directoryHall(booth);
-    if (filter.area && directoryArea(booth) !== filter.area) continue;
-    hallOptions.add(hall);
-    if (filter.day && booth.day !== filter.day) continue;
-    if (filter.hall && hall !== filter.hall) continue;
-    const genre = booth.genre;
-    if (genre) genreCounts.set(genre, (genreCounts.get(genre) || 0) + 1);
-  }
+  const { options, hallOptions, genreCounts } = React.useMemo(() => {
+    const options = new Set();
+    const hallOptions = new Set();
+    const genreCounts = new Map();
+    for (const booth of booths) {
+      if (booth.color) options.add(booth.color);
+      const hall = directoryHall(booth);
+      if (filter.area && directoryArea(booth) !== filter.area) continue;
+      hallOptions.add(hall);
+      if (filter.day && booth.day !== filter.day) continue;
+      if (filter.hall && hall !== filter.hall) continue;
+      const genre = booth.genre;
+      if (genre) genreCounts.set(genre, (genreCounts.get(genre) || 0) + 1);
+    }
+    return { options, hallOptions, genreCounts };
+  }, [booths, filter.area, filter.day, filter.hall]);
   const halls = choices(hallOptions, filter.hall);
   const genres = choices(genreCounts.keys(), filter.genre);
   return (

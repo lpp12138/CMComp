@@ -9,6 +9,7 @@ namespace CMComp;
 internal sealed class CatalogWindow : Form
 {
     const string Origin = "https://webcatalog.circle.ms";
+    static string? readerSource;
     readonly WebView2 view = new() { Dock = DockStyle.Fill };
     readonly CoreWebView2Environment environment;
     TaskCompletionSource<JsonElement>? pending;
@@ -108,13 +109,14 @@ internal sealed class CatalogWindow : Form
         try
         {
             var id = JsonSerializer.Serialize(request.id);
+            readerSource ??= File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "wwwroot", "catalog-reader.js"));
             var code = $$"""
                 (() => {
                   if (location.origin !== '{{Origin}}') return false;
                   const send = result => window.chrome.webview.postMessage({id:{{id}}, result});
                   (async () => {
                     const input = {{JsonSerializer.Serialize(request.input)}};
-                    {{File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "wwwroot", "catalog-reader.js"))}}
+                    {{readerSource}}
                   })().then(send, error => send({error:String(error?.message || error)}));
                   return true;
                 })()

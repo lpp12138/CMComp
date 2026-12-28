@@ -35,6 +35,7 @@ function directory(feedOverrides = {}, filter = {}, online = true) {
     localStorage: {},
     directoryInset: () => 0,
     DirectoryBookmarks: stub,
+    DirectoryFilters: stub,
     CatalogViewControls: stub,
     useCatalogView: () => ({ size: "large", prCount: 3 }),
     useDirectoryPosition: () => ({ count: 40, shown: [] }),
@@ -148,7 +149,7 @@ test("online empty directory distinguishes more pages and clears active filters 
       assert.deepEqual(view.calls, [
         ...(more ? ["next"] : []),
         "",
-        ["", 0],
+        ["", 0, {}],
         { order: "name" },
       ]);
     }

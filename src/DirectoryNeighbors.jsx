@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from "react";
-import { directoryNeighbors } from "./directoryNeighbors.js";
+import { directoryBooths, directorySequence, neighborsAt } from "./directoryNeighbors.js";
 import { tr } from "./i18n.js";
 
 export function DirectoryNeighbors({
@@ -20,10 +20,12 @@ export function DirectoryNeighbors({
     feed.applied === order.query
       ? feed.rows
       : null;
-  const { ids, matches, previous, next } = useMemo(
-    () => directoryNeighbors(order.ids, selected, booths, page),
-    [order, selected, booths, page],
+  const byId = useMemo(() => directoryBooths(booths), [booths]);
+  const sequence = useMemo(
+    () => directorySequence(order.ids, page),
+    [order.ids, page],
   );
+  const { ids, matches, index, previous, next } = neighborsAt(sequence, selected, byId);
   const more = matches && (online ? feed.more : feed.hasMoreCached());
   const loading =
     online &&
@@ -49,7 +51,7 @@ export function DirectoryNeighbors({
       <small aria-live="polite">
         {progress
           ? tr("正在恢复官网目录") + " " + progress.current + " / " + progress.total
-          : pending ? tr("正在加载下一屏…") : ids.indexOf(selected) + 1}
+          : pending ? tr("正在加载下一屏…") : index + 1}
       </small>
       <button
         type="button"

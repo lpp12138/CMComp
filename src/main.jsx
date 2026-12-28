@@ -102,6 +102,7 @@ import {
   CircleAlert,
   Info,
 } from "lucide-react";
+import { mapBoothFields } from "./boothFields.js";
 import { importCatalog, personalApi } from "./personal";
 import BatchItems from "./BatchItems";
 import { useGallerySelection } from "./GallerySelection.jsx";
@@ -140,7 +141,7 @@ import { CirclePreferenceSettings } from "./Discovery.jsx";
 import { LocalSettings } from "./LocalSettings.jsx";
 import { useSettingsReturn } from "./useSettingsReturn.js";
 import { canExpand, findWords } from "./queryExpansion.js";
-import { boothQuery, searchCircles } from "./discovery.js";
+import { boothQuery, localDirectoryRows } from "./discovery.js";
 import MenusScan from "./MenusScan.jsx";
 import { connectBridge } from "./bridge.js";
 import { dispatchInWorkspace } from "./mcpDispatch.js";
@@ -174,8 +175,8 @@ const loadingTeam = {
   items: [],
   maps: {},
 };
-const spaceOrder = new Intl.Collator("ja", { numeric: true });
 const emptyAliases = [];
+const emptyDirectoryFilter = Object.freeze({});
 const modeKey = eventKey("cmcomp.mode");
 const shortcut = new URLSearchParams(location.search).get("open");
 function getSession() {
@@ -760,23 +761,28 @@ function App() {
     workspace.booths,
     currentPersonal,
   );
-  const t = React.useMemo(
-    () => ({
-      ...workspace,
-      booths: workspace.booths.map((b) => ({
-        ...snapshot(
-          c109(workspace.event)
-            ? canBrowse
-              ? displayCompany(withCompanyArt(b))
-              : withCompanyArt(b)
-            : b,
-        ),
-        syncing: canBrowse && !!b.favoritePending && !favorites.errorFor(b),
-        syncError: favorites.errorFor(b),
-      })),
-    }),
-    [workspace, canBrowse, favorites.errors, companyFeed.frame],
+  // A cut patch replaces just the affected workspace rows. Reuse the
+  // remaining snapshots until one of their external inputs changes.
+  const displayRows = React.useMemo(
+    () => new WeakMap(),
+    [workspace.event, canBrowse, favorites.errors, companyFeed.frame],
   );
+  const t = React.useMemo(() => {
+    function decorate(b) {
+      const row = c109(workspace.event) ? withCompanyArt(b) : b;
+      const result = snapshot(canBrowse && c109(workspace.event) ? displayCompany(row) : row);
+      result.syncError = favorites.errorFor(b);
+      result.syncing = canBrowse && !!b.favoritePending && !result.syncError;
+      return result;
+    }
+    return {
+      ...workspace,
+      booths: workspace.booths.map((b) => {
+        if (!displayRows.has(b)) displayRows.set(b, mapBoothFields(b, decorate));
+        return displayRows.get(b);
+      }),
+    };
+  }, [workspace, displayRows]);
   const [options, configureAgent] = useState(settings);
   const [prefs, setPrefs] = useState(loadCirclePreferences);
   const [prefsUnsaved, setPrefsUnsaved] = useState(false);
@@ -838,8 +844,12 @@ function App() {
     () => (canBrowse && c109(t.event) ? missingCompanies(t.booths) : []),
     [t, canBrowse],
   );
+  const agentWorkspace = React.useMemo(
+    () => companies.length ? { ...t, booths: [...t.booths, ...companies] } : t,
+    [t, companies],
+  );
   const ctx = {
-    t: companies.length ? { ...t, booths: [...t.booths, ...companies] } : t,
+    t: agentWorkspace,
     preferences: prefs,
     showOnMap,
     api: writeWorkspace,
@@ -886,34 +896,6 @@ function App() {
 
   const [typedQuery, setTypedQuery] = useState("");
   const [expanded, setExpanded] = useState(null);
-  const expandLocal =
-    page === 3 &&
-    !canBrowse &&
-    typedQuery === criteria.query &&
-    canExpand(options, typedQuery);
-  const currentExpansion =
-    expandLocal &&
-    expanded?.query === typedQuery &&
-    expanded.options === options
-      ? expanded
-      : null;
-  useEffect(() => {
-    if (!expandLocal || currentExpansion) return;
-    const ctrl = new AbortController();
-    const timer = setTimeout(async () => {
-      const result = await findWords(options, typedQuery, ctrl.signal);
-      if (!ctrl.signal.aborted)
-        setExpanded({ query: typedQuery, options, ...result });
-    }, 600);
-    return () => {
-      clearTimeout(timer);
-      ctrl.abort();
-    };
-  }, [expandLocal, typedQuery, options, currentExpansion]);
-  const aliases = currentExpansion?.words ?? emptyAliases;
-  const expansionStatus = expandLocal
-    ? (currentExpansion?.status ?? "正在扩展搜索词…")
-    : "";
   const [detailOrder, setDetailOrder] = useState(null);
   const directoryDetail = page === 3 && modal === "摊位详情" && !!detailOrder;
   useEffect(() => {
@@ -939,7 +921,7 @@ function App() {
     placementSearch,
   );
   // Only the local list applies personal filters and sorting.
-  const directoryFilter = canBrowse ? {} : criteria;
+  const directoryFilter = canBrowse ? emptyDirectoryFilter : criteria;
   // Browser grants end when the tab closes. Keep a saved directory usable
   // before reconnecting, while explicit local filters still search all records.
   const cachedDirectory =
@@ -957,19 +939,36 @@ function App() {
   const localDirectory =
     page === 3 && !canBrowse && !cachedDirectory &&
     (nativeCatalog || extension !== null || !connected);
+  const expandLocal =
+    localDirectory &&
+    typedQuery === criteria.query &&
+    canExpand(options, typedQuery);
+  const currentExpansion =
+    expandLocal &&
+    expanded?.query === typedQuery &&
+    expanded.options === options
+      ? expanded
+      : null;
+  useEffect(() => {
+    if (!expandLocal || currentExpansion) return;
+    const ctrl = new AbortController();
+    const timer = setTimeout(async () => {
+      const result = await findWords(options, typedQuery, ctrl.signal);
+      if (!ctrl.signal.aborted)
+        setExpanded({ query: typedQuery, options, ...result });
+    }, 600);
+    return () => {
+      clearTimeout(timer);
+      ctrl.abort();
+    };
+  }, [expandLocal, typedQuery, options, currentExpansion]);
+  const aliases = currentExpansion?.words ?? emptyAliases;
+  const expansionStatus = expandLocal
+    ? (currentExpansion?.status ?? "正在扩展搜索词…")
+    : "";
   const localCircles = React.useMemo(() => {
     if (!localDirectory) return [];
-    const rows = searchCircles(t.booths, t.items, criteria, prefs, aliases);
-    if (criteria.order === "space")
-      rows.sort(
-        (a, b) =>
-          a.day - b.day ||
-          halls.indexOf(a.hall) - halls.indexOf(b.hall) ||
-          spaceOrder.compare(a.space, b.space),
-      );
-    if (criteria.order === "name")
-      rows.sort((a, b) => a.name.localeCompare(b.name, "ja"));
-    return rows;
+    return localDirectoryRows(t.booths, t.items, criteria, prefs, aliases);
   }, [localDirectory, t.booths, t.items, criteria, prefs, aliases]);
   const circles = canBrowse || cachedDirectory ? feed.rows : localCircles;
   const [officialEdit, setOfficialEdit] = useState(null);
@@ -1143,7 +1142,7 @@ function App() {
     return loadMenuSeen("cmcomp.reader." + t.id + ":" + date + "." + date);
   }
   const seen = React.useMemo(() => seenOn(day), [page, day, t.id]);
-  const enrichBooth = (v) => ({
+  const enrichBooth = (booth) => mapBoothFields(booth, (v) => ({
     ...v,
     remaining: (entries.get(v.id) || []).reduce(
       (n, i) => n + i.quantity - purchasedQuantity(i, v),
@@ -1153,7 +1152,7 @@ function App() {
     quantity: (entries.get(v.id) || []).reduce((n, i) => n + i.quantity, 0),
     team: !isLocal || sharingList.shared(v),
     seen: hasSeenMenu(seen, v),
-  });
+  }));
   const printDays = React.useMemo(
     () =>
       page !== 7
@@ -1183,6 +1182,7 @@ function App() {
     [page, todays, extra, entries, isLocal, sharingList.sharedBooths, seen],
   );
   const hallCounts = React.useMemo(() => {
+    if (page === 3) return [];
     const counts = new Map();
     for (const { hall } of page === 0 ? mapCatalog : todays)
       counts.set(hall, (counts.get(hall) || 0) + 1);
@@ -1198,6 +1198,7 @@ function App() {
     [walkFilter, query, hallFilter, todo],
   );
   const { list, mapRows, listTotal, library } = React.useMemo(() => {
+    if (page === 3) return { library: todays };
     const matches = boothMatcher(query);
     if (page === 0) {
       const mapRows = filterWalkBooths(mapCatalog, walkFilter).filter(
@@ -1367,9 +1368,11 @@ function App() {
         ?.scrollIntoView({ block: "center" }),
     );
   }
-  const b =
-    t.booths.find((v) => v.id === selected) ||
-    extra.find((v) => v.id === selected);
+  const b = React.useMemo(
+    () => t.booths.find((v) => v.id === selected) ||
+      extra.find((v) => v.id === selected),
+    [t.booths, extra, selected],
+  );
   useEffect(() => {
     if (!canInspect || modal !== "摊位详情" || !b || (isLocal && !b.webId) || b.corporate) return;
     const ctrl = new AbortController();

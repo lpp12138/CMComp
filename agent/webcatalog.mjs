@@ -284,7 +284,9 @@ export function readCards({
   if (cursorUrl && location.href !== cursorUrl)
     throw Error("官网返回了其他页面，请重试");
   const first = document.querySelector(selector);
-  let container = first?.parentElement;
+  const paged = pageStart != null;
+  const needsViewport = !paged || scroll || probe || (focusId && !passive);
+  let container = needsViewport ? first?.parentElement : null;
   while (container && container !== document.scrollingElement) {
     if (
       /^(auto|scroll|overlay)$/.test(getComputedStyle(container).overflowY) &&
@@ -303,9 +305,9 @@ export function readCards({
     y1 = Math.min(bounds.bottom, innerHeight);
   const x0 = Math.max(bounds.left, 0),
     x1 = Math.min(bounds.right, innerWidth);
-  const remaining =
-    container.scrollHeight - container.scrollTop - container.clientHeight;
-  const paged = pageStart != null;
+  const remaining = needsViewport
+    ? container.scrollHeight - container.scrollTop - container.clientHeight
+    : 0;
   // Circle puts an intersection trigger after the page wrapper while
   // more results exist, and a spinner there during a fetch. Only a known
   // wrapper with neither sibling confirms the end, even at exactly 100.
@@ -395,15 +397,16 @@ export function readCards({
     : nodes;
   for (const card of candidates) {
     const webId = card.getAttribute("data-webcatalog-wcid");
-    const { width, height, top, bottom, left, right } =
-      card.getBoundingClientRect();
-    if ((!paged && (!width || !height)) || !webId || seen.has(webId)) continue;
-    if (
-      targets
-        ? !targets.has(webId)
-        : !paged && (bottom <= y0 || top >= y1 || right <= x0 || left >= x1)
-    )
-      continue;
+    if (!webId || seen.has(webId) || (targets && !targets.has(webId))) continue;
+    // A directory page is defined by its ordinal range. Only the optional
+    // focus target below needs geometry, even in a hidden reader.
+    if (!paged) {
+      const { width, height, top, bottom, left, right } =
+        card.getBoundingClientRect();
+      if (!width || !height) continue;
+      if (!targets && (bottom <= y0 || top >= y1 || right <= x0 || left >= x1))
+        continue;
+    }
     seen.add(webId);
     total++;
     visibleIds.push(webId);
@@ -435,11 +438,33 @@ export function readCards({
     });
   }
   const loading =
-    remaining <= 1 &&
+    !paged && remaining <= 1 &&
     Array.from(
       container.querySelectorAll('[aria-busy="true"], [role="progressbar"]'),
     ).some((el) => el.getClientRects().length);
+  // A shared page wrapper can hold thousands of cards. Index direct PR
+  // siblings once per parent per read, preserving DOM order and isolation.
+  const promotions = new Map();
+  function promotionNodes(parent, webId) {
+    if (!paged || !/^\d+$/.test(webId))
+      return parent.querySelectorAll(':scope > [id^="e' + CSS.escape(webId) + '_"]');
+    let slots = promotions.get(parent);
+    if (!slots) {
+      slots = new Map();
+      promotions.set(parent, slots);
+      for (const node of parent.querySelectorAll(':scope > [id^="e"]')) {
+        const id = /^e(\d+)_/.exec(node.id)?.[1];
+        if (!seen.has(id)) continue;
+        if (!slots.has(id)) slots.set(id, []);
+        slots.get(id).push(node);
+      }
+    }
+    return slots.get(webId) || [];
+  }
   let changed = 0;
+  // Each bridge evaluates this function afresh. Scope the retry budget to
+  // the mounted card so navigation and replacement nodes get a fresh try.
+  const cutFailure = Symbol.for("cmcomp.cutFailure");
   // A hidden WebView may never trigger native lazy loading. Follow the
   // reader's focus, not all 100 mounted cards, and never wait for a cut
   // before returning the labels. A subsequent watch picks up the new URL.
@@ -510,9 +535,7 @@ export function readCards({
           if (loaded.length === 2) break;
         }
         const pr = [];
-        for (const sibling of card.parentElement.querySelectorAll(
-          ':scope > [id^="e' + CSS.escape(webId) + '_"]',
-        )) {
+        for (const sibling of promotionNodes(card.parentElement, webId)) {
           for (const img of sibling.querySelectorAll("img")) {
             if (
               !img.complete ||
@@ -587,7 +610,13 @@ export function readCards({
           hash = Math.imul(hash ^ ch.codePointAt(0), 16777619);
         const revision = (hash >>> 0).toString(36);
         if (known?.[webId] === revision) return null;
-        changed++;
+        const failed = card[cutFailure];
+        const attempts = failed?.revision === revision ? failed.attempts : 0;
+        if (attempts >= 3) {
+          if (known?.[webId] === failed.partial) return null;
+          changed++;
+          return { webId, text, images, revision: failed.partial, pr, favoriteColor, info };
+        }
         for (const img of loaded) {
           let canvas;
           try {
@@ -602,16 +631,26 @@ export function readCards({
             canvas
               .getContext("2d")
               .drawImage(img, 0, 0, canvas.width, canvas.height);
-            images.push(canvas.toDataURL("image/jpeg", 0.91));
+            const encoded = canvas.toDataURL("image/jpeg", 0.91);
+            if (!encoded || encoded === "data:,") break;
+            images.push(encoded);
           } catch {
-            /* An unavailable cut should not hide its circle. */
+            // Never shift the right half of a double booth into the left slot.
+            break;
           } finally {
             // Drop the backing bitmap before encoding the next cut. WebKit
             // can otherwise retain thousands of surfaces until a later GC.
             if (canvas) canvas.width = canvas.height = 0;
           }
         }
-        return { webId, text, images, revision, pr, favoriteColor, info };
+        let token = revision;
+        if (images.length < loaded.length) {
+          token += "-" + images.length;
+          card[cutFailure] = { revision, partial: token, attempts: attempts + 1 };
+          if (known?.[webId] === token) return null;
+        } else if (failed) delete card[cutFailure];
+        changed++;
+        return { webId, text, images, revision: token, pr, favoriteColor, info };
       })
       .filter(Boolean),
   };

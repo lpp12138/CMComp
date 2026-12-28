@@ -3,6 +3,8 @@ import { observeCatalogImage, showCatalogImage } from "./catalogImages.js";
 import {
   imageDatabase,
   packedImage,
+  packedImages,
+  tripImageCache,
   readTripImage,
   setReferences,
   storePackedImage,
@@ -100,6 +102,39 @@ export async function readMenuImage(value, includeAutomatic = true) {
   const pinned = await packedImage(url).catch(() => undefined);
   if (pinned) return pinned;
   return readUnpinnedImage(url, includeAutomatic);
+}
+
+// Group only synchronous lookups from the same directory frame. A later
+// frame must see newly downloaded packs and legacy cache changes.
+let catalogReads;
+export function readCatalogCut(url) {
+  if (!catalogReads) {
+    const reads = new Map();
+    const pinned = Promise.resolve().then(() => {
+      catalogReads = undefined;
+      return packedImages(reads.keys()).catch(() => undefined);
+    });
+    catalogReads = { reads, pinned };
+  }
+  const batch = catalogReads;
+  if (!batch.reads.has(url)) {
+    const read = batch.pinned.then(async (images) => {
+      const blob = images?.get(url);
+      if (blob) return blob;
+      batch.legacy ??= hasLegacyCache();
+      if (await batch.legacy) return readUnpinnedImage(url, false);
+    });
+    batch.reads.set(url, read);
+  }
+  return batch.reads.get(url);
+}
+
+async function hasLegacyCache() {
+  try {
+    return (await globalThis.caches?.has?.(tripImageCache)) ?? true;
+  } catch {
+    return true;
+  }
 }
 
 async function readUnpinnedImage(url, includeAutomatic) {
@@ -412,7 +447,9 @@ export function useMenuImage(
           // Offline packs and warm posters never wait for a network slot.
           const cached = local
             ? undefined
-            : await readMenuImage(url, automatic).catch(() => undefined);
+            : automatic
+              ? await readMenuImage(url).catch(() => undefined)
+              : await readCatalogCut(url);
           if (signal.aborted) return;
           if (!local)
             globalThis.cmcompCount?.(cached ? "cacheHit" : "cacheMiss");

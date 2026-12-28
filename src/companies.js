@@ -70,7 +70,12 @@ export function displayCompany(b) {
   };
 }
 export function missingCompanies(saved, day) {
-  const existing = new Set(saved.flatMap((b) => [b.id, companyKey(b)]));
+  if (!directory.size) return [];
+  const existing = new Set();
+  for (const booth of saved) {
+    existing.add(booth.id);
+    existing.add(companyKey(booth));
+  }
   return [...directory.values()].filter(
     (b) =>
       (!day || day === b.day) &&

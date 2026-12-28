@@ -1,3 +1,4 @@
+import { hasThumbnail } from "./boothFields.js";
 import { resolveSpace, normalize } from "./layout.js";
 
 // A connector returns image data, while a saved booth has object URLs.
@@ -47,7 +48,7 @@ function key(b, exact) {
 export function indexCuts(rows) {
   const index = new Map();
   for (const b of rows) {
-    if (!b.thumbnailUrl) continue;
+    if (!hasThumbnail(b)) continue;
     if (b.webId) index.set("web:" + b.webId, b);
     for (const id of new Set([key(b, true), key(b, false)]))
       index.set(id, index.has(id) ? null : b);
@@ -59,7 +60,9 @@ export function attachCuts(b, index) {
     (b.webId && index.get("web:" + b.webId)) ||
     index.get(key(b, true)) ||
     index.get(key(b, false));
-  if (!local) return b;
+  // A matching name and desk cannot override a conflicting official ID.
+  if (!local || (b.webId && local.webId && String(b.webId) !== String(local.webId)))
+    return b;
   const a = resolveSpace(b.space, b.day)?.side,
     c = resolveSpace(local.space, local.day)?.side;
   if (a && c && a !== c) return b;

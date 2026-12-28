@@ -14,6 +14,7 @@ import { agentRequest } from "./agent.js";
 import { personalApi } from "./personal.js";
 import {
   advanceDirectory,
+  matchesCachedBatch,
   directoryOffset,
   directorySource,
   directoryUrl,
@@ -114,12 +115,49 @@ export function useFeed(active, booths, load, options, clearFilters) {
     } catch {}
     return restoreDirectory(readOrders(orderKey), source, selected, dayNumbers(event));
   });
+  // A catch-up can advance the reader through hundreds of already saved
+  // batches. Coalesce cursor updates, never a new order or viewport.
+  const previousFrame = useRef(null);
+  const deferredSave = useRef(null);
   useEffect(() => {
+    const flush = () => deferredSave.current?.();
+    const hide = () => {
+      if (document.hidden) flush();
+    };
+    window.addEventListener("pagehide", flush);
+    document.addEventListener("visibilitychange", hide);
+    return () => {
+      window.removeEventListener("pagehide", flush);
+      document.removeEventListener("visibilitychange", hide);
+      flush();
+    };
+  }, []);
+  useEffect(() => {
+    const prev = previousFrame.current;
+    if (prev === frame) {
+      if (!active) deferredSave.current?.();
+      return;
+    }
+    previousFrame.current = frame;
+    deferredSave.current = null;
     if (!frame.url) return;
-    try {
-      sessionStorage.setItem(frameKey, JSON.stringify(frame));
-    } catch {}
-  }, [frame]);
+    function save() {
+      deferredSave.current = null;
+      try {
+        sessionStorage.setItem(frameKey, JSON.stringify(frame));
+      } catch {}
+    }
+    if (
+      active && !document.hidden && frame.order && frame.order === prev?.order &&
+      frame.through === prev.through && frame.ids.length > prev.ids.length &&
+      frame.ids.length < frame.through && frame.more === prev.more
+    ) {
+      deferredSave.current = save;
+      const timer = setTimeout(() => deferredSave.current?.(), 500);
+      return () => clearTimeout(timer);
+    }
+    save();
+  }, [active, frameKey, frame]);
   // Selection is independent of the last successfully rendered screen.
   // A reload during a slow day change must not bring the previous day back.
   useEffect(() => {
@@ -144,9 +182,12 @@ export function useFeed(active, booths, load, options, clearFilters) {
     previousOrder.current = frame.order;
     if (frame.order && !frame.preview) saveOrder(orderKey, frame.order, frame.more);
   }, [orderKey, frame.order, frame.preview, frame.more]);
+  // The live cursor can replay many batches without changing the viewport.
+  const orderedIds = frame.order?.ids ?? frame.ids;
+  const through = frame.order ? frame.through : orderedIds.length;
   const displayedIds = React.useMemo(
-    () => (frame.order ? frame.order.ids.slice(0, frame.through) : frame.ids),
-    [frame],
+    () => through === orderedIds.length ? orderedIds : orderedIds.slice(0, through),
+    [orderedIds, through],
   );
   const [message, say] = useState("");
   const [blankList, setBlankList] = useState(false);
@@ -160,10 +201,11 @@ export function useFeed(active, booths, load, options, clearFilters) {
     retry = useRef(),
     last = useRef({}),
     pageUrl = useRef("");
-  const byId = React.useMemo(
-    () => new Map(booths.filter((b) => b.webId).map((b) => [b.webId, b])),
-    [booths],
-  );
+  const byId = React.useMemo(() => {
+    const index = new Map();
+    for (const booth of booths) if (booth.webId) index.set(booth.webId, booth);
+    return index;
+  }, [booths]);
   const resumeLimit = React.useMemo(() => {
     if (frame.order?.pageSize !== 100 || frame.order.partial) return 0;
     const count = Math.min(frame.through || 0, frame.order.ids.length);
@@ -174,13 +216,16 @@ export function useFeed(active, booths, load, options, clearFilters) {
     return limit;
   }, [frame.order?.pageSize, frame.order?.partial, frame.order?.ids, frame.through, byId]);
   // Bound bridge traffic, prioritizing the current viewport and first page.
-  function knownRevisions(offset) {
+  function knownRevisions(offset, target) {
     const revisions = new Map();
     function include(b) {
       if (b?.catalogRevision && !b.circleDirty && !b.waitForFavorite)
         revisions.set(b.webId, b.catalogRevision);
     }
-    for (const id of frame.ids.slice(offset,offset+100)) include(byId.get(id));
+    // Day changes can point deep into the local workspace. Send revisions
+    // for that first batch before filling the bounded map with other IDs.
+    for (const id of target?.order?.ids.slice(0, 100) ?? []) include(byId.get(id));
+    for (const id of frame.ids.slice(offset, offset + 100)) include(byId.get(id));
     for (const id of frame.ids.slice(-250)) include(byId.get(id));
     for (const id of displayedIds.slice(-250)) include(byId.get(id));
     for (const id of frame.order?.ids.slice(
@@ -381,6 +426,7 @@ export function useFeed(active, booths, load, options, clearFilters) {
       setAwaitingResume(false);
       restoring.current = false;
       clearTimeout(resumeTimer.current);
+      resumeTimer.current = null;
       pendingSearch.current = null;
     }
     if (request.current) {
@@ -464,7 +510,7 @@ export function useFeed(active, booths, load, options, clearFilters) {
           action,
           query,
           day: selectedDay,
-          known: knownRevisions(offset),
+          known: knownRevisions(offset, target),
           ...(action === "search" && filtered ? { directoryFilters: requested } : {}),
           directory: true,
           directoryUrl:
@@ -559,10 +605,9 @@ export function useFeed(active, booths, load, options, clearFilters) {
         }
       }
       if (result.rows.length) {
-        // A watch often delivers only the few cuts that finished since the
-        // last frame. Keep pagination and new records on the full read path.
-        const incremental =
-          action === "watch" && result.rows.every((row) => byId.has(row.webId));
+        // A resumed or cached batch can also contain only late updates.
+        // The store falls back to a full reload if any attachment is cold.
+        const incremental = result.rows.every((row) => byId.has(row.webId));
         const saved = await personalApi(
           "webcatalog",
           "POST",
@@ -610,8 +655,10 @@ export function useFeed(active, booths, load, options, clearFilters) {
         if (action === "next" && result.more) {
           // A raw 100-record batch can consist entirely of duplicate IDs.
           // Permit one such step, but never loop on a stalled reader.
-          const seen = new Set(frame.ids);
-          const repeated = result.visibleIds.every((id) => seen.has(id));
+          // Most batches start with a new ID. Only build a full index
+          // when the first card actually overlaps the previous screens.
+          const seen = frame.ids.includes(result.visibleIds[0]) && new Set(frame.ids);
+          const repeated = seen && result.visibleIds.every((id) => seen.has(id));
           if (repeated && (!result.pageSize || recovery.current.repeated))
             throw Error("官网暂未返回下一页，请稍后重试");
           recovery.current.repeated = repeated;
@@ -620,7 +667,9 @@ export function useFeed(active, booths, load, options, clearFilters) {
       const date = browseDay(result.url);
       const source = target ?? frame;
       // A different tab may have paged further since this session was saved.
-      const checkTail = action === "next" && result.more && result.visibleIds?.length;
+      const checkTail = action === "next" && result.more && result.visibleIds?.length &&
+        (frame.ids.length + result.visibleIds.length >= frame.order?.ids.length ||
+          !matchesCachedBatch(frame, result));
       const saved =
         !checkTail && source.url === result.url && source.order
           ? source.order
@@ -654,6 +703,7 @@ export function useFeed(active, booths, load, options, clearFilters) {
         const updated = fresh
           ? advanceDirectory({ ids: [] }, result)
           : advanceDirectory(previous, result, saved);
+        if (action === "watch" && updated === prev) return prev;
         if (verified) {
           const ends = Array.from({ length: verified.length / 100 }, (_, i) => (i + 1) * 100);
           updated.pageEnds = ends;
@@ -757,6 +807,7 @@ export function useFeed(active, booths, load, options, clearFilters) {
     // cannot start paging through cached screens without user input.
     if (frame.through > frame.order?.pageSize) restoring.current = true;
     resumeTimer.current = setTimeout(() => {
+      resumeTimer.current = null;
       setAwaitingResume(false);
       const pending = pendingSearch.current;
       pendingSearch.current = null;
@@ -775,14 +826,18 @@ export function useFeed(active, booths, load, options, clearFilters) {
       }
     };
     document.addEventListener("visibilitychange", visibilityChanged);
-    window.addEventListener("focus", watch);
+    // Activation itself can focus the window just before the scheduled resume.
+    const focus = () => {
+      if (!resumeTimer.current) watch();
+    };
+    window.addEventListener("focus", focus);
     return () => {
       cancelDraft();
       setAwaitingResume(true);
       clearTimeout(resumeTimer.current);
       clearInterval(poll);
       document.removeEventListener("visibilitychange", visibilityChanged);
-      window.removeEventListener("focus", watch);
+      window.removeEventListener("focus", focus);
       stopExpansion();
       clearTimeout(retry.current);
       retry.current = null;
@@ -842,7 +897,7 @@ export function useFeed(active, booths, load, options, clearFilters) {
     return [...new Set([...(frame.prefix || []), ...displayedIds])]
       .map((id) => byId.get(id))
       .filter(Boolean);
-  }, [byId, frame, displayedIds]);
+  }, [byId, frame.prefix, displayedIds]);
   const nextEnd = frame.order?.ends.find((end) => end > frame.through);
   const cachedNext =
     nextEnd &&
@@ -919,6 +974,8 @@ export function useFeed(active, booths, load, options, clearFilters) {
     day,
     waiting,
     setKeyword(value, typed = false) {
+      // Editing during activation supersedes an account-panel search.
+      pendingSearch.current = null;
       resetDemand();
       cancelDraft();
       // Only a completed edit should reach Circle.

@@ -236,7 +236,7 @@
       }
       checkLimit();
     }
-    const frame = await runIn(tab, readCards, {
+    const frame = await reading(runIn(tab, readCards, {
       selector,
       limit: paged ? directorySize : 60,
       pageStart: restarted ? 0 : paged ? offset : undefined,
@@ -247,7 +247,7 @@
         : {}),
       passive: until > Date.now(),
       known: known || {},
-    });
+    }));
     check();
     if (!frame.total && frame.login) {
       await chrome.storage.session.set({ loginTab: tab.id, lastList: url });

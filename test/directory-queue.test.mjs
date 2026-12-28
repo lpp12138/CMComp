@@ -21,20 +21,39 @@ test("one next request survives directory restoration and stops on a stale curso
       url, order, through:300, ids:order.ids, pageEnds:order.ends, more:true
     });
     window.calls = [];
+    window.writes = [];
+    const store = Storage.prototype.setItem;
+    Storage.prototype.setItem = function(key, value) {
+      if (key === "cmcomp.lastScreen") writes.push(JSON.parse(value).ids.length);
+      return store.call(this, key, value);
+    };
     window.mode = location.hash.slice(1);
     window.gate = Promise.withResolvers();
     function App() {
-      const [active,setActive] = React.useState(true);
+      const [active,setActive] = React.useState(mode !== "edit");
+      React.useEffect(() => {
+        if (mode === "edit" && !active) {
+          feed.run("search", "earlier");
+          setActive(true);
+        } else if (mode === "edit") feed.setKeyword("latest", true);
+      }, [active]);
       window.toggle = setActive;
       window.active = active;
       window.feed = useFeed(active, booths, () => {}, null, () => {});
+      React.useEffect(() => {
+        if (mode === "focus") window.dispatchEvent(new Event("focus"));
+      }, []);
       return null;
     }
     createRoot(document.getElementById("app")).render(React.createElement(App));
   `;
   const agent = `
-    export async function agentRequest(_, {action, directoryUrl, offset, resumeLimit, day}, signal) {
+    export async function agentRequest(_, {action, directoryUrl, offset, resumeLimit, day, query}, signal) {
       calls.push([action, offset, resumeLimit]);
+      if (mode === "edit") {
+        window.requested = query;
+        return {status:"idle"};
+      }
       const batch = (n) => ({
         url:directoryUrl, status:"ready", rows:[], visibleIds:ids.slice(n,n+100),
         pageSize:100, more:true, atStart:n===0
@@ -42,7 +61,7 @@ test("one next request survives directory restoration and stops on a stale curso
       const initial = {...batch(0), verifiedIds:ids.slice(0,300), verifiedMore:true};
       if (action === "search") return {...batch(0), url:"https://webcatalog.circle.ms/circle/list?day="+day};
       if (action === "resume") {
-        if (mode === "mismatch") initial.verifiedIds[150] = "wrong";
+        if (mode === "mismatch" || mode === "replay") initial.verifiedIds[150] = "wrong";
         if (mode === "partial") initial.verifiedIds.length = 200;
         if (mode === "end") initial.verifiedMore = false;
         return initial;
@@ -53,6 +72,7 @@ test("one next request survives directory restoration and stops on a stale curso
         return {...batch(0), restarted:true};
       }
       if (action === "next") {
+        if (mode === "replay" && offset === 200) await gate.promise;
         if ((mode==="pause" || mode==="change") && calls.length===2) {
           await gate.promise;
           return batch(offset);
@@ -91,6 +111,9 @@ test("one next request survives directory restoration and stops on a stale curso
   t.after(() => browser.close());
   for (const mode of [
     "warm",
+    "focus",
+    "edit",
+    "replay",
     "partial",
     "mismatch",
     "busyWatch",
@@ -115,6 +138,10 @@ test("one next request survives directory restoration and stops on a stale curso
         content: output.find((f) => f.isEntry).code,
       });
       await page.waitForFunction(() => window.calls?.length && !feed.busy);
+      if (mode === "edit") {
+        assert.equal(await page.evaluate(() => requested), "latest");
+        return;
+      }
       assert.deepEqual(await page.evaluate(() => calls[0]), ["resume", 0, 300]);
       assert.equal(await page.evaluate(() => feed.rows.length), 300);
       if (mode === "end") {
@@ -139,6 +166,17 @@ test("one next request survives directory restoration and stops on a stale curso
         await page.waitForFunction(() => feed.nextQueued);
         assert.deepEqual(await offsets(), []);
         await page.evaluate(() => gate.resolve());
+      }
+      if (mode === "replay") {
+        await page.waitForFunction(() => calls.at(-1)[1] === 200);
+        const saved = await page.evaluate(() => {
+          const intermediate = writes.includes(200);
+          window.dispatchEvent(new Event("pagehide"));
+          const frame = JSON.parse(sessionStorage["cmcomp.lastScreen"]);
+          gate.resolve();
+          return [intermediate, frame.ids.length, frame.order.ids.length, frame.through];
+        });
+        assert.deepEqual(saved, [false, 200, 300, 300]);
       }
       if (mode === "pause" || mode === "change") {
         await page.waitForFunction(

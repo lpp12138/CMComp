@@ -109,4 +109,29 @@ test("catalog counts PR slots and preserves offscreen keyboard navigation", asyn
     await page.keyboard.press("ArrowUp");
     assert.equal(await focused(), "61");
   });
+  await t.test("wider and shorter layouts retire obsolete overscan rows", async () => {
+    await page.setViewportSize({ width: 2200, height: 1440 });
+    await page.evaluate(() => {
+      document.activeElement.blur();
+      document.querySelector("main").style.width = "270px";
+      scrollTo(0, 0);
+    });
+    await settle();
+    await page.evaluate(() => scrollTo(0, 10));
+    await settle();
+    await page.evaluate(() => {
+      document.querySelector("main").style.width = "2160px";
+    });
+    await settle();
+    const wide = await count();
+    t.diagnostic("Mounted cards at 16 columns: " + wide);
+    assert.ok(wide >= 16 * 6 && wide <= 16 * 10);
+    await page.setViewportSize({ width: 2200, height: 480 });
+    await settle();
+    const short = await count();
+    assert.ok(short >= 16 * 2 && short < wide);
+    await open(0).focus();
+    await page.keyboard.press("ArrowDown");
+    assert.equal(await open(16).evaluate((node) => node === document.activeElement), true);
+  });
 });

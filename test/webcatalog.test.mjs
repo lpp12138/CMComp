@@ -267,6 +267,10 @@ test("only next scrolls the inner viewport, exports loaded PR, skips unchanged c
   assert.deepEqual([canvas.width, canvas.height], [0, 0]);
   assert.equal(change.rows[0].pr.length, 2);
   known["1"] = change.rows[0].revision;
+  const recovered = await catalog.run({ action: "watch", known });
+  assert.deepEqual(recovered.rows[0].images, ["jpeg"]);
+  assert.notEqual(recovered.rows[0].revision, known["1"]);
+  known["1"] = recovered.rows[0].revision;
   const next = await catalog.run({ action: "next", known });
   assert.deepEqual(waits, [], "ready cards require no fixed delay");
   assert.equal(list.scrollTop, 80);

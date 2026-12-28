@@ -24,6 +24,15 @@ const row = (space, webId) => ({
   favoriteColor: 0,
   menuUrl: "https://example.org/menu",
 });
+test("team cut fallback cannot replace a different WCID at the same desk", () => {
+  const index = indexCuts([{ ...row("ケ54a", "111"), thumbnailUrl: "local" }]);
+  const other = { ...row("ケ54a", "112"), thumbnailUrl: "team" };
+  assert.equal(attachCuts(other, index), other);
+  assert.equal(attachCuts(row("ケ54", "112"), index).thumbnailUrl, undefined);
+  assert.equal(attachCuts(row("ケ54", undefined), index).thumbnailUrl, "local");
+  assert.equal(attachCuts(row("ケ54", 111), index).thumbnailUrl, "local");
+});
+
 test("two unstarred namesakes retain distinct sides without populating a personal list", async () => {
   const rows = [row("ケ54a", "111"), row("ケ54b", "112")];
   const saved = await personalApi("webcatalog", "POST", { rows });

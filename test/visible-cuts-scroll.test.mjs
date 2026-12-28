@@ -461,3 +461,33 @@ test("a late shorter limit cannot override a longer deadline on the new screen",
   calls[2].finish();
   await setImmediate();
 });
+
+test("a rate limit on the last repair defers it without polling forever", async (t) => {
+  const { calls, nodes, show, tick } = setup(t, "repair-limit");
+  show(0);
+  for (const delay of [100, 1000, 3000]) {
+    tick(delay);
+    calls.at(-1).finish({ missingSpaces: ["ケ50"] });
+    await setImmediate();
+  }
+  tick(8000);
+  assert.equal(calls.length, 4);
+  for (let i = 0; i < 4; i++) {
+    calls.at(-1).finish({ status: 429, retryAfter: "2" });
+    await setImmediate();
+    assert.equal(nodes[0].dataset.cutState, "limited");
+    tick(1999);
+    assert.equal(calls.length, 4 + i);
+    tick(1);
+    await setImmediate();
+    assert.equal(calls.length, Math.min(5 + i, 7));
+  }
+  assert.equal(nodes[0].dataset.cutState, "unavailable");
+  tick(60000);
+  assert.equal(calls.length, 7);
+  show(1);
+  tick(100);
+  assert.deepEqual(calls[7].spaces, ["ケ51a"]);
+  calls[7].finish();
+  await setImmediate();
+});

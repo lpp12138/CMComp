@@ -1,5 +1,6 @@
 import { usePreview } from "./ImagePreview.jsx";
 import { useMenuImage } from "./menuCache.js";
+import { observeCatalogImage, showCatalogImage } from "./catalogImages.js";
 import { tr, language } from "./i18n.js";
 import { activeEvent } from "./events.js";
 import React, { memo, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
@@ -109,8 +110,39 @@ function browseCards(e) {
   target.scrollIntoView({ block: "nearest", inline: "nearest", behavior: "instant" });
 }
 
-function Promotion({ b, src, enlarge, number, total }) {
+const Promotion = memo(function Promotion({
+  name,
+  index,
+  actions,
+  src,
+  enlarge,
+  number,
+  total,
+}) {
   const [failed, fail] = useState(false);
+  const ref = useRef(null);
+  React.useEffect(() => {
+    if (failed) return;
+    const image = ref.current;
+    // PRs are remote display-only images. Share the poster slots without
+    // persisting the URLs or competing with the primary cut transfers.
+    const clear = () => image.removeAttribute("src");
+    const stop = observeCatalogImage(
+      image,
+      (signal, enqueue) => {
+        enqueue("poster", (visible) =>
+          showCatalogImage(image, signal, visible, () => {
+            image.src = src;
+          }),
+        );
+      },
+      clear,
+    );
+    return () => {
+      stop();
+      clear();
+    };
+  }, [src, failed]);
   const position = tr("第 {n} 张，共 {total} 张")
     .replace("{n}", number)
     .replace("{total}", total);
@@ -121,30 +153,31 @@ function Promotion({ b, src, enlarge, number, total }) {
       type="button"
       className="cg-card cg-pr"
       aria-keyshortcuts={gridKeys}
-      onClick={() => (failed ? fail(false) : enlarge(b, [src], 0, "社团 PR"))}
-      aria-label={action + " " + b.name + " · " + position}
+      onClick={() =>
+        failed ? fail(false) : enlarge(actions.current.rows[index], [src], 0, "社团 PR")
+      }
+      aria-label={action + " " + name + " · " + position}
     >
       <span className="cg-images">
         {failed ? (
           <span className="cg-fallback">PR</span>
         ) : (
           <img
-            src={src}
+            ref={ref}
             alt=""
-            loading="lazy"
             decoding="async"
             referrerPolicy="no-referrer"
             onError={() => fail(true)}
           />
         )}
       </span>
-      <span className="cg-name">{b.name}</span>
+      <span className="cg-name">{name}</span>
       <span className="cg-space">
         {failed ? tr("社团 PR") + " · " + tr("重试") : tr("社团 PR · 点击放大")}
       </span>
     </button>
   );
-}
+});
 
 // Results may be reconstructed on every search, even for unchanged booths.
 // Memoize only display fields. Resolve clicks against the committed rows so
@@ -321,7 +354,10 @@ export default function CatalogGrid({
             return (
               <Promotion
                 key={JSON.stringify([b.id, pr, b.pr[pr]])}
-                b={b}
+                actions={actions}
+                index={index}
+                name={b.name}
+                language={language}
                 src={b.pr[pr]}
                 number={pr + 1}
                 total={Math.min(b.pr.length, prCount)}

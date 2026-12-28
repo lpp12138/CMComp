@@ -60,6 +60,7 @@ export function migrateProgress(state) {
     }
     delete i.buyerId;
   }
+  if (!grouped.size) return state;
   for (const b of state.booths) {
     if (!b.progress && grouped.has(b.id))
       Object.assign(b, legacyProgress(grouped.get(b.id)));
