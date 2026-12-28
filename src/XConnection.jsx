@@ -1,9 +1,118 @@
-import { tr } from "./i18n.js";
+import { language, tr } from "./i18n.js";
 import React, { useEffect, useState, useRef } from "react";
 import { ExternalLink, RefreshCw } from "lucide-react";
+import { connectExtension, disconnectExtension } from "./browserTools.js";
 import { agentRequest } from "./agent.js";
 
-export function XConnection({ resume, disabled = false }) {
+function ExtensionHelp() {
+  return (
+    <details>
+      <summary>如何启用 Chrome 扩展</summary>
+      <small>
+        在普通 Chrome 打开
+        chrome://extensions，开启开发者模式，选择「加载已解压的扩展程序」，选中
+        CMComp 发行包中的 CMComp-X 文件夹。点击扩展图标显示 ON
+        后即可采集，再点一次断开。
+      </small>
+    </details>
+  );
+}
+
+function ExtensionSettings({ extension, disabled }) {
+  const [busy, setBusy] = useState(false);
+  const [error, report] = useState("");
+  const enabled = !!extension?.enabled;
+  const outdated =
+    extension &&
+    !extension.probeError &&
+    (!extension.directoryPages || !extension.canConnect);
+  useEffect(() => report(""), [enabled]);
+
+  async function toggle() {
+    report("");
+    setBusy(true);
+    try {
+      if (enabled) await disconnectExtension();
+      else await connectExtension(language);
+    } catch (err) {
+      report(err.message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <div>
+      <p role="status">
+        {tr(
+          busy
+            ? enabled
+              ? "正在断开扩展…"
+              : "请在扩展弹窗中允许连接。"
+            : extension === undefined
+              ? "正在检查浏览器扩展…"
+              : extension === null
+                ? "请在同一桌面浏览器安装 CMComp 扩展，然后重新打开应用。"
+                : extension.probeError ||
+                  (enabled ? "已连接浏览器扩展" : "未连接浏览器扩展"),
+        )}
+      </p>
+      {outdated && (
+        <small>
+          {tr("请更新 CMComp 扩展至 1.3.4 或更高版本，然后重新打开应用。")}
+        </small>
+      )}
+      {!extension?.probeError && extension && (
+        <small>
+          {tr(
+            "授权仅限当前窗口，同时影响 X 和 Circle.ms。请在浏览器中分别登录。",
+          )}
+        </small>
+      )}
+      <div className="agent-buttons">
+        {extension?.canConnect && (enabled || !outdated) && (
+          <button type="button" disabled={busy || disabled} onClick={toggle}>
+            {tr(enabled ? "断开扩展" : "连接浏览器扩展")}
+          </button>
+        )}
+        {extension !== undefined && (
+          <button
+            type="button"
+            disabled={busy || disabled}
+            onClick={() => {
+              report("");
+              window.dispatchEvent(new Event("cmcomp-extension"));
+            }}
+          >
+            <RefreshCw size={16} />
+            {tr("重新检查")}
+          </button>
+        )}
+        {(extension === null || outdated || extension?.probeError) && (
+          <a
+            href="https://github.com/lpp12138/CMComp/releases/latest/download/CMComp-X.zip"
+            target="_blank"
+            rel="noreferrer"
+          >
+            {tr("下载 Chrome 扩展")}
+          </a>
+        )}
+      </div>
+      {error && <p role="alert">{tr(error)}</p>}
+      {(!enabled || outdated) && <ExtensionHelp />}
+    </div>
+  );
+}
+
+export function XConnection({ extensionStatus, resume, disabled = false }) {
+  if (!globalThis.cmcompNativeLinks && !resume)
+    return (
+      <ExtensionSettings extension={extensionStatus} disabled={disabled} />
+    );
+  return <LoginFlow resume={resume} disabled={disabled} />;
+}
+
+function LoginFlow({ resume, disabled }) {
   const [status, setStatus] = useState("");
   const [waiting, setWaiting] = useState(false);
   const [retry, setRetry] = useState(false);
@@ -122,17 +231,7 @@ export function XConnection({ resume, disabled = false }) {
           )
         )}
       </div>
-      {!globalThis.cmcompNativeLinks && (
-        <details>
-          <summary>如何启用 Chrome 扩展</summary>
-          <small>
-            在普通 Chrome 打开
-            chrome://extensions，开启开发者模式，选择「加载已解压的扩展程序」，选中
-            CMComp 发行包中的 CMComp-X 文件夹。点击扩展图标显示 ON
-            后即可采集，再点一次断开。
-          </small>
-        </details>
-      )}
+      {!globalThis.cmcompNativeLinks && <ExtensionHelp />}
       {status && <p role="status">{tr(status)}</p>}
     </div>
   );

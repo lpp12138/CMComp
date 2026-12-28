@@ -20,15 +20,38 @@ export function useRelease() {
   const [data, setData] = useState(read);
   const [status, setStatus] = useState("idle");
   const busy = useRef(false);
-  const retryAfter = useRef(0);
+  const [retryAfter, setRetryAfter] = useState(0);
+  const [online, setOnline] = useState(() => navigator.onLine);
+  const [storageError, setStorageError] = useState(false);
+  const days = data.days === 7 ? 7 : 1;
   const auto = data.auto ?? !!releaseNumber(currentTag);
   const latest = releaseNumber(data.latest) ? data.latest : null;
-  const checked = latest ? data.checked : 0;
+  const checked =
+    latest &&
+    Number.isSafeInteger(data.checked) &&
+    data.checked > 0 &&
+    data.checked <= Date.now()
+      ? data.checked
+      : 0;
+  const nextCheck = Math.max(
+    checked ? checked + days * checkInterval : 0,
+    retryAfter,
+  );
+  useEffect(() => {
+    const refresh = () => setOnline(navigator.onLine);
+    window.addEventListener("online", refresh);
+    window.addEventListener("offline", refresh);
+    return () => {
+      window.removeEventListener("online", refresh);
+      window.removeEventListener("offline", refresh);
+    };
+  }, []);
   useEffect(() => {
     try {
       localStorage.setItem(key, JSON.stringify(data));
+      setStorageError(false);
     } catch {
-      // Checks still work for this session when storage is unavailable.
+      setStorageError(true);
     }
   }, [data]);
 
@@ -38,11 +61,11 @@ export function useRelease() {
     setStatus("checking");
     try {
       const tag = await latestRelease();
-      retryAfter.current = 0;
+      setRetryAfter(0);
       setData((old) => ({ ...old, latest: tag, checked: Date.now() }));
       setStatus("idle");
     } catch {
-      retryAfter.current = Date.now() + 60 * 60 * 1000;
+      setRetryAfter(Date.now() + 60 * 60 * 1000);
       setStatus("error");
     } finally {
       busy.current = false;
@@ -50,32 +73,30 @@ export function useRelease() {
   }, []);
 
   useEffect(() => {
-    if (!auto) return;
+    if (!auto || !online || status === "checking") return;
     let timer;
     function schedule() {
       clearTimeout(timer);
       if (document.hidden || !navigator.onLine) return;
-      const remaining =
-        Math.max(checked + checkInterval, retryAfter.current) - Date.now();
-      if (remaining > 0 && remaining <= checkInterval) {
-        timer = setTimeout(schedule, remaining);
-      } else {
-        check();
-        timer = setTimeout(schedule, 60 * 60 * 1000);
-      }
+      const remaining = nextCheck - Date.now();
+      if (remaining > 0) timer = setTimeout(schedule, remaining);
+      else check();
     }
     schedule();
     document.addEventListener("visibilitychange", schedule);
-    window.addEventListener("online", schedule);
     return () => {
       clearTimeout(timer);
       document.removeEventListener("visibilitychange", schedule);
-      window.removeEventListener("online", schedule);
     };
-  }, [auto, checked, check]);
+  }, [auto, nextCheck, online, status, check]);
 
   return {
     auto,
+    days,
+    online,
+    storageError,
+    nextCheck,
+    setDays: (value) => setData((old) => ({ ...old, days: value })),
     latest,
     checked,
     status,

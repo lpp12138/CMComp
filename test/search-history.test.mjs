@@ -55,3 +55,24 @@ test("recent searches are bounded and tolerate stale data", (t) => {
   assert.equal(recentSearches()[0].query, "Circle 12");
   assert.equal(recentSearches().at(-1).query, "Circle 3");
 });
+
+test("pausing history hides but retains prior searches and isolates events", async (t) => {
+  storage(t);
+  const { setSearchRecording, savedSearches } =
+    await import("../src/searchHistory.js");
+  saveSearch("first", 1);
+  assert.ok(setSearchRecording(false));
+  saveSearch("private", 1);
+  saveSearch("other", 1, "C110");
+  assert.deepEqual(recentSearches(), []);
+  assert.deepEqual(savedSearches(), [{ query: "first", day: 1 }]);
+  assert.deepEqual(recentSearches("C110"), [{ query: "other", day: 1 }]);
+  setSearchRecording(true);
+  assert.deepEqual(recentSearches(), [{ query: "first", day: 1 }]);
+  localStorage.setItem = localStorage.removeItem = () => {
+    throw Error("blocked");
+  };
+  assert.equal(setSearchRecording(false), false);
+  assert.equal(forgetSearch(), null);
+  assert.equal(recentSearches().length, 1);
+});

@@ -25,7 +25,7 @@ test("release settings cache checks, persist opt-out and retry manually", async 
     return t.skip("Install Chromium first");
   const server = await createServer({
     mode: "pages",
-    define: { "import.meta.env.VITE_RELEASE_TAG": JSON.stringify("release-9") },
+    define: { "import.meta.env.VITE_RELEASE_TAG": JSON.stringify("") },
     server: { host: "127.0.0.1", port: 0, hmr: false },
   });
   await server.listen();
@@ -55,6 +55,9 @@ test("release settings cache checks, persist opt-out and retry manually", async 
     await page.locator(".bar .agent-link").click();
     await page.locator("#tab-updates").click();
   };
+  await page.addInitScript(() => {
+    window.cmcompReleaseTag = sessionStorage.mockRelease ?? "release-9";
+  });
   await page.goto(origin);
   await page.locator(".bar .update-dot").waitFor();
   await open();
@@ -81,24 +84,79 @@ test("release settings cache checks, persist opt-out and retry manually", async 
   assert.equal(calls, 1);
   await panel.getByRole("button").click();
   await panel.getByText(/检查更新失败/).waitFor();
+  await panel.getByText(/上次成功检查/).waitFor();
+  assert.equal(
+    await panel.locator("a").getAttribute("href"),
+    "https://github.com/lpp12138/CMComp/releases",
+  );
   await panel.getByRole("button").click();
   await panel.getByText("暂无新版本").waitFor();
   assert.equal(await page.locator(".update-dot").count(), 0);
   assert.equal(calls, 3);
   await panel.getByRole("checkbox").check();
+  const frequency = panel.getByLabel("检查频率");
+  assert.equal(await frequency.inputValue(), "1");
+  await panel.getByText(/下次自动检查/).waitFor();
   await page.clock.fastForward("23:59:00");
   assert.equal(calls, 3);
   const next = page.waitForResponse(/releases\/latest$/);
   await page.clock.fastForward("01:01");
   await next;
   assert.equal(calls, 4);
+  await panel.getByText("暂无新版本").waitFor();
+  await frequency.selectOption("7");
+  await page.reload();
+  await open();
+  assert.equal(await frequency.inputValue(), "7");
+  await page.clock.fastForward(6 * 86400000);
+  assert.equal(calls, 4);
+  await page.context().setOffline(true);
+  await panel.getByText(/当前离线/).waitFor();
+  assert.ok(await panel.getByRole("button").isDisabled());
+  await page.clock.fastForward(86400000);
+  assert.equal(calls, 4);
+  const reconnect = page.waitForResponse(/releases\/latest$/);
+  await page.context().setOffline(false);
+  await reconnect;
+  assert.equal(calls, 5);
+  await panel.getByText("暂无新版本").waitFor();
+
+  // An unavailable storage backend must not silently lose preferences.
+  await page.evaluate(() => {
+    const original = Storage.prototype.setItem;
+    Storage.prototype.setItem = function (key, value) {
+      if (key === "cmcomp.releaseCheck")
+        throw new DOMException("quota", "QuotaExceededError");
+      return original.call(this, key, value);
+    };
+  });
+  await panel.getByRole("checkbox").uncheck();
+  await panel.getByText(/更新设置未能保存/).waitFor();
+  assert.equal(await frequency.count(), 0);
 
   // macOS loads the web UI from an independently versioned local server.
-  await page.addInitScript(() => {
-    window.cmcompReleaseTag = "release-8";
+  await page.evaluate(() => {
+    sessionStorage.mockRelease = "release-8";
   });
   await page.reload();
   await open();
   await panel.getByText(/当前版本.*release-8/).waitFor();
   await panel.getByText("发现新版本").waitFor();
+
+  await page.evaluate(() => {
+    sessionStorage.mockRelease = "";
+    localStorage.removeItem("cmcomp.releaseCheck");
+  });
+  await page.reload();
+  await open();
+  await panel.getByText(/无法自动比较版本/).waitFor();
+  await panel.getByText("尚未检查更新").waitFor();
+  assert.ok(!(await panel.getByRole("checkbox").isChecked()));
+  assert.equal(calls, 5);
+  await panel.getByRole("button").click();
+  await panel.getByText(/最新发布.*release-9/).waitFor();
+  assert.equal(await panel.getByText("暂无新版本").count(), 0);
+  assert.ok(
+    await panel.evaluate((node) => node.scrollWidth <= node.clientWidth),
+  );
 });

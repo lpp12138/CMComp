@@ -2203,6 +2203,7 @@ function App() {
         {!modal && refreshWarning}
         {page === 4 ? (
           <LocalSettings
+            extensionStatus={extensionStatus}
             updates={updates}
             checkingTransport={checkingTransport}
             section={settingsTab}

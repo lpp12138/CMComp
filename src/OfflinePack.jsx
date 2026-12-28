@@ -73,8 +73,10 @@ function OfflineImage({ url, title, saved }) {
 
 function ExpandedScope({ workspace, summary, current, saved }) {
   const [pack, setPack] = useState();
+  const [attempt, reload] = useState(0);
   useEffect(() => {
     let live = true;
+    setPack(undefined);
     loadScope(workspace, summary.id).then(
       (value) => live && setPack(value),
       () => live && setPack(null),
@@ -82,12 +84,17 @@ function ExpandedScope({ workspace, summary, current, saved }) {
     return () => {
       live = false;
     };
-  }, [workspace, summary.id]);
+  }, [workspace, summary.id, attempt]);
   if (!pack)
-    return (
-      <small role="status">
-        {pack === null ? tr("无法读取离线资料") : "…"}
-      </small>
+    return pack === null ? (
+      <div className="agent-buttons">
+        <small role="alert">{tr("无法读取离线资料")}</small>
+        <button type="button" onClick={() => reload((n) => n + 1)}>
+          {tr("重新加载")}
+        </button>
+      </div>
+    ) : (
+      <small role="status">{tr("正在读取")}</small>
     );
   return <ScopeDetails pack={pack} current={current} saved={saved} />;
 }
@@ -165,14 +172,18 @@ export function OfflinePack({ t }) {
   const [scope, select] = useState(() => ({
     starred: t.booths.some((b) => b.marked),
   }));
-  const [packs, setPacks] = useState([]);
+  const [packs, setPacks] = useState();
+  const [attempt, reload] = useState(0);
+  const [previous, undo] = useState(null);
+  const fields = useRef(null);
   const [opened, open] = useState(null);
-  const [saved, count] = useState(null);
+  const [saved, count] = useState();
   const [progress, report] = useState(null);
   const [failed, retry] = useState(null);
   const [notice, say] = useState("");
   const [actionName, run] = useState("");
   const running = !!actionName;
+  const reading = saved === undefined || packs === undefined;
   const task = useRef(null);
   const options = useMemo(() => scopeOptions(t.booths), [t.booths]);
   const current = useMemo(
@@ -202,21 +213,24 @@ export function OfflinePack({ t }) {
   );
   useEffect(() => {
     let live = true;
+    setPacks(undefined);
+    count(undefined);
     loadScopeSummaries(workspace).then(
       (list) => live && setPacks(list),
-      () => live && say("无法读取离线资料"),
+      () => live && setPacks(null),
     );
     packKeys().then(
       (keys) => live && count(new Set(keys)),
-      () => live && say("无法读取图片缓存"),
+      () => live && count(null),
     );
     return () => {
       live = false;
       task.current?.abort();
     };
-  }, [workspace]);
+  }, [workspace, attempt]);
 
   function change(next) {
+    undo(null);
     select(next);
     retry(null);
     report(null);
@@ -256,6 +270,7 @@ export function OfflinePack({ t }) {
           label(scope),
           scopeKey(scope),
         );
+        undo(null);
         if (action === "data") {
           retry(null);
           say("社团资料已保存");
@@ -305,12 +320,12 @@ export function OfflinePack({ t }) {
       try {
         setPacks(await loadScopeSummaries(t));
       } catch {
-        say("无法读取离线资料");
+        setPacks(null);
       }
       try {
         if (!checked) count(new Set(await packKeys()));
       } catch {
-        say("无法读取图片缓存");
+        count(null);
       }
       task.current = null;
       run("");
@@ -325,7 +340,25 @@ export function OfflinePack({ t }) {
       <small>
         {tr("仅含当前清单中已浏览或导入的社团。相同范围再次保存时会更新资料。")}
       </small>
-      <fieldset disabled={running} className="offline-scope-fields">
+      {previous && (
+        <div className="agent-buttons">
+          <small role="status">
+            {tr("已按当前清单重新筛选，尚未更新离线资料。")}
+          </small>
+          <button
+            type="button"
+            disabled={running}
+            onClick={() => change(previous)}
+          >
+            {tr("撤销")}
+          </button>
+        </div>
+      )}
+      <fieldset
+        ref={fields}
+        disabled={running}
+        className="offline-scope-fields"
+      >
         {Object.entries({ day: "日期", hall: "展馆", block: "区块" }).map(
           ([key, title]) => (
             <label key={key}>
@@ -335,6 +368,12 @@ export function OfflinePack({ t }) {
                 onChange={(e) => change({ ...scope, [key]: e.target.value })}
               >
                 <option value="">{tr("全部")}</option>
+                {scope[key] && !options[key].includes(scope[key]) && (
+                  <option value={scope[key]}>
+                    {key === "day" ? "D" : ""}
+                    {scope[key]}
+                  </option>
+                )}
                 {options[key].map((value) => (
                   <option key={value} value={value}>
                     {key === "day" ? "D" + value : value}
@@ -404,7 +443,13 @@ export function OfflinePack({ t }) {
         </div>
       </fieldset>
       <div className="offline-scope-preview" aria-live="polite">
-        <strong>{error ? tr(error) : matches(selectedBooths.length)}</strong>
+        <strong>
+          {error
+            ? tr(error)
+            : selectedBooths.length
+              ? matches(selectedBooths.length)
+              : tr("没有匹配的社团，试试移除条件。")}
+        </strong>
         {!!selectedBooths.length && (
           <small>
             {selectedBooths
@@ -418,14 +463,42 @@ export function OfflinePack({ t }) {
       <small>
         {tr("下载图片时一并保存社团资料，含品书、社团头图和自定义地图。")}
       </small>
-      <strong>
-        {tr("已下载")} {saved ? available : "…"} / {links.length}
-      </strong>
+      {reading ? (
+        <small role="status">{tr("正在读取")}</small>
+      ) : (
+        (packs === null || saved === null) && (
+          <div className="agent-buttons">
+            {packs === null && (
+              <small role="alert">{tr("无法读取离线资料")}</small>
+            )}
+            {saved === null && (
+              <small role="alert">{tr("无法读取图片缓存")}</small>
+            )}
+            <button
+              type="button"
+              disabled={running}
+              onClick={() => reload((n) => n + 1)}
+            >
+              {tr("重新加载")}
+            </button>
+          </div>
+        )
+      )}
+      {!!selectedBooths.length &&
+        (!links.length ? (
+          <small>{tr("此范围没有可下载的图片，仍可保存社团资料。")}</small>
+        ) : (
+          saved && (
+            <strong>
+              {tr("已下载")} {available} / {links.length}
+            </strong>
+          )
+        ))}
       <OfflineQuota
         links={links}
         saved={saved}
         failed={failed}
-        running={running}
+        running={running || reading}
         exhausted={notice === "设备存储空间不足"}
         resume={() => start("images", null, true)}
       />
@@ -449,14 +522,16 @@ export function OfflinePack({ t }) {
             <button
               type="button"
               className="primary"
-              disabled={!selectedBooths.length}
+              disabled={reading || !selectedBooths.length}
               onClick={() => start("data")}
             >
               {tr("保存社团资料")}
             </button>
             <button
               type="button"
-              disabled={!saved || !links.length || !selectedBooths.length}
+              disabled={
+                reading || !saved || !links.length || !selectedBooths.length
+              }
               onClick={() => start("images")}
             >
               <Download />
@@ -477,8 +552,8 @@ export function OfflinePack({ t }) {
           : tr(notice)}
         {!running && failed?.size ? " (" + failed.size + ")" : ""}
       </small>
-      {!!packs.length && <strong>{tr("已保存的范围")}</strong>}
-      {packs.map((pack) => (
+      {!!packs?.length && <strong>{tr("已保存的范围")}</strong>}
+      {packs?.map((pack) => (
         <details
           className="offline-scope-saved"
           key={pack.id}
@@ -494,6 +569,22 @@ export function OfflinePack({ t }) {
           </summary>
           {opened === pack.id && (
             <>
+              {pack.filter && (
+                <button
+                  type="button"
+                  disabled={
+                    running ||
+                    (scopeKey(scope) === scopeKey(pack.filter) && !error)
+                  }
+                  onClick={() => {
+                    change(pack.filter);
+                    undo(scope);
+                    fields.current?.querySelector("select")?.focus();
+                  }}
+                >
+                  {tr("复用筛选范围")}
+                </button>
+              )}
               <ExpandedScope
                 key={pack.savedAt}
                 workspace={workspace}
@@ -503,7 +594,7 @@ export function OfflinePack({ t }) {
               />
               <button
                 type="button"
-                disabled={running}
+                disabled={reading || running}
                 onClick={() =>
                   confirm(tr("删除此范围的离线资料？原清单不受影响。")) &&
                   start("remove", pack)
@@ -520,7 +611,7 @@ export function OfflinePack({ t }) {
         <div className="agent-buttons">
           <button
             type="button"
-            disabled={running}
+            disabled={reading || running}
             onClick={() =>
               confirm(tr("清除本届个人和队伍下载的全部图片？保留社团资料。")) &&
               start("clear")

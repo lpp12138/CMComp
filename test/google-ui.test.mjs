@@ -225,7 +225,7 @@ test("Google 表格只使用本机 ID，忽略服务端与静态构建的旧配�
           document.documentElement.style.setProperty("--type-scale", "1.4"),
         );
         const [hint, address] = await Promise.all([
-          oauth.locator("small").boundingBox(),
+          oauth.locator("small").first().boundingBox(),
           oauth.locator("code").boundingBox(),
         ]);
         assert.ok(
@@ -237,7 +237,67 @@ test("Google 表格只使用本机 ID，忽略服务端与静态构建的旧配�
           await oauth.evaluate((el) => el.scrollWidth <= el.clientWidth),
         );
       }
-      await page.getByLabel("Google OAuth 客户端 ID").fill(client);
+      await oauth.getByText(/无需填写重定向 URI/).waitFor();
+      await page.evaluate(() => {
+        Object.defineProperty(navigator, "clipboard", {
+          configurable: true,
+          value: {
+            writeText: async () => {
+              throw Error("denied");
+            },
+          },
+        });
+      });
+      await button(page, "复制 JavaScript 来源").click();
+      await oauth.getByText("请选中上方地址手动复制").waitFor();
+      await page.evaluate(() => {
+        navigator.clipboard.writeText = async (text) => (window.copied = text);
+      });
+      await button(page, "复制 JavaScript 来源").click();
+      await oauth.getByText("已复制").waitFor();
+      assert.equal(await page.evaluate(() => window.copied), origin);
+      const input = page.getByLabel("Google OAuth 客户端 ID");
+      await input.fill("invalid");
+      await button(page, "保存到本机").click();
+      await oauth.getByText(/Web 客户端 ID/).waitFor();
+      await input.fill(client);
+      await oauth.getByText(/请单独点击/).waitFor();
+      await page.evaluate(() => {
+        window.realLocalStorage = localStorage;
+        Object.defineProperty(window, "localStorage", {
+          configurable: true,
+          value: new Proxy(
+            {},
+            {
+              set() {
+                throw Error("full");
+              },
+            },
+          ),
+        });
+      });
+      await button(page, "保存到本机").click();
+      await oauth.getByText(/客户端 ID 未保存/).waitFor();
+      await page.evaluate(() => {
+        Object.defineProperty(window, "localStorage", {
+          configurable: true,
+          value: window.realLocalStorage,
+        });
+      });
+      await button(page, "保存到本机").click();
+      await oauth.getByText(/已保存在本机/).waitFor();
+      await button(page, "清空客户端 ID").click();
+      assert.equal(
+        await page.evaluate(() => localStorage["cmcomp.client"]),
+        client,
+      );
+      await button(page, "保存到本机").click();
+      await oauth.getByText("已清除本机客户端 ID。").waitFor();
+      assert.equal(
+        await page.evaluate(() => localStorage["cmcomp.client"]),
+        undefined,
+      );
+      await input.fill(client);
       await button(page, "保存到本机").click();
       await page.reload();
       await open(page);
