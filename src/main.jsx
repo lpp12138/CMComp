@@ -102,6 +102,7 @@ import {
 } from "lucide-react";
 import { importCatalog, personalApi } from "./personal";
 import BatchItems from "./BatchItems";
+import { useGallerySelection } from "./GallerySelection.jsx";
 import MenuReader from "./MenuReader";
 import Venue from "./Venue";
 import { PrintMap } from "./PrintMap.jsx";
@@ -1125,7 +1126,7 @@ function App() {
     return [...counts].sort(([a], [b]) => halls.indexOf(a) - halls.indexOf(b));
   }, [todays]);
   const hasListFilters = !!(query || stars || hallFilter || quick || color);
-  const { list, mapRows, listTotal } = React.useMemo(() => {
+  const { list, mapRows, listTotal, library } = React.useMemo(() => {
     const matches = boothMatcher(query);
     const include = (b) =>
       (!hallFilter || b.hall === hallFilter) &&
@@ -1142,13 +1143,12 @@ function App() {
       (!color || b.color === color) &&
       (!stars || b.marked) &&
       matches(b);
-    let listTotal = 0;
-    const rows = todays.filter((v) => {
-      if (page === 1 && isLocal && !inLibrary(v, entries.has(v.id))) return false;
-      listTotal++;
-      return include(v);
-    });
-    if (page !== 0) return { list: rows, listTotal };
+    const library = page === 1 && isLocal
+      ? todays.filter((v) => inLibrary(v, entries.has(v.id)))
+      : todays;
+    let listTotal = library.length;
+    const rows = library.filter(include);
+    if (page !== 0) return { list: rows, listTotal, library };
     const mapRows = rows.concat(extra.filter(include));
     if (query) listTotal += extra.length;
     return { list: query ? mapRows : rows, mapRows, listTotal };
@@ -1164,6 +1164,22 @@ function App() {
     color,
     stars,
   ]);
+  const batch = useGallerySelection({
+    scope:
+      page === 1 && canShare
+        ? JSON.stringify([
+            t.id, t.event, day, linkedTeam.id, linkedTeam.me.id, git?.client.teamId,
+          ])
+        : null,
+    booths: library,
+    sharing: sharingList,
+    busy,
+    submit: (rows, remove, done) =>
+      run(async () => {
+        notify(await sharingList.shareMany(rows, remove));
+        done();
+      }),
+  });
   const venueBooths = React.useMemo(
     () => mapRows?.map(enrichBooth),
     [mapRows, entries, isLocal, sharingList.sharedBooths, seen],
@@ -2705,6 +2721,7 @@ function App() {
                         清除筛选
                       </button>
                     )}
+                    {batch?.start}
                     {page === 1 && (
                       <div className="reader-switch">
                         {["网格", "连续浏览"].map((label, i) => (
@@ -2723,6 +2740,7 @@ function App() {
                     )}
                     {page === 0 && viewGit && <small>按成员合并</small>}
                   </div>
+                  {(!reading || !list.length) && batch?.toolbar?.(list)}
                   {page === 1 && reading && list.length > 0 ? (
                     <MenuReader
                       key={t.id + ":" + day}
@@ -2732,7 +2750,8 @@ function App() {
                       onLocate={showOnMap}
                       onAdd={(v) => addItem(v.id)}
                       readOnly={viewGit}
-                      renderTeam={teamButton}
+                      renderTeam={batch?.choice || teamButton}
+                      renderSelection={batch?.toolbar}
                       onBrowse={browse}
                       onUpdated={isLocal && canBrowse ? load : null}
                     />
@@ -2759,7 +2778,8 @@ function App() {
                           >
                             <button
                               className="flat row"
-                              onClick={() => active(v.id)}
+                              disabled={!!batch?.toggle && busy}
+                              onClick={() => batch?.toggle ? batch.toggle(v) : active(v.id)}
                             >
                               <Art b={v} menu={page === 1} details={page === 1} />
                               <div className="grow">
@@ -2815,7 +2835,7 @@ function App() {
                                     )}
                                   </button>
                                 )}
-                                {teamButton(v)}
+                                {batch?.choice ? batch.choice(v) : teamButton(v)}
                               </div>
                             )}
                             {page === 0 && c109(t.event) && (

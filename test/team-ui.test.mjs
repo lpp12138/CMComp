@@ -258,6 +258,161 @@ test("手机邀请入队、跨成员推送、离线重连、同步个人需求�
   assert.deepEqual(errors, []);
 });
 
+test("品书库多选同步与移出只修改本人勾选的分享，保留队友及独立订单", async (t) => {
+  const context = await setup(t);
+  if (!context) return;
+  const { api, base, member, token, snapshot, errors } = context;
+  const booths = ["Alpha", "Beta", "Gamma", "Delta"].map((name, i) => ({
+    id: "b" + i,
+    name,
+    day: 1,
+    hall: "东1",
+    space: `A0${i + 1}a`,
+  }));
+  await api("personal", token, {
+    revision: 0,
+    booths,
+    items: booths.map(({ id, name }, i) => ({
+      id: "i" + i,
+      boothId: id,
+      name: name + " Book",
+      quantity: i + 1,
+      price: 500,
+    })),
+  });
+  const phone = await member(360);
+  await phone.addInitScript((key) => {
+    localStorage["cmcomp.mode"] = "personal";
+    localStorage["cmcomp.token"] = key;
+  }, token);
+  await phone.goto(base);
+  await click(phone, "我的队伍");
+  await phone.getByLabel("同步个人购买需求", { exact: true }).check();
+  await visible(phone, "个人购买需求已同步");
+  await phone.keyboard.press("Escape");
+  await click(phone, "品书库");
+  const gallery = phone.locator(".gallery");
+  const first = gallery.locator(".entry").filter({ hasText: "Alpha" });
+  await click(first, "加入队伍列表");
+  await button(first, "移出队伍列表").waitFor();
+  const existing = await snapshot();
+  const writes = [];
+  phone.on("request", (request) => {
+    if (request.url() === base + "/api/share" && request.method() === "POST")
+      writes.push(request.postDataJSON().source);
+  });
+  await click(gallery, "多选");
+  const add = (n) => button(gallery, "加入队伍 (" + n + ")");
+  const withdraw = (n) => button(gallery, "移出队伍 (" + n + ")");
+  assert.ok(await add(0).isDisabled());
+  assert.ok(await withdraw(0).isDisabled());
+  const pick = (name) =>
+    gallery.getByRole("checkbox", {
+      name: "选择 " + name,
+      exact: true,
+    });
+  await pick("Beta").check();
+  const search = gallery.locator(".tools input");
+  await search.fill("Delta");
+  await pick("Gamma").waitFor({ state: "hidden" });
+  await click(gallery, "全选匹配项");
+  assert.ok(await pick("Delta").isChecked());
+  assert.match(await gallery.locator(".gallery-selection strong").innerText(), /已选 2.*隐藏 1/);
+  await search.fill("");
+  await pick("Gamma").waitFor();
+  await pick("Delta").uncheck();
+  await click(gallery, "连续浏览");
+  await gallery.locator(".menu-reader").waitFor();
+  assert.ok(await pick("Beta").isChecked());
+  assert.equal(await pick("Delta").isChecked(), false);
+  await pick("Gamma").check();
+  await click(gallery, "网格");
+  await first.waitFor();
+  assert.ok(await pick("Beta").isChecked());
+  assert.ok(await pick("Gamma").isChecked());
+  assert.deepEqual(writes, []);
+  await pick("Alpha").check();
+  assert.ok(await withdraw(1).isEnabled());
+  await add(2).tap();
+  await add(0).waitFor();
+  assert.ok(await pick("Alpha").isChecked());
+  assert.equal(await pick("Beta").isChecked(), false);
+  assert.ok(await withdraw(1).isEnabled());
+  await click(gallery, "取消");
+  assert.deepEqual(writes.sort(), ["b1", "b2"]);
+  const shared = await snapshot();
+  assert.deepEqual(
+    shared.shares.find((s) => s.source === "b0"),
+    existing.shares[0],
+  );
+  assert.deepEqual(shared.booths.map((b) => b.name).sort(), [
+    "Alpha",
+    "Beta",
+    "Gamma",
+  ]);
+  for (const booth of shared.booths) {
+    const items = shared.items.filter((i) => i.boothId === booth.id);
+    assert.deepEqual(
+      items.map((i) => i.name),
+      [booth.name + " Book"],
+    );
+  }
+  await click(phone, "队伍列表");
+  await visible(phone, "Beta Book");
+  await visible(phone, "Gamma Book");
+
+  // Identical local booth and item IDs across members must remain independent.
+  const peer = await api("join", "", { code: context.code, nickname: "乙" });
+  for (const i of [1, 3]) {
+    await api("share", peer.token, {
+      event: "C109",
+      source: booths[i].id,
+      booth: booths[i],
+      items: [{ id: "i" + i, name: "Peer " + i, quantity: 2, price: 300 }],
+    });
+  }
+  await api("items", token, {
+    boothId: shared.booths.find((b) => b.name === "Gamma").id,
+    name: "Independent order",
+    quantity: 1,
+    price: 350,
+  });
+  const before = await snapshot();
+  const privateBefore = await api("personal", token);
+  writes.length = 0;
+  await click(phone, "品书库");
+  await click(gallery, "多选");
+  await pick("Delta").check();
+  assert.ok(await withdraw(0).isDisabled());
+  assert.ok(await add(1).isEnabled());
+  await click(gallery, "全选匹配项");
+  await pick("Alpha").uncheck();
+  await click(gallery, "连续浏览");
+  assert.ok(await pick("Beta").isChecked());
+  assert.ok(await pick("Gamma").isChecked());
+  assert.ok(await pick("Delta").isChecked());
+  assert.ok(await add(1).isEnabled());
+  assert.deepEqual(writes, []);
+  await withdraw(2).tap();
+  await withdraw(0).waitFor();
+  assert.ok(await pick("Delta").isChecked());
+  assert.equal(await pick("Gamma").isChecked(), false);
+  assert.ok(await add(1).isEnabled());
+  assert.deepEqual(writes.sort(), ["b1", "b2"]);
+  const after = await snapshot();
+  const keep = (member, source) =>
+    member !== before.me.id || !["b1", "b2"].includes(source);
+  assert.deepEqual(after.items, before.items.filter((i) => keep(i.requesterId, i.source)));
+  assert.deepEqual(after.shares, before.shares.filter((s) => keep(s.memberId, s.source)));
+  assert.deepEqual(after.booths.map((b) => b.id), before.booths.map((b) => b.id));
+  assert.deepEqual(await api("personal", token), privateBefore);
+  await click(phone, "队伍列表");
+  await visible(phone, "Peer 1");
+  await visible(phone, "Independent order");
+  assert.equal(await phone.getByText("Beta Book", { exact: true }).count(), 0);
+  assert.deepEqual(errors, []);
+});
+
 test("personal pick to team purchase on two phones, including failed share retry", async (t) => {
   const context = await setup(t);
   if (!context) return;

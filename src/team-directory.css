@@ -2,7 +2,7 @@
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: 6px;
-  padding: 0 10px 10px;
+  flex: 1 1 28rem;
   max-width: 680px;
 }
 .team-phases button {
@@ -43,7 +43,7 @@
   min-width: 26px;
   height: 26px;
   border-radius: 50%;
-  background: #eeeef4;
+  background: color-mix(in srgb, var(--gray) 14%, transparent);
 }
 .team-list .team-priority select {
   width: auto;
@@ -51,4 +51,148 @@
   flex: 1;
   padding: 6px 8px;
   min-height: 38px;
+}
+
+.team-list {
+  container: team / inline-size;
+}
+.team-list .team-filters {
+  display: grid;
+  grid-auto-flow: column;
+  grid-template-columns: minmax(0, 1.6fr) repeat(4, minmax(0, 1fr));
+  gap: 8px;
+  padding: 12px;
+}
+@container team (max-width: 68rem) {
+  .team-list .team-filters {
+    grid-auto-flow: row;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+  .team-clear {
+    grid-row: 1;
+    grid-column: -2 / -1;
+  }
+  .team-filters input {
+    grid-column: 1 / -1;
+  }
+  .team-filters:has(.team-clear) input {
+    grid-column: 1 / -2;
+  }
+}
+@container team (max-width: 42rem) {
+  .team-list .team-filters {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    padding: 8px;
+    gap: 6px;
+  }
+  .team-clear {
+    padding-inline: 4px;
+    white-space: normal;
+  }
+}
+.team-list > .team-phases {
+  margin-inline: 12px;
+}
+.team-list .mr-bar {
+  border: none;
+  padding: 0 12px 12px;
+}
+.team-list .mr-nav button {
+  min-height: 42px;
+  min-width: 42px;
+}
+@container team (max-width: 42rem) {
+  .team-list .mr-bar {
+    padding: 0 8px 8px;
+  }
+  .team-list .mr-nav {
+    width: 100%;
+  }
+  .team-list .mr-nav button {
+    flex: 1;
+  }
+}
+.team-list .mr-pane {
+  border-top: 1px solid var(--line);
+}
+.team-list .mr-story {
+  max-width: none;
+}
+.team-list .mr-story[aria-current="true"] {
+  border-color: color-mix(in srgb, var(--blue) 42%, var(--line));
+}
+.team-list .mr-heading {
+  justify-content: start;
+  gap: 10px;
+}
+.team-list .mr-heading .mr-name {
+  order: 0;
+  flex: 1 1 8em;
+  --size: 1.2rem;
+  font-weight: 700;
+}
+.team-list .mr-space,
+.team-list .mr-actions button {
+  white-space: normal;
+  overflow-wrap: anywhere;
+  max-width: 100%;
+}
+.team-list .mr-heading .mr-team {
+  max-width: none;
+  flex: 1 1 100%;
+}
+.team-list .booth-progress {
+  container: team-progress / inline-size;
+}
+@container team-progress (max-width: 30rem) {
+  .team-list .progress-options button {
+    flex-direction: column;
+  }
+}
+@container team-progress (max-width: 22rem) {
+  :root[lang="en"] .team-list .progress-options {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+.team-list .mr-info > div:empty {
+  display: none;
+}
+.team-list .mr-cuts:not(:has(img)) {
+  min-height: 42px;
+  padding: 8px;
+  align-self: start;
+}
+@container team (width < 50rem) {
+  .team-list .mr-body {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .team-list .mr-body:has(.item) .mr-info {
+    grid-row: 1;
+  }
+}
+/* Keep the booth and its menu together, with purchases alongside them. */
+@container team (min-width: 50rem) {
+  .team-list .mr-story {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    grid-template-rows: auto 1fr;
+    gap: 12px 20px;
+  }
+  .team-list .mr-body {
+    display: contents;
+  }
+  .team-list .mr-heading {
+    margin: 0;
+    align-self: start;
+  }
+  .team-list .mr-story .mr-body .mr-info {
+    grid-column: 2;
+    grid-row: 1 / span 2;
+  }
+  .team-list .mr-poster {
+    height: clamp(260px, 48dvh, 580px);
+  }
+  .team-list .mr-cuts {
+    align-self: start;
+  }
 }
