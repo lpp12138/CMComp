@@ -187,6 +187,7 @@ async function store(url, blob, signal) {
 async function load(url, signal) {
   const cached = await readMenuImage(url);
   signal.throwIfAborted();
+  globalThis.cmcompCount?.(cached ? "cacheHit" : "cacheMiss");
   if (cached) return cached;
   // Keep warm reads independent of network work. A batch of newly filled
   // booths must not decode hundreds of full-resolution posters at once.
@@ -197,7 +198,11 @@ async function load(url, signal) {
     signal.throwIfAborted();
     const blob = await download(url, signal);
     if (blob) await store(url, blob, signal);
+    else globalThis.cmcompCount?.(signal.aborted ? "downloadCancelled" : "downloadFailed");
     return blob;
+  } catch (error) {
+    globalThis.cmcompCount?.(signal.aborted ? "downloadCancelled" : "downloadFailed");
+    throw error;
   } finally {
     // IntersectionObserver delivers each card's callback separately. On a
     // jump let the rest cancel before dispatching another old-screen poster.

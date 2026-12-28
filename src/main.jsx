@@ -4221,10 +4221,11 @@ if (
 }
 if (mobile) document.documentElement.classList.add("native");
 applyAppearance();
-Promise.all([configure(), prepareLanguage()]).then(() =>
+Promise.all([configure(), prepareLanguage()]).then(() => {
+  globalThis.cmcompCount?.("frontendReady");
   createRoot(document.getElementById("root")).render(
     <ImagePreview>
       <App />
     </ImagePreview>,
-  ),
-);
+  );
+});

@@ -16,6 +16,15 @@ final class Companion: NSObject, NSApplicationDelegate, WKNavigationDelegate, WK
     private var localFailureTitle: String?
     func applicationDidFinishLaunching(_ notification: Notification) {
         menus()
+        PageMetrics.install(local, slot: "main")
+        if Diagnostics.enabled {
+            let hook = """
+            window.cmcompCount = (key, detail = 1) =>
+              window.dispatchEvent(new CustomEvent("cmcomp:" + key, {detail}));
+            """
+            local.configuration.userContentController.addUserScript(WKUserScript(
+                source: hook, injectionTime: .atDocumentStart, forMainFrameOnly: true))
+        }
         let frame = NSScreen.main?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1400, height: 900)
         let rect = NSRect(x: 0, y: 0, width: min(1540, frame.width - 40), height: min(990, frame.height - 64))
         window = NSWindow(contentRect: rect, styleMask: [.titled, .closable, .miniaturizable, .resizable],
@@ -95,9 +104,13 @@ final class Companion: NSObject, NSApplicationDelegate, WKNavigationDelegate, WK
     }
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+        Diagnostics.record("loaded", "main")
         if let title = localFailureTitle, window.title == title { window.title = "CMComp" }
         localFailureTitle = nil
         if let csv = pending { deliver(csv) }
+    }
+    func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+        Diagnostics.record("terminated", "main")
     }
     func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
         handleLocalFailure(error)
@@ -106,6 +119,7 @@ final class Companion: NSObject, NSApplicationDelegate, WKNavigationDelegate, WK
         handleLocalFailure(error)
     }
     private func handleLocalFailure(_ error: Error) {
+        Diagnostics.record("navigationFailed", "main", ["code": (error as NSError).code])
         guard (error as NSError).code != NSURLErrorCancelled else { return }
         status("请启动本地服务后按 ⌘R 重试")
         localFailureTitle = window.title

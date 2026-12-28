@@ -34,6 +34,7 @@ function noteResult(pending, result, failed, isCurrent) {
   const limited =
     status === "limited" || status === 429 || /限流|\b429\b/.test(message);
   if (limited) {
+    globalThis.cmcompCount?.("cutLimited");
     const retry = String(
       result?.retryAfter ?? message.match(/请在 (\d+) 秒后/)?.[1] ?? "",
     );
@@ -94,6 +95,8 @@ export async function fetchVisibleCuts(rows, options, read = fetchMapCuts) {
   }
   if (!pending.size) return {};
   const targets = [...pending.values()];
+  globalThis.cmcompCount?.("cutRequested", targets.length);
+  if (cutRetry) globalThis.cmcompCount?.("cutRetry", targets.length);
   try {
     const result = await read({
       ...options,
@@ -105,8 +108,12 @@ export async function fetchVisibleCuts(rows, options, read = fetchMapCuts) {
     });
     if (!options.signal?.aborted)
       noteResult(pending, result, false, options.isCurrent);
+    else globalThis.cmcompCount?.("cutCancelled");
+    if (!options.signal?.aborted && result?.missing)
+      globalThis.cmcompCount?.("cutMissing", result.missing);
     return result;
   } catch (error) {
+    globalThis.cmcompCount?.(options.signal?.aborted ? "cutCancelled" : "cutFailed");
     if (!options.signal?.aborted)
       noteResult(pending, error, true, options.isCurrent);
     throw error;

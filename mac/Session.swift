@@ -11,7 +11,7 @@ final class Session: NSObject, WKScriptMessageHandlerWithReply {
     private(set) var listExpired = false
     func reader(for slot: String, idleDelay: TimeInterval = 45) -> SessionPage {
         if let existing = pages[slot] { return existing }
-        let page = SessionPage(social: ["x", "profile", "post"].contains(slot))
+        let page = SessionPage(slot: slot, social: ["x", "profile", "post"].contains(slot))
         pages[slot] = page
         if ["profile", "post", "chat", "work", "detail", "list"].contains(slot) {
             page.onIdle = { [weak self, weak page] in
@@ -142,18 +142,40 @@ final class SessionPage: NSObject, WKNavigationDelegate, WKUIDelegate, NSWindowD
     private var loaded: (() -> Void)?
     private(set) var id: String?
 
-    init(social: Bool) {
+    private let slot: String
+    private var started = 0.0
+    private var action = "other"
+    init(slot: String, social: Bool) {
+        self.slot = slot
         self.social = social
         super.init()
+        PageMetrics.install(page, slot: slot)
         page.navigationDelegate = self
         page.uiDelegate = self
         page.allowsBackForwardNavigationGestures = true
     }
 
+    deinit { Diagnostics.record("released", slot) }
+
     fileprivate var releaseAfterRead: (() -> Void)?
     fileprivate var canRelease: Bool { pending == nil && window == nil }
 
     private func finish(_ result: Any?, _ error: String? = nil) {
+        if pending != nil && Diagnostics.enabled {
+            let data = result as? [String: Any]
+            let status = data?["status"] as? String ?? data?["stage"] as? String ?? ""
+            let known = ["ready", "login", "limited", "idle", "paused", "loading", "wrongEvent"]
+            let outcome: String
+            if error == "已取消" { outcome = "cancelled" }
+            else if error == "网页响应超时，请重试" { outcome = "timeout" }
+            else if action == "favorite", let message = data?["error"] as? String,
+                    message.hasPrefix("未在官网确认目标社团") { outcome = "unconfirmed" }
+            else if action == "favorite", data?["value"] != nil { outcome = "readBack" }
+            else if error != nil || data?["error"] != nil { outcome = "failed" }
+            else { outcome = known.contains(status) ? status : "other" }
+            Diagnostics.record(action + "." + outcome, slot,
+                               ["ms": Int((ProcessInfo.processInfo.systemUptime - started) * 1000)])
+        }
         let reply = pending
         pending = nil
         id = nil
@@ -219,6 +241,10 @@ final class SessionPage: NSObject, WKNavigationDelegate, WKUIDelegate, NSWindowD
         eviction?.cancel()
         eviction = nil
         self.id = id
+        started = ProcessInfo.processInfo.systemUptime
+        let name = input["action"] as? String ?? ""
+        action = ["search", "next", "watch", "mapCuts", "resume", "open", "retry", "favorite", "refreshFavorites"].contains(name) ? name : "other"
+        Diagnostics.record(action + ".start", slot, ["navigate": url == nil ? 0 : 1])
         resumable = input["directory"] as? Bool == true && input["canResume"] as? Bool == true
         // A background profile view may be throttled before it can scroll.
         if social, input["handle"] != nil {
@@ -289,6 +315,9 @@ final class SessionPage: NSObject, WKNavigationDelegate, WKUIDelegate, NSWindowD
         loaded = nil
         read?()
     }
+    func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+        Diagnostics.record("terminated", slot)
+    }
     func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
         if navigation === self.navigation { finish(nil, error.localizedDescription) }
     }
@@ -301,6 +330,9 @@ final class SessionPage: NSObject, WKNavigationDelegate, WKUIDelegate, NSWindowD
     }
     func webView(_ webView: WKWebView, decidePolicyFor response: WKNavigationResponse,
                  decisionHandler: @escaping (WKNavigationResponsePolicy) -> Void) {
+        if response.isForMainFrame, let http = response.response as? HTTPURLResponse {
+            Diagnostics.record("response", slot, ["http": http.statusCode])
+        }
         guard !social, response.isForMainFrame, navigation != nil,
               let http = response.response as? HTTPURLResponse,
               http.url?.host == "webcatalog.circle.ms", http.statusCode == 429 else {

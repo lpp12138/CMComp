@@ -6,6 +6,23 @@ import WebKit
 struct SessionIdleTests {
     @MainActor static func main() {
         NSApplication.shared.setActivationPolicy(.prohibited)
+        checkImageMetrics()
+        let filtered = PageMetrics.counters(["cardFailed": 2, "secret": 123, "imageOK": -1])
+        precondition(filtered == ["cardFailed": 2])
+        precondition(PageMetrics.counters(["imageOK": "secret"]).isEmpty)
+        let log = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let rotated = log.appendingPathExtension("1")
+        defer {
+            try? FileManager.default.removeItem(at: log)
+            try? FileManager.default.removeItem(at: rotated)
+        }
+        for value in ["one", "two", "end"] {
+            Diagnostics.append(Data(value.utf8), to: log, limit: 4)
+        }
+        precondition((try? String(contentsOf: log, encoding: .utf8)) == "end")
+        precondition((try? String(contentsOf: rotated, encoding: .utf8)) == "two")
+        let permissions = try! FileManager.default.attributesOfItem(atPath: log.path)
+        precondition(permissions[.posixPermissions] as? Int == 0o600)
         let session = Session()
         func finishRead(_ page: SessionPage) {
             var done = false
@@ -63,4 +80,41 @@ struct SessionIdleTests {
         }
         print("Detached reader eviction, reuse, renewal and cursor retention passed")
     }
+}
+
+// WebKit image loads can skip the window during capture. Exercise the
+// isolated world with one valid image and one intentionally broken card.
+@MainActor
+private final class MetricsProbe: NSObject, WKScriptMessageHandler {
+    var counts = [String: Int]()
+    func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
+        counts.merge(PageMetrics.counters(message.body), uniquingKeysWith: +)
+    }
+}
+
+@MainActor
+private func checkImageMetrics() {
+    let probe = MetricsProbe()
+    let view = WKWebView()
+    let controller = view.configuration.userContentController
+    let world = WKContentWorld.world(name: "CMCompMetrics")
+    controller.add(probe, contentWorld: world, name: "metrics")
+    controller.addUserScript(WKUserScript(source: PageMetrics.script, injectionTime: .atDocumentStart,
+                                           forMainFrameOnly: true, in: world))
+    view.loadHTMLString("""
+        <div class="art"><img src="data:image/png;base64,AA=="></div>
+        <img src="data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw==">
+        <script>
+        window.addEventListener('load', () => window.dispatchEvent(new Event('pagehide')));
+        window.dispatchEvent(new CustomEvent('cmcomp:cutRequested', {detail:7}));
+        </script>
+        """, baseURL: Bridge.local)
+    withExtendedLifetime(view) {
+        let deadline = Date().addingTimeInterval(10)
+        while probe.counts.count < 3 && Date() < deadline {
+            RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+        }
+    }
+    precondition(probe.counts == ["cardFailed": 1, "imageOK": 1, "cutRequested": 7])
+    print("WebKit image and counter diagnostics passed")
 }
