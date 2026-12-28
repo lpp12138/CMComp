@@ -792,6 +792,68 @@ test("corporate tab reads the signed-in viewport, preserves personal stars and c
   assert.deepEqual(errors, []);
 });
 
+test("corporate directory survives tab changes, delayed images and a timed-out refresh", async (t) => {
+  const context = await setup(t);
+  if (!context) return;
+  const { base, member, errors } = context;
+  const page = await member(390);
+  const requests = [];
+  const rows = Array.from({ length: 127 }, (_, i) => ({
+    boothId: String(i + 1),
+    name: "Booth " + (i + 1),
+  }));
+  const { promise, resolve } = Promise.withResolvers();
+  await mockCatalogExtension(page);
+  await page.route("**/api/agent/webcatalog", async (route) => {
+    const body = route.request().postDataJSON();
+    if (body.action !== "companies")
+      return route.fulfill({ json: { status: "idle", rows: [] } });
+    requests.push(body.next);
+    if (requests.length === 1)
+      return route.fulfill({ json: { status: "loading", progress: 71, more: true } });
+    if (requests.length === 2)
+      return route.fulfill({ json: { status: "ready", rows, snapshot: true, more: true } });
+    if (requests.length === 4)
+      return route.fulfill({ json: { status: "timeout", rows: [], more: false } });
+    await promise;
+    return route.fulfill({
+      json: {
+        status: "ready", snapshot: !body.next, more: false,
+        rows: rows.map((row) => ({
+          ...row,
+          thumbnailUrl: "data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw==",
+        })),
+      },
+    });
+  });
+  await page.goto(base);
+  const days = page.locator(".top .days");
+  const session = page.locator(".company-session");
+  const grid = page.locator(".company-grid");
+  await click(days, "企业摊");
+  await visible(grid, "Booth 127");
+  assert.equal(await grid.locator("article").count(), 127);
+  await page.locator(".company-filter input").fill("Booth 127");
+  assert.equal(await grid.locator("article").count(), 1);
+  await days.getByRole("button", { name: /Day 2/ }).click();
+  await click(days, "企业摊");
+  await visible(grid, "Booth 127");
+  resolve();
+  await session.getByText(/127\/127/).waitFor();
+  assert.equal(await grid.locator("article").count(), 127);
+  await click(days, "企业摊");
+  await click(days, "企业摊");
+  await session.getByText(/127\/127/).waitFor();
+  assert.deepEqual(requests, [false, true, true]);
+  await click(session, "刷新");
+  await visible(session, "企业列表加载超时，请重试");
+  assert.equal(await grid.locator("article").count(), 127);
+  await click(session, "重试");
+  await session.getByText(/127\/127/).waitFor();
+  assert.deepEqual(requests, [false, true, true, false, false]);
+  assert.deepEqual(errors, []);
+});
+
 test("team import reports stored count", async (t) => {
   const { member, base, token, snapshot } = await setup(t);
   const host = await member(1280);

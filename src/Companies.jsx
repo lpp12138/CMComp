@@ -1,4 +1,3 @@
-import { useEndScroll } from "./WebCatalog.jsx";
 import { Art } from "./Art.jsx";
 import { CompanyMapLink, SocialLinks } from "./MenuReader";
 export { CompanyMapLink };
@@ -25,10 +24,13 @@ export function Companies({
     [area, hall] = useState(""),
     [marked, only] = useState(false);
   const booths = rows.filter((b) => b.corporate || locate(b)?.corporate);
-  const { status, more, message } = feed?.frame || {};
+  const { status, progress, images, total, message } = feed?.frame || {};
   const login = !feed || status === "login";
   const busy = status === "busy";
-  const end = useEndScroll(!!more, busy, () => feed.read(true), day);
+  const retry =
+    status === "error" ||
+    status === "timeout" ||
+    (status === "ready" && images < total);
   const hasHalls = booths.some((b) => b.hall);
   const matches = boothMatcher(q);
   const matched = booths
@@ -49,9 +51,18 @@ export function Companies({
         )}
         {feed && !login && (
           <button disabled={busy} onClick={() => feed.read()}>
-            {busy ? tr("正在连接 Circle.ms…") : tr("刷新")}
+            {busy
+              ? tr(total ? "加载中" : "正在连接 Circle.ms…")
+              : tr(retry ? "重试" : "刷新")}
           </button>
         )}
+        {busy && progress != null && <span>{progress}%</span>}
+        {!!total && (
+          <span>
+            {tr("企业摊")} {total} · {tr("企业头图")} {images}/{total}
+          </span>
+        )}
+        {status === "timeout" && <span>{tr("企业列表加载超时，请重试")}</span>}
         {status === "login" && (
           <span>{tr("登录 Circle.ms 后自动读取企业摊")}</span>
         )}
@@ -71,14 +82,11 @@ export function Companies({
           Circle.ms ↗
         </a>
       </div>
-      {!booths.length &&
-        !busy &&
-        status !== "login" &&
-        status !== "updateExtension" && (
-          <p className="empty">
-            Day {day} · {tr("本日尚未添加企业摊位")}
-          </p>
-        )}
+      {!booths.length && (status === "ready" || status === "empty") && (
+        <p className="empty">
+          Day {day} · {tr("本日尚未添加企业摊位")}
+        </p>
+      )}
       {!!booths.length && (
         <div className="company-filter">
           <label className="search">
@@ -147,11 +155,6 @@ export function Companies({
           </article>
         ))}
       </div>
-      {more && (
-        <button ref={end} disabled={busy} onClick={() => feed.read(true)}>
-          {tr("加载下一屏")}
-        </button>
-      )}
       {!!booths.length && !matched.length && (
         <p className="empty">没有匹配的企业摊位</p>
       )}

@@ -1,5 +1,5 @@
-// The signed-in browser supplies one viewport at a time. Entries live only in
-// this app session. Only a user action materializes a personal record.
+// The signed-in browser supplies the directory followed by image batches.
+// Only a user action materializes a personal record.
 const directory = new Map();
 
 export function receiveCompanies(rows, append = false) {

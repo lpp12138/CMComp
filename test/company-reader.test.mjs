@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { readCompanies } from "../agent/companyReader.mjs";
 
 const origin = "https://webcatalog.circle.ms";
-test("serialized booth reader waits for rendered cards, handles one scroll and never fetches images itself", async (t) => {
+test("serialized booth reader reads offscreen metadata, skips hidden cards and never fetches images itself", async (t) => {
   const { chromium } = await import("playwright-core").catch(() => ({}));
   if (!chromium) return t.skip("playwright-core unavailable");
   const browser = await chromium
@@ -78,8 +78,9 @@ test("serialized booth reader waits for rendered cards, handles one scroll and n
   });
   const first = await page.evaluate(readCompanies);
   assert.equal(first.status, "ready");
-  assert.equal(first.more, true);
-  assert.equal(first.rows.length, 1);
+  assert.equal(first.more, false);
+  assert.equal(first.snapshot, true);
+  assert.equal(first.rows.length, 2);
   const { thumbnailUrl, ...entry } = first.rows[0];
   assert.match(thumbnailUrl, /^data:image\/jpeg;base64,/);
   assert.deepEqual(entry, {
@@ -89,9 +90,8 @@ test("serialized booth reader waits for rendered cards, handles one scroll and n
     hall: "西3·4",
     circleUrl: origin + "/booth/21",
   });
-  const next = await page.evaluate(readCompanies, { next: true });
-  assert.equal(await page.locator("main").evaluate((el) => el.scrollTop), 160);
-  assert.deepEqual(next.rows.at(-1), {
+  assert.equal(await page.locator("main").evaluate((el) => el.scrollTop), 0);
+  assert.deepEqual(first.rows.at(-1), {
     boothId: "22",
     name: "Sample B",
     space: "080",
@@ -184,4 +184,60 @@ test("serialized booth reader waits for rendered cards, handles one scroll and n
       more: false,
     });
   }
+  // Keep the page alive across bridge calls, even past the old 10s cutoff.
+  await page.setContent("<p>71 %</p>");
+  await page.evaluate(() => {
+    const now = Date.now;
+    let elapsed = 0;
+    Date.now = () => now() + (elapsed += 4000);
+  });
+  const waiting = await page.evaluate(readCompanies);
+  assert.equal(waiting.status, "loading");
+  assert.equal(waiting.progress, 71);
+  assert.equal(waiting.more, true);
+  await page.evaluate(() => {
+    const now = Date.now;
+    Date.now = () => now() + 200000;
+  });
+  assert.deepEqual(await page.evaluate(readCompanies, { next: true }), {
+    status: "timeout",
+    rows: [],
+    more: false,
+  });
+  await page.goto(origin + "/booth/list");
+  const delayed = Promise.withResolvers();
+  await page.route("**/Spa/BoothImage/*/5/1234", async (route) => {
+    if (route.request().url().includes("/127/")) await delayed.promise;
+    await route.fulfill({
+      contentType: "image/svg+xml",
+      body: '<svg xmlns="http://www.w3.org/2000/svg" width="20" height="20"/>',
+    });
+  });
+  await page.evaluate(() => {
+    document.querySelector("main").innerHTML = Array.from(
+      { length: 127 },
+      (_, i) =>
+        `<article class="booth-cell"><img alt="Company ${i + 1}" src="/Spa/BoothImage/${i + 1}/5/1234"></article>`,
+    ).join("");
+  });
+  let result = await page.evaluate(readCompanies);
+  assert.equal(result.rows.length, 127);
+  assert.equal(result.rows.at(-1).name, "Company 127");
+  assert.equal(result.rows.at(-1).thumbnailUrl, "");
+  assert.equal(result.more, true);
+  delayed.resolve();
+  const sent = new Set();
+  for (let i = 0; i < 20; i++) {
+    const images = result.rows.filter((r) => r.thumbnailUrl);
+    assert.ok(images.length <= 12);
+    for (const row of images) {
+      assert.ok(!sent.has(row.boothId));
+      sent.add(row.boothId);
+    }
+    if (!result.more) break;
+    result = await page.evaluate(readCompanies, { next: true });
+    assert.equal(result.snapshot, false);
+  }
+  assert.equal(result.more, false);
+  assert.equal(sent.size, 127);
 });
