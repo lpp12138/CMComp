@@ -68,8 +68,12 @@
       throw Error("无法读取官网，请确认目录已加载");
     return frame.result;
   }
-  async function loaded(id, check) {
-    const end = Date.now() + 20000;
+  async function loaded(id, check, seconds) {
+    const waitMs =
+      Number.isInteger(seconds) && seconds >= 5 && seconds <= 120
+        ? seconds * 1000
+        : 20000;
+    const end = Date.now() + waitMs;
     let tab;
     while (Date.now() < end) {
       checkLimit();
@@ -166,7 +170,7 @@
         ownedTab: tab.id,
         lastList: url,
       });
-      tab = await loaded(tab.id, check);
+      tab = await loaded(tab.id, check, input.connectionSeconds);
     } else if (
       (search || restore) &&
       (tab.url !== url || tab.pendingUrl) &&
@@ -182,7 +186,7 @@
         ownedTab: tab.id,
         lastList: url,
       });
-      tab = await loaded(tab.id, check);
+      tab = await loaded(tab.id, check, input.connectionSeconds);
     } else if (saved.catalogTab !== tab.id) {
       await chrome.storage.session.set({ catalogTab: tab.id });
     }
@@ -537,7 +541,7 @@
           message: "请连接 Circle.ms 后重试",
         };
         try {
-          tab = await loaded(tab.id);
+          tab = await loaded(tab.id, undefined, input.connectionSeconds);
           if (!official(tab)) return login;
           const result = await runIn(tab, readCompanies, { next: resume });
           if (result.status === "limited" && until <= Date.now())
@@ -613,7 +617,7 @@
         if (!work) return { ...idle, status: "paused" };
         if (profile) task.tabId = work.id;
         try {
-          const tab = await loaded(work.id, checkGrant);
+          const tab = await loaded(work.id, checkGrant, input.connectionSeconds);
           checkGrant?.();
           if (!official(tab)) return signedOut();
           if (profile && (tab.active || !globalThis.sameReaderURL(tab.url, target.url)))

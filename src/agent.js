@@ -1,3 +1,4 @@
+import { circleRequest } from "./circleTimeout.js";
 import { listItems, rosterLookup } from "./mcpItems.js";
 import { catalogScreen } from "./mcpCatalog.js";
 import { runMenuScan } from "./mcpScan.js";
@@ -76,6 +77,10 @@ export function saveSettings(value) {
   sessionStorage["cmcomp.agent"] = JSON.stringify(tab);
 }
 export async function agentRequest(route, body, signal) {
+  if (route === "webcatalog") return circleRequest(sendRequest, body, signal);
+  return sendRequest(route, body, signal);
+}
+async function sendRequest(route, body, signal) {
   if (
     globalThis.cmcompNativeLinks &&
     ["webcatalog", "scan", "x", "menus", "timeline", "menu-post", "profile-links"].includes(

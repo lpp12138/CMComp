@@ -297,7 +297,8 @@ final class SessionPage: NSObject, WKNavigationDelegate, WKUIDelegate, NSWindowD
             self.finish(nil, "网页响应超时，请重试")
         }
         timeout = deadline
-        DispatchQueue.main.asyncAfter(deadline: .now() + 55, execute: deadline)
+        let seconds = min(120, max(5, input["connectionSeconds"] as? Int ?? 55))
+        DispatchQueue.main.asyncAfter(deadline: .now() + .seconds(seconds), execute: deadline)
         let read = { [weak self] in
             guard let self, self.id == id else { return }
             self.read(id: id, script: script, input: input, show: show)
@@ -307,7 +308,7 @@ final class SessionPage: NSObject, WKNavigationDelegate, WKUIDelegate, NSWindowD
             readOnCommit = !social && !show && input["action"] as? String == "mapCuts" &&
                 (target?["profileId"] is String || target?["visibleCuts"] as? Bool == true)
             loaded = read
-            navigation = page.load(URLRequest(url: url))
+            navigation = page.load(URLRequest(url: url, timeoutInterval: max(60, Double(seconds))))
         } else if page.url == nil || page.url?.scheme == "about" {
             finish(["status": "idle"])
         } else if page.isLoading && window != nil {

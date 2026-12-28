@@ -1,3 +1,5 @@
+import { CircleTimeoutSettings } from "./CircleTimeoutSettings.jsx";
+import { circleTimeouts } from "./circleTimeout.js";
 import { language, locale, tr } from "./i18n.js";
 import { dayNumbers } from "./events.js";
 import React, { useState } from "react";
@@ -181,8 +183,17 @@ export function CirclePanel({ t, run, done, initial, onSearch, extension }) {
     const request = new AbortController();
     let timer,
       failures = 0;
-    const end = Date.now() + 5 * 60 * 1000;
+    const duration = circleTimeouts().minutes * 60000;
+    const end = Date.now() + duration;
+    function expire() {
+      request.abort();
+      clearTimeout(timer);
+      report("登录等待超时，请重新连接。");
+      waitForLogin(false);
+    }
+    const deadline = setTimeout(expire, duration);
     async function check() {
+      if (Date.now() >= end) return expire();
       try {
         const result = await agentRequest(
           "webcatalog",
@@ -190,6 +201,7 @@ export function CirclePanel({ t, run, done, initial, onSearch, extension }) {
           request.signal,
         );
         if (request.signal.aborted) return;
+        if (Date.now() >= end) return expire();
         failures = 0;
         if (result.status === "login") report(result.message);
         else {
@@ -211,17 +223,13 @@ export function CirclePanel({ t, run, done, initial, onSearch, extension }) {
           return;
         }
       }
-      if (Date.now() >= end) {
-        report("登录等待超时，请重新连接。");
-        waitForLogin(false);
-        return;
-      }
       timer = setTimeout(check, 2500);
     }
     timer = setTimeout(check, 2000);
     return () => {
       request.abort();
       clearTimeout(timer);
+      clearTimeout(deadline);
     };
   }, [waiting]);
   return (
@@ -254,6 +262,7 @@ export function CirclePanel({ t, run, done, initial, onSearch, extension }) {
                 : "桌面版 Chrome 或 Edge 可在此窗口连接。手机和 Safari 暂不支持直连。"}
             </p>
           )}
+          <CircleTimeoutSettings waiting={waiting} />
           <div className="links">
             {probeError ? (
               <button

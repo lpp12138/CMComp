@@ -79,7 +79,9 @@ export async function mobileCatalog(input, signal, plugin, reader) {
           ...(requestId ? { requestId } : {}),
           ...(url ? { url } : {}),
           show,
-          input: body,
+          input: input.connectionSeconds
+            ? { ...body, connectionSeconds: input.connectionSeconds }
+            : body,
         }));
       } catch (error) {
         check();

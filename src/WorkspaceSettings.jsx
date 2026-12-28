@@ -1,3 +1,4 @@
+import { CircleTimeoutSettings } from "./CircleTimeoutSettings.jsx";
 import React from "react";
 import { Users, CalendarDays } from "lucide-react";
 import { tr } from "./i18n.js";
@@ -72,6 +73,7 @@ export function AccountSettings({
         )}
       </div>
       {linkTitle && <small>{linkTitle}</small>}
+      <CircleTimeoutSettings />
       {privateList && <PersonalSyncSettings privateList={privateList} />}
     </section>
   );

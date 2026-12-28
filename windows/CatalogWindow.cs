@@ -141,7 +141,10 @@ internal sealed class CatalogWindow : Form
     {
         if (pending != null) throw new InvalidOperationException("正在读取网页，请稍后再试");
         if (call.url != null && !Official(call.url)) throw new ArgumentException("Circle.ms URL");
-        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(60));
+        int seconds = call.input.TryGetProperty("connectionSeconds", out var duration)
+            && duration.ValueKind == JsonValueKind.Number && duration.TryGetInt32(out var requested)
+            ? Math.Clamp(requested, 5, 120) : 60;
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(seconds));
         pending = new(TaskCreationOptions.RunContinuationsAsynchronously);
         try
         {

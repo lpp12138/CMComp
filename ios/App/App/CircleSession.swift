@@ -158,10 +158,11 @@ private final class CatalogPage: NSObject, WKNavigationDelegate, WKUIDelegate {
             self.web.stopLoading()
         }
         timeout = timer
-        DispatchQueue.main.asyncAfter(deadline: .now() + 55, execute: timer)
+        let seconds = min(120, max(5, input["connectionSeconds"] as? Int ?? 55))
+        DispatchQueue.main.asyncAfter(deadline: .now() + .seconds(seconds), execute: timer)
         if let url {
             guard official(url) else { return fail() }
-            navigation = web.load(URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData))
+            navigation = web.load(URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: max(60, Double(seconds))))
             if navigation == nil { fail() }
         } else if web.url == nil {
             finish(["status": "idle"])

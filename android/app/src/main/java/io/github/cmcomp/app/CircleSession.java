@@ -229,7 +229,8 @@ public class CircleSession extends Plugin {
                 return;
             }
             pending = call;
-            ui.postDelayed(timeout, 55000);
+            int seconds = Math.min(120, Math.max(5, call.getObject("input").optInt("connectionSeconds", 55)));
+            ui.postDelayed(timeout, seconds * 1000L);
             if (url != null) {
                 awaitingStart = true;
                 loading = true;

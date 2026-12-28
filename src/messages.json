@@ -1,4 +1,8 @@
 {
+  "Circle.ms 连接超时": ["Circle.ms connection timeout","Circle.ms 接続タイムアウト","Circle.ms 連線逾時","Circle.ms 연결 제한 시간"],
+  "Circle.ms 登录等待时间": ["Circle.ms sign-in wait time","Circle.ms ログイン待ち時間","Circle.ms 登入等待時間","Circle.ms 로그인 대기 시간"],
+  "连接超时按每次目录请求计时。登录等待从出现登录提示开始。修改立即保存，下次请求生效。": ["The timeout applies to each catalog request. The sign-in timer starts at the login prompt. Changes are saved immediately and apply to the next request.","接続タイムアウトはカタログへのリクエストごとに適用されます。ログイン待ち時間はログイン案内の表示から計測します。変更はすぐに保存され、次のリクエストから有効になります。","連線逾時按每次目錄請求計時。登入等待從出現登入提示開始。修改立即儲存，下次請求生效。","연결 제한 시간은 각 목록 요청에 적용됩니다. 로그인 대기 시간은 로그인 안내가 표시될 때 시작됩니다. 변경 사항은 즉시 저장되며 다음 요청부터 적용됩니다."],
+  "Circle.ms 连接超时，请重试或延长连接超时。": ["Circle.ms timed out. Retry or increase the connection timeout.","Circle.ms への接続がタイムアウトしました。再試行するか、接続タイムアウトを延ばしてください。","Circle.ms 連線逾時，請重試或延長連線逾時時間。","Circle.ms 연결 시간이 초과되었습니다. 다시 시도하거나 연결 제한 시간을 늘리세요."],
   "正在恢复官网目录": ["Restoring Circle.ms catalog","Circle.ms のカタログを復元中","正在恢復官網目錄","Circle.ms 목록 복원 중"],
   "官网暂未返回下一页，请稍后重试": ["Circle.ms hasn’t returned the next page yet. Try again shortly.","Circle.ms から次のページを取得できませんでした。少し待ってから再試行してください。","官網尚未傳回下一頁，請稍後重試。","Circle.ms에서 아직 다음 페이지를 불러오지 못했습니다. 잠시 후 다시 시도하세요."],
   "重试加载下一屏": ["Retry loading more","続きを再読み込み","重試載入下一頁","다음 화면 다시 불러오기"],
