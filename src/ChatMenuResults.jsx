@@ -3,7 +3,7 @@ import { menuState, menuTotals } from "./chatMenuGroup.js";
 import { tr } from "./i18n.js";
 
 const states = {
-  hit: "模型命中",
+  hit: "命中",
   review: "待核实",
   incomplete: "未完成",
   empty: "未找到",

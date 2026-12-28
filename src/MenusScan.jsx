@@ -1,3 +1,5 @@
+import { menuFinding } from "./menuFinding.js";
+import { sharedAccounts } from "./mcpScan.js";
 import { menuScope } from "./menuSearch.js";
 import { usePreview } from "./ImagePreview.jsx";
 import { menuPatch, samePost } from "./menuDecision.js";
@@ -203,7 +205,11 @@ export default function MenusScan({
       }),
     );
   }
-  const groups = { fill: [], saved: [], review: [], other: [] };
+  const groups = { fill: [], saved: [], hit: [], review: [], other: [] };
+  const shared = React.useMemo(
+    () => (rows.length ? sharedAccounts(booths) : undefined),
+    [rows, booths],
+  );
   for (const row of rows) {
     if (!byId.has(row.id)) continue;
     const b = byId.get(row.id);
@@ -215,6 +221,22 @@ export default function MenusScan({
     ) {
       groups.saved.push({ ...row, candidates: [linked] });
       continue;
+    }
+    if (row.status === "ready" && !available.has(row.id)) {
+      const candidates = row.candidates.map((post) => {
+        const finding = menuFinding(post, b, event, shared);
+        return finding
+          ? {
+              ...post,
+              finding,
+              reason: finding === "image" ? "模型命中" : "命中",
+            }
+          : post;
+      });
+      if (candidates.some((p) => p.finding)) {
+        groups.hit.push({ ...row, candidates });
+        continue;
+      }
     }
     groups[
       !row.candidates.length
@@ -228,11 +250,13 @@ export default function MenusScan({
     ? group
     : groups.fill.length
       ? "fill"
-      : groups.saved.length
-        ? "saved"
-        : groups.review.length
-          ? "review"
-          : "other";
+      : groups.hit.length
+        ? "hit"
+        : groups.saved.length
+          ? "saved"
+          : groups.review.length
+            ? "review"
+            : "other";
   function reset() {
     setRows([]);
     stage([]);
@@ -520,6 +544,7 @@ export default function MenusScan({
           {Object.entries({
             fill: "可补齐",
             ...(groups.saved.length ? { saved: "已关联" } : {}),
+            ...(groups.hit.length ? { hit: "命中" } : {}),
             review: "需核对",
             other: "其他摊位",
           }).map(([id, title]) => (
@@ -563,11 +588,13 @@ export default function MenusScan({
                 {tr(
                   active === "saved"
                     ? "已关联"
-                    : b.imageUrl
-                      ? "已有品书"
-                      : active === "fill"
-                        ? "可补齐"
-                        : "待核对",
+                    : active === "hit"
+                      ? "命中"
+                      : b.imageUrl
+                        ? "已有品书"
+                        : active === "fill"
+                          ? "可补齐"
+                          : "待核对",
                 )}
               </summary>
               {active === "saved" ? (

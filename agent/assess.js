@@ -4,7 +4,7 @@ const officialImage = { x: "pbs.twimg.com", bsky: "cdn.bsky.app" };
 
 const menuLabel = /(?:お?品(?:書き?|がき)|お?しながき|価格表)/u;
 const unavailable =
-  /(?:品書き?|品がき|しながき|価格表)[^。！？\n]{0,24}?(?:はまだ|は後日|はなし|は無し|作(?:って|り)ません|作れません|作る余裕(?:が)?(?:無い|ない)|準備中|作成中|未完成|予告)/u;
+  /(?:品書き?|品がき|しながき|価格表)[^。！？\n]{0,24}?(?:はまだ|は後日|はなし|は無し|は(?:ありません|ないです|明日(?:です|公開|投稿|アップ|出し|に公開|$))|作っていません|作(?:って|り)ません|作れません|作る余裕(?:が)?(?:無い|ない)|準備中|作成中|未完成|予告)/u;
 
 export function evidence(post) {
   const body = (post.text || "")
@@ -153,7 +153,7 @@ export function conflictingMenu(post, booth) {
 
 // A bracketed booth code and the common "クｰ53ab" notation identify
 // the same desk. Keep the numeric boundary (ク5 must not match ク53).
-export function exactMenu(post, booth, event) {
+export function exactMenu(post, booth, event, imageText = "") {
   const edition = /^C(\d{2,3})$/i.exec(event)?.[1];
   const name = compact(booth.name).toLowerCase();
   const space = desk(booth);
@@ -162,7 +162,7 @@ export function exactMenu(post, booth, event) {
     !edition ||
     !name ||
     !space ||
-    !text.toLowerCase().includes(name) ||
+    (!text.toLowerCase().includes(name) && !compact(imageText).toLowerCase().includes(name)) ||
     conflictingMenu(post, booth)
   )
     return false;

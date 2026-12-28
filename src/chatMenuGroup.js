@@ -1,7 +1,10 @@
 import { resolveSpace } from "./layout.js";
 import { applyMenus, linked } from "./agent.js";
 import { menuPatch } from "./menuDecision.js";
-import { conflictingMenu, evidence, menuRank } from "../agent/assess.js";
+import { menuConflict, menuFinding } from "./menuFinding.js";
+export { menuConflict };
+import { sharedAccounts } from "./mcpScan.js";
+import { evidence, menuRank } from "../agent/assess.js";
 import { socialLinks } from "./social.js";
 import { tr } from "./i18n.js";
 
@@ -47,14 +50,6 @@ export function menuScope(booths) {
 function editions(c) {
   return [...evidence(c).labels, ...evidence({ text: c.evidence }).labels];
 }
-export function menuConflict(c, b, event) {
-  return (
-    conflictingMenu(c, b) ||
-    conflictingMenu({ text: c.evidence }, b) ||
-    (!!event && editions(c).some((n) => "C" + n !== event))
-  );
-}
-
 // A long batch may outlive a roster refresh. Snapshot the values, not just
 // the row reference, so in-place edits cannot redirect a proposed menu.
 function identity(b) {
@@ -71,6 +66,7 @@ function identity(b) {
     b.menuUrl,
     b.imageUrl,
     socialLinks(b),
+    b.profileUrls,
   ]);
 }
 export function menuState(r) {
@@ -103,6 +99,7 @@ export async function runMenuGroup(
   const targets = ids
     ? ctx.t.booths.filter((b) => ids.has(b.id) && isCircle(b))
     : menuFavorites(ctx.t.booths, args);
+  const shared = sharedAccounts(ctx.t.booths);
   const identities = new Map(targets.map((b) => [b.id, identity(b)]));
   const unchanged = (b) =>
     b &&
@@ -186,6 +183,7 @@ export async function runMenuGroup(
         matches[0].images?.length === 1 &&
         !!matches[0].images[0] &&
         editions(matches[0]).length > 0 &&
+        editions(matches[0]).every((n) => "C" + n === group.event) &&
         menuRank(matches[0], b, group.event) > 0 &&
         !menuConflict(matches[0], b, group.event)
       ) {
@@ -218,7 +216,10 @@ export async function runMenuGroup(
           image: c.images?.[0],
           evidence: c.evidence,
           text: c.text?.slice(0, 400),
-          classification: c.classification,
+          classification: menuFinding(c, b, group.event, shared)
+            ? "matches"
+            : "review",
+          modelClassification: c.classification,
         })),
       };
     } catch (e) {
@@ -298,7 +299,7 @@ export function groupSummary(group) {
   );
   const empty = total - hits.length - review.length - incomplete.length;
   return [
-    `共 ${total} 个社团，模型命中 ${hits.length} 个，待核实 ${review.length} 个，未找到 ${empty} 个，未完成 ${incomplete.length} 个。`,
+    `共 ${total} 个社团，命中 ${hits.length} 个，待核实 ${review.length} 个，未找到 ${empty} 个，未完成 ${incomplete.length} 个。`,
     declined
       ? "已取消写入。"
       : updated

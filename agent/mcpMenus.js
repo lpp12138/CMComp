@@ -3,7 +3,7 @@
 export const groupMenuTool = {
   name: "find_group_menus",
   description:
-    "按组联网查找星标社团本届品书，只读。{} 查全部星标，多个筛选取交集。只查已保存资料用 list_saved_menus。保持筛选并传 offset=nextOffset 续查，null 表示最后一页。totals 只统计本页，hit 是模型或规则判断，review 待核实，empty 本次未找到，incomplete 未完成。勿断言未发布。",
+    "按组联网查找星标社团本届品书，只读。{} 查全部星标，多个筛选取交集。只查已保存资料用 list_saved_menus。保持筛选并传 offset=nextOffset 续查，null 表示最后一页。totals 只统计本页，hit 直接报告，finding=post 为作者原帖，image 为视觉证据，多页按社团合并。review 才需补核，empty 本次未找到，incomplete 未完成。勿断言未发布。",
   inputSchema: {
     type: "object",
     properties: {

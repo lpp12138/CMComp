@@ -1,7 +1,7 @@
 export const postTool = {
   name: "verify_menu_post",
   description:
-    "只读核对已找到的 X/Twitter 或 Bluesky 品书原帖，无需模型密钥。传入真实原帖链接，已有本地摊位可传 id 核对账号、日期和摊位。postVerified 只表示读到原帖，仍需核对图片和版本。禁止猜测链接。",
+    "只读核对已找到的 X/Twitter 或 Bluesky 品书原帖，无需模型密钥。传入真实原帖链接，已有本地摊位可传 id 核对账号、日期和摊位。status=hit 表示已关联作者明确发布本届品书，可直接报告。postVerified 仅表明读到原帖，不代表看过图中商品。禁止猜测链接。",
   inputSchema: {
     type: "object",
     properties: {

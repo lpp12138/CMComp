@@ -355,6 +355,9 @@ test("mobile AI menu search previews verified posts and fills without repeating 
   await dialog.getByLabel("查找范围").selectOption("b");
   await button("仅预览").click();
   await dialog.getByText(/fixture verified/).waitFor();
+  assert.equal(await dialog.getByRole("button", { name: /命中.*1/ }).getAttribute("aria-pressed"), "true");
+  assert.equal(await dialog.getByRole("button", { name: /需核对.*0/ }).isDisabled(), true);
+  assert.doesNotMatch(await dialog.locator(".ms-post").innerText(), /请核对账号和摊位/);
   assert.deepEqual(calls, ["read_x_timeline", "inspect_image", "vision"]);
   assert.equal(
     await dialog.getByRole("button", { name: "寻找并补齐品书" }).count(),

@@ -125,9 +125,12 @@ test("Mac chat updates all marked menus only after approving the proposed change
       return reply("read_x_timeline", { handle });
     }
     if (messages.length === 4) return reply("inspect_image", { id: "img1" });
+    // On the second, read-only pass the model hesitates despite the
+    // linked author's explicit caption and the independently read image.
+    const preview = requests.filter((v) => v === "circle_a").length > 1;
     const text = JSON.stringify({
-      matches: ["img1"],
-      review: [],
+      matches: preview ? [] : ["img1"],
+      review: preview ? ["img1"] : [],
       reason: "C109",
     });
     return r.fulfill({
@@ -226,6 +229,8 @@ test("Mac chat updates all marked menus only after approving the proposed change
   await page.getByText(/未写入。/).waitFor();
   assert.equal(await page.locator(".ac-review").count(), 0);
   assert.equal(await page.locator(".ac-menu-links").count(), 4);
+  assert.deepEqual(await page.locator(".ac-menus").last().locator(".ac-menu-links span").allTextContents(), ["命中", "命中"]);
+  assert.equal(await page.locator(".ac-menus").last().getByText(/待核实/).count(), 0);
   assert.deepEqual(requests.slice(3).sort(), ["circle_a", "circle_b"]);
   assert.deepEqual(errors, []);
 });

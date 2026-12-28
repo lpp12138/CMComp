@@ -67,38 +67,18 @@ function selection(booths, args) {
   return result;
 }
 
-function visionHit(c, event) {
-  return (
-    c.classification === "matches" &&
-    /^menu\b/i.test(c.evidence?.replace(/^[*#\s]+/, "") || "") &&
-    c.menuUrl &&
-    c.images.length === 1 &&
-    !c.cachedAt &&
-    !c.sharedAccount &&
-    !c.conflict &&
-    c.verified !== false &&
-    c.editions.includes(event)
-  );
-}
-
 function preview(booth, row, event, vision, shared) {
   const { id, name, day, hall, space, author } = booth;
-  const { candidates, candidateCount, unique } = previewCandidates(
+  const { candidates, candidateCount } = previewCandidates(
     Array.isArray(row.candidates) ? row.candidates : [],
     booth,
     event,
     shared,
-    vision ? visionHit : undefined,
+    vision,
   );
   const { status, reason, coverage, errors, unread, fallback } = row;
-  let state = scanState({ status, candidates });
-  if (vision && candidates.length) {
-    state = status === "ready" && unique ? "hit" : "review";
-  } else if (state === "confident") {
-    state = "hit";
-  }
-  if (errors?.length || unread?.length || fallback)
-    state = candidates.length ? "review" : "incomplete";
+  const verdict = scanState({ ...row, candidates });
+  const state = verdict === "confident" ? "hit" : verdict;
   return {
     id,
     name,

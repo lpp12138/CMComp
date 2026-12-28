@@ -19,7 +19,7 @@ const prompts = [
     name: 'find_menus',
     description: '查找已标记摊位的品书并核对来源',
     arguments: [{ name: 'query', description: '社团名或摊位号', required: false }],
-    text: '只看已保存的品书用 list_saved_menus。按全部星标、日期、色号、优先级或缺图查找用 find_group_menus，按 nextOffset 续查到范围结束。指定社团或摊位先 search_circles 再 preview_menus。用 verify_menu_post 核对原帖，多模态客户端可用 read_menu_image 看公开配图核对品名价格，不把可读取等同于品书确认。逐项列出日期、摊位、社团、可追溯原帖和图片，标明冲突、缺失和未完成。仅明确要求更新时用 update_menu，随后 get_circle 回读。',
+    text: '只看已保存的品书用 list_saved_menus。按全部星标、日期、色号、优先级或缺图查找用 find_group_menus，按 nextOffset 续查到范围结束。指定社团或摊位先 search_circles 再 preview_menus。命中项直接给出结果，分帖和多页按社团合并。仅原帖归属或届次不明时用 verify_menu_post 补核，需商品细节时多模态客户端可用 read_menu_image 看公开配图核对品名价格，不把可读取等同于品书确认。逐项列出日期、摊位、社团、可追溯原帖和图片，标明冲突、缺失和未完成。仅明确要求更新时用 update_menu，随后 get_circle 回读。',
   },
   {
     name: 'filter_preferences',
