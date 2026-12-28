@@ -37,6 +37,7 @@ import { useOrderView } from "./useOrderView.js";
 import { CircleRefresh } from "./Buyer.jsx";
 import { SocialLinks } from "./MenuReader.jsx";
 import { DirectoryNeighbors } from "./DirectoryNeighbors.jsx";
+import { personalProfiles, resolveTeamProfile, withPersonalLinks } from "./teamSocial.js";
 import { crossSocial } from "./crossSocial.js";
 import { useFavoriteSync } from "./useFavoriteSync.js";
 import { useTeamList } from "./useTeamList.js";
@@ -564,11 +565,11 @@ function App() {
       window.removeEventListener("cmcomp-extension", refresh);
     };
   }, []);
-  const canBrowse =
+  const catalogAvailable =
     activeEvent() === "C109" &&
-    isLocal &&
     connected &&
     (nativeCatalog || !!(extension && extensionStatus.directoryPages));
+  const canBrowse = isLocal && catalogAvailable;
   function gitUpdated(next, message) {
     setGit(next);
     gitMode(true);
@@ -698,17 +699,23 @@ function App() {
     },
     [connected, extension],
   );
-  const [cuts, keepCuts] = useState(new Map());
+  const [{ cuts, profileFor }, keepCuts] = useState({ cuts: new Map() });
+  // Loading new cuts must not cancel and restart a pending profile request.
+  const profiles = useRef(null);
+  profiles.current = isLocal ? null : profileFor;
   const base = viewGit ? git.team : team || loadingTeam;
   useEffect(() => {
     if (isLocal || !c109(base.event)) return;
     let gone = false;
     personalApi("team")
       .then((state) => {
-        if (!gone) keepCuts(indexCuts(state.booths));
+        if (!gone) keepCuts({
+          cuts: indexCuts(state.booths),
+          profileFor: personalProfiles(state.booths),
+        });
       })
       .catch(() => {
-        if (!gone) keepCuts(new Map());
+        if (!gone) keepCuts({ cuts: new Map() });
       });
     return () => {
       gone = true;
@@ -1209,6 +1216,13 @@ function App() {
     () => mapRows?.map(enrichBooth),
     [mapRows, entries, isLocal, sharingList.sharedBooths, seen],
   );
+  const canInspect = catalogAvailable && c109(t.event);
+  const socialCard = React.useCallback(
+    (booth) => isLocal || !c109(t.event)
+      ? booth
+      : withPersonalLinks(booth, profileFor?.(booth)),
+    [isLocal, t.event, profileFor],
+  );
   const [updating, setUpdating] = useState(null);
   const [socialFailure, setSocialFailure] = useState(null);
   const [socialRefresh, setSocialRefresh] = useState(0);
@@ -1217,33 +1231,46 @@ function App() {
     const failed = (stage) => {
       if (!signal.aborted) setSocialFailure({ id: booth.id, stage });
     };
+    const start = () => {
+      setSocialFailure(null);
+      setUpdating({ id: booth.id, signal });
+    };
+    const refresh = () => currentPersonal.current
+      ? currentPersonal.current()
+      : refreshCuts((n) => n + 1);
     try {
+      let target = { booth };
+      if (!isLocal) {
+        start();
+        target = await resolveTeamProfile({
+          booth, signal, refresh, profileFor: profiles.current,
+        });
+        if (!target) return failed();
+      }
       const changed = await fetchBoothSocial({
-        booth,
+        ...target,
         signal,
         force,
         onUnavailable: failed,
         enrich: crossSocial,
-        onDirect: () => currentPersonal.current?.(),
-        onStart: () => {
-          setSocialFailure(null);
-          setUpdating({ id: booth.id, signal });
-        },
+        onDirect: refresh,
+        onStart: start,
       });
-      // A committed PATCH can outlive the view. Refresh the local store even
-      // if we switched booths, or reopening can hit a stale one-minute cache.
-      if (changed) await currentPersonal.current?.();
+      if (changed) await refresh();
     } catch {
       failed();
     } finally {
       setUpdating((current) => current?.signal === signal ? null : current);
     }
-  }, []);
+  }, [isLocal]);
   const socialRead = useRef(null);
   const inspectSocial = React.useCallback(
     async (booth, owner, force = false) => {
       if (owner.aborted) return;
-      const key = JSON.stringify([booth.id, booth.webId, booth.day, booth.space]);
+      const key = JSON.stringify([
+        isLocal, t.id, booth.id, booth.webId, booth.day, booth.space,
+        !isLocal && booth.name, !isLocal && booth.circleUrl,
+      ]);
       let read = socialRead.current;
       if (read?.key !== key || read.controller.signal.aborted) {
         read?.controller.abort();
@@ -1266,7 +1293,7 @@ function App() {
         if (socialRead.current === read) socialRead.current = null;
       }
     },
-    [readSocial],
+    [readSocial, isLocal, t.id],
   );
   function showOnMap(v) {
     if (v.corporate && !locate(v)) return directoryOpen(v);
@@ -1287,7 +1314,7 @@ function App() {
     t.booths.find((v) => v.id === selected) ||
     extra.find((v) => v.id === selected);
   useEffect(() => {
-    if (!canBrowse || modal !== "摊位详情" || !b?.webId || b.corporate) return;
+    if (!canInspect || modal !== "摊位详情" || !b || (isLocal && !b.webId) || b.corporate) return;
     const ctrl = new AbortController();
     const start = () => {
       if (document.hidden) return;
@@ -1302,7 +1329,10 @@ function App() {
       document.removeEventListener("visibilitychange", start);
       ctrl.abort();
     };
-  }, [canBrowse, modal, b?.id, b?.webId, b?.space, b?.day, b?.corporate, inspectSocial, socialRefresh]);
+  }, [
+    canInspect, isLocal, modal, !isLocal && b?.name, !isLocal && b?.circleUrl,
+    b?.id, b?.webId, b?.space, b?.day, b?.corporate, inspectSocial, socialRefresh,
+  ]);
   const groups = React.useMemo(
     () =>
       page !== 2
@@ -2500,6 +2530,7 @@ function App() {
                 team={t}
                 day={day}
                 rows={todays}
+                socialCard={socialCard}
                 entries={entries}
                 onOpen={directoryOpen}
                 onAdd={directoryBuy}
@@ -2663,7 +2694,8 @@ function App() {
                         selectedId={b?.id}
                         onSelect={active}
                         updatingId={updating?.id}
-                        onInspect={canBrowse && !modal ? inspectSocial : null}
+                        socialCard={socialCard}
+                        onInspect={canInspect && !modal ? inspectSocial : null}
                         renderFieldActions={fieldActions}
                         placing={placing}
                         onPlace={(x, y) => {
@@ -2867,7 +2899,7 @@ function App() {
                             </button>
                             {page === 1 && (
                               <div className="menu-extras">
-                                <SocialLinks b={v} includeMenu />
+                                <SocialLinks b={socialCard(v)} includeMenu />
                                 {canBuy && (
                                   <button
                                     type="button"
@@ -3668,8 +3700,8 @@ function App() {
                     </button>
                   )}
                 </div>
-                <SocialLinks b={b} includeMenu includeCircle>
-                  {canBrowse && b.webId && !b.corporate && (
+                <SocialLinks b={socialCard(b)} includeMenu includeCircle>
+                  {canInspect && (b.webId || !isLocal) && !b.corporate && (
                     <button
                       type="button"
                       className="mr-refresh-links"
@@ -3681,7 +3713,7 @@ function App() {
                     </button>
                   )}
                 </SocialLinks>
-                {canBrowse && socialFailure?.id === b.id && (
+                {canInspect && socialFailure?.id === b.id && (
                   <small role="status">
                     {socialFailure.stage === "cross"
                       ? tr("官网链接已保留，跨平台补全暂不可用")

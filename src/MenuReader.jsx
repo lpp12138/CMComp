@@ -93,7 +93,7 @@ export function SocialLinks({
     )
       links.push({ label: "Circle.ms", href });
   }
-  if (!links.length) return null;
+  if (!links.length && !children) return null;
   return (
     <span className="mr-links">
       {socialDisplayLinks(links).map(({ label, href }) => (
@@ -133,6 +133,7 @@ const Story = memo(function Story({
   booth: b,
   current,
   onOpen,
+  socialCard,
   onAdd,
   onLocate,
   readOnly,
@@ -235,7 +236,7 @@ const Story = memo(function Story({
                 <ExternalLink />
               </a>
             )}
-            <SocialLinks b={b} />
+            <SocialLinks b={socialCard ? socialCard(b) : b} />
           </div>
           {onBrowse && !b.corporate && (
             <button

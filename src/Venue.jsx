@@ -458,6 +458,7 @@ function Atlas({
   selectedId,
   onSelect,
   onInspect,
+  socialCard,
   updatingId,
   renderFieldActions,
   onAdd,
@@ -1648,7 +1649,7 @@ function Atlas({
                   </button>
                 )}
                 {updatingId === b.id && <small role="status">{tr("正在更新")}</small>}
-                <SocialLinks b={b} includeMenu includeCircle />
+                <SocialLinks b={socialCard ? socialCard(b) : b} includeMenu includeCircle />
                 {renderFieldActions?.(b)}
               </div>
             ))}

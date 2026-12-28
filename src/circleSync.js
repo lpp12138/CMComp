@@ -118,6 +118,7 @@ export async function refreshCircle({
 const profileReads = new Map();
 export async function fetchBoothSocial({
   booth,
+  profile,
   signal,
   onStart,
   onUnavailable,
@@ -150,7 +151,7 @@ export async function fetchBoothSocial({
   if (existing) return existing.task;
   let crossUnavailable = false;
   async function read() {
-    const result = await request(
+    const result = profile ?? await request(
       "webcatalog",
       {
         action: "mapCuts",
