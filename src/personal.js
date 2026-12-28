@@ -148,8 +148,11 @@ function identity(b) {
 
 // Printed table codes are unique across C109 halls. WebCatalog and the
 // printed map sometimes assign adjacent halls to the same table.
+const deskLabel = (space) =>
+  space?.normalize("NFKC").replace(/[\s「」『』‐ー–—−·-]/gu, "");
+
 function cutKey({ name, day, space }) {
-  const label = space?.normalize("NFKC").replace(/[\s「」『』‐ー–—−·-]/gu, "");
+  const label = deskLabel(space);
   const desk = label?.match(
     /([ァ-ヺぁ-ゖA-Za-z])(\d{1,2})(?:[aA][bB]|[aAbB])?$/u,
   );
@@ -160,6 +163,45 @@ function cutKey({ name, day, space }) {
     Number(desk[2]),
     name.normalize("NFKC").replace(/\s+/gu, ""),
   ]);
+}
+
+// A cut key groups namesakes at one desk. Binding a catalog identity also
+// requires the correct side. Keep every candidate so insertion order cannot
+// hide the exact match behind its neighbour.
+function placementIndex() {
+  const groups = new Map();
+  const key = (b) => cutKey(b) || identity(b);
+  const side = (b) =>
+    deskLabel(b.space)?.match(/(ab|[ab])$/i)?.[1].toLowerCase() || "";
+  return {
+    add(b) {
+      const k = key(b);
+      if (!groups.has(k)) groups.set(k, new Set());
+      groups.get(k).add(b);
+    },
+    remove(b) {
+      groups.get(key(b))?.delete(b);
+    },
+    match(b) {
+      const group = groups.get(key(b));
+      if (!group) return;
+      const wanted = side(b);
+      const exact = [];
+      const fallback = [];
+      for (const row of group) {
+        const other = side(row);
+        if (other === wanted) exact.push(row);
+        else if (!other || !wanted) {
+          // The official CSV omits a/ab but explicitly identifies b.
+          if ((other === "b" && b.rawRow) || (wanted === "b" && row.rawRow))
+            continue;
+          fallback.push(row);
+        }
+      }
+      const matches = exact.length ? exact : fallback;
+      if (matches.length === 1) return matches[0];
+    },
+  };
 }
 
 function decodeBase64(base64) {
@@ -276,11 +318,11 @@ function queueFavorite(b, data) {
 function favorites(state, rows, complete = false) {
   const sources = new Map();
   const positions = new Map();
-  const catalog = new Map();
+  const catalog = placementIndex();
   function index(b) {
     if (b.sourceId) sources.set(String(b.sourceId), b);
     positions.set(identity(b), b);
-    if (b.catalog && cutKey(b)) catalog.set(cutKey(b), b);
+    if (b.catalog) catalog.add(b);
   }
   for (const b of state.booths) index(b);
   let added = 0,
@@ -291,7 +333,7 @@ function favorites(state, rows, complete = false) {
       (next.webId && state.booths.find((v) => v.webId === next.webId)) ||
       (next.sourceId && sources.get(String(next.sourceId))) ||
       positions.get(identity(next)) ||
-      catalog.get(cutKey(next));
+      catalog.match(next);
     if (!old) {
       const b = {
         ...next,
@@ -303,6 +345,7 @@ function favorites(state, rows, complete = false) {
       state.booths.push(b);
       added++;
     } else {
+      if (old.catalog) catalog.remove(old);
       if (!old.official && !old.catalog && !old.sourceId)
         old.personalEntry = true;
       if (old.catalog && !old.sourceId) {
@@ -479,10 +522,10 @@ function mutate(state, path, method, data, images, deleted) {
     };
   }
   if (route === "catalog" && method === "POST") {
-    const index = new Map();
+    const index = placementIndex();
     const webIndex = new Map();
     for (const b of state.booths) {
-      index.set(cutKey(b) || identity(b), b);
+      index.add(b);
       if (b.webId) webIndex.set(b.webId, b);
     }
     let added = 0,
@@ -503,8 +546,7 @@ function mutate(state, path, method, data, images, deleted) {
         },
         true,
       );
-      const key = cutKey(b) || identity(b);
-      const candidate = index.get(key);
+      const candidate = index.match(b);
       const old =
         webIndex.get(b.webId) ||
         (b.webId && candidate?.webId && b.webId !== candidate.webId
@@ -513,7 +555,7 @@ function mutate(state, path, method, data, images, deleted) {
       if (!old) {
         b.id = createId();
         state.booths.push(b);
-        index.set(key, b);
+        index.add(b);
         if (b.webId) webIndex.set(b.webId, b);
         added++;
         continue;

@@ -516,3 +516,36 @@ test("invalid item or day cannot replace a working workspace, progress advances 
   const second = await api("booths/" + b.id, "PATCH", { progress: "bought" });
   assert.ok(second.progressAt > first.progressAt);
 });
+
+test("catalog matches exact sides regardless of insertion order and isolates ab", async () => {
+  const name = "Side test";
+  const row = { name, day: 1, hall: "东1" };
+  for (const space of ["ケ５４Ａ", "ケ54b"])
+    await api("booths", "POST", { ...row, space });
+  const rows = ["a", "ab", "b"].map((side, i) => ({
+    ...row, space: "ケ54" + side, webId: String(500 + i),
+  }));
+  await api("webcatalog", "POST", { rows });
+  const { booths } = await api("team");
+  assert.deepEqual(booths.map((v) => [v.space, v.webId]), [
+    ["ケ54a", "500"],
+    ["ケ54b", "502"],
+    ["ケ54ab", "501"],
+  ]);
+});
+
+test("CSV favorite with omitted a/ab suffix cannot claim the b catalog entry", async () => {
+  const row = { name: "Side test", day: 1, hall: "东1" };
+  await api("webcatalog", "POST", {
+    rows: [{ ...row, space: "ケ54b", webId: "600" }],
+  });
+  await api("favorites", "POST", {
+    rows: [{ ...row, space: "ケ54", rawRow: ["Circle"], sourceId: "C109:200" }],
+  });
+  const { booths } = await api("team");
+  assert.equal(booths.length, 2);
+  assert.equal(booths[0].webId, "600");
+  assert.equal(booths[0].marked, false);
+  assert.equal(booths[1].sourceId, "C109:200");
+  assert.equal(booths[1].webId, undefined);
+});

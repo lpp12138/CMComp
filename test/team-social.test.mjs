@@ -80,3 +80,54 @@ test("cancelling a team lookup before the desk returns leaves personal data alon
     { name: "AbortError" },
   );
 });
+
+test("opening team ケ54a never binds a same-name personal favorite on ケ54b", async () => {
+  const name = "Desk collision";
+  const signal = new AbortController().signal;
+  const link = "https://x.com/side_a";
+  const neighbor = await personalApi("booths", "POST", {
+    name,
+    day: 1,
+    space: "ケ54b",
+    hall: "东1",
+    marked: true,
+    socialUrl: "https://x.com/side_b",
+    note: "Keep B",
+  });
+  const read = async () =>
+    (await personalApi("team")).booths.filter((v) => v.name === name);
+  const [before] = await read();
+  const profile = {
+    name,
+    day: 1,
+    space: "ケ54a",
+    webId: "92345",
+    socialUrls: [link],
+  };
+  const target = await resolveTeamProfile({
+    booth: { ...booth, name },
+    signal,
+    refresh() {},
+    request: async () => ({ status: "ready", rows: [profile] }),
+  });
+  assert.deepEqual(
+    (await read()).find((v) => v.id === neighbor.id),
+    before,
+  );
+  assert.ok(target);
+  await fetchBoothSocial({
+    ...target,
+    signal,
+    request: async () => ({ status: "ready", rows: [profile] }),
+  });
+  const rows = await read();
+  assert.equal(rows.length, 2);
+  assert.deepEqual(
+    rows.find((v) => v.id === neighbor.id),
+    before,
+  );
+  const saved = rows.find((v) => v.space === "ケ54a");
+  assert.equal(saved.webId, profile.webId);
+  assert.equal(saved.marked, false);
+  assert.deepEqual(saved.socialUrls, [link]);
+});
