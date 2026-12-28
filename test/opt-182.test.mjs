@@ -28,7 +28,7 @@ test("1,000 purchase rows use grouped booths and one member index, preserving pu
   }));
   const writes = [], edits = [], pending = [];
   const env = {
-    React, t: { members, booths }, purchasedQuantity, tr: String, yen: String,
+    React, t: { members, booths, me: { id: -1 } }, fromList: { current: false }, purchasedQuantity, tr: String, yen: String,
     isLocal: false, viewGit: false, canBuy: true, busy: false, modal: "detail",
     Circle: "i", CheckCircle2: "i", CircleMinus: "i", Pencil: "i",
     purchaseAction, purchaseHistory: new Map(), team: true,
@@ -36,8 +36,8 @@ test("1,000 purchase rows use grouped booths and one member index, preserving pu
     writeWorkspace: async (...args) => writes.push(args), setEdit: (i) => edits.push(i),
     select: (id) => edits.push(id), need: () => {},
   };
-  // Exercise the same row callbacks as the menu reader, orders and booth detail.
-  const callbacks = [...source.matchAll(/\.map\((purchase|\(i\) => purchase\(i, \w+\))\)/g)].map((m) => m[1]);
+  // Exercise the same row callbacks as the team cards, orders and booth detail.
+  const callbacks = [...source.matchAll(/\.map\((purchase|\(i\) => purchase\(i, \w+(?:, true)?\))\)/g)].map((m) => m[1]);
   assert.equal(callbacks.length, 3);
   const makeRenderers = new Function(...Object.keys(env), code +
     `\nreturn [v => (${callbacks[0]}), booth => (${callbacks[1]}), b => (${callbacks[2]})];`);

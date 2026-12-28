@@ -8,6 +8,7 @@ import {
 } from "./venueData.js";
 import { locate, resolveSpace } from "./layout.js";
 import { itinerary } from "./venueWalk.js";
+import { isPending } from "./walkFilters.js";
 export function atlasKey(event, day, team, scope) {
   return (
     "cmcomp.atlas.v3." +
@@ -64,8 +65,8 @@ export function mapBooths(booths, detail, todo) {
       const p = boothPoint(b);
       if (!p) continue;
       destinations.push(p);
-      if (b.hasItems && b.progress !== "bought") pending.push(p);
-      if (todo && (!b.hasItems || b.progress === "bought")) continue;
+      if (isPending(b)) pending.push(p);
+      else if (todo) continue;
       if (!marked.has(p.code)) marked.set(p.code, []);
       marked.get(p.code).push(b);
     }
@@ -80,7 +81,9 @@ export function mapBooths(booths, detail, todo) {
 // Older routes have no source metadata. Keep their stops as manual choices.
 export function replanPending({ start, end, via, autoStops = [] }, pending) {
   const automatic = new Set(autoStops);
-  const manual = new Set(via.filter((id) => !automatic.has(id) && id !== start));
+  const manual = new Set(
+    via.filter((id) => !automatic.has(id) && id !== start),
+  );
   const fixedEnd = automatic.has(end) ? "" : end;
   manual.delete(fixedEnd);
   const remaining = new Set();
@@ -100,9 +103,7 @@ export function manualStop({ start, end, via, autoStops = [] }, role, id) {
   return {
     ...(role === "via" ? {} : { [role]: id }),
     via: [...next],
-    autoStops: autoStops.filter((v) =>
-      v === end ? role !== "end" : v !== id,
-    ),
+    autoStops: autoStops.filter((v) => (v === end ? role !== "end" : v !== id)),
   };
 }
 
@@ -115,7 +116,14 @@ export function indexRoutePoints(points) {
   return index;
 }
 
-export function indexedRoutePoints(destinations, settings, detail, day, target) {
+export function indexedRoutePoints(
+  destinations,
+  settings,
+  detail,
+  day,
+  target,
+  catalog,
+) {
   const list = [
     ...destinations,
     ...Object.values(stops),
@@ -123,12 +131,27 @@ export function indexedRoutePoints(destinations, settings, detail, day, target) 
   ];
   const pointsById = indexRoutePoints(list);
   if (detail) {
-    for (const id of [
+    const routeIds = [
       settings.start,
       settings.end,
       ...settings.via,
       target?.id,
-    ]) {
+    ];
+    // A filter narrows new choices, but must not break a route in progress
+    // when its start, end or next stop drops out of the checklist.
+    const hidden = new Set(
+      routeIds.filter((id) => id?.startsWith("b:") && !pointsById.has(id)),
+    );
+    if (hidden.size && catalog) {
+      for (const b of catalog) {
+        if (b.day !== day || !hidden.has("b:" + b.id)) continue;
+        const point = boothPoint(b);
+        if (point) pointsById.set(point.id, point);
+        hidden.delete("b:" + b.id);
+        if (!hidden.size) break;
+      }
+    }
+    for (const id of routeIds) {
       if (!id?.startsWith("t:") || pointsById.has(id)) continue;
       const c = resolveSpace(id.slice(2), day);
       const desk = c && desks.get(c.code);

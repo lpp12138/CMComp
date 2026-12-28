@@ -1,4 +1,5 @@
 import { searchMapByTouch } from "./search-input.mjs";
+import { atlasKey, emptyRoute } from "../src/mapScene.js";
 import assert from "node:assert/strict";
 import { existsSync } from "node:fs";
 import test from "node:test";
@@ -114,6 +115,31 @@ test("mobile map sheets, floor and zoom controls remain reachable across languag
     await find("木東イ29");
     await page.locator(".cv-message").first().waitFor();
     assert.equal(await page.locator(".cv-info").count(), 0);
+    // Arrival is available directly from the next stop's open sheet.
+    if (locale === "en") {
+      const key = atlasKey("C109", 1, false) + ".walk";
+      const plan = {
+        ...emptyRoute,
+        mode: "manual",
+        via: ["mainInfo"],
+        end: "e1",
+      };
+      await page.evaluate(
+        ([k, v]) => localStorage.setItem(k, JSON.stringify(v)),
+        [key, plan],
+      );
+      await page.setViewportSize({ width: 320, height: 640 });
+      await page.reload();
+      const start = () =>
+        page.evaluate((k) => JSON.parse(localStorage[k]).start, key);
+      const next = page.locator(".atlas-next button");
+      await next.first().tap();
+      await page.locator(".cv-info .walk-shortcut button").tap();
+      await page.locator(".cv-info").waitFor({ state: "hidden" });
+      assert.equal(await start(), "mainInfo");
+      await next.last().tap();
+      assert.equal(await start(), plan.start);
+    }
     await page.close();
   }
 });

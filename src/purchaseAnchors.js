@@ -33,19 +33,8 @@ export function projectAnchor({ camera, size, rect, clip, paper }, x, y) {
   return { x, y };
 }
 
-// Keep separate a/b shopping lists even though they share a desk code.
-export function purchaseAnchors({
-  camera,
-  size,
-  rect,
-  clip,
-  tables,
-  marked,
-  layers,
-  rows,
-  paper,
-  interactive = false,
-}) {
+// Group once per shopping list, independent of viewport changes.
+export function indexPurchases(rows) {
   const byId = new Map();
   for (const row of rows) {
     if (!byId.has(row.boothId)) byId.set(row.boothId, new Map());
@@ -59,6 +48,23 @@ export function purchaseAnchors({
         quantity: row.quantity,
       });
   }
+  return byId;
+}
+
+// Keep separate a/b shopping lists even though they share a desk code.
+export function purchaseAnchors({
+  camera,
+  size,
+  rect,
+  clip,
+  tables,
+  marked,
+  layers,
+  rows,
+  byId = indexPurchases(rows),
+  paper,
+  interactive = false,
+}) {
   const anchors = [];
   const frame = { camera, size, rect, clip, paper };
   function add(b, x, y, w = 0, h = 0) {

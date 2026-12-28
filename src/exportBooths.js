@@ -1,6 +1,6 @@
-import { isPrintMark } from "./printMarks.js";
+import { isPrintMark, showMapProgress } from "./printMarks.js";
 import { deskSlots } from "./deskSlots.js";
-import { progressLabels } from "./progress.js";
+import { mapProgress, progressLabels } from "./progress.js";
 
 // Canvas export cannot capture Venue's DOM tiles. Leave the coloured rim and
 // small-scale desk numbers from draw() in place, then add the visible details.
@@ -108,18 +108,9 @@ export async function paintBooths(
       const status =
         layers.progress &&
         group
-          .filter(
-            (b) =>
-              !b.catalog ||
-              b.marked ||
-              b.hasItems ||
-              b.progressAt ||
-              b.owner ||
-              b.team ||
-              (b.progress && b.progress !== "pending"),
-          )
+          .filter(showMapProgress)
           .map((b) => {
-            const key = b.progress || "pending";
+            const key = mapProgress(b);
             return width < 40
               ? { pending: "○", queued: "◷", bought: "☑", other: "!" }[key] ||
                   "○"

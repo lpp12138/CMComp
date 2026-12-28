@@ -107,6 +107,16 @@ import BatchItems from "./BatchItems";
 import { useGallerySelection } from "./GallerySelection.jsx";
 import MenuReader from "./MenuReader";
 import Venue from "./Venue";
+import { useMapLayers } from "./Overview.jsx";
+import { MapItems } from "./MapItems.jsx";
+import { toggleMarkColor } from "./printMarks.js";
+import { WalkFilters } from "./WalkFilters.jsx";
+import {
+  initialWalkFilter,
+  hasWalkFilter,
+  filterWalkBooths,
+  isPending,
+} from "./walkFilters.js";
 import { PrintMap } from "./PrintMap.jsx";
 import { halls, locate, c109, boothMatcher, resolveSpace } from "./layout";
 import {
@@ -459,15 +469,16 @@ function App() {
     [reading, setReading] = useState(
       () => localStorage["cmcomp.reading"] === "on",
     ),
-    [quick, setQuick] = useState(initialFilters?.quick || ""),
-    [color, setColor] = useState(initialFilters?.color || 0),
+    [walkFilter, setWalkFilter] = useState(initialWalkFilter),
+    [menuQuick, setQuick] = useState(initialFilters?.quick || ""),
+    [menuColor, setColor] = useState(initialFilters?.color || 0),
     [receipt, setReceipt] = useState(null),
     printView = useRef(null),
     printDraft = useRef(null),
     [hideList, setHideList] = useState(
       () => localStorage["cmcomp.map.hideList"] === "1",
     ),
-    [stars, filter] = useState(!!initialFilters?.stars),
+    [menuStars, filter] = useState(!!initialFilters?.stars),
     [error, fail] = useState(""),
     [busy, lock] = useState(false),
     [placing, place] = useState(false),
@@ -1161,15 +1172,50 @@ function App() {
           ),
     [page, t, companies, entries, isLocal, sharingList.sharedBooths],
   );
+  const mapLayers = useMapLayers();
+  const todo = page === 0 && !!mapLayers.value.layers.todo;
+  const mapQuick = walkFilter.group === "pending" ? "todo" : walkFilter.group;
+  const quick = page === 0 ? mapQuick : menuQuick;
+  const stars = page === 0 ? walkFilter.starred : menuStars;
+  const color = page === 0 ? walkFilter.colors : menuColor;
+  const mapCatalog = React.useMemo(
+    () => page === 0 ? todays.concat(extra).map(enrichBooth) : [],
+    [page, todays, extra, entries, isLocal, sharingList.sharedBooths, seen],
+  );
   const hallCounts = React.useMemo(() => {
     const counts = new Map();
-    for (const { hall } of todays)
+    for (const { hall } of page === 0 ? mapCatalog : todays)
       counts.set(hall, (counts.get(hall) || 0) + 1);
     return [...counts].sort(([a], [b]) => halls.indexOf(a) - halls.indexOf(b));
-  }, [todays]);
-  const hasListFilters = !!(query || stars || hallFilter || quick || color);
+  }, [page, mapCatalog, todays]);
+  const walkActive = page === 0 && hasWalkFilter(walkFilter);
+  const hasListFilters = !!(query || hallFilter ||
+    (page === 0 ? walkActive || todo : stars || quick || color));
+  const mapCriteria = React.useMemo(
+    () => todo || ["requests", "pending", "complete"].includes(walkFilter.group)
+      ? { walkFilter, query, hallFilter, todo }
+      : null,
+    [walkFilter, query, hallFilter, todo],
+  );
   const { list, mapRows, listTotal, library } = React.useMemo(() => {
     const matches = boothMatcher(query);
+    if (page === 0) {
+      const mapRows = filterWalkBooths(mapCatalog, walkFilter).filter(
+        (b) => (!hallFilter || b.hall === hallFilter) && matches(b),
+      );
+      // The route retains its explicit stops even in the pending-only preset.
+      const visible = todo ? mapRows.filter(isPending) : mapRows;
+      const showCompanies = !!query || walkActive || !!hallFilter || todo;
+      const saved = showCompanies || !extra.length
+        ? visible
+        : visible.slice(0, todays.length);
+      return {
+        list: saved,
+        mapRows,
+        listTotal: showCompanies ? mapCatalog.length : todays.length,
+        library: todays,
+      };
+    }
     const include = (b) =>
       (!hallFilter || b.hall === hallFilter) &&
       (!quick ||
@@ -1188,13 +1234,12 @@ function App() {
     const library = page === 1 && isLocal
       ? todays.filter((v) => inLibrary(v, entries.has(v.id)))
       : todays;
-    let listTotal = library.length;
-    const rows = library.filter(include);
-    if (page !== 0) return { list: rows, listTotal, library };
-    const mapRows = rows.concat(extra.filter(include));
-    if (query) listTotal += extra.length;
-    return { list: query ? mapRows : rows, mapRows, listTotal };
+    return { list: library.filter(include), listTotal: library.length, library };
   }, [
+    mapCatalog,
+    walkFilter,
+    walkActive,
+    todo,
     todays,
     extra,
     page,
@@ -1222,10 +1267,6 @@ function App() {
         done();
       }),
   });
-  const venueBooths = React.useMemo(
-    () => mapRows?.map(enrichBooth),
-    [mapRows, entries, isLocal, sharingList.sharedBooths, seen],
-  );
   const socialLookup = useSocialLookup();
   const canInspect = catalogAvailable && c109(t.event);
   const socialCard = React.useCallback(
@@ -1308,12 +1349,15 @@ function App() {
     },
     [readSocial, isLocal, t.id],
   );
-  function showOnMap(v) {
+  function showOnMap(v, keepFilters = false) {
     if (v.corporate && !locate(v)) return directoryOpen(v);
     tell("");
     date(v.day);
     go(0);
-    reset();
+    // A list search locates one booth. Restore its neighbors for walking
+    // while keeping deliberate filters such as pending items and colors.
+    if (keepFilters) search("");
+    else reset();
     select(v.id || "");
     focusBooth({ ...v });
     open("");
@@ -1393,16 +1437,35 @@ function App() {
       />
     );
   }
+  function boothNote(v) {
+    return viewGit ? (
+      v.note && <p className="memo">{v.note}</p>
+    ) : (
+      <InlineNote
+        key={"note-" + v.id}
+        b={v}
+        save={async (note) => {
+          await writeWorkspace("booths/" + v.id, "PATCH", { note });
+          await load("saved");
+        }}
+      />
+    );
+  }
   function fieldActions(v) {
-    if (
-      !entries.has(v.id) &&
-      (isLocal || !todays.some((row) => row.id === v.id))
-    )
-      return null;
+    const rows = entries.get(v.id);
+    if (!rows && !todays.some((row) => row.id === v.id)) return null;
+    if (!rows && isLocal && !canBuy) return null;
     return (
-      <div className="field-order">
+      <div className={rows || !isLocal ? "field-order" : "field-empty"}>
         {!isLocal && progressControl(v)}
-        <BoothOrder booth={v} rows={entries.get(v.id)} />
+        <MapItems
+          booth={v}
+          rows={rows}
+          purchase={purchase}
+          onAdd={canBuy ? addItem : null}
+          busy={busy}
+        />
+        {(rows || v.note) && boothNote(v)}
       </div>
     );
   }
@@ -1445,7 +1508,27 @@ function App() {
   function need(m) {
     open(team ? m : "创建队伍");
   }
+  function changeHall(hall) {
+    focusBooth(null);
+    byHall(hall);
+  }
+  function toggleQuick(key) {
+    if (page !== 0) return setQuick(quick === key ? "" : key);
+    const group = key === "todo" ? "pending" : key;
+    setWalkFilter({ ...walkFilter, group: quick === key ? "all" : group });
+  }
+  function toggleColor(index) {
+    if (page !== 0) return setColor(index === color ? 0 : index);
+    setWalkFilter(
+      index ? toggleMarkColor(walkFilter, index) : { ...walkFilter, colors: [] },
+    );
+  }
   function clearListFilters() {
+    if (todo) mapLayers.patchLayers({ todo: false });
+    clearSearch();
+  }
+  function clearSearch() {
+    setWalkFilter(initialWalkFilter);
     search("");
     filter(false);
     setColor(0);
@@ -1453,7 +1536,7 @@ function App() {
     setQuick("");
   }
   function reset() {
-    clearListFilters();
+    clearSearch();
     select("");
     place(false);
     focusBooth(null);
@@ -1655,6 +1738,8 @@ function App() {
       await action();
     } catch (e) {
       fail(e.message);
+      if (!modal && page === 0 && document.querySelector(".map-shell.expanded"))
+        notify(e.message, "error");
     } finally {
       lock(false);
     }
@@ -1678,7 +1763,7 @@ function App() {
   }
   const fromList = useRef(false);
   function addItem(id) {
-    fromList.current = !modal && (page === 1 || page === 6);
+    fromList.current = !modal && [0, 1, 6].includes(page);
     select(id);
     setEdit(null);
     need("添加物品");
@@ -1839,14 +1924,29 @@ function App() {
         }
       } else if (modal === "添加物品" || modal === "编辑物品") {
         if (edit) {
-          await writeWorkspace("items/" + edit.id, "PATCH", {
-            ...data,
+          // A teammate may have checked the item while this editor was open.
+          // Patch only fields changed from the snapshot used to open it.
+          const patch = {
+            name: data.name,
+            boothId: data.boothId,
             price: +data.price,
             quantity: +data.quantity,
             limit: +data.limit || 0,
-            purchased: data.purchased === "" ? null : +data.purchased,
-          });
-          if (!viewGit) await load("saved");
+            bundle: data.bundle || "",
+            purchased: data.purchased ? +data.purchased : null,
+          };
+          const original = {
+            ...edit,
+            limit: edit.limit || 0,
+            bundle: edit.bundle || "",
+            purchased: edit.purchased ?? null,
+          };
+          for (const key of Object.keys(patch))
+            if (patch[key] === original[key]) delete patch[key];
+          if (Object.keys(patch).length) {
+            await writeWorkspace("items/" + edit.id, "PATCH", patch);
+            if (!viewGit) await load("saved");
+          }
           notify("已保存到购买清单");
         } else {
           const q = fields.getAll("quantity"),
@@ -1883,7 +1983,7 @@ function App() {
           notify(tr("已添加 {n} 种物品").replace("{n}", rows.length));
         }
         select(data.boothId);
-        if (page !== 2 && (edit || !fromList.current)) {
+        if (page !== 2 && !fromList.current) {
           open("摊位详情");
           return;
         }
@@ -1989,7 +2089,6 @@ function App() {
                 if (action.previous) purchaseHistory.set(i.id, action.previous);
                 else purchaseHistory.delete(i.id);
                 if (!viewGit) await load();
-                open(modal);
               });
             }}
           >
@@ -2022,8 +2121,11 @@ function App() {
             type="button"
             className="flat"
             title="编辑物品"
+            aria-label={tr("编辑物品") + " · " + label}
             data-edit-item={i.id}
+            disabled={busy}
             onClick={() => {
+              fromList.current = !modal && page === 0;
               setEdit(i);
               select(v.id);
               need("编辑物品");
@@ -2327,6 +2429,7 @@ function App() {
             }
             tripSettings={
               <TripSettings
+                layers={mapLayers}
                 t={t}
                 local={isLocal}
                 day={settingsDay}
@@ -2739,7 +2842,25 @@ function App() {
                         onViewport={viewport}
                         onConnect={() => open("Circle.ms")}
                         connecting={modal === "Circle.ms"}
-                        restricted={!!(query || quick || stars || color)}
+                        restricted={!!query || walkActive}
+                        sharedLayers={mapLayers}
+                        filters={!placing && (
+                          <WalkFilters
+                            booths={mapCatalog}
+                            count={todo ? list.length : mapRows.length}
+                            filter={walkFilter}
+                            onChange={setWalkFilter}
+                            onReset={clearListFilters}
+                            active={hasListFilters}
+                            hallCounts={hallCounts}
+                            hallFilter={hallFilter}
+                            onHall={changeHall}
+                            query={query}
+                            onSearch={search}
+                            todo={todo}
+                            onTodo={(value) => mapLayers.patchLayers({ todo: value })}
+                          />
+                        )}
                         focus={focus}
                         hallFilter={hallFilter}
                         clearHall={() => byHall("")}
@@ -2752,7 +2873,10 @@ function App() {
                                 need("添加摊位");
                               }
                         }
-                        booths={venueBooths}
+                        booths={mapRows}
+                        catalog={mapCatalog}
+                        criteria={mapCriteria}
+                        clearFilters={hasListFilters ? clearListFilters : null}
                         selectedId={b?.id}
                         onSelect={active}
                         updatingId={updating?.id}
@@ -2797,7 +2921,10 @@ function App() {
                       aria-label="仅看星标"
                       aria-pressed={stars}
                       title="仅看星标"
-                      onClick={() => filter(!stars)}
+                      onClick={() => page === 0
+                        ? setWalkFilter({ ...walkFilter, starred: !stars })
+                        : filter(!stars)
+                      }
                     >
                       <Star fill={stars ? "#ffb027" : "none"} />
                     </button>
@@ -2807,10 +2934,7 @@ function App() {
                       <select
                         aria-label="筛选展馆"
                         value={hallFilter}
-                        onChange={(e) => {
-                          focusBooth(null);
-                          byHall(e.target.value);
-                        }}
+                        onChange={(e) => changeHall(e.target.value)}
                       >
                         <option value="">全部展馆</option>
                         {hallCounts.map(([h, count]) => (
@@ -2827,7 +2951,7 @@ function App() {
                         <button
                           key={k}
                           aria-pressed={quick === k}
-                          onClick={() => setQuick(quick === k ? "" : k)}
+                          onClick={() => toggleQuick(k)}
                         >
                           {tr(title)}
                         </button>
@@ -2842,13 +2966,16 @@ function App() {
                             <button
                               key={i}
                               aria-label={i ? "颜色 " + i : "全部颜色"}
-                              aria-pressed={color === i}
+                              aria-pressed={Array.isArray(color)
+                                ? i ? color.includes(i) : !color.length
+                                : color === i
+                              }
                               style={
                                 hex
                                   ? { "--tone": hex, background: hex, color: markInk(hex) }
                                   : undefined
                               }
-                              onClick={() => setColor(i === color ? 0 : i)}
+                              onClick={() => toggleColor(i)}
                             >
                               {i || "全"}
                             </button>
@@ -2995,7 +3122,7 @@ function App() {
                                     : "核对展馆和桌号"
                                 }
                                 onClick={() =>
-                                  locate(v) ? showOnMap(v) : active(v.id)
+                                  locate(v) ? showOnMap(v, true) : active(v.id)
                                 }
                               >
                                 {locate(v) ? <LocateFixed /> : "待核"}
@@ -3838,18 +3965,7 @@ function App() {
                     </button>
                   </div>
                 )}
-                {!viewGit ? (
-                  <InlineNote
-                    key={"note-" + b.id}
-                    b={b}
-                    save={async (note) => {
-                      await writeWorkspace("booths/" + b.id, "PATCH", { note });
-                      await load("saved");
-                    }}
-                  />
-                ) : (
-                  b.note && <p className="memo">{b.note}</p>
-                )}
+                {boothNote(b)}
                 {isLocal && (
                   <label className="check">
                     <input

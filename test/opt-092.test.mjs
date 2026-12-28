@@ -15,7 +15,7 @@ function appFunction(name) {
 }
 
 // Exercise the real mutation and reload control flow with a failing workspace.
-function workspace() {
+function workspace(edit = { id: "1" }) {
   const state = {
     writes: 0,
     reads: 0,
@@ -28,7 +28,8 @@ function workspace() {
     modal: "编辑物品",
     b: { id: "b1", day: 1 },
     day: 1,
-    edit: { id: "1" },
+    edit,
+    fromList: { current: false },
     page: 1,
     FormData: class extends Map {
       constructor(fields) {
@@ -60,7 +61,8 @@ function workspace() {
     setSavedRefreshFailed: (value) => {
       state.warning = value;
     },
-    writeWorkspace: async () => {
+    writeWorkspace: async (path, method, patch) => {
+      state.last = { path, method, patch };
       state.writes++;
       if (state.rejectWrite) throw Error("write failed");
     },
@@ -174,4 +176,22 @@ test("editing an item reports a failed refresh even after returning to booth det
   assert.equal(app.warning, true);
   assert.equal(app.writes, 1);
   assert.equal(app.reads, 1);
+});
+
+test("an item price edit leaves a concurrent checkout or booth move intact", async () => {
+  const app = workspace({
+    id: "1", boothId: "b1", name: "book", quantity: 4, price: 300, purchased: null,
+  });
+  app.submit({
+    preventDefault() {},
+    nativeEvent: {},
+    currentTarget: {
+      name: "book", boothId: "b1", quantity: "4", price: "500",
+      purchased: "", limit: "", bundle: "",
+    },
+  });
+  await app.pending;
+  assert.deepEqual(app.last, {
+    path: "items/1", method: "PATCH", patch: { price: 500 },
+  });
 });

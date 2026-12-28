@@ -1,0 +1,115 @@
+/* Leave the zoom controls exposed alongside wider purchase sheets. */
+@container (width > 560px) {
+  .atlas .cv-frame .cv-info {
+    max-width: calc(100% - 74px);
+  }
+}
+@container (width > 560px) and (height > 330px) {
+  .atlas .cv-frame:has(.field-order) .cm-venue {
+    height: calc(52% - 58px);
+    margin-top: 48px;
+  }
+}
+@container (width > 560px) and (height <= 330px) {
+  .atlas .cv-frame:has(.field-order) .cm-venue {
+    width: 50%;
+    height: calc(100% - 48px);
+    margin-top: 48px;
+  }
+  .atlas .cv-frame .cv-info:has(.field-order) {
+    left: auto;
+    top: 56px;
+    right: 8px;
+    width: calc(50% - 8px);
+    max-height: none;
+    align-content: flex-start;
+  }
+  .atlas .cv-frame:has(.field-order) .cv-controls {
+    left: 10px;
+    right: auto;
+    display: flex;
+    bottom: 8px;
+  }
+}
+.atlas .cv-info > .close-desk {
+  width: 44px;
+  height: 44px;
+  flex: none;
+}
+/* Five field-size buttons need more vertical space than the upper half. */
+@container (max-height: 600px) {
+  :root[data-density="field"] .cv-frame:has(.field-order) .atlas-floors {
+    flex-direction: row;
+  }
+}
+/* Keep the selected address and exit available while scrolling a long list. */
+@container (min-height: 330px) {
+  .atlas .cv-info:has(.field-order) {
+    scroll-padding-top: 54px;
+    --sheet: white;
+  }
+  :root[data-theme="dark"] .atlas .cv-info:has(.field-order) {
+    --sheet: #202536;
+  }
+  .atlas .cv-info:has(.field-order) > :is(b, .close-desk, .walk-shortcut) {
+    position: sticky;
+    top: 0;
+    z-index: 2;
+    height: 44px;
+    background: var(--sheet);
+    box-shadow: 0 0 0 5px var(--sheet);
+  }
+  .atlas .cv-info:has(.field-order) > b {
+    display: grid;
+    align-content: center;
+  }
+  .atlas .cv-info:has(.field-order) > b > span {
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+  }
+}
+.atlas .cv-info:has(.walk-shortcut) > b {
+  min-width: 0;
+}
+.cv-info .walk-shortcut {
+  max-width: 47%;
+}
+.atlas .cv-info .walk-shortcut button,
+.atlas .atlas-captions button.walk-shortcut {
+  background-color: #08786d;
+  color: white;
+  min-height: 44px;
+  padding: 4px 8px;
+  gap: 4px;
+  font-weight: 600;
+}
+.atlas .atlas-captions button.walk-shortcut {
+  max-width: 100%;
+  display: block;
+  font-size: 13px;
+  border: 0;
+}
+.atlas .walk-shortcut span,
+.atlas .walk-shortcut small {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  line-height: 1.3;
+}
+.atlas .walk-shortcut small {
+  color: inherit;
+  font-weight: 400;
+}
+.atlas .walk-shortcut svg {
+  flex: none;
+}
+@container (max-height: 450px) {
+  .atlas .atlas-next {
+    left: 10px;
+    top: 98px;
+    max-width: calc(100% - 64px);
+  }
+}

@@ -85,8 +85,8 @@ function DaySettings({ scope, detail, day, onMap, booths, layerState }) {
   );
 }
 
-export function MapSettings({ t, day, local, onMap }) {
-  const layerState = useMapLayers();
+export function MapSettings({ t, day, local, onMap, layers }) {
+  const layerState = useMapLayers(layers);
   const detail = c109(t.event);
   const scope = atlasKey(t.event, day, !local, t.id);
   return (

@@ -228,7 +228,7 @@ export function InlineNote({ b, save }) {
 }
 
 // Reuse settlement rules for the short checklist shown at the counter.
-export function BoothOrder({ booth, rows }) {
+export function BoothOrder({ booth, rows, hasChecklist = false }) {
   if (!rows?.length) return null;
   const { products } = settlement(
     { booths: [booth], members: [], items: rows },
@@ -241,6 +241,8 @@ export function BoothOrder({ booth, rows }) {
     0,
   );
   const total = products.reduce((sum, p) => sum + p.total * p.price, 0);
+  // Keep merged quantities and shared limits when requests overlap.
+  const lines = hasChecklist && products.length === rows.length ? [] : products;
   return (
     <section className="booth-order">
       <strong>
@@ -255,7 +257,7 @@ export function BoothOrder({ booth, rows }) {
             : tr("已买齐")}
         </small>
       )}
-      {products.map((p, index) => (
+      {lines.map((p, index) => (
         <div key={index}>
           <span>
             {p.name} {p.bundle}

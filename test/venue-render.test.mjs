@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { existsSync } from "node:fs";
 import test from "node:test";
 import { build } from "vite";
+import { desks } from "../src/venueData.js";
 
 test("typing in the venue search leaves the canvas intact while panning and language changes redraw it", async (t) => {
   const { chromium } = await import("playwright-core").catch(() => ({}));
@@ -50,14 +51,14 @@ test("typing in the venue search leaves the canvas intact while panning and lang
   });
   const browser = await chromium.launch();
   t.after(() => browser.close());
-  const page = await browser.newPage({ locale: "zh-CN" });
+  const page = await browser.newPage({ locale: "zh-CN", hasTouch: true });
   page.setDefaultTimeout(5000);
   const errors = [];
   page.on("pageerror", (error) => errors.push(error.message));
   await page.route("**/*", (r) =>
     r.fulfill({
       contentType: "text/html",
-      body: '<!doctype html><style>.cm-venue{width:800px;height:500px}</style><div id="app" class="canvas"></div>',
+      body: '<!doctype html><style>.cm-venue{width:800px;height:500px;touch-action:none}</style><div id="app" class="canvas"></div>',
     }),
   );
   await page.goto("http://venue.invalid/");
@@ -167,6 +168,28 @@ test("typing in the venue search leaves the canvas intact while panning and lang
     });
   });
 
+  await t.test("keyboard zoom, search and panel dismissal stay on the map", async () => {
+    const map = page.locator(".cm-venue");
+    const initial = await paints();
+    await map.press("=");
+    const zoomed = await paints();
+    assert.ok(zoomed > initial);
+    await map.press("-");
+    assert.ok((await paints()) > zoomed);
+    await map.press("/");
+    assert.ok(await input.evaluate((el) => el === document.activeElement));
+    const prior = await paints();
+    await page.keyboard.press("=");
+    assert.equal(await input.inputValue(), "=");
+    assert.equal(await paints(), prior);
+    await page.locator(".atlas-menu button").first().click();
+    await page.locator(".atlas-panel").waitFor();
+    await page.keyboard.press("Escape");
+    await page.locator(".atlas-panel").waitFor({ state: "hidden" });
+    assert.ok(await map.evaluate((el) => el === document.activeElement));
+    assert.deepEqual(errors, []);
+  });
+
   await t.test("only primary clicks add barriers or place booths", async () => {
     await page.evaluate(() => {
       localStorage["cmcomp.lang"] = "zh-CN";
@@ -195,6 +218,125 @@ test("typing in the venue search leaves the canvas intact while panning and lang
     assert.deepEqual(errors, []);
   });
 
+  await t.test("pinching, cancelling and releasing far away cannot place a booth", async () => {
+    await page.evaluate(() => {
+      window.placements = [];
+      refresh({
+        placing: true,
+        onPlace: (x, y) => window.placements.push([x, y]),
+      });
+    });
+    const map = page.locator(".cm-venue");
+    const { x, y, width, height } = await map.boundingBox();
+    const a = { id: 1, x: x + width / 2 - 40, y: y + height / 2 };
+    const b = { ...a, id: 2, x: a.x + 80 };
+    const client = await page.context().newCDPSession(page);
+    const touch = (type, ...touchPoints) =>
+      client.send("Input.dispatchTouchEvent", { type, touchPoints });
+    const paperWidth = () =>
+      page.locator(".cv-paper").evaluate((el) => parseFloat(el.style.width));
+    const initial = await paperWidth();
+    await touch("touchStart", a);
+    await touch("touchStart", a, b);
+    await touch("touchMove", { ...a, x: a.x - 40 }, { ...b, x: b.x + 40 });
+    await touch("touchEnd");
+    await paints();
+    assert.ok(Math.abs((await paperWidth()) - 2 * initial) < 1);
+    await touch("touchStart", a);
+    await touch("touchCancel");
+
+    // Coalesced input can omit the last move before a release.
+    await page.mouse.move(a.x, a.y);
+    await page.mouse.down();
+    await map.dispatchEvent("pointerup", {
+      pointerId: 1,
+      pointerType: "mouse",
+      clientX: b.x,
+      clientY: b.y,
+    });
+    await page.mouse.up();
+    assert.equal(await page.evaluate(() => window.placements.length), 0);
+    await page.touchscreen.tap(a.x, a.y);
+    assert.equal(await page.evaluate(() => window.placements.length), 1);
+    assert.deepEqual(errors, []);
+  });
+
+  await t.test("dragging from a map pin pans, tapping it opens the booth once", async () => {
+    await page.addStyleTag({
+      content: ".cm-venue{position:relative}.cv-pin{position:absolute}",
+    });
+    await page.evaluate(({ x, y, floor }) => {
+      localStorage["cmcomp.atlas.v3.C109.1.personal"] = JSON.stringify({
+        x, y, floor, k: 8,
+      });
+      window.selections = [];
+      refresh({
+        key: "pin",
+        placing: false,
+        selectedId: "a",
+        onSelect: (id) => window.selections.push(id),
+        booths: [
+          { id: "a", day: 1, hall: "东7", name: "A", space: "A01a", marked: true },
+        ],
+      });
+    }, desks.get("A01"));
+    const pin = page.locator(".cv-pin");
+    const { x, y } = await pin.boundingBox();
+    await page.mouse.move(x + 5, y + 5);
+    await page.mouse.down();
+    await page.mouse.move(x + 45, y + 5);
+    await page.mouse.up();
+    await paints();
+    assert.ok(Math.abs((await pin.boundingBox()).x - x - 40) < 1);
+    assert.deepEqual(await page.evaluate(() => window.selections), []);
+    await pin.tap();
+    assert.deepEqual(await page.evaluate(() => window.selections), ["a"]);
+    await pin.press("Enter");
+    assert.deepEqual(await page.evaluate(() => window.selections), ["a", "a"]);
+    assert.deepEqual(errors, []);
+  });
+
+  await t.test("tiny split desks zoom first and drifting across the divider keeps the initial side", async () => {
+    await page.evaluate(({ x, y, floor }) => {
+      localStorage["cmcomp.atlas.v3.C109.1.personal"] = JSON.stringify({
+        x, y, floor, k: 18,
+      });
+      window.selections = [];
+      refresh({
+        key: "split",
+        placing: false,
+        selectedId: null,
+        onSelect: (id) => window.selections.push(id),
+        onFavorite: (b) => window.selections.push("favorite:" + b.id),
+        booths: ["a", "b"].map((id) => ({
+          id, day: 1, hall: "东7", name: id, space: "A01" + id, marked: true,
+        })),
+      });
+    }, desks.get("A01"));
+    const map = page.locator(".cm-venue");
+    const rect = await map.boundingBox();
+    const x = rect.x + rect.width / 2;
+    const y = rect.y + rect.height / 2;
+    await page.touchscreen.tap(x - 8, y);
+    assert.equal(await page.locator(".cv-info .cv-circle").count(), 2);
+    assert.deepEqual(await page.evaluate(() => window.selections), []);
+    const client = await page.context().newCDPSession(page);
+    const touch = (type, ...touchPoints) =>
+      client.send("Input.dispatchTouchEvent", { type, touchPoints });
+    await touch("touchStart", { x: x - 2, y });
+    await touch("touchMove", { x: x + 2, y });
+    await touch("touchEnd");
+    assert.deepEqual(await page.evaluate(() => window.selections), ["a"]);
+    await touch("touchStart", { x: x + 25, y });
+    await page.waitForTimeout(550);
+    await touch("touchEnd");
+    assert.deepEqual(await page.evaluate(() => window.selections), [
+      "a",
+      "favorite:b",
+    ]);
+    assert.deepEqual(errors, []);
+  });
+
   await t.test("zooming out never magnifies a short fitted map", async () => {
     await page.evaluate(() => {
       localStorage["cmcomp.lang"] = "zh-CN";
@@ -212,8 +354,9 @@ test("typing in the venue search leaves the canvas intact while panning and lang
       page.locator(".atlas-scale").evaluate((el) => el.style.width);
     const fitted = await scale();
     assert.equal(fitted, "26px");
+    const before = await paints();
     await map.dispatchEvent("wheel", { deltaY: 100 });
-    await paints();
+    assert.equal(await paints(), before);
     assert.equal(await scale(), fitted);
     await page.getByTitle("放大").click();
     assert.notEqual(await scale(), fitted);
@@ -221,4 +364,86 @@ test("typing in the venue search leaves the canvas intact while panning and lang
     assert.equal(await scale(), fitted);
     assert.deepEqual(errors, []);
   });
+
+  await t.test(
+    "split desks show imported progress and warn about crowded shopping labels",
+    async () => {
+      await page.evaluate(({ x, y, floor }) => {
+        localStorage["cmcomp.atlas.v3.C109.1.team.crowded"] = JSON.stringify({
+          x,
+          y,
+          floor,
+          k: 65,
+        });
+        localStorage["cmcomp.layers.v2"] = JSON.stringify({
+          preset: "custom",
+          layers: { purchases: true, progress: true },
+        });
+        const booth = { day: 1, hall: "东7", catalog: true };
+        refresh({
+          key: "crowded",
+          team: true,
+          scope: "crowded",
+          booths: [
+            { ...booth, id: "a", name: "A", space: "A01a", progress: "queued" },
+            {
+              ...booth,
+              id: "b",
+              name: "B",
+              space: "A01b",
+              progress: "pending",
+            },
+          ],
+          purchases: Array.from({ length: 60 }, (_, n) => ({
+            boothId: "a",
+            name: "Item " + n,
+            quantity: 1,
+          })),
+        });
+      }, desks.get("A01"));
+      const warning = page.locator('.atlas-captions [role="status"]');
+      await warning.waitFor();
+      assert.match(await warning.innerText(), /^1 .*标注/);
+      assert.equal(
+        await page.locator('[data-side="a"] [data-progress="queued"]').count(),
+        1,
+      );
+      assert.equal(
+        await page.locator('[data-side="b"] [data-progress]').count(),
+        0,
+      );
+      await page.evaluate(() => {
+        const booth = { day: 1, hall: "东7", hasItems: true };
+        refresh({
+          purchases: [],
+          booths: [
+            {
+              ...booth,
+              id: "a",
+              space: "A01a",
+              progress: "pending",
+              remaining: 0,
+            },
+            {
+              ...booth,
+              id: "b",
+              space: "A01b",
+              progress: "bought",
+              remaining: 1,
+            },
+          ],
+        });
+      });
+      await warning.waitFor({ state: "detached" });
+      assert.equal(
+        await page.locator('[data-side="a"] [data-progress="bought"]').count(),
+        1,
+      );
+      assert.equal(
+        await page.locator('[data-side="b"] [data-progress="pending"]').count(),
+        1,
+      );
+      assert.deepEqual(errors, []);
+    },
+  );
 });
