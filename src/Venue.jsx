@@ -460,6 +460,7 @@ function Atlas({
   onInspect,
   socialCard,
   updatingId,
+  socialTimeoutId,
   renderFieldActions,
   onAdd,
   onFavorite,
@@ -1395,6 +1396,8 @@ function Atlas({
           <LayerPanel
             {...layerState}
             showRadius={detail && floor === 1}
+            detail={detail}
+            hasRoute={pointsById.has(settings.start) && pointsById.has(settings.end)}
             close={() => show("")}
           >
             {cutState && cutState !== "loading" && (
@@ -1649,6 +1652,7 @@ function Atlas({
                   </button>
                 )}
                 {updatingId === b.id && <small role="status">{tr("正在更新")}</small>}
+                {socialTimeoutId === b.id && <small role="status">{tr("查找超时，请在摊位详情刷新链接。")}</small>}
                 <SocialLinks b={socialCard ? socialCard(b) : b} includeMenu includeCircle />
                 {renderFieldActions?.(b)}
               </div>

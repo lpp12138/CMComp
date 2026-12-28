@@ -1,3 +1,4 @@
+import { socialTimeout } from "./socialTimeout.js";
 // Only fetch the numeric Pixiv author chosen from a verified circle profile.
 // Keep arbitrary URLs, credentials, free text and other fields out of this API.
 const maxBytes = 512 * 1024;
@@ -85,9 +86,15 @@ function profileLinks(body) {
   return { links };
 }
 
-export async function publicProfile({ pixivId }, signal, fetchImpl = fetch) {
+export async function publicProfile(
+  { pixivId, timeoutSeconds },
+  signal,
+  fetchImpl = fetch,
+) {
   const id = authorId(pixivId);
-  const timeout = AbortSignal.timeout(8000);
+  const timeout = AbortSignal.timeout(
+    (socialTimeout(timeoutSeconds) || 8) * 1000,
+  );
   const abort = signal ? AbortSignal.any([signal, timeout]) : timeout;
   abort.throwIfAborted();
   const response = await fetchImpl(

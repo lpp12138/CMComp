@@ -53,6 +53,16 @@ test("unified settings persist choices and isolate the settings day from the act
   await page.goto(origin + "/?event=C110");
   await settings.click();
   await page.locator("#panel-model .memory-settings").waitFor();
+  await tab("search");
+  const scanTimeout = page.locator("#panel-search").getByLabel("本批品书查找超时");
+  await scanTimeout.selectOption("120");
+  await page.getByRole("button", { name: "从社交媒体寻找品书" }).click();
+  const inDialog = page.locator("dialog[open]").getByLabel("本批品书查找超时");
+  await inDialog.waitFor();
+  assert.equal(await inDialog.inputValue(), "120");
+  await inDialog.selectOption("60");
+  await close();
+  assert.equal(await scanTimeout.inputValue(), "60");
   await tab("catalog");
   await page.getByLabel("品书浏览方式").selectOption("continuous");
   await page.getByLabel("地图摊位列表").selectOption("hide");
@@ -92,6 +102,7 @@ test("unified settings persist choices and isolate the settings day from the act
   assert.equal(await reset.count(), 0);
   await close();
   await tab("connections");
+  await page.getByText(/仅 C109 的 Circle.ms 社团支持查找链接/).waitFor();
   for (const name of ["Circle.ms", "我的队伍"]) {
     await page
       .locator("#panel-connections")

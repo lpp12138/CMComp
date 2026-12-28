@@ -1,4 +1,5 @@
 import { tr } from "./i18n.js";
+import { directoryPaging } from "./BrowsingSettings.jsx";
 import { eventKey, activeEvent, dayNumbers } from "./events.js";
 import React, { useState, useRef, useEffect } from "react";
 import { Search } from "lucide-react";
@@ -922,6 +923,12 @@ export function useEndScroll(more, busy, next, scope) {
     wake = useRef(null);
   opts.current = { more, busy, next };
   useEffect(() => {
+    // Both directories retain their explicit Load more buttons.
+    try {
+      if (directoryPaging() === "manual") return;
+    } catch {
+      // Keep the default scroll behavior when storage is unavailable.
+    }
     let previous = window.scrollY,
       previousAt = performance.now(),
       touch = 0,

@@ -38,7 +38,8 @@ import { CircleRefresh } from "./Buyer.jsx";
 import { SocialLinks } from "./MenuReader.jsx";
 import { DirectoryNeighbors } from "./DirectoryNeighbors.jsx";
 import { personalProfiles, resolveTeamProfile, withPersonalLinks } from "./teamSocial.js";
-import { crossSocial } from "./crossSocial.js";
+import { SocialLookupSettings, useSocialLookup } from "./SocialLookupSettings.jsx";
+import { crossSocial, timedSocialRequest } from "./crossSocial.js";
 import { useFavoriteSync } from "./useFavoriteSync.js";
 import { useTeamList } from "./useTeamList.js";
 import {
@@ -1216,6 +1217,7 @@ function App() {
     () => mapRows?.map(enrichBooth),
     [mapRows, entries, isLocal, sharingList.sharedBooths, seen],
   );
+  const socialLookup = useSocialLookup();
   const canInspect = catalogAvailable && c109(t.event);
   const socialCard = React.useCallback(
     (booth) => isLocal || !c109(t.event)
@@ -1228,6 +1230,7 @@ function App() {
   const [socialRefresh, setSocialRefresh] = useState(0);
   const lastRefresh = useRef(0);
   const readSocial = React.useCallback(async (booth, signal, force) => {
+    const request = timedSocialRequest(agentRequest, socialLookup.seconds);
     const failed = (stage) => {
       if (!signal.aborted) setSocialFailure({ id: booth.id, stage });
     };
@@ -1243,7 +1246,7 @@ function App() {
       if (!isLocal) {
         start();
         target = await resolveTeamProfile({
-          booth, signal, refresh, profileFor: profiles.current,
+          booth, signal, request, refresh, profileFor: profiles.current,
         });
         if (!target) return failed();
       }
@@ -1252,17 +1255,18 @@ function App() {
         signal,
         force,
         onUnavailable: failed,
+        request,
         enrich: crossSocial,
         onDirect: refresh,
         onStart: start,
       });
       if (changed) await refresh();
-    } catch {
-      failed();
+    } catch (error) {
+      failed(error?.name === "TimeoutError" ? "timeout" : undefined);
     } finally {
       setUpdating((current) => current?.signal === signal ? null : current);
     }
-  }, [isLocal]);
+  }, [isLocal, socialLookup.seconds]);
   const socialRead = useRef(null);
   const inspectSocial = React.useCallback(
     async (booth, owner, force = false) => {
@@ -1321,7 +1325,7 @@ function App() {
       document.removeEventListener("visibilitychange", start);
       const force = lastRefresh.current !== socialRefresh;
       lastRefresh.current = socialRefresh;
-      inspectSocial(b, ctrl.signal, force);
+      if (force || socialLookup.auto) inspectSocial(b, ctrl.signal, force);
     };
     if (document.hidden) document.addEventListener("visibilitychange", start);
     else start();
@@ -1331,7 +1335,7 @@ function App() {
     };
   }, [
     canInspect, isLocal, modal, !isLocal && b?.name, !isLocal && b?.circleUrl,
-    b?.id, b?.webId, b?.space, b?.day, b?.corporate, inspectSocial, socialRefresh,
+    b?.id, b?.webId, b?.space, b?.day, b?.corporate, inspectSocial, socialRefresh, socialLookup.auto,
   ]);
   const groups = React.useMemo(
     () =>
@@ -2233,6 +2237,9 @@ function App() {
         {!modal && refreshWarning}
         {page === 4 ? (
           <LocalSettings
+            socialSettings={
+              <SocialLookupSettings prefs={socialLookup} available={canInspect} event={t.event} />
+            }
             extensionStatus={extensionStatus}
             updates={updates}
             checkingTransport={checkingTransport}
@@ -2695,7 +2702,8 @@ function App() {
                         onSelect={active}
                         updatingId={updating?.id}
                         socialCard={socialCard}
-                        onInspect={canInspect && !modal ? inspectSocial : null}
+                        onInspect={canInspect && socialLookup.auto && !modal ? inspectSocial : null}
+                        socialTimeoutId={socialFailure?.stage === "timeout" ? socialFailure.id : null}
                         renderFieldActions={fieldActions}
                         placing={placing}
                         onPlace={(x, y) => {
@@ -3715,9 +3723,11 @@ function App() {
                 </SocialLinks>
                 {canInspect && socialFailure?.id === b.id && (
                   <small role="status">
-                    {socialFailure.stage === "cross"
-                      ? tr("官网链接已保留，跨平台补全暂不可用")
-                      : tr("未能核对官网链接，请重试")}
+                    {socialFailure.stage === "timeout"
+                      ? tr("社交链接查找超时。可点「刷新链接」重试，或在本地设置 → 服务连接调整超时。")
+                      : socialFailure.stage === "cross"
+                        ? tr("官网链接已保留，跨平台补全暂不可用")
+                        : tr("未能核对官网链接，请重试")}
                   </small>
                 )}
                 {progressControl(b)}

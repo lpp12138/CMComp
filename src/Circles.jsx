@@ -748,22 +748,24 @@ function Directory({
         <div className="wc-view">
           <CatalogViewControls view={view} compact />
         </div>
-        <DirectoryBookmarks
-          key={bookKey}
-          storageKey={bookKey}
-          legacyKey={legacyKey}
-          day={listDay}
-          root={root}
-          positionRef={positionRef}
-          inset={directoryInset}
-          context={positionKey}
-          rows={shown}
-          view={size + prCount}
-          capture={capture}
-          jump={jumpTo}
-          jumping={!!jump}
-          disabled={!shown.length || !!jump}
-        />
+        {view.bookmarks !== "hide" && (
+          <DirectoryBookmarks
+            key={bookKey}
+            storageKey={bookKey}
+            legacyKey={legacyKey}
+            day={listDay}
+            root={root}
+            positionRef={positionRef}
+            inset={directoryInset}
+            context={positionKey}
+            rows={shown}
+            view={size + prCount}
+            capture={capture}
+            jump={jumpTo}
+            jumping={!!jump}
+            disabled={!shown.length || !!jump}
+          />
+        )}
       </div>
       {missing && (
         <div className="db-toast" role="status">

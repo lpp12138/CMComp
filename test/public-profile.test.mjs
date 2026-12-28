@@ -194,3 +194,37 @@ test("cancellation stops a profile lookup before or during the request", async (
     { name: "AbortError" },
   );
 });
+
+test("gateway accepts bounded profile timeouts only and preserves the old default", async (t) => {
+  const { createGateway } = await import("../agent/gateway.mjs");
+  const { EventEmitter } = await import("node:events");
+  const api = createGateway();
+  t.after(() => api.close());
+  const durations = [];
+  t.mock.method(AbortSignal, "timeout", (ms) => {
+    durations.push(ms);
+    return new AbortController().signal;
+  });
+  t.mock.method(globalThis, "fetch", async (url) => {
+    assert.equal(url, "https://www.pixiv.net/ajax/user/251023?full=1");
+    return result({ social: { twitter } });
+  });
+  const call = (extra) =>
+    api.handle(
+      {
+        method: "POST",
+        socket: { remoteAddress: "127.0.0.1" },
+        headers: { host: "127.0.0.1:4317", "content-type": "application/json" },
+      },
+      new EventEmitter(),
+      "/api/agent/public-profile",
+      (code) => code,
+      async () => ({ pixivId, ...extra }),
+    );
+  assert.equal(await call({}), 200);
+  assert.equal(await call({ timeoutSeconds: 30 }), 200);
+  for (const timeoutSeconds of [-1, 0, 99999, "30", null])
+    assert.equal(await call({ timeoutSeconds }), 400);
+  assert.equal(await call({ url: "https://example.org" }), 400);
+  assert.deepEqual(durations, [8000, 30000]);
+});

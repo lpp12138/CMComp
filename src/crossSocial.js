@@ -72,16 +72,21 @@ export async function crossSocial({ links, current, request, signal, force }) {
     const [handle] = directX.keys();
     if (knownX.size !== 1 || !knownX.has(handle)) return found;
     if (!force && Date.now() < retryXAt) return found;
-    const timeout = AbortSignal.timeout(8000);
-    const limit = signal ? AbortSignal.any([signal, timeout]) : timeout;
     let data;
     try {
-      data = await request("profile-links", { handle }, limit);
+      data = await request(
+        "profile-links",
+        { handle },
+        signal ?? AbortSignal.timeout(8000),
+      );
       if (data.stage === "login") throw Error("x-login");
       retryXAt = 0;
     } catch (error) {
       signal?.throwIfAborted();
-      if (timeout.aborted || /blocked|login|rate.limit/i.test(error.message))
+      if (
+        error.name === "TimeoutError" ||
+        /blocked|login|rate.limit/i.test(error.message)
+      )
         retryXAt = Date.now() + 60000;
       throw error;
     }
@@ -94,4 +99,36 @@ export async function crossSocial({ links, current, request, signal, force }) {
       found.push("https://www.pixiv.net/users/" + [...profiles][0]);
   }
   return found;
+}
+
+// Some native bridges acknowledge cancellation only after draining their
+// queue. Let the UI retry immediately and ignore a late response.
+export function timedSocialRequest(request, seconds) {
+  return async (route, body, signal) => {
+    signal.throwIfAborted();
+    // Keep the catalog connector's own limits unless the user overrides them.
+    const wait = seconds || (route === "webcatalog" ? 0 : 8);
+    if (!wait) return request(route, body, signal);
+    const timer = new AbortController();
+    const deadline = setTimeout(
+      () => timer.abort(new DOMException("Timeout", "TimeoutError")),
+      wait * 1000,
+    );
+    const limit = AbortSignal.any([signal, timer.signal]);
+    let stop;
+    const cancelled = new Promise((_, reject) => {
+      stop = () => reject(limit.reason);
+      limit.addEventListener("abort", stop, { once: true });
+    });
+    try {
+      const data =
+        seconds && route === "public-profile"
+          ? { ...body, timeoutSeconds: seconds }
+          : body;
+      return await Promise.race([cancelled, request(route, data, limit)]);
+    } finally {
+      clearTimeout(deadline);
+      limit.removeEventListener("abort", stop);
+    }
+  };
 }

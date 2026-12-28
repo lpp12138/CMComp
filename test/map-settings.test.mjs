@@ -22,12 +22,13 @@ test("settings & venue share map layers and preserve routes per day, event and t
     const key = atlasKey("C109", 1) + ".walk";
     localStorage[key] = JSON.stringify({mode:"accessible",start:"main",end:"east",via:["gate"],avoid:["w12"]});
     window.route = () => JSON.parse(localStorage[key]);
+    const booths=[{id:"circle",day:1,name:"Sample Circle",hall:"东7",space:"K36a"}];
     window.openSettings = (day=1, id=null, event="C109") => flushSync(() =>
       root.render(React.createElement(MapSettings, {
-        t:{id, event}, day, local:!id, onMap:() => window.opened = day,
+        t:{id, event, booths}, day, local:!id, onMap:() => window.opened = day,
       })));
     window.showMap = () => flushSync(() =>
-      root.render(React.createElement(Venue,{event:"C109",day:1,booths:[],purchases:[]})));
+      root.render(React.createElement(Venue,{event:"C109",day:1,booths,purchases:[]})));
     openSettings();
   `;
   const { output } = await build({
@@ -70,6 +71,13 @@ test("settings & venue share map layers and preserve routes per day, event and t
   const radius = page.locator(".map-density select");
   const baseMap = page.getByText("本地底图");
   assert.ok(await accessible.isChecked());
+  const end = page.getByRole("searchbox", { name: "终点" });
+  const start = page.getByRole("searchbox", { name: "起点" });
+  await page.getByText(/放大地图可查看摊位缩略图/).waitFor();
+  await page.getByLabel("企业摊", { exact: true }).uncheck();
+  await page.getByText(/请同时开启「企业摊」/).waitFor();
+  await page.getByLabel("步行路线", { exact: true }).check();
+  await page.getByText(/请先在地图「路线」/).waitFor();
   await baseMap.click();
   assert.equal(await page.evaluate(() => window.opened), 1);
   await mode.selectOption("priority");
@@ -87,6 +95,8 @@ test("settings & venue share map layers and preserve routes per day, event and t
   for (const args of [[2], [1, "team"], [1, null, "C110"]]) {
     await page.evaluate((args) => openSettings(...args), args);
     assert.equal(await mode.inputValue(), "short");
+    assert.equal(await end.inputValue(), "");
+    if (args[2]) await page.getByText(/仅有场馆示意图/).waitFor();
     assert.ok(!(await accessible.isChecked()));
     assert.equal(await baseMap.count(), args[1] ? 0 : 1);
     await mode.selectOption("manual");
@@ -97,12 +107,38 @@ test("settings & venue share map layers and preserve routes per day, event and t
   assert.deepEqual(route.via, ["gate"]);
   assert.deepEqual(route.avoid, ["w12"]);
   assert.equal(route.end, "east");
+  await page.evaluate(() => openSettings());
+  await end.fill("sample");
+  await end.press("Enter");
+  assert.equal((await page.evaluate(() => window.route())).end, "b:circle");
+  assert.ok(
+    await end.inputValue().then((value) => value.includes("Sample Circle")),
+  );
+  await end.fill("a12");
+  await end.press("Enter");
+  assert.equal((await page.evaluate(() => window.route())).end, "t:a12");
+  await end.fill("Ａ１２");
+  await end.press("Enter");
+  assert.equal((await page.evaluate(() => window.route())).end, "t:A12");
+  await page.getByTitle("交换起终点").click();
+  assert.match(await start.inputValue(), /东7 A12/);
+  assert.match(await end.inputValue(), /入口大厅/);
+  assert.deepEqual((await page.evaluate(() => window.route())).avoid, ["w12"]);
   await page.setViewportSize({ width: 900, height: 650 });
   await page.addStyleTag({
     content: ".cv-frame,.cm-venue{position:relative;width:900px;height:550px}",
   });
   await page.evaluate(() => showMap());
   await page.locator(".atlas-menu button").first().press("Enter");
+  assert.match(await start.inputValue(), /东7 A12/);
+  assert.match(await end.inputValue(), /入口大厅/);
+  await page.getByRole("button", { name: "在地图查看" }).waitFor();
+  await start.fill("K36a");
+  await start.press("Enter");
+  assert.equal((await page.evaluate(() => window.route())).start, "b:circle");
+  await start.fill("K35a");
+  await start.press("Enter");
+  assert.equal((await page.evaluate(() => window.route())).start, "t:K35");
   assert.equal(await mode.inputValue(), "priority");
   assert.ok(await accessible.isChecked());
   await page.locator(".atlas-menu button").last().press("Enter");
@@ -116,6 +152,7 @@ test("settings & venue share map layers and preserve routes per day, event and t
   );
   await radius.selectOption("1");
   await page.evaluate(() => openSettings());
+  assert.match(await start.inputValue(), /东7 K35/);
   assert.equal(await radius.inputValue(), "1");
   await page.evaluate(() => {
     Storage.prototype.setItem = () => {

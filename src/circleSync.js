@@ -264,10 +264,10 @@ export async function fetchBoothSocial({
         "C109",
       );
       return saved.changed || changed;
-    } catch {
+    } catch (error) {
       signal?.throwIfAborted();
       crossUnavailable = true;
-      onUnavailable?.("cross");
+      onUnavailable?.(error?.name === "TimeoutError" ? "timeout" : "cross");
       return changed;
     }
   }

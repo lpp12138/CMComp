@@ -2,6 +2,9 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 import React from "react";
+import { profile } from "../src/browserScan.js";
+import { sharedAccounts, identity } from "../src/mcpScan.js";
+import { menuFinding } from "../src/menuFinding.js";
 import { transformWithOxc } from "vite";
 import { menuPatch, samePost } from "../src/menuDecision.js";
 import { menuScope } from "../src/menuSearch.js";
@@ -11,7 +14,9 @@ const source = readFileSync(
   "utf8",
 );
 const { code } = await transformWithOxc(
-  source.slice(source.indexOf("const labels")).replace("export default ", ""),
+  source
+    .slice(source.indexOf("function sharedPost"))
+    .replace("export default ", ""),
   "MenusScan.jsx",
   { jsx: { runtime: "classic" } },
 );
@@ -32,7 +37,17 @@ function fixture() {
   }
   const noop = () => null;
   const bindings = {
-    React,
+    MenuScanTimeout: () => null,
+    useMenuScanTimeout: () => ({seconds: 0}),
+    React: {
+      ...React,
+      useLayoutEffect: (effect) => effect(),
+      useMemo: (compute) => compute(),
+    },
+    sharedAccounts,
+    identity,
+    profile,
+    menuFinding,
     useState,
     useRef: (current) => useState({ current })[0],
     useEffect: noop,
@@ -86,9 +101,14 @@ function fixture() {
       .find(
         ({ type, props }) =>
           type === "button" &&
-          [props.title, ...React.Children.toArray(props.children)].includes(
-            label,
-          ),
+          [
+            props.title,
+            ...React.Children.toArray(props.children).flatMap((el) =>
+              el.type === React.Fragment
+                ? React.Children.toArray(el.props.children)
+                : el,
+            ),
+          ].includes(label),
       )
       .props.onClick();
   return { render, click, writes };
@@ -122,6 +142,8 @@ test("multi-image previews explain the default and keep single saves in sync", a
   );
   await click("选择配图 2");
   await click("关联原帖");
+  assert.equal(writes.length, 0);
+  await click("确认修改");
   assert.deepEqual(
     writes[0].map((p) => p.imageUrl),
     ["a-menu"],

@@ -1,3 +1,5 @@
+import { MenuScanSettings } from "./MenuScanTimeout.jsx";
+import { MenuReaderSettings } from "./MenuReaderSettings.jsx";
 import { currentTag, releaseNumber, releasePage } from "./release.js";
 import { OfflinePack } from "./OfflinePack.jsx";
 import { CacheSettings } from "./CacheSettings.jsx";
@@ -145,6 +147,7 @@ function newKey() {
 export function LocalSettings({
   memorySettings,
   accountSettings,
+  socialSettings,
   catalogSettings,
   tripSettings,
   extensionStatus,
@@ -686,6 +689,7 @@ export function LocalSettings({
                   <ChevronRight />
                 </button>
               )}
+              {onScan && section === "search" && <MenuScanSettings />}
               {onScan && (
                 <button disabled={saving} onClick={() => store(onScan)}>
                   <Sparkles size={16} />
@@ -711,6 +715,7 @@ export function LocalSettings({
                 <RefreshCw />
                 社交媒体
               </h3>
+              {socialSettings}
               {!mobile && (
                 <>
                   <small>
@@ -886,6 +891,7 @@ export function LocalSettings({
             hidden={section !== "catalog"}
           >
             {section === "catalog" && catalogSettings}
+            {section === "catalog" && <MenuReaderSettings />}
           </div>
           <div
             role="tabpanel"
