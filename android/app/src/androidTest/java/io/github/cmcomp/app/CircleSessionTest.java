@@ -69,6 +69,30 @@ public class CircleSessionTest {
     }
 
     @Test
+    @SdkSuppress(minSdkVersion = 30)
+    public void activityReservesKeyboardHeightOnlyOnce() {
+        try (ActivityScenario<MainActivity> scenario = ActivityScenario.launch(MainActivity.class)) {
+            scenario.onActivity(activity -> {
+                View decor = activity.getWindow().getDecorView();
+                View content = activity.findViewById(android.R.id.content);
+                WindowInsetsCompat bars = new WindowInsetsCompat.Builder()
+                    .setInsets(WindowInsetsCompat.Type.systemBars(), Insets.of(0, 20, 0, 40))
+                    .build();
+                WindowInsetsCompat keyboard = new WindowInsetsCompat.Builder(bars)
+                    .setInsets(WindowInsetsCompat.Type.ime(), Insets.of(0, 0, 0, 280))
+                    .setVisible(WindowInsetsCompat.Type.ime(), true)
+                    .build();
+                // Capacitor SystemBars and BrowserInsets must not both pad the WebView.
+                ViewCompat.dispatchApplyWindowInsets(decor, keyboard);
+                assertEquals(280, decor.getPaddingBottom() + content.getPaddingBottom());
+                ViewCompat.dispatchApplyWindowInsets(decor, bars);
+                assertEquals(40, decor.getPaddingBottom() + content.getPaddingBottom());
+                assertEquals(20, decor.getPaddingTop() + content.getPaddingTop());
+            });
+        }
+    }
+
+    @Test
     public void activityRegistersNativeCatalog() {
         try (ActivityScenario<MainActivity> scenario = ActivityScenario.launch(MainActivity.class)) {
             scenario.onActivity(activity -> {
