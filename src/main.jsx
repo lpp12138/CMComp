@@ -3236,10 +3236,11 @@ function App() {
                 booths={[b]}
                 event={t.event}
                 scan={scan}
-                apply={async (rows) => {
+                roster={ctx.t.booths}
+                apply={async (rows, menuGuard) => {
                   lock(true);
                   try {
-                    return await applyMenus(rows, ctx);
+                    return await applyMenus(rows, { ...ctx, menuGuard });
                   } finally {
                     lock(false);
                   }
@@ -3255,10 +3256,11 @@ function App() {
                 booths={page === 3 ? circles : page === 4 ? t.booths : list}
                 event={t.event}
                 scan={scan}
-                apply={async (rows) => {
+                roster={ctx.t.booths}
+                apply={async (rows, menuGuard) => {
                   lock(true);
                   try {
-                    return await applyMenus(rows, ctx);
+                    return await applyMenus(rows, { ...ctx, menuGuard });
                   } finally {
                     lock(false);
                   }

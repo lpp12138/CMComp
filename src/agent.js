@@ -263,11 +263,17 @@ function brief({
     reasons,
   };
 }
-export async function applyMenus(rows, { api, viewGit, load, t }, signal) {
+export async function applyMenus(
+  rows,
+  { api, viewGit, load, t, menuGuard },
+  signal,
+) {
   if (!rows.length) return 0;
   if (viewGit) throw Error("合并地图只读，请返回个人版");
   const current = await api("team");
   if (current.id !== t.id) throw Error("当前清单已切换");
+  const allowed = menuGuard?.(current.booths);
+  let stale = false;
   const beforeById = rosterLookup(t.booths, rows.length);
   const currentById = rosterLookup(current.booths, rows.length);
   let count = 0,
@@ -312,12 +318,16 @@ export async function applyMenus(rows, { api, viewGit, load, t }, signal) {
       )
         patch.imageUrl = row.imageUrl;
       if (!Object.keys(patch).length) continue;
+      if (allowed && !allowed(row, b)) {
+        stale = true;
+        continue;
+      }
       await api("booths/" + b.id, "PATCH", patch);
       if (patch.imageUrl) void cacheMenuImage(patch.imageUrl);
       count++;
     }
   } finally {
-    if (count) await load();
+    if (count || stale) await load();
   }
   return count;
 }

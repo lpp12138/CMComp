@@ -95,40 +95,47 @@ test("mobile AI menu search previews verified posts and fills without repeating 
   });
   await page.goto(base);
   await page.locator(".cv-find").waitFor();
-  await page.evaluate(
-    () =>
-      new Promise((resolve, reject) => {
-        const request = indexedDB.open("cmcomp-personal", 1);
-        request.onsuccess = () => {
-          const tx = request.result.transaction("workspace", "readwrite");
-          tx.objectStore("workspace").put(
-            {
-              event: "C109",
-              items: [],
-              maps: {},
-              booths: ["a", "b"].map((side) => ({
-                id: side,
-                name: "Circle " + side,
-                space: "ケ54" + side,
-                hall: "东1",
-                day: 1,
-                marked: true,
-                socialUrl: "https://x.com/circle_" + side,
-                socialUrls: [
-                  "https://very-long-profile-host.example.org/" + side,
-                ],
-                menuUrl: "",
-                imageUrl: "",
-              })),
-            },
-            "C109",
-          );
-          tx.oncomplete = () => resolve();
-          tx.onabort = () => reject(tx.error);
-        };
-        request.onerror = () => reject(request.error);
-      }),
-  );
+  const seed = (shared, alias = false) =>
+    page.evaluate(
+      ({ shared, alias }) =>
+        new Promise((resolve, reject) => {
+          const request = indexedDB.open("cmcomp-personal", 1);
+          request.onsuccess = () => {
+            const tx = request.result.transaction("workspace", "readwrite");
+            tx.objectStore("workspace").put(
+              {
+                event: "C109",
+                items: [],
+                maps: {},
+                booths: ["a", "b"].map((side) => ({
+                  id: side,
+                  name: "Circle " + side,
+                  space: "ケ54" + side,
+                  hall: "东1",
+                  day: (shared || alias) && side === "b" ? 2 : 1,
+                  marked: true,
+                  socialUrl:
+                    shared && side === "b"
+                      ? "https://twitter.com/CIRCLE_A"
+                      : "https://x.com/circle_" + side,
+                  socialUrls: [
+                    "https://very-long-profile-host.example.org/" + side,
+                  ],
+                  menuUrl:
+                    alias && side === "a" ? "https://x.com/i/status/120" : "",
+                  imageUrl: "",
+                })),
+              },
+              "C109",
+            );
+            tx.oncomplete = () => resolve();
+            tx.onabort = () => reject(tx.error);
+          };
+          request.onerror = () => reject(request.error);
+        }),
+      { shared, alias },
+    );
+  await seed(false);
   await page.reload();
   const button = (name) =>
     page.getByRole("button", { name, exact: true }).first();
@@ -151,6 +158,8 @@ test("mobile AI menu search previews verified posts and fills without repeating 
     "C108 お品書き",
   ]);
   const firstCandidate = dialog.locator(".ms-post").first();
+  // An aborted image clears the selection and invalidates prior confirmation.
+  await firstCandidate.getByText(/配图加载失败/).waitFor();
   await firstCandidate.getByRole("button", { name: /关联原帖/ }).click();
   await firstCandidate.getByRole("button", { name: "确认修改" }).waitFor();
   assert.match(await firstCandidate.locator("strong").innerText(), /Circle b · D1 东1 ケ54b/);
@@ -375,5 +384,69 @@ test("mobile AI menu search previews verified posts and fills without repeating 
       .count(),
     1,
   );
+  const savedImages = () =>
+    page.evaluate(
+      () =>
+        new Promise((resolve, reject) => {
+          const request = indexedDB.open("cmcomp-personal", 1);
+          request.onsuccess = () => {
+            const tx = request.result.transaction("workspace");
+            const read = tx.objectStore("workspace").get("C109");
+            tx.oncomplete = () => resolve(read.result.booths.map((b) => b.imageUrl));
+            tx.onabort = () => reject(tx.error);
+          };
+          request.onerror = () => reject(request.error);
+        }),
+    );
+  // Only day one is visible, but day two owns the same account.
+  await page.evaluate(() => delete sessionStorage.testX);
+  await seed(true);
+  await page.route("**/api/agent/chat", (r) =>
+    r.fulfill({ json: { text: "[1]" } }),
+  );
+  await page.route("**/api/agent/menus", (r) =>
+    r.fulfill({
+      json: [
+        {
+          handle: "circle_a",
+          menuUrl: "https://x.com/circle_a/status/120",
+          text: "C109 お品書き",
+          images: ["https://pbs.twimg.com/media/fixturea.jpg"],
+          verified: true,
+        },
+      ],
+    }),
+  );
+  await page.reload();
+  await button("品书库").click();
+  await button("从社交媒体寻找品书").click();
+  assert.match(
+    await dialog.locator(".ms-scope strong").innerText(),
+    /1 个摊位/,
+  );
+  await button("寻找并补齐品书").click();
+  await dialog.getByText(/已更新|没有可自动补齐/).waitFor();
+  assert.doesNotMatch(await dialog.innerText(), /已更新/);
+  assert.deepEqual(await savedImages(), ["", ""]);
+  await dialog.getByRole("button", { name: /需核对.*1/ }).click();
+  await dialog.getByText("同一账号关联多个摊位").waitFor();
+  await dialog.getByRole("button", { name: /关联原帖/ }).click();
+  await dialog.getByRole("button", { name: "确认修改" }).click();
+  await dialog.getByText(/已更新 1/).waitFor();
+  assert.deepEqual(await savedImages(), ["https://pbs.twimg.com/media/fixturea.jpg", ""]);
+  // Another client adds a second owner after preview. The stored URL
+  // has no handle, so the write check must use the original candidate.
+  await seed(false, true);
+  await page.reload();
+  await button("品书库").click();
+  await button("从社交媒体寻找品书").click();
+  await button("仅预览").click();
+  await fill.waitFor();
+  await seed(true, true);
+  await fill.click();
+  await dialog.getByText("未发生更改").waitFor();
+  await dialog.getByText("同一账号关联多个摊位").waitFor();
+  assert.equal(await fill.count(), 0);
+  assert.deepEqual(await savedImages(), ["", ""]);
   assert.deepEqual(errors, []);
 });

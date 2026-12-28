@@ -1,5 +1,5 @@
 import { menuFinding } from "./menuFinding.js";
-import { sharedAccounts } from "./mcpScan.js";
+import { identity, sharedAccounts } from "./mcpScan.js";
 import { profile } from "./browserScan.js";
 import { menuScope } from "./menuSearch.js";
 import { usePreview } from "./ImagePreview.jsx";
@@ -11,6 +11,18 @@ import { XConnection } from "./XConnection.jsx";
 import React, { useState, useRef, useEffect } from "react";
 import { ExternalLink, Sparkles, Settings2 } from "lucide-react";
 import "./scan.css";
+
+// An existing /i/status link can hide the handle of the matched post.
+function sharedPost(item, candidates, shared) {
+  return (
+    shared.has(profile(item.menuUrl)?.join("/")) ||
+    candidates?.some(
+      (p) =>
+        samePost(p.menuUrl, item.menuUrl) &&
+        shared.has(profile(p.menuUrl)?.join("/")),
+    )
+  );
+}
 
 const labels = {
   incomplete: "搜索未完成",
@@ -210,13 +222,16 @@ function Candidate({
         onClick={() => {
           if (needsConfirmation && checking !== choice) return check(choice);
           check("");
-          save([
-            {
-              id: b.id,
-              menuUrl: post.menuUrl,
-              ...(!keep && image ? { imageUrl: image } : {}),
-            },
-          ]);
+          save(
+            [
+              {
+                id: b.id,
+                menuUrl: post.menuUrl,
+                ...(!keep && image ? { imageUrl: image } : {}),
+              },
+            ],
+            { confirmed: shared && checking === choice },
+          );
         }}
       >
         {needsConfirmation && checking === choice ? (
@@ -236,6 +251,7 @@ export default function MenusScan({
   provider,
   model,
   booths,
+  roster = booths,
   event,
   scan,
   apply,
@@ -264,16 +280,21 @@ export default function MenusScan({
   const counts = {};
   for (const row of rows) counts[row.status] = (counts[row.status] || 0) + 1;
   const busy = !!phase;
+  const latestRoster = useRef(roster);
+  React.useLayoutEffect(() => {
+    latestRoster.current = roster;
+  }, [roster]);
+  const candidatesById = new Map(rows.map((r) => [r.id, r.candidates]));
   const shared = React.useMemo(
-    () => (rows.length ? sharedAccounts(booths) : undefined),
-    [rows, booths],
+    () => (rows.length ? sharedAccounts(roster) : new Set()),
+    [rows, roster],
   );
   const actionable = pending.filter((item) => {
     const b = byId.get(item.id);
     return (
       b &&
       !b.imageUrl &&
-      !shared?.has(profile(item.menuUrl)?.join("/")) &&
+      !sharedPost(item, candidatesById.get(item.id), shared) &&
       (!b.menuUrl || (item.imageUrl && samePost(b.menuUrl, item.menuUrl)))
     );
   });
@@ -344,12 +365,23 @@ export default function MenusScan({
     fail("");
   }
 
-  async function save(batch, request = null) {
+  async function save(
+    batch,
+    { request = null, confirmed = false, sources = candidatesById } = {},
+  ) {
     if (controller.current !== request) return;
     setPhase("写入中…");
     fail("");
     try {
-      const count = await apply(batch);
+      // Build the ownership index once from the fresh team read, even if
+      // another client changed a different day after the preview.
+      const menuGuard = (current) => {
+        const owners = sharedAccounts(current);
+        return (item, booth) =>
+          identity(byId.get(item.id)) === identity(booth) &&
+          (confirmed || !sharedPost(item, sources.get(item.id), owners));
+      };
+      const count = await apply(batch, menuGuard);
       if (count) show("saved");
       say(count ? "已更新 " + count + " 个摊位。" : "未发生更改");
     } catch (err) {
@@ -396,24 +428,19 @@ export default function MenusScan({
           : row,
       );
       const batch = [];
-      const owners = sharedAccounts(booths);
+      const owners = sharedAccounts(latestRoster.current);
       for (const { id, candidates } of results) {
-        const b = byId.get(id);
-        const patch = menuPatch(b, candidates);
-        if (
-          patch &&
-          !candidates.some(
-            (p) =>
-              samePost(p.menuUrl, patch.menuUrl) &&
-              owners.has(profile(p.menuUrl)?.join("/")),
-          )
-        )
-          batch.push(patch);
+        const patch = menuPatch(byId.get(id), candidates);
+        if (patch && !sharedPost(patch, candidates, owners)) batch.push(patch);
       }
       setRows(nextRows);
       stage(batch);
       show("");
-      if (auto && batch.length) await save(batch, request);
+      if (auto && batch.length)
+        await save(batch, {
+          request,
+          sources: new Map(results.map((r) => [r.id, r.candidates])),
+        });
       else
         say(
           auto
@@ -693,7 +720,7 @@ export default function MenusScan({
                     key={p.menuUrl + (p.images[0] || "")}
                     b={b}
                     post={p}
-                    shared={shared?.has(profile(p.menuUrl)?.join("/"))}
+                    shared={sharedPost(p, r.candidates, shared)}
                     multiple={r.candidates.length > 1 || p.images.length > 1}
                     pendingItem={pendingById.get(b.id)}
                     changePhoto={changePhoto}
