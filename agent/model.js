@@ -1,3 +1,4 @@
+import { modelFetch } from "./modelFetch.js";
 import { chinaProvider } from "./chinaSearch.js";
 import { expansionPolicy } from "./expansion.js";
 const local = new Set(["127.0.0.1", "localhost", "[::1]"]);
@@ -15,7 +16,13 @@ export function modelBase(base) {
     throw Error("请使用 HTTPS 或本机 HTTP 模型接口");
   let path = url.pathname
     .replace(/\/+$/, "")
-    .replace(/\/(models|chat\/completions)$/, "");
+    .replace(/\/(models|chat\/completions|responses)$/, "");
+  // Only Ollama Cloud's native endpoints imply its OpenAI-compatible prefix.
+  if (
+    url.origin === "https://ollama.com" &&
+    ["", "/api", "/api/chat", "/api/tags"].includes(path)
+  )
+    path = "/v1";
   if (!path && url.hostname === "generativelanguage.googleapis.com")
     path = "/v1beta";
   if (!path && url.hostname === "openrouter.ai") path = "/api/v1";
@@ -187,7 +194,7 @@ export async function complete(
     if (timeout.aborted || err?.name === "TimeoutError")
       throw Error("模型请求超时");
   }
-  const response = await fetch(url, {
+  const response = await modelFetch(url, {
     redirect: "error",
     signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
     method: "POST",

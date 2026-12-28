@@ -1,5 +1,6 @@
 {
   "appId": "io.github.cmcomp.app",
   "appName": "CMComp",
+  "loggingBehavior": "none",
   "webDir": "output/mobile"
 }

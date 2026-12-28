@@ -1,3 +1,4 @@
+import { modelFetch } from "./modelFetch.js";
 import { exaSearch } from "./exaSearch.js";
 import { chinaProvider, chinaSearch } from "./chinaSearch.js";
 import { responsesSearch } from "./responsesSearch.js";
@@ -102,7 +103,7 @@ async function directSearch(provider, { base, model, key, query }, signal) {
       },
     ],
   }[provider];
-  const response = await fetch(new URL(base).origin + path, {
+  const response = await modelFetch(new URL(base).origin + path, {
     redirect: "error",
     method: "POST",
     headers: {
@@ -287,7 +288,7 @@ export async function fetchMenuPage({ base, key, url }, signal) {
   if (!page || searchProvider({ base }) !== "ollama" || !key?.trim())
     throw Error("无法读取此网页");
   const timeout = AbortSignal.timeout(20000);
-  const response = await fetch("https://ollama.com/api/web_fetch", {
+  const response = await modelFetch("https://ollama.com/api/web_fetch", {
     method: "POST",
     redirect: "error",
     credentials: "omit",

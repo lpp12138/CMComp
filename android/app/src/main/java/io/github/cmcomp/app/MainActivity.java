@@ -11,6 +11,7 @@ public class MainActivity extends BridgeActivity {
         registerPlugin(CMCompFiles.class);
         super.onCreate(state);
         if (bridge == null) return;
+        BrowserInsets.install(getWindow());
         getOnBackPressedDispatcher().addCallback(this, new OnBackPressedCallback(true) {
             private boolean pending;
 

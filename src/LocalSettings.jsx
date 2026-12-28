@@ -41,6 +41,7 @@ import { agentRequest } from "./agent.js";
 import { McpEndpoint } from "./McpEndpoint.jsx";
 import { McpCheck } from "./McpCheck.jsx";
 import { tools } from "../agent/mcpTools.js";
+import { nativeModelTransport } from "../agent/modelFetch.js";
 import { chatURL, modelBase, reasoningPolicy } from "../agent/model.js";
 import { Preferences, LanguagePreference } from "./Preferences.jsx";
 import { GoogleOAuthSettings } from "./SheetsTeam.jsx";
@@ -540,7 +541,9 @@ export function LocalSettings({
                   ? "正在检测模型连接方式…"
                   : modelProxy
                     ? "通过本机服务访问模型。"
-                    : "浏览器直接访问模型，接口需允许本站跨域访问。"}
+                    : nativeModelTransport
+                      ? "通过设备直接访问模型。"
+                      : "浏览器直接访问模型，接口需允许本站跨域访问。"}
                 品书助手可以搜索官网和本地清单。发送品书原图或修改数据前会先询问。
               </small>
               <button

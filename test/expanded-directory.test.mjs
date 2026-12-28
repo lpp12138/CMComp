@@ -443,7 +443,7 @@ test("K36a retries failed reads, reuses verified days and focuses the exact map 
     .first()
     .tap();
   const input = page.locator(".wc-inline input");
-  await input.fill("火 东 K36a");
+  await fillSearch(input, "火 东 K36a", { touch: true });
   await page.locator(".wc-inline .primary").tap();
   const summary = page.locator(".placement-summary");
   await summary.getByText("重试").waitFor();

@@ -1,3 +1,4 @@
+import { modelFetch } from "./modelFetch.js";
 import { chatURL, interactiveGrok } from "./model.js";
 
 function endpoint(base) {
@@ -63,7 +64,7 @@ export async function responsesSearch(
 ) {
   const grok = provider === "xai";
   const url = endpoint(base);
-  const response = await fetch(url, {
+  const response = await modelFetch(url, {
     redirect: "error",
     method: "POST",
     headers: {
