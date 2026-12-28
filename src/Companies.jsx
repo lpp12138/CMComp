@@ -37,6 +37,7 @@ export function Companies({
   const { received, expected } = feed?.frame || {};
   const login = !feed?.enabled || status === "login";
   const cache = feed?.cache;
+  const offline = feed && navigator.onLine === false;
   const busy = status === "busy";
   const retry =
     status === "error" ||
@@ -65,7 +66,7 @@ export function Companies({
         </div>
       )}
       <div className="company-session" role="status">
-        {login && connect && (
+        {login && connect && !feed?.restoring && (
           <button className="primary" onClick={connect}>
             连接 Circle.ms
           </button>
@@ -77,7 +78,16 @@ export function Companies({
               : tr(retry ? "重试" : "刷新")}
           </button>
         )}
-        {feed && navigator.onLine === false && <span>{tr("离线")}</span>}
+        {offline && <span>{tr("离线")}</span>}
+        {feed?.restoring ? (
+          <span>{tr("正在读取本机企业摊目录…")}</span>
+        ) : offline && !feed.cacheError && status === "idle" ? (
+          <span>
+            {cache?.total
+              ? tr("正在显示本机保存的企业摊资料，部分图片可能不可用。")
+              : tr("本机还没有本届企业摊目录。联网后连接 Circle.ms 即可读取。")}
+          </span>
+        ) : null}
         {busy && progress != null && <span>{progress}%</span>}
         {received < expected && (
           <span>
@@ -134,7 +144,7 @@ export function Companies({
         </a>
       </div>
       {!booths.length &&
-        (!feed || ["idle", "ready", "empty"].includes(status)) && (
+        (!feed || (!offline && !feed.restoring && ["idle", "ready", "empty"].includes(status))) && (
           <p className="empty">{tr("尚未添加企业摊位")}</p>
         )}
       {!!booths.length && (

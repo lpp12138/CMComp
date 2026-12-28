@@ -231,6 +231,7 @@ export function useCompanies(local, enabled, active, saved, refresh) {
     clear,
     cache,
     cacheError,
+    restoring: local && !directory,
     enabled: enabled && !!directory,
   };
 }

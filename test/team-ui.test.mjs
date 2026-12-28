@@ -955,6 +955,70 @@ test("corporate directory survives tab changes, delayed images and a timed-out r
   assert.deepEqual(errors, []);
 });
 
+test("corporate offline first visit waits for local storage and explains how to load the directory", async (t) => {
+  const context = await setup(t);
+  if (!context) return;
+  const { base, member, errors } = context;
+  const page = await member(390);
+  await page.addInitScript(() => {
+    Object.defineProperty(navigator, "onLine", { value: false });
+    const open = indexedDB.open.bind(indexedDB);
+    indexedDB.open = (name, ...args) => {
+      const request = open(name, ...args);
+      if (name.includes("cmcomp-companies:")) {
+        request.addEventListener("success", (event) => {
+          event.stopImmediatePropagation();
+          window.finishRestore = () => request.onsuccess(event);
+        });
+      }
+      return request;
+    };
+  });
+  await page.goto(base);
+  await click(page.locator(".top .days"), "企业摊");
+  const directory = page.locator(".company-directory");
+  await visible(directory, "正在读取本机企业摊目录…");
+  assert.doesNotMatch(await directory.innerText(), /尚未添加|本机还没有/);
+  await page.waitForFunction(() => !!window.finishRestore);
+  await page.evaluate(() => window.finishRestore());
+  await visible(directory, "本机还没有本届企业摊目录。联网后连接 Circle.ms 即可读取。");
+  assert.doesNotMatch(await directory.innerText(), /尚未添加|正在读取|正在显示/);
+  assert.deepEqual(errors, []);
+});
+
+test("corporate offline directory shows saved names even without images", async (t) => {
+  const context = await setup(t);
+  if (!context) return;
+  const { base, member, errors } = context;
+  const page = await member(390);
+  await mockCatalogExtension(page);
+  let calls = 0;
+  await page.route("**/api/agent/webcatalog", (route) => {
+    if (route.request().postDataJSON().action !== "companies")
+      return route.fulfill({ json: { status: "idle", rows: [] } });
+    calls++;
+    return route.fulfill({ json: {
+      status: "ready", snapshot: true, rows: [{ boothId: "11", name: "Local Booth" }],
+    } });
+  });
+  await page.goto(base);
+  await click(page.locator(".top .days"), "企业摊");
+  const session = page.locator(".company-session");
+  await session.locator("summary").filter({ hasText: "0/1" }).waitFor();
+  await button(session, "重试").waitFor();
+  await page.addInitScript(() => {
+    Object.defineProperty(navigator, "onLine", { value: false });
+  });
+  await page.goto(base);
+  await click(page.locator(".top .days"), "企业摊");
+  await visible(session, "正在显示本机保存的企业摊资料，部分图片可能不可用。");
+  await visible(page.locator(".company-grid"), "Local Booth");
+  await session.locator("summary").filter({ hasText: "0/1" }).waitFor();
+  assert.doesNotMatch(await session.innerText(), /本机还没有|重试/);
+  assert.equal(calls, 1);
+  assert.deepEqual(errors, []);
+});
+
 test("corporate cache restores after reload offline, retains old images on partial refresh and clears independently", async (t) => {
   const context = await setup(t);
   if (!context) return;
@@ -1009,6 +1073,7 @@ test("corporate cache restores after reload offline, retains old images on parti
   await open();
   await button(grid, "取消星标 First").waitFor();
   assert.equal(await grid.locator("article").count(), 1);
+  await visible(session, "本机还没有本届企业摊目录。联网后连接 Circle.ms 即可读取。");
   assert.equal(await grid.locator("img").count(), 0);
   assert.equal(calls, 3);
   assert.deepEqual(errors, []);
