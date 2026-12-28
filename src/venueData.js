@@ -137,12 +137,15 @@ function indexDesk(t) {
 // Corporate coordinates arrive after the signed-in reader or cache opens.
 // Replace only 4F, including the search, hit-test and route indexes.
 let companySignature = "";
+// Stable between map updates. Workers need the obstacles, not exhibitor content.
+export let companyRouteTables = [];
 export function updateCompanyMap(rows) {
   const positioned = rows.filter((r) => r.rect);
   const signature = JSON.stringify(positioned.map(({ hall, space, rect, name }) =>
     [hall, space, rect, name]));
   if (signature === companySignature) return;
   companySignature = signature;
+  companyRouteTables = positioned.map(({ hall, space, rect }) => ({ hall, space, rect }));
   for (const plan of Object.values(corporatePlans))
     for (const t of plan.tables) desks.delete(t.code);
   for (const [id, list] of bins) if (list[0].floor === 4) bins.delete(id);

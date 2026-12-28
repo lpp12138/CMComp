@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { routeCacheKey, walkingRoute } from "./mapScene.js";
+import { companyRouteTables } from "./venueData.js";
 
 export function useWalkingRoute(pointsById, settings, detail, day) {
   const key = useMemo(
@@ -8,13 +9,19 @@ export function useWalkingRoute(pointsById, settings, detail, day) {
   );
   // Only send selected stops. Changes to unrelated booths or the camera
   // should neither copy the directory nor restart an in-flight search.
-  const request = useMemo(() => {
+  const points = useMemo(() => {
     if (!pointsById.has(settings.start) || !pointsById.has(settings.end))
       return null;
     const ids = [settings.start, settings.end, ...settings.via];
-    const points = ids.map((id) => pointsById.get(id)).filter(Boolean);
-    return { points, settings, detail, day };
-  }, [key, settings, detail, day]);
+    return ids.map((id) => pointsById.get(id)).filter(Boolean);
+  }, [key, settings]);
+  // An unselected 4F booth can still change the path between two stops.
+  const companies = detail && points?.some((point) => point.floor === 4)
+    ? companyRouteTables : undefined;
+  const request = useMemo(
+    () => points && { points, settings, detail, day, companies },
+    [points, settings, detail, day, companies],
+  );
   const background = request && request.points.length >= 10 && typeof Worker !== "undefined";
   const immediate = useMemo(
     () => !request || background ? null : walkingRoute(request.points, settings, detail, day),

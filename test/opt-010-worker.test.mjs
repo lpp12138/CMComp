@@ -17,11 +17,19 @@ test("large routes use a real worker, discard stale edits and recover offline", 
     import {createRoot} from "react-dom/client";
     import {flushSync} from "react-dom";
     import {useWalkingRoute} from "/src/useWalkingRoute.js";
-    import {emptyRoute} from "/src/mapScene.js";
-    import {desks, stops} from "/src/venueData.js";
+    import {emptyRoute, walkingRoute} from "/src/mapScene.js";
+    import {desks, stops, toSite, updateCompanyMap} from "/src/venueData.js";
     const root = createRoot(document.body);
     const all = [...desks.values()].filter(d => d.group === "e123");
     const points = new Map([stops.main, stops.mainInfo, ...all].map(p => [p.id,p]));
+    const west = Array.from({length:10}, (_,i) => "west" + i);
+    west.forEach((id,i) => points.set(id, {id, ...toSite("w34",100+i*110,590)}));
+    const settings4F = {...emptyRoute,start:west[0],end:west[9],via:west.slice(1,-1)};
+    window.westPlan = (blocked) => {
+      updateCompanyMap(blocked ? [{space:"1101",hall:"西3·4",rect:[28,80,30,90]}] : []);
+      flushSync(() => root.render(React.createElement(Fixture, {settings:settings4F})));
+      return walkingRoute(points,settings4F,true,1).metres;
+    };
     function Fixture({settings}) {
       const route = useWalkingRoute(points, settings, true, 1);
       return React.createElement("div", null, route ? [route.order.at(-1).id, route.legs.length, route.metres].join("/") : "pending");
@@ -69,6 +77,18 @@ test("large routes use a real worker, discard stale edits and recover offline", 
   const baseline = await page.locator("body").textContent();
   await page.evaluate(() => plan(12, "mainInfo"));
   await page.waitForFunction(() => document.body.textContent.startsWith("mainInfo/13/"));
+  assert.equal(workers, 1);
+  // Keep the same stops and warm worker while an unselected booth blocks
+  // the aisle, disappears on logout, and returns from the local cache.
+  const distances = [];
+  for (const blocked of [true, false, true]) {
+    const metres = await page.evaluate((value) => westPlan(value), blocked);
+    await page.waitForFunction(() => document.body.textContent.startsWith("west9/9/"));
+    assert.equal(await page.locator("body").textContent(), "west9/9/" + metres);
+    distances.push(metres);
+  }
+  assert.ok(distances[0] > distances[1]);
+  assert.equal(distances[0], distances[2]);
   assert.equal(workers, 1);
   assert.equal(await page.evaluate(() => {
     plan(40);
