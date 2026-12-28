@@ -168,7 +168,20 @@ export function scanState(
   if (status !== "ready") return "review";
   // Finding a page is positive evidence even when a different account
   // failed. Auto-fill still needs a complete scan with one safe choice.
-  if (preview && candidates.some((c) => c.finding)) return "confident";
+  if (preview && candidates.some((c) => c.finding)) {
+    // Distinct pages can be shown together. The same attachment attributed
+    // to different posts is still ambiguous, as is a fallback-only scan.
+    const pages = new Map();
+    for (const c of candidates) {
+      if (!c.finding) continue;
+      for (const url of c.images) {
+        const key = URL.parse(url)?.pathname || url;
+        if (pages.has(key) && pages.get(key) !== c.menuUrl) return "review";
+        pages.set(key, c.menuUrl);
+      }
+    }
+    return fallback ? "review" : "confident";
+  }
   return !partial && candidates.filter((c) => c.confident).length === 1
     ? "confident"
     : "review";

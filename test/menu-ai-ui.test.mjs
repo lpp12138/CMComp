@@ -150,6 +150,10 @@ test("mobile AI menu search previews verified posts and fills without repeating 
     "C109 お品書き",
     "C108 お品書き",
   ]);
+  const firstCandidate = dialog.locator(".ms-post").first();
+  await firstCandidate.getByRole("button", { name: /关联原帖/ }).click();
+  await firstCandidate.getByRole("button", { name: "确认修改" }).waitFor();
+  assert.match(await firstCandidate.locator("strong").innerText(), /Circle b · D1 东1 ケ54b/);
   await fill.click();
   await dialog.getByText(/已更新 1/).waitFor();
   await dialog.getByText("品书已缓存到本机").waitFor();
@@ -200,6 +204,8 @@ test("mobile AI menu search previews verified posts and fills without repeating 
   );
   assert.deepEqual(requests, ["search", "judge"]);
   assert.equal(downloads, 1);
+  assert.equal(await dialog.locator(".ms-post .preview-image").count(), 2);
+  assert.equal(await dialog.locator(".ms-post .preview-image").last().locator("img").getAttribute("alt"), "Circle b 2");
   // Retry one empty result by name and booth without replacing either
   // saved image or losing the other row when returning to the batch.
   await page.evaluate(() => {

@@ -1,5 +1,6 @@
 import { menuFinding } from "./menuFinding.js";
 import { sharedAccounts } from "./mcpScan.js";
+import { profile } from "./browserScan.js";
 import { menuScope } from "./menuSearch.js";
 import { usePreview } from "./ImagePreview.jsx";
 import { menuPatch, samePost } from "./menuDecision.js";
@@ -31,12 +32,20 @@ function Photo({ url, ...props }) {
   return <img ref={ref} src={src} {...props} />;
 }
 
-function Saved({ b, post }) {
+function Saved({ b, posts }) {
+  const extras = posts.flatMap((post) =>
+    post.images
+      .filter((url) => url !== b.imageUrl)
+      .map((url) => ({ url, post })),
+  );
+  const images = [b.imageUrl, ...extras.map((item) => item.url)].filter(
+    Boolean,
+  );
   const preview = usePreview();
   const src = useMenuImage(b.imageUrl);
   return (
     <div className="ms-post">
-      <a href={post.menuUrl} target="_blank" rel="noreferrer">
+      <a href={b.menuUrl} target="_blank" rel="noreferrer">
         {tr("查看原帖")} <ExternalLink size={14} />
       </a>
       {b.imageUrl ? (
@@ -54,7 +63,7 @@ function Saved({ b, post }) {
             className="preview-image"
             type="button"
             aria-label={tr("放大品书") + " · " + b.name}
-            onClick={() => preview(b, [b.imageUrl], 0, "品书原图")}
+            onClick={() => preview(b, images, 0, "品书原图")}
           >
             <img
               style={{ maxHeight: 320, objectFit: "contain" }}
@@ -66,11 +75,49 @@ function Saved({ b, post }) {
       ) : (
         <small>{tr("已关联原帖，暂未取得配图")}</small>
       )}
+      {extras.map(({ url, post }, i) => (
+        <div key={post.menuUrl + url}>
+          <a href={post.menuUrl} target="_blank" rel="noreferrer">
+            {tr("查看原帖")} <ExternalLink size={14} />
+          </a>
+          <button
+            className="preview-image"
+            type="button"
+            aria-label={
+              tr("放大品书") +
+              " · " +
+              b.name +
+              " " +
+              (i + Number(!!b.imageUrl) + 1)
+            }
+            onClick={() =>
+              preview(b, images, i + Number(!!b.imageUrl), "品书原图")
+            }
+          >
+            <Photo
+              url={url}
+              loading="lazy"
+              referrerPolicy="no-referrer"
+              style={{ maxHeight: 320, objectFit: "contain" }}
+              alt={b.name + " " + (i + Number(!!b.imageUrl) + 1)}
+            />
+          </button>
+        </div>
+      ))}
     </div>
   );
 }
 
-function Candidate({ post, b, save, busy, pendingItem, changePhoto }) {
+function Candidate({
+  post,
+  b,
+  save,
+  busy,
+  pendingItem,
+  changePhoto,
+  shared,
+  multiple,
+}) {
   const [localImage, setLocalImage] = useState(
     post.images.length === 1 || post.confident ? post.images[0] : "",
   );
@@ -85,6 +132,17 @@ function Candidate({ post, b, save, busy, pendingItem, changePhoto }) {
     else setLocalImage(url);
   }
   const [failed, setFailed] = useState([]);
+  const [checking, check] = useState("");
+  const choice = JSON.stringify([
+    b.id,
+    b.day,
+    b.hall,
+    b.space,
+    b.name,
+    post.menuUrl,
+    image,
+  ]);
+  const needsConfirmation = shared || multiple;
   const keep = uploaded(b.imageUrl);
   return (
     <div className="ms-post">
@@ -134,21 +192,41 @@ function Candidate({ post, b, save, busy, pendingItem, changePhoto }) {
         </div>
       )}
       {keep && <small>保留上传的品书图</small>}
+      {keep &&
+        post.images.map((src, i) => (
+          <a key={src} href={src} target="_blank" rel="noreferrer">
+            {tr("查看配图")} {i + 1}
+          </a>
+        ))}
+      {shared && <small>{tr("同一账号关联多个摊位")}</small>}
+      {needsConfirmation && checking === choice && (
+        <strong>
+          {b.name} · D{b.day} {b.hall} {b.space}
+        </strong>
+      )}
       <button
         type="button"
         disabled={busy}
-        onClick={() =>
+        onClick={() => {
+          if (needsConfirmation && checking !== choice) return check(choice);
+          check("");
           save([
             {
               id: b.id,
               menuUrl: post.menuUrl,
               ...(!keep && image ? { imageUrl: image } : {}),
             },
-          ])
-        }
+          ]);
+        }}
       >
-        {b.menuUrl && b.menuUrl !== post.menuUrl ? "替换原帖" : "关联原帖"}
-        {!keep && image ? "和所选配图" : ""}
+        {needsConfirmation && checking === choice ? (
+          tr("确认修改")
+        ) : (
+          <>
+            {b.menuUrl && b.menuUrl !== post.menuUrl ? "替换原帖" : "关联原帖"}
+            {!keep && image ? "和所选配图" : ""}
+          </>
+        )}
       </button>
     </div>
   );
@@ -186,11 +264,16 @@ export default function MenusScan({
   const counts = {};
   for (const row of rows) counts[row.status] = (counts[row.status] || 0) + 1;
   const busy = !!phase;
+  const shared = React.useMemo(
+    () => (rows.length ? sharedAccounts(booths) : undefined),
+    [rows, booths],
+  );
   const actionable = pending.filter((item) => {
     const b = byId.get(item.id);
     return (
       b &&
       !b.imageUrl &&
+      !shared?.has(profile(item.menuUrl)?.join("/")) &&
       (!b.menuUrl || (item.imageUrl && samePost(b.menuUrl, item.menuUrl)))
     );
   });
@@ -206,10 +289,6 @@ export default function MenusScan({
     );
   }
   const groups = { fill: [], saved: [], hit: [], review: [], other: [] };
-  const shared = React.useMemo(
-    () => (rows.length ? sharedAccounts(booths) : undefined),
-    [rows, booths],
-  );
   for (const row of rows) {
     if (!byId.has(row.id)) continue;
     const b = byId.get(row.id);
@@ -219,7 +298,7 @@ export default function MenusScan({
       !available.has(row.id) &&
       (b.imageUrl || !linked.images.length)
     ) {
-      groups.saved.push({ ...row, candidates: [linked] });
+      groups.saved.push(row);
       continue;
     }
     if (row.status === "ready" && !available.has(row.id)) {
@@ -317,10 +396,19 @@ export default function MenusScan({
           : row,
       );
       const batch = [];
+      const owners = sharedAccounts(booths);
       for (const { id, candidates } of results) {
         const b = byId.get(id);
         const patch = menuPatch(b, candidates);
-        if (patch) batch.push(patch);
+        if (
+          patch &&
+          !candidates.some(
+            (p) =>
+              samePost(p.menuUrl, patch.menuUrl) &&
+              owners.has(profile(p.menuUrl)?.join("/")),
+          )
+        )
+          batch.push(patch);
       }
       setRows(nextRows);
       stage(batch);
@@ -598,13 +686,15 @@ export default function MenusScan({
                 )}
               </summary>
               {active === "saved" ? (
-                <Saved b={b} post={r.candidates[0]} />
+                <Saved b={b} posts={r.candidates} />
               ) : (
                 r.candidates.map((p) => (
                   <Candidate
                     key={p.menuUrl + (p.images[0] || "")}
                     b={b}
                     post={p}
+                    shared={shared?.has(profile(p.menuUrl)?.join("/"))}
+                    multiple={r.candidates.length > 1 || p.images.length > 1}
                     pendingItem={pendingById.get(b.id)}
                     changePhoto={changePhoto}
                     busy={busy}

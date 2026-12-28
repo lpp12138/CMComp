@@ -3,6 +3,7 @@ import { applyMenus, linked } from "./agent.js";
 import { menuPatch } from "./menuDecision.js";
 import { menuConflict, menuFinding } from "./menuFinding.js";
 export { menuConflict };
+import { statusLink } from "../agent/xMenus.js";
 import { sharedAccounts } from "./mcpScan.js";
 import { evidence, menuRank } from "../agent/assess.js";
 import { socialLinks } from "./social.js";
@@ -107,6 +108,7 @@ export async function runMenuGroup(
     isCircle(b) &&
     identity(b) === identities.get(b.id) &&
     (!!ids || menuFavorites([b], args).length > 0);
+  const accountById = new Map();
   const results = [],
     pending = [];
   const group = {
@@ -171,30 +173,39 @@ export async function runMenuGroup(
       )
         throw Error("收藏范围已变化");
       if (row.id !== undefined && row.id !== b.id) throw Error("摊位不匹配");
-      const matches = row.candidates.filter(
-        (c) => c.classification === "matches",
+      const findings = row.candidates.map((c) =>
+        menuFinding(c, b, group.event, shared),
       );
+      const matches = row.candidates.filter(
+        (c, i) => c.classification === "matches" || findings[i],
+      );
+      const candidate = matches.length === 1 ? matches[0] : null;
       if (
         args.apply &&
         b.marked &&
-        matches.length === 1 &&
-        !matches[0].cachedAt &&
-        /^menu\b/i.test(matches[0].evidence?.replace(/^[*#\s]+/, "") || "") &&
-        matches[0].images?.length === 1 &&
-        !!matches[0].images[0] &&
-        editions(matches[0]).length > 0 &&
-        editions(matches[0]).every((n) => "C" + n === group.event) &&
-        menuRank(matches[0], b, group.event) > 0 &&
-        !menuConflict(matches[0], b, group.event)
+        candidate?.classification === "matches" &&
+        findings[row.candidates.indexOf(candidate)] === "image" &&
+        !candidate.cachedAt &&
+        /^menu\b/i.test(candidate.evidence?.replace(/^[*#\s]+/, "") || "") &&
+        candidate.images?.length === 1 &&
+        !!candidate.images[0] &&
+        editions(candidate).length > 0 &&
+        editions(candidate).every((n) => "C" + n === group.event) &&
+        menuRank(candidate, b, group.event) > 0 &&
+        !menuConflict(candidate, b, group.event)
       ) {
-        const patch = menuPatch(b, [{ ...matches[0], confident: true }]);
-        if (patch)
+        const patch = menuPatch(b, [{ ...candidate, confident: true }]);
+        if (patch) {
+          // The stored link may be an /i/status alias. Check the author
+          // of the retrieved original, even when only adding an image.
+          accountById.set(b.id, "x/" + statusLink(candidate.menuUrl).handle);
           pending[index] = {
             ...patch,
             name: [b.name, b.day && "D" + b.day, b.hall, b.space]
               .filter(Boolean)
               .join(" · "),
           };
+        }
       }
       results[index] = {
         id: b.id,
@@ -210,17 +221,18 @@ export async function runMenuGroup(
         status: row.status,
         errors: row.errors?.map((e) => e.error),
         reason: row.reason?.slice(0, 600),
-        candidates: row.candidates.map((c) => ({
-          conflict: menuConflict(c, b, group.event),
-          url: c.menuUrl,
-          image: c.images?.[0],
-          evidence: c.evidence,
-          text: c.text?.slice(0, 400),
-          classification: menuFinding(c, b, group.event, shared)
-            ? "matches"
-            : "review",
-          modelClassification: c.classification,
-        })),
+        candidates: row.candidates.flatMap((c, i) =>
+          (c.images?.length ? c.images : [undefined]).map((image) => ({
+            conflict: menuConflict(c, b, group.event),
+            sharedAccount: shared.has("x/" + statusLink(c.menuUrl)?.handle),
+            url: c.menuUrl,
+            image,
+            evidence: c.evidence,
+            text: c.text?.slice(0, 400),
+            classification: findings[i] ? "matches" : "review",
+            modelClassification: c.classification,
+          })),
+        ),
       };
     } catch (e) {
       activeContext();
@@ -243,13 +255,22 @@ export async function runMenuGroup(
     }),
   );
 
+  // Ownership is roster-wide, including unmarked and out-of-scope days.
+  function eligible(booths) {
+    const owners = sharedAccounts(booths);
+    // Keep the final results consistent if another booth acquired the
+    // account while the request or the approval dialog was open.
+    for (const owner of owners) shared.add(owner);
+    return (b) =>
+      accountById.has(b.id) &&
+      b.marked &&
+      unchanged(b) &&
+      !shared.has(accountById.get(b.id));
+  }
   function validChanges(rows) {
     if (!rows.length) return [];
-    const live = new Set(
-      activeContext()
-        .t.booths.filter((b) => b.marked && unchanged(b))
-        .map((b) => b.id),
-    );
+    const booths = activeContext().t.booths;
+    const live = new Set(booths.filter(eligible(booths)).map((b) => b.id));
     return rows.filter((change) => change && live.has(change.id));
   }
   const changes = validChanges(pending);
@@ -272,16 +293,25 @@ export async function runMenuGroup(
         if (path === "team") {
           const t = await active.api(path);
           checkWorkspace(t);
-          return { ...t, booths: t.booths.filter(unchanged) };
+          return { ...t, booths: t.booths.filter(eligible(t.booths)) };
         }
         const booth = active.t.booths.find((b) => path === "booths/" + b.id);
-        if (!unchanged(booth)) throw Error("收藏范围已变化");
+        if (!booth || !eligible(active.t.booths)(booth))
+          throw Error("收藏范围已变化");
         return active.api(path, method, data);
       };
       group.updated = await applyMenus(approved, { ...ctx, api }, signal);
     } else group.declined = true;
   }
   activeContext();
+  for (const row of results) {
+    if (!row?.candidates || !shared.has(accountById.get(row.id))) continue;
+    row.candidates = row.candidates.map((c) =>
+      shared.has("x/" + statusLink(c.url)?.handle)
+        ? { ...c, classification: "review", sharedAccount: true }
+        : c,
+    );
+  }
   publish();
   return group;
 }
