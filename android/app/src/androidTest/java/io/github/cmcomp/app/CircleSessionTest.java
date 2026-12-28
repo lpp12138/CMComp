@@ -93,6 +93,35 @@ public class CircleSessionTest {
     }
 
     @Test
+    public void previousPageFinishCannotStartTheNextCatalogRead() {
+        try (ActivityScenario<MainActivity> scenario = ActivityScenario.launch(MainActivity.class)) {
+            scenario.onActivity(activity -> {
+                CircleSession session = (CircleSession) activity.getBridge()
+                    .getPlugin("CircleSession").getInstance();
+                CircleSession.Reader reader = session.new Reader("list");
+                AtomicReference<JSObject> result = new AtomicReference<>();
+                PluginCall call = new PluginCall(null, "CircleSession", "-1", "run", new JSObject()) {
+                    @Override public void resolve(JSObject data) { result.set(data); }
+                };
+                try {
+                    // Replay the WebView callback order observed when switching days.
+                    reader.start(call, "about:blank");
+                    reader.onPageFinished(reader.page, "about:blank");
+                    assertTrue(reader.loading);
+                    assertFalse(reader.evaluating);
+                    reader.onPageStarted(reader.page, "about:blank", null);
+                    assertNull(result.get());
+                    reader.onPageFinished(reader.page, "about:blank");
+                    assertFalse(reader.loading);
+                    assertNotNull(result.get());
+                } finally {
+                    reader.close();
+                }
+            });
+        }
+    }
+
+    @Test
     public void activityRegistersNativeCatalog() {
         try (ActivityScenario<MainActivity> scenario = ActivityScenario.launch(MainActivity.class)) {
             scenario.onActivity(activity -> {

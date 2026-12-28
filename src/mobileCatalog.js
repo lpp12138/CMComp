@@ -127,7 +127,8 @@ export async function mobileCatalog(input, signal, plugin, reader) {
       return page({ action, next: false }, origin + "/booth/list");
     }
     if (map) {
-      if (loginRequired && !input.force)
+      // An explicit booth search can revalidate a session after a failed read.
+      if (loginRequired && !input.force && (!input.lookup || loginVisible))
         return { ...idle, status: "login", message: login };
       const target = reader.mapRequest(input);
       if (!target) return idle;

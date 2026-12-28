@@ -154,7 +154,7 @@ public class CircleSession extends Plugin {
         });
     }
 
-    private final class Reader extends WebViewClient {
+    final class Reader extends WebViewClient {
         final String slot;
         final WebView page = new WebView(getActivity());
         PluginCall pending;
@@ -163,6 +163,7 @@ public class CircleSession extends Plugin {
             ? "官网加载超时，请在目录窗口查看"
             : "官网加载超时，请检查网络后重试");
         boolean loading;
+        boolean awaitingStart;
         boolean evaluating;
         boolean closed;
         WebMessagePort port;
@@ -230,6 +231,7 @@ public class CircleSession extends Plugin {
             pending = call;
             ui.postDelayed(timeout, 55000);
             if (url != null) {
+                awaitingStart = true;
                 loading = true;
                 page.loadUrl(url);
             } else if (!loading) evaluate();
@@ -237,6 +239,7 @@ public class CircleSession extends Plugin {
 
         @Override
         public void onPageStarted(WebView view, String url, Bitmap icon) {
+            awaitingStart = false;
             loading = true;
             // Navigation invalidates an in-flight script. Never replay an edit.
             if (evaluating) finish(status("login"));
@@ -244,7 +247,9 @@ public class CircleSession extends Plugin {
 
         @Override
         public void onPageFinished(WebView view, String url) {
-            if (closed) return;
+            // A reused WebView can finish the previous document after loadUrl
+            // but before the new navigation starts, even for the same URL.
+            if (closed || awaitingStart) return;
             loading = false;
             if (pending != null && !evaluating) evaluate();
         }

@@ -285,3 +285,19 @@ test("native readback verifies the first lookup's identity and marked state for 
     assert.equal(calls[1].inspect, true);
   }
 });
+
+test("an explicit booth retry rechecks the native session while background cuts stay paused", async () => {
+  const { mobileCatalog: read } = await import("../src/mobileCatalog.js?retry");
+  const target = { action: "mapCuts", day: 1, spaces: ["オ08"] };
+  let attempts = 0;
+  const run = async () => ({
+    result: { status: ++attempts === 1 ? "login" : "ready", rows: [] },
+  });
+  const load = (lookup) => read({ ...target, lookup }, null, { run }, reader);
+  assert.equal((await load(true)).status, "login");
+  assert.equal((await load(false)).status, "login");
+  assert.equal(attempts, 1);
+  assert.equal((await load(true)).status, "ready");
+  assert.equal((await load(false)).status, "ready");
+  assert.equal(attempts, 3);
+});
