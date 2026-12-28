@@ -93,6 +93,16 @@ public class CircleSessionTest {
     }
 
     @Test
+    public void connectionTimeoutDefaultsAndBounds() {
+        assertEquals(55, CircleSession.connectionSeconds(null));
+        JSObject input = new JSObject();
+        assertEquals(55, CircleSession.connectionSeconds(input));
+        assertEquals(90, CircleSession.connectionSeconds(input.put("connectionSeconds", 90)));
+        assertEquals(5, CircleSession.connectionSeconds(input.put("connectionSeconds", 1)));
+        assertEquals(120, CircleSession.connectionSeconds(input.put("connectionSeconds", 121)));
+    }
+
+    @Test
     public void previousPageFinishCannotStartTheNextCatalogRead() {
         try (ActivityScenario<MainActivity> scenario = ActivityScenario.launch(MainActivity.class)) {
             scenario.onActivity(activity -> {
@@ -100,7 +110,9 @@ public class CircleSessionTest {
                     .getPlugin("CircleSession").getInstance();
                 CircleSession.Reader reader = session.new Reader("list");
                 AtomicReference<JSObject> result = new AtomicReference<>();
-                PluginCall call = new PluginCall(null, "CircleSession", "-1", "run", new JSObject()) {
+                JSObject options = new JSObject().put("slot", "list")
+                    .put("input", new JSObject().put("action", "resume"));
+                PluginCall call = new PluginCall(null, "CircleSession", "-1", "run", options) {
                     @Override public void resolve(JSObject data) { result.set(data); }
                 };
                 try {

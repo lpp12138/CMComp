@@ -87,6 +87,11 @@ public class CircleSession extends Plugin {
         social = dialog;
     }
 
+    static int connectionSeconds(JSObject input) {
+        if (input == null) return 55;
+        return Math.min(120, Math.max(5, input.optInt("connectionSeconds", 55)));
+    }
+
     private static JSObject status(String value) {
         return new JSObject().put("status", value);
     }
@@ -229,8 +234,7 @@ public class CircleSession extends Plugin {
                 return;
             }
             pending = call;
-            int seconds = Math.min(120, Math.max(5, call.getObject("input").optInt("connectionSeconds", 55)));
-            ui.postDelayed(timeout, seconds * 1000L);
+            ui.postDelayed(timeout, connectionSeconds(call.getObject("input")) * 1000L);
             if (url != null) {
                 awaitingStart = true;
                 loading = true;
