@@ -60,6 +60,7 @@ async function serve(dir, mode = 'team') {
     assert.equal(state.code, 'invite')
     assert.equal(state.items[0].purchased, 2)
     assert.equal(state.booths[0].progress, 'bought')
+    assert.equal(state.booths[0].creatorId, null)
   } finally {
     await new Promise(resolve => server.close(resolve))
   }
@@ -79,7 +80,7 @@ test('WAL snapshot precedes every migration step, authenticates old members and 
   await serve(dir, 'combined')
   assert.equal(snapshots(dir).length,1)
   const db = open(dir)
-  assert.equal(db.prepare('PRAGMA user_version').get().user_version,1)
+  assert.equal(db.prepare('PRAGMA user_version').get().user_version,2)
   assert.deepEqual(db.prepare('PRAGMA foreign_key_check').all(),[])
   db.close()
 })

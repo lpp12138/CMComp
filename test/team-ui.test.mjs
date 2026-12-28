@@ -1564,3 +1564,115 @@ test("队伍社团卡片通过个人目录自动补全链接，不修改队伍�
   assert.deepEqual((await snapshot()).booths, before.booths);
   assert.deepEqual(errors, []);
 });
+
+test("队伍卡片按宽度并排，只能撤回自己的分享、独立订单和空摊位", async (t) => {
+  const context = await setup(t);
+  if (!context) return;
+  const { api, base, member, token, code, snapshot, errors } = context;
+  const peer = (await api("join", "", { code, nickname: "乙" })).token;
+  const booth = { day: 1, hall: "东1", name: "共同摊位", space: "A01a" };
+  for (const key of [token, peer])
+    await api("share", key, {
+      event: "C109",
+      booth: { ...booth, id: "local" },
+      source: "local",
+      items: [
+        {
+          id: "same",
+          name: key === token ? "我的分享" : "队友分享",
+          price: 500,
+          quantity: 1,
+        },
+      ],
+    });
+  const boothId = (await snapshot()).booths[0].id;
+  await api("items", token, { boothId, name: "我的独立订单", price: 300 });
+  await api("items", peer, { boothId, name: "队友订单", price: 400 });
+  const empty = await api("booths", token, {
+    ...booth,
+    name: "我的空摊位",
+    space: "A02a",
+  });
+  for (let i = 3; i <= 7; i++)
+    await api("booths", peer, {
+      ...booth,
+      name: "队友摊位" + i,
+      space: "A0" + i + "a",
+    });
+  const deleteEmpty = (id, key) =>
+    fetch(base + "/api/empty-booths/" + id, {
+      method: "DELETE",
+      headers: { Authorization: "Bearer " + key },
+    });
+  assert.equal((await deleteEmpty(empty.id, peer)).status, 409);
+  const page = await member(1280);
+  await page.addInitScript((key) => {
+    localStorage["cmcomp.mode"] = "team";
+    localStorage["cmcomp.token"] = key;
+  }, token);
+  await page.goto(base);
+  await click(page, "队伍列表");
+  const cards = page.locator(".team-list .mr-story");
+  const card = (name) =>
+    page.locator(`.team-list .mr-story[aria-label="${name}"]`);
+  const shared = card(booth.name);
+  await shared.waitFor();
+  for (const [width, columns] of [
+    [320, 1],
+    [390, 1],
+    [768, 2],
+    [900, 2],
+    [1280, 3],
+    [1600, 4],
+  ]) {
+    await page.setViewportSize({ width, height: 850 });
+    const layout = await cards.evaluateAll((nodes) => ({
+      firstRow: nodes.filter((n) => n.offsetTop === nodes[0].offsetTop).length,
+      overflow: nodes.some(
+        (n) =>
+          n.scrollWidth > n.clientWidth + 1 ||
+          n.getBoundingClientRect().right > innerWidth,
+      ),
+    }));
+    assert.deepEqual(
+      layout,
+      { firstRow: columns, overflow: false },
+      String(width),
+    );
+  }
+  for (let i = 0; i < 6; i++) await click(page, "下一家");
+  await page
+    .locator(
+      '.team-list .mr-story[aria-current="true"][aria-label="队友摊位7"]',
+    )
+    .waitFor();
+  assert.equal(await card("队友摊位3").locator(".team-withdraw").count(), 0);
+  assert.equal(await shared.locator(".team-remove-item").count(), 1);
+  await click(shared, "移出队伍列表");
+  await shared.locator(".team-withdraw").waitFor({ state: "detached" });
+  const left = await snapshot();
+  assert.deepEqual(
+    left.items.map((i) => i.name).sort(),
+    ["我的独立订单", "队友分享", "队友订单"].sort(),
+  );
+  assert.equal(left.shares.length, 1);
+  assert.notEqual(left.shares[0].memberId, left.me.id);
+  await click(shared, "移出队伍列表 · 我的独立订单");
+  await shared.locator(".team-remove-item").waitFor({ state: "detached" });
+  assert.deepEqual(
+    (await snapshot()).items.map((i) => i.name),
+    ["队友分享", "队友订单"],
+  );
+  await click(card(empty.name), "移出队伍列表");
+  await card(empty.name).waitFor({ state: "detached" });
+  assert.ok(!(await snapshot()).booths.some((b) => b.id === empty.id));
+  const raced = await api("booths", token, {
+    ...booth,
+    name: "新增订单",
+    space: "A08a",
+  });
+  await api("items", peer, { boothId: raced.id, name: "刚添加的订单" });
+  assert.equal((await deleteEmpty(raced.id, token)).status, 409);
+  assert.ok((await snapshot()).items.some((i) => i.boothId === raced.id));
+  assert.deepEqual(errors, []);
+});

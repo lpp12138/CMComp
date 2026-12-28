@@ -1941,9 +1941,18 @@ function App() {
     () => new Map(t.members.map((m) => [m.id, m.name])),
     [t.members],
   );
-  function purchase(i, v) {
+  function removeTeamEntry(booth, sources) {
+    if (!sources)
+      return remove("empty-booths/" + booth.id, booth.name + " · " + tr("移除此空摊位？"));
+    if (!confirm(booth.name + " · " + tr("移出我在此摊位的分享？个人清单和其他队员的需求会保留。"))) return;
+    run(async () => notify(await sharingList.shareMany(sources, true)));
+  }
+  function purchase(i, v, teamCard = false) {
     const member = purchaseMemberNames.get(i.requesterId);
     const editable = canBuy && (!viewGit || i.requesterId === t.me.id);
+    const direct = teamCard && editable && i.requesterId === t.me.id &&
+      (viewGit ? i.sourceItem?.startsWith("team-") ||
+        (sheets && /^row-\d+$/.test(i.sourceItem)) : !i.source);
     const bought = purchasedQuantity(i, v);
     const complete = bought === i.quantity;
     const action = purchaseAction(i, v, purchaseHistory.get(i.id));
@@ -2021,6 +2030,18 @@ function App() {
             }}
           >
             <Pencil size={15} />
+          </button>
+        )}
+        {direct && (
+          <button
+            type="button"
+            className="flat team-remove-item"
+            title="移出队伍列表"
+            aria-label={tr("移出队伍列表") + " · " + i.name}
+            disabled={busy}
+            onClick={() => remove("items/" + i.id, i.name + " · " + tr("删除这项购买需求？"))}
+          >
+            <Trash2 />
           </button>
         )}
       </article>
@@ -2575,6 +2596,9 @@ function App() {
                 onLocate={showOnMap}
                 readOnly={!canBuy}
                 renderProgress={progressControl}
+                onRemove={canBuy && !isLocal ? removeTeamEntry : undefined}
+                busy={busy}
+                cloud={viewGit}
                 onPriority={
                   !busy && sharingList.canProgress
                     ? (v, priorityOverride) =>
@@ -2586,7 +2610,7 @@ function App() {
                     {entries.get(v.id)?.length > 1 && (
                       <BoothOrder booth={v} rows={entries.get(v.id)} />
                     )}
-                    {(entries.get(v.id) || []).map((i) => purchase(i, v))}
+                    {(entries.get(v.id) || []).map((i) => purchase(i, v, true))}
                   </div>
                 )}
               />

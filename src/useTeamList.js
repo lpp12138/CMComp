@@ -320,7 +320,7 @@ export function useTeamList({
       cloudStore: cloud ? store : null,
       shared,
       send,
-      refresh: board?.get,
+      refresh: board ? (isLocal ? board.get : () => load("saved")) : undefined,
       active: () =>
         active.current?.store === store &&
         active.current.targetId === target.id,

@@ -145,6 +145,7 @@ const Story = memo(function Story({
   onBrowse,
   enlarge,
   renderItems,
+  renderRemoval,
 }) {
   const cuts = [b.thumbnailUrl, b.secondThumbnailUrl].filter(Boolean);
   const hasMenuLink = publicLink(b.menuUrl);
@@ -168,6 +169,7 @@ const Story = memo(function Story({
         <button type="button" className="mr-name" onClick={() => onOpen(b)}>
           {b.name}
         </button>
+        {!readOnly && renderRemoval?.(b)}
         {renderProgress ? (
           <div className="mr-team">{renderProgress(b)}</div>
         ) : (
@@ -490,11 +492,14 @@ function Reader({ booths, storageKey, ...props }) {
       if (node.children[mid].offsetTop <= anchor) first = mid;
       else last = mid - 1;
     }
-    // Both cards share an offset. Keep an explicit selection within the row,
-    // and start at the left card when scrolling into a different row.
+    // A short final row may hit the scroll limit before the reading line.
+    const selected = node.children[index];
+    const atEnd = node.scrollTop + node.clientHeight >= node.scrollHeight - 1;
     const top = node.children[first].offsetTop;
-    if (node.children[index].offsetTop === top) first = index;
-    else if (first && node.children[first - 1].offsetTop === top) first--;
+    if (selected.offsetTop === top || (atEnd && selected.offsetTop > top))
+      first = index;
+    else
+      while (first && node.children[first - 1].offsetTop === top) first--;
     if (stories[first].id !== cursor) setCursor(stories[first].id);
     remember({
       id: stories[first].id,
