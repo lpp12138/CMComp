@@ -5,12 +5,12 @@ import { tr } from "./i18n";
 import "./map-items.css";
 
 export function MapItems({ booth, rows, purchase, onAdd, busy }) {
-  if (!onAdd) return <BoothOrder booth={booth} rows={rows} />;
+  if (!onAdd && !rows?.length) return null;
   return (
     <div className="map-items">
       <div className="map-items-head">
         <BoothOrder booth={booth} rows={rows} hasChecklist />
-        <button
+        {onAdd && <button
           type="button"
           className="flat"
           data-add-item=""
@@ -20,7 +20,7 @@ export function MapItems({ booth, rows, purchase, onAdd, busy }) {
         >
           <Plus size={16} />
           {tr("添加物品")}
-        </button>
+        </button>}
       </div>
       {rows?.map((item) => purchase(item, booth))}
     </div>

@@ -1,3 +1,4 @@
+import { personalOrder } from "../src/mapOrders.js";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
@@ -28,6 +29,7 @@ test("1,000 purchase rows use grouped booths and one member index, preserving pu
   }));
   const writes = [], edits = [], pending = [];
   const env = {
+    personalOrder,
     React, t: { members, booths, me: { id: -1 } }, fromList: { current: false }, purchasedQuantity, tr: String, yen: String,
     isLocal: false, viewGit: false, canBuy: true, busy: false, modal: "detail",
     Circle: "i", CheckCircle2: "i", CircleMinus: "i", Pencil: "i",

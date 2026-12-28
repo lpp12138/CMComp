@@ -1,4 +1,5 @@
 import { hasThumbnail, mapBoothFields, officialId } from "./boothFields.js";
+import { mapTarget } from "./mapOrders.js";
 import { locate, resolveSpace, normalize } from "./layout.js";
 
 // A connector returns image data, while a saved booth has object URLs.
@@ -80,25 +81,27 @@ export function attachCuts(b, index) {
 
 // The team overlays occupied halves of the personal map. A missing suffix
 // follows deskSlots: the unlabelled circle can have an explicit b neighbour.
-export function mapNeighbors(personal, shared, day) {
-  const occupied = new Map();
-  const mask = (point, row) =>
-    point.side === "ab" || hasThumbnail(row, true) ? 3 : point.side === "b" ? 2 : 1;
-  for (const row of shared) {
-    const point = locate(row);
-    if (point && row.day === day)
-      occupied.set(point.code, (occupied.get(point.code) || 0) | mask(point, row));
-  }
+export function mapNeighbors(personal, shared, day, orders, aliases) {
+  const find = mapTarget(shared, day);
   const neighbors = [];
   for (const row of personal) {
     if (row.day !== day) continue;
     const point = locate(row);
-    if (!point || (occupied.get(point.code) & mask(point, row))) continue;
+    const target = find(row, point);
+    if (target) {
+      if (aliases) {
+        if (!aliases.has(target.id)) aliases.set(target.id, []);
+        aliases.get(target.id).push(row.id);
+      }
+      continue;
+    }
+    if (!point && !orders?.has(row.id)) continue;
     // These are display rows only. Never inherit team progress, or use a
     // personal primary key as the target of a team mutation.
     neighbors.push(mapBoothFields(row, (b) => ({
       ...b,
       id: "local-map:" + b.id,
+      localBoothId: b.id,
       mapOnly: true,
       team: false,
       progress: "pending",

@@ -9,7 +9,7 @@ const source = readFileSync(
   new URL("../src/main.jsx", import.meta.url),
   "utf8",
 );
-const start = source.lastIndexOf("<select", source.indexOf('name="boothId"'));
+const start = source.search(/<select\s+name="boothId"/);
 const { code } = await transformWithOxc(
   "const control = " +
     source.slice(start, source.indexOf("</select>", start) + 9),

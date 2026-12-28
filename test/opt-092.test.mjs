@@ -1,3 +1,4 @@
+import { personalOrder } from "../src/mapOrders.js";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
@@ -24,6 +25,7 @@ function workspace(edit = { id: "1" }) {
     modal: "edit",
   };
   const scope = {
+    personalOrder,
     form: true,
     modal: "编辑物品",
     b: { id: "b1", day: 1 },

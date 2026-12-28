@@ -2112,3 +2112,89 @@ test("队伍模式预缓存官网社团只写入本机个人目录", async (t) =
   assert.deepEqual((await snapshot()).booths, before.booths);
   assert.deepEqual(errors, []);
 });
+
+test("队伍地图保留个人待购、合并同桌、去重本人分享，个人操作不改队伍", async (t) => {
+  const ctx = await setup(t);
+  if (!ctx) return;
+  const { api, token, snapshot, member, base, errors } = ctx;
+  const page = await member(390);
+  const booth = { name: "Mixed", day: 1, hall: "东1", space: "ケ54a", id: "mine" };
+  const shared = { id: "sent", name: "Shared book", price: 500, quantity: 1 };
+  await api("share", token, { event: "C109", source: booth.id, booth, items: [shared] });
+  const teamId = (await snapshot()).booths[0].id;
+  await api("items", token, { boothId: teamId, name: "Team gift", price: 200, quantity: 1 });
+  const before = await snapshot();
+  await page.goto(base);
+  await page.locator(".cv-find").waitFor();
+  await page.evaluate(async ({ token, booth, shared }) => {
+    localStorage["cmcomp.mode"] = "team";
+    localStorage["cmcomp.token"] = token;
+    const db = await new Promise((resolve, reject) => {
+      const req = indexedDB.open("cmcomp-personal");
+      req.onsuccess = () => resolve(req.result);
+      req.onerror = () => reject(req.error);
+    });
+    const tx = db.transaction("workspace", "readwrite");
+    tx.objectStore("workspace").put({
+      event: "C109", maps: {},
+      booths: [booth, { ...booth, id: "local-b", name: "Private B", space: "ケ54b" },
+        { ...booth, id: "tomorrow", day: 2 }],
+      items: [
+        { ...shared, requesterId: "self", boothId: "mine" },
+        { ...shared, id: "private", requesterId: "self", boothId: "mine", name: "Private A", quantity: 3, purchased: 1 },
+        { ...shared, id: "private-b", requesterId: "self", boothId: "local-b", name: "Book B" },
+        { ...shared, id: "later", requesterId: "self", boothId: "tomorrow", name: "Day two" },
+      ],
+    }, "C109");
+    await new Promise((resolve, reject) => {
+      tx.oncomplete = resolve;
+      tx.onabort = () => reject(tx.error);
+    });
+    db.close();
+  }, { token, booth, shared });
+  await page.reload();
+  await page.locator(".walk-filter-toggle").tap();
+  await click(page.locator(".walk-groups"), "待购");
+  await click(page.locator(".walk-filters"), "查看地图");
+  await searchMapByTouch(page, "ケ54");
+  const a = page.locator('.cv-circle[aria-label="Mixed"]');
+  const b = page.locator('.cv-circle[aria-label="Private B"]');
+  await a.getByText("Private A", { exact: true }).waitFor();
+  await b.getByText("Book B", { exact: true }).waitFor();
+  assert.equal(await a.locator(".item").count(), 3);
+  assert.equal(await a.getByText("Shared book", { exact: true }).count(), 1);
+  assert.equal(await page.locator(".cv-info").getByText("Day two").count(), 0);
+  const item = a.locator(".item").filter({ hasText: "Private A" });
+  await item.locator(".line-check").tap();
+  await item.locator('.line-check[aria-pressed="true"]').waitFor();
+  await item.locator(".line-check").tap();
+  await item.locator('.line-check[aria-pressed="mixed"]').waitFor();
+  await item.locator("[data-edit-item]").tap();
+  const dialog = page.locator("dialog[open]");
+  await dialog.locator('[name="name"]').fill("Edited private");
+  await dialog.locator('button.primary[type="submit"]').tap();
+  await a.getByText("Edited private", { exact: true }).waitFor();
+  await a.locator(":scope > button").first().tap();
+  await dialog.locator(".item").getByText("Edited private", { exact: true }).waitFor();
+  assert.equal(await dialog.locator(".item").count(), 3);
+  await page.keyboard.press("Escape");
+  await b.locator("[data-add-item]").tap();
+  await dialog.locator('[name="name"]').fill("Second private B");
+  await button(dialog, "保存到队伍清单").waitFor();
+  await button(dialog, "保存到个人清单").tap();
+  const added = b.locator(".item").filter({ hasText: "Second private B" });
+  await added.locator("[data-edit-item]").tap();
+  await click(dialog, "删除物品");
+  await added.waitFor({ state: "detached" });
+  assert.equal(await b.locator(".item").count(), 1);
+  await b.locator(".line-check").tap();
+  await b.locator('.line-check[aria-pressed="true"]').waitFor();
+  await page.reload();
+  await searchMapByTouch(page, "ケ54");
+  await a.getByText("Edited private", { exact: true }).waitFor();
+  await b.locator('.line-check[aria-pressed="true"]').waitFor();
+  const after = await snapshot();
+  assert.deepEqual(after.items, before.items);
+  assert.deepEqual(after.booths, before.booths);
+  assert.deepEqual(errors, []);
+});

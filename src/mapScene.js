@@ -144,10 +144,20 @@ export function indexedRoutePoints(
     );
     if (hidden.size && catalog) {
       for (const b of catalog) {
-        if (b.day !== day || !hidden.has("b:" + b.id)) continue;
-        const point = boothPoint(b);
-        if (point) pointsById.set(point.id, point);
-        hidden.delete("b:" + b.id);
+        if (b.day !== day) continue;
+        const id = "b:" + b.id;
+        if (hidden.has(id)) {
+          const point = boothPoint(b);
+          if (point) pointsById.set(id, point);
+          hidden.delete(id);
+        }
+        // A personal stop keeps its saved identity when the team later
+        // adds this booth, including when a worker reindexes the points.
+        for (const alias of b.routeAliases || []) {
+          if (!hidden.delete(alias)) continue;
+          const point = boothPoint(b);
+          if (point) pointsById.set(alias, { ...point, id: alias });
+        }
         if (!hidden.size) break;
       }
     }

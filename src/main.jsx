@@ -32,6 +32,7 @@ import {
 } from "./circlePreferences.js";
 import { TeamDirectory } from "./TeamDirectory.jsx";
 import { Totals, InlineNote, BoothOrder } from "./Shopping.jsx";
+import { overlayOrders, personalOrder } from "./mapOrders.js";
 import { purchaseRows } from "./purchaseExport.js";
 import { purchaseAction, purchasedQuantity } from "./shopping.js";
 import { useOrderView } from "./useOrderView.js";
@@ -714,7 +715,8 @@ function App() {
     },
     [connected, extension],
   );
-  const [{ cuts, profileFor, personalRows }, keepCuts] = useState({ cuts: new Map() });
+  const [{ cuts, profileFor, personalState }, keepCuts] = useState({ cuts: new Map() });
+  const personalRows = personalState?.booths;
   // Loading new cuts must not cancel and restart a pending profile request.
   const profiles = useRef(null);
   profiles.current = isLocal ? null : profileFor;
@@ -722,14 +724,14 @@ function App() {
   useEffect(() => {
     if (isLocal || !c109(base.event)) {
       // Do not replay a stale personal favorite revision on the next switch.
-      keepCuts((prev) => prev.personalRows ? { cuts: new Map() } : prev);
+      keepCuts((prev) => prev.personalState ? { cuts: new Map() } : prev);
       return;
     }
     let gone = false;
     personalApi("team", "GET", {}, "C109")
       .then((state) => {
         if (!gone) keepCuts({
-          personalRows: state.booths,
+          personalState: state,
           cuts: indexCuts(state.booths),
           profileFor: personalProfiles(state.booths),
         });
@@ -753,20 +755,29 @@ function App() {
   );
   const currentPersonal = useRef(null);
   currentPersonal.current = isLocal ? load : null;
-  const privateList = usePersonalSync(currentPersonal);
+
   // A map favorite always belongs to the local Circle account, even when
   // the selected desk has a separate team ID and shared orders.
-  const favoriteRefresh = useRef(null);
-  favoriteRefresh.current = isLocal ? load : () => refreshCuts((n) => n + 1);
+  const personalRefresh = useRef(null);
+  personalRefresh.current = isLocal ? load : () => refreshCuts((n) => n + 1);
+  const privateList = usePersonalSync(personalRefresh);
   const personalMap =
     !isLocal && page === 0 && activeEvent() === "C109" && c109(workspace.event);
+  useEffect(() => {
+    if (!personalMap) return;
+    const resume = () => {
+      if (!document.hidden) refreshCuts((n) => n + 1);
+    };
+    document.addEventListener("visibilitychange", resume);
+    return () => document.removeEventListener("visibilitychange", resume);
+  }, [personalMap]);
   const syncFavorites = canBrowse || (personalMap && catalogAvailable);
   const favorites = useFavoriteSync({
     booths: isLocal ? workspace.booths : personalMap ? personalRows || [] : [],
     event: activeEvent(),
     enabled: syncFavorites,
     local: isLocal || personalMap,
-    refresh: favoriteRefresh,
+    refresh: personalRefresh,
   });
   const [companyFloor, setCompanyFloor] = useState(false);
   const companyEvent = c109(workspace.event) && activeEvent() === "C109";
@@ -1175,24 +1186,23 @@ function App() {
     () => t.booths.filter((b) => b.day === day),
     [t, day],
   );
-  const purchases = React.useMemo(
-    () => (page === 0 ? purchaseRows(t, day) : []),
-    [t, day, page],
-  );
-  const extra = React.useMemo(
+  const { extra, aliasesByBooth } = React.useMemo(
     () => {
-      if (isLocal) return companies.filter((v) => v.day === day);
-      if (!companyEvent || (page !== 0 && page !== 5)) return [];
+      if (isLocal) return { extra: companies.filter((v) => v.day === day) };
+      if (!companyEvent || (page !== 0 && page !== 5)) return { extra: [] };
       const personalCompanies = (personalRows || []).filter((b) => b.day === day && b.corporate);
       const localById = new Map(personalCompanies.map((b) => [b.id, b]));
       const exhibitors = missingCompanies(todays, day).map((v) => {
         const local = localById.get(v.id);
         return { ...v, marked: !!local?.marked, color: local?.color || 0, mapOnly: true };
       });
-      if (page === 5 || !personalRows) return exhibitors;
-      return exhibitors.concat(mapNeighbors(personalRows, todays.concat(exhibitors), day));
+      if (page === 5 || !personalRows) return { extra: exhibitors };
+      const aliasesByBooth = new Map();
+      const orders = new Set(personalState.items.map((i) => i.boothId));
+      const neighbors = mapNeighbors(personalRows, todays.concat(exhibitors), day, orders, aliasesByBooth);
+      return { extra: exhibitors.concat(neighbors), aliasesByBooth };
     },
-    [companies, day, companyEvent, page, isLocal, personalRows, todays],
+    [companies, day, companyEvent, page, isLocal, personalState, todays],
   );
   const entries = React.useMemo(() => {
     const entries = new Map();
@@ -1202,18 +1212,24 @@ function App() {
     }
     return entries;
   }, [t.items]);
+  const mapEntries = React.useMemo(
+    () => personalMap
+      ? overlayOrders(entries, t, todays.concat(extra), personalState, day)
+      : entries,
+    [entries, t, todays, extra, personalState, day, personalMap],
+  );
   function seenOn(date) {
     return loadMenuSeen("cmcomp.reader." + t.id + ":" + date + "." + date);
   }
   const seen = React.useMemo(() => seenOn(day), [page, day, t.id]);
-  const enrichBooth = (booth) => mapBoothFields(booth, (v) => ({
+  const enrichBooth = (booth, orders = entries) => mapBoothFields(booth, (v) => ({
     ...v,
-    remaining: (entries.get(v.id) || []).reduce(
+    remaining: (orders.get(v.id) || []).reduce(
       (n, i) => n + i.quantity - purchasedQuantity(i, v),
       0,
     ),
-    hasItems: entries.has(v.id),
-    quantity: (entries.get(v.id) || []).reduce((n, i) => n + i.quantity, 0),
+    hasItems: orders.has(v.id),
+    quantity: (orders.get(v.id) || []).reduce((n, i) => n + i.quantity, 0),
     team: !v.mapOnly && (!isLocal || sharingList.shared(v)),
     seen: hasSeenMenu(seen, v),
   }));
@@ -1245,7 +1261,9 @@ function App() {
     () => {
       if (page !== 0) return [];
       return todays.concat(extra).map((booth) => {
-        const row = enrichBooth(booth);
+        const row = enrichBooth(booth, mapEntries);
+        const aliases = aliasesByBooth?.get(row.id);
+        if (aliases) row.routeAliases = aliases.map((id) => "b:local-map:" + id);
         if (!personalMap || row.mapOnly) return row;
         const localRow = profileFor?.(row);
         return localRow ? {
@@ -1257,8 +1275,17 @@ function App() {
         } : row;
       });
     },
-    [page, todays, extra, entries, isLocal, sharingList.sharedBooths, seen, personalMap, profileFor],
+    [page, todays, extra, aliasesByBooth, mapEntries, isLocal, sharingList.sharedBooths, seen, personalMap, profileFor],
   );
+  const purchases = React.useMemo(() => {
+    if (page !== 0) return [];
+    if (mapEntries === entries) return purchaseRows(t, day);
+    return purchaseRows({
+      booths: mapCatalog,
+      members: t.members,
+      items: Array.from(mapEntries.values()).flat(),
+    }, day);
+  }, [page, mapEntries, entries, mapCatalog, t, day]);
   const hallCounts = React.useMemo(() => {
     if (page === 3) return [];
     const counts = new Map();
@@ -1533,12 +1560,17 @@ function App() {
     );
   }
   function fieldActions(v) {
-    const rows = entries.get(v.id);
+    const rows = mapEntries.get(v.id);
     if (!v.mapOnly && !v.corporate && !rows && !todays.some((row) => row.id === v.id)) return null;
     if (!rows && (isLocal || v.mapOnly) && !canBuy) return null;
     return (
       <div className={rows || (!isLocal && !v.mapOnly) ? "field-order" : "field-empty"}>
-        {!isLocal && !v.mapOnly && progressControl(v)}
+        {!isLocal && !v.mapOnly && (
+          <>
+            {rows?.some((item) => item[personalOrder]) && <small>{tr("队伍进度")}</small>}
+            {progressControl(v)}
+          </>
+        )}
         <MapItems
           booth={v}
           rows={rows}
@@ -1862,6 +1894,7 @@ function App() {
     e.preventDefault();
     if (!form) return;
     const addAfterSave = e.nativeEvent.submitter?.value === "continue-order";
+    const savePrivate = e.nativeEvent.submitter?.value === "personal-order";
     const shareOrder =
       e.nativeEvent.submitter?.value === "share-order" && canShare;
     const fields = new FormData(e.currentTarget);
@@ -1904,6 +1937,7 @@ function App() {
       }
       if (
         viewGit &&
+        !(modal === "编辑物品" && edit?.[personalOrder]) &&
         (!canBuy || !["添加摊位", "添加物品", "编辑物品"].includes(modal))
       )
         return;
@@ -2031,8 +2065,13 @@ function App() {
           for (const key of Object.keys(patch))
             if (patch[key] === original[key]) delete patch[key];
           if (Object.keys(patch).length) {
-            await writeWorkspace("items/" + edit.id, "PATCH", patch);
-            if (!viewGit) await load("saved");
+            if (edit[personalOrder]) {
+              delete patch.boothId;
+              await writePrivateOrder(edit[personalOrder], "PATCH", patch);
+            } else {
+              await writeWorkspace("items/" + edit.id, "PATCH", patch);
+              if (!viewGit) await load("saved");
+            }
           }
           notify("已保存到购买清单");
         } else {
@@ -2047,6 +2086,14 @@ function App() {
             limit: +limits[i] || 0,
             bundle: bundles[i]?.trim() || "",
           }));
+          if (savePrivate) {
+            if (!privateTarget || !personalMap) throw Error("请选择摊位");
+            await personalApi("items/batch", "POST", { boothId: privateTarget, rows }, activeEvent());
+            refreshCuts((n) => n + 1);
+            notify("已保存到购买清单");
+            open(fromList.current ? "" : "摊位详情");
+            return;
+          }
           const choice = extra.find((v) => v.id === data.boothId);
           if (choice && !isLocal) data.boothId = (await materialize(choice)).id;
           try {
@@ -2126,13 +2173,15 @@ function App() {
   useEffect(() => {
     if (!purchaseHistory.size) return;
     const items = new Map(t.items.map((i) => [i.id, i]));
+    for (const item of personalState?.items || [])
+      items.set("personal-order:" + item.id, item);
     for (const [id, previous] of purchaseHistory) {
       const item = items.get(id);
       if (!item || item.quantity !== previous.quantity ||
           (item.purchased ?? null) !== previous.purchased)
         purchaseHistory.delete(id);
     }
-  }, [t.items, purchaseHistory]);
+  }, [t.items, personalState, purchaseHistory]);
   const purchaseMemberNames = React.useMemo(
     () => new Map(t.members.map((m) => [m.id, m.name])),
     [t.members],
@@ -2143,15 +2192,22 @@ function App() {
     if (!confirm(booth.name + " · " + tr("移出我在此摊位的分享？个人清单和其他队员的需求会保留。"))) return;
     run(async () => notify(await sharingList.shareMany(sources, true)));
   }
-  function purchase(i, v, teamCard = false) {
-    const member = purchaseMemberNames.get(i.requesterId);
-    const editable = canBuy && (!viewGit || i.requesterId === t.me.id);
+  async function writePrivateOrder(order, method, patch) {
+    await personalApi("items/" + order.item.id, method, patch, "C109");
+    refreshCuts((n) => n + 1);
+  }
+  function purchase(row, v, teamCard = false) {
+    const origin = row[personalOrder];
+    const i = origin ? origin.item : row;
+    const member = origin ? tr("个人版") : purchaseMemberNames.get(i.requesterId);
+    const editable = !!origin || (canBuy && (!viewGit || i.requesterId === t.me.id));
     const direct = teamCard && editable && i.requesterId === t.me.id &&
       (viewGit ? i.sourceItem?.startsWith("team-") ||
         (sheets && /^row-\d+$/.test(i.sourceItem)) : !i.source);
-    const bought = purchasedQuantity(i, v);
+    const source = origin?.booth || v;
+    const bought = purchasedQuantity(i, source);
     const complete = bought === i.quantity;
-    const action = purchaseAction(i, v, purchaseHistory.get(i.id));
+    const action = purchaseAction(i, source, purchaseHistory.get(row.id));
     const hint = !complete
       ? tr("标记此项已买齐")
       : action.restore
@@ -2167,7 +2223,7 @@ function App() {
       .filter(Boolean)
       .join(" · ");
     return (
-      <article className="item" key={i.id}>
+      <article className="item" key={row.id}>
         {editable && (
           <button
             type="button"
@@ -2179,12 +2235,12 @@ function App() {
             onClick={() => {
               if (!team) return need("");
               run(async () => {
-                await writeWorkspace("items/" + i.id, "PATCH", {
-                  purchased: action.purchased,
-                });
-                if (action.previous) purchaseHistory.set(i.id, action.previous);
-                else purchaseHistory.delete(i.id);
-                if (!viewGit) await load();
+                const patch = { purchased: action.purchased };
+                if (origin) await writePrivateOrder(origin, "PATCH", patch);
+                else await writeWorkspace("items/" + i.id, "PATCH", patch);
+                if (action.previous) purchaseHistory.set(row.id, action.previous);
+                else purchaseHistory.delete(row.id);
+                if (!origin && !viewGit) await load();
               });
             }}
           >
@@ -2218,11 +2274,11 @@ function App() {
             className="flat"
             title="编辑物品"
             aria-label={tr("编辑物品") + " · " + label}
-            data-edit-item={i.id}
+            data-edit-item={row.id}
             disabled={busy}
             onClick={() => {
               fromList.current = !modal && page === 0;
-              setEdit(i);
+              setEdit(origin ? { ...i, id: row.id, boothId: v.id, [personalOrder]: origin } : i);
               select(v.id);
               need("编辑物品");
             }}
@@ -2284,6 +2340,13 @@ function App() {
       : ctx.t.booths;
     companyDays = companyPurchaseDays(options, b);
   }
+  // An existing follow relationship can publish newly added items. Only
+  // offer private creation when the underlying local booth is unshared.
+  const localIds = aliasesByBooth?.get(b?.id);
+  const localId = b?.localBoothId ?? (localIds?.length === 1 ? localIds[0] : null);
+  const privateTarget = modal === "添加物品" && personalMap && localId &&
+    !t.shares?.some((s) => s.memberId === t.me.id && (s.source === localId || s.boothId === b.id))
+    ? localId : null;
   const offerShare =
     modal === "添加物品" && canShare && b && !sharingList.shared(b);
   const editing = modal === "编辑摊位" ? b : null;
@@ -2496,7 +2559,7 @@ function App() {
                 connected={connected}
                 connect={() => open("Circle.ms")}
                 booths={isLocal ? t.booths : personalRows}
-                refresh={() => favoriteRefresh.current?.()}
+                refresh={() => personalRefresh.current?.()}
               />
             )}
             socialSettings={
@@ -3156,7 +3219,7 @@ function App() {
                       selected={selected}
                     >
                       {(v, i) => {
-                        const requests = entries.get(v.id) || [];
+                        const requests = mapEntries.get(v.id) || [];
                         const starred = v.teamMarked ?? v.marked;
                         return (
                           <div
@@ -4030,9 +4093,14 @@ function App() {
                         : tr("未能核对官网链接，请重试")}
                   </small>
                 )}
-                {!b.mapOnly && progressControl(b)}
-                {!b.mapOnly && (!isLocal || entries.get(b.id)?.length > 1) && (
-                  <BoothOrder booth={b} rows={entries.get(b.id)} />
+                {!b.mapOnly && (
+                  <>
+                    {mapEntries.get(b.id)?.some((item) => item[personalOrder]) && <small>{tr("队伍进度")}</small>}
+                    {progressControl(b)}
+                  </>
+                )}
+                {(!isLocal || mapEntries.get(b.id)?.length > 1) && (
+                  <BoothOrder booth={b} rows={mapEntries.get(b.id)} />
                 )}
                 <div className="sectiontitle">
                   <strong>购买需求</strong>
@@ -4048,7 +4116,7 @@ function App() {
                     </button>
                   )}
                 </div>
-                {entries.get(b.id)?.map((i) => purchase(i, b))}
+                {mapEntries.get(b.id)?.map((i) => purchase(i, b))}
                 {error && <p role="alert">{tr(error)}</p>}
                 {teamButton(b)}
                 {b.author && (
@@ -4195,7 +4263,12 @@ function App() {
             )}
             {["添加物品", "编辑物品"].includes(modal) && (
               <>
-                <label>
+                {edit?.[personalOrder] ? (
+                  <>
+                    <strong>{tr("个人版")} · {edit[personalOrder].booth.name}</strong>
+                    <input type="hidden" name="boothId" value={edit.boothId} />
+                  </>
+                ) : <label>
                   摊位
                   <select
                     name="boothId"
@@ -4210,7 +4283,7 @@ function App() {
                       </option>
                     ))}
                   </select>
-                </label>
+                </label>}
                 {companyDays.size > 1 && (
                   <label>
                     购买日期
@@ -4295,9 +4368,13 @@ function App() {
                   <button
                     type="button"
                     className="danger"
-                    onClick={() =>
-                      remove("items/" + edit.id, "删除这项购买需求？")
-                    }
+                    onClick={() => {
+                      if (!edit[personalOrder]) return remove("items/" + edit.id, "删除这项购买需求？");
+                      if (confirm(tr("删除这项购买需求？"))) run(async () => {
+                        await writePrivateOrder(edit[personalOrder], "DELETE");
+                        open("");
+                      });
+                    }}
                   >
                     删除物品
                   </button>
@@ -4406,7 +4483,7 @@ function App() {
               </>
             )}
             {error && modal !== "摊位详情" && <p role="alert">{tr(error)}</p>}
-            {modal === "添加物品" && b?.mapOnly && (
+            {modal === "添加物品" && !privateTarget && (b?.mapOnly || personalMap) && (
               <small className="order-team-hint">
                 <Users size={15} />{tr("此摊位的购买需求会同步到队伍")}
               </small>
@@ -4422,12 +4499,19 @@ function App() {
                 </span>
               </small>
             )}
+            {privateTarget && (
+              <button type="submit" className="share-order" value="personal-order">
+                {tr("保存到个人清单")}
+              </button>
+            )}
             {form && (
               <button type="submit" className="primary">
                 {busy
                   ? "保存中…"
                   : modal === "添加物品"
-                    ? offerShare
+                    ? personalMap
+                      ? tr("保存到队伍清单")
+                      : offerShare
                       ? "保存到个人清单"
                       : "全部添加到清单"
                     : modal.includes("队伍") || modal === "恢复个人身份" || modal === "连接 GitHub"
