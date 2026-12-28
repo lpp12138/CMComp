@@ -755,7 +755,9 @@ function App() {
     local: isLocal,
     refresh: currentPersonal,
   });
+  const localCompanies = isLocal && c109(workspace.event);
   const companyFeed = useCompanies(
+    localCompanies,
     canBrowse,
     page === 5 && modal !== "Circle.ms",
     workspace.booths,
@@ -765,12 +767,12 @@ function App() {
   // remaining snapshots until one of their external inputs changes.
   const displayRows = React.useMemo(
     () => new WeakMap(),
-    [workspace.event, canBrowse, favorites.errors, companyFeed.frame],
+    [workspace.event, canBrowse, localCompanies, favorites.errors, companyFeed.frame],
   );
   const t = React.useMemo(() => {
     function decorate(b) {
       const row = c109(workspace.event) ? withCompanyArt(b) : b;
-      const result = snapshot(canBrowse && c109(workspace.event) ? displayCompany(row) : row);
+      const result = snapshot(localCompanies ? displayCompany(row) : row);
       result.syncError = favorites.errorFor(b);
       result.syncing = canBrowse && !!b.favoritePending && !result.syncError;
       return result;
@@ -841,8 +843,8 @@ function App() {
     );
   }
   const companies = React.useMemo(
-    () => (canBrowse && c109(t.event) ? missingCompanies(t.booths) : []),
-    [t, canBrowse],
+    () => (localCompanies ? missingCompanies(t.booths) : []),
+    [t, localCompanies],
   );
   const agentWorkspace = React.useMemo(
     () => companies.length ? { ...t, booths: [...t.booths, ...companies] } : t,
@@ -2722,7 +2724,7 @@ function App() {
               />
             ) : page === 5 ? (
               <Companies
-                feed={canBrowse ? companyFeed : null}
+                feed={localCompanies ? companyFeed : null}
                 connect={isLocal && connected ? () => open("Circle.ms") : null}
                 readOnly={!canBuy}
                 teamButton={teamButton}

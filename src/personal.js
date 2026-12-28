@@ -257,7 +257,7 @@ function decodeBase64(base64) {
   return bytes;
 }
 
-function decodeImage(type, base64) {
+export function decodeImage(type, base64) {
   return imageBlob(new Blob([decodeBase64(base64)], { type }));
 }
 

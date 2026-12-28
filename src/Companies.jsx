@@ -1,7 +1,7 @@
 import { Art } from "./Art.jsx";
 import { CompanyMapLink, SocialLinks } from "./MenuReader";
 export { CompanyMapLink };
-import { tr } from "./i18n";
+import { locale, tr } from "./i18n";
 import React, { useState } from "react";
 import { MapPin, Star, ShoppingBag, Search } from "lucide-react";
 import { boothMatcher, locate } from "./layout";
@@ -25,7 +25,8 @@ export function Companies({
     [marked, only] = useState(false);
   const booths = rows.filter((b) => b.corporate || locate(b)?.corporate);
   const { status, progress, images, total, message } = feed?.frame || {};
-  const login = !feed || status === "login";
+  const login = !feed?.enabled || status === "login";
+  const cache = feed?.cache;
   const busy = status === "busy";
   const retry =
     status === "error" ||
@@ -56,11 +57,36 @@ export function Companies({
               : tr(retry ? "重试" : "刷新")}
           </button>
         )}
+        {feed && navigator.onLine === false && <span>{tr("离线")}</span>}
         {busy && progress != null && <span>{progress}%</span>}
-        {!!total && (
+        {!!total && (!cache?.total || feed.cacheError) && (
           <span>
             {tr("企业摊")} {total} · {tr("企业头图")} {images}/{total}
           </span>
+        )}
+        {!!cache?.total && (
+          <details>
+            <summary>
+              {tr("缓存")} · {cache.total} {tr("个摊位")} · {cache.count}/
+              {cache.total} {tr("企业头图")}
+            </summary>
+            <small>
+              {new Date(cache.updated).toLocaleString(locale)} ·{" "}
+              {(cache.bytes / 1048576).toFixed(1)} MB
+            </small>{" "}
+            <button
+              type="button"
+              onClick={() => {
+                if (window.confirm(tr("清空本届企业摊缓存？个人记录会保留。")))
+                  feed.clear();
+              }}
+            >
+              {tr("清空企业摊缓存")}
+            </button>
+          </details>
+        )}
+        {feed?.cacheError && (
+          <span>{tr("企业摊缓存不可用，请检查本机存储")}</span>
         )}
         {status === "timeout" && <span>{tr("企业列表加载超时，请重试")}</span>}
         {status === "login" && (
@@ -82,11 +108,14 @@ export function Companies({
           Circle.ms ↗
         </a>
       </div>
-      {!booths.length && (status === "ready" || status === "empty") && (
-        <p className="empty">
-          Day {day} · {tr("本日尚未添加企业摊位")}
-        </p>
-      )}
+      {!booths.length &&
+        (status === "ready" ||
+          status === "empty" ||
+          (feed && navigator.onLine === false)) && (
+          <p className="empty">
+            Day {day} · {tr("本日尚未添加企业摊位")}
+          </p>
+        )}
       {!!booths.length && (
         <div className="company-filter">
           <label className="search">

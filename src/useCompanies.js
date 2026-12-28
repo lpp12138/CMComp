@@ -2,23 +2,90 @@ import { useState, useRef, useCallback, useEffect } from "react";
 import { personalApi } from "./personal.js";
 import { agentRequest } from "./agent.js";
 import { receiveCompanies } from "./companies.js";
+import {
+  clearCompanyCache,
+  readCompanyCache,
+  writeCompanyCache,
+  companyDirectory,
+  companyEntry,
+  companyStats,
+} from "./companyCache.js";
 
 const initial = { status: "idle" };
-export function useCompanies(enabled, active, saved, refresh) {
+export function useCompanies(local, enabled, active, saved, refresh) {
   const existing = useRef(saved);
   existing.current = saved;
   const [frame, setFrame] = useState(initial);
+  const [cache, setCache] = useState();
+  const [cacheError, setCacheError] = useState(false);
+  const [directory, setDirectory] = useState();
   const request = useRef(null);
   const loaded = useRef(false);
+
+  // Restore independently of network and extension readiness. Start the
+  // online check only after hydration so an old read cannot win the race.
+  useEffect(() => {
+    if (!local) return;
+    const current = companyDirectory();
+    let gone = false;
+    readCompanyCache()
+      .then((entries) => {
+        if (gone) return;
+        for (const entry of entries) current.put(entry);
+        receiveCompanies(current.rows());
+        setCache(companyStats(current.entries));
+        setCacheError(false);
+      })
+      .catch(() => {
+        if (!gone) setCacheError(true);
+      })
+      .finally(() => {
+        if (!gone) {
+          setDirectory(current);
+          setFrame({ status: "idle" });
+        }
+      });
+    return () => {
+      gone = true;
+      current.reset();
+      receiveCompanies([]);
+      loaded.current = false;
+      setDirectory(undefined);
+      setCache(undefined);
+      setFrame(initial);
+    };
+  }, [local]);
+
+  const clear = useCallback(async () => {
+    if (!directory) return;
+    request.current?.abort();
+    const ctrl = new AbortController();
+    request.current = ctrl;
+    try {
+      await clearCompanyCache();
+      if (ctrl.signal.aborted) return;
+      directory.reset();
+      receiveCompanies([]);
+      loaded.current = false;
+      setCache(undefined);
+      setFrame({ status: "idle" });
+      setCacheError(false);
+    } catch {
+      if (!ctrl.signal.aborted) setCacheError(true);
+    } finally {
+      if (request.current === ctrl) request.current = null;
+    }
+  }, [directory]);
+
   const read = useCallback(async () => {
-    if (!enabled || request.current) return;
+    if (!enabled || !directory || request.current) return;
     const ctrl = new AbortController();
     request.current = ctrl;
     setFrame({ status: "busy" });
-    const images = new Set();
     const ids = new Set();
     let next = false;
     const deadline = Date.now() + 330000;
+    let failed = false;
     try {
       do {
         if (Date.now() >= deadline) {
@@ -38,26 +105,55 @@ export function useCompanies(enabled, active, saved, refresh) {
           continue;
         }
         if (status !== "ready") {
-          if (["login", "updateExtension", "empty"].includes(status)) {
+          if (status === "login") {
+            directory.reset();
             receiveCompanies([]);
             loaded.current = false;
+            setCache(undefined);
+            await clearCompanyCache().catch(() => setCacheError(true));
           }
-          setFrame({ status, message });
+          if (!ctrl.signal.aborted) setFrame({ status, message });
           return;
         }
-        // A replacement page supplies another complete snapshot. Older
-        // extensions return overlapping viewports without a snapshot flag.
-        const replace = snapshot ?? !next;
-        if (replace) {
-          ids.clear();
-          images.clear();
-        }
+        if (snapshot ?? !next) ids.clear();
         const previous = ids.size;
-        for (const row of rows) {
-          ids.add(row.boothId);
-          if (row.thumbnailUrl) images.add(row.boothId);
+        const batch = await Promise.all(
+          rows.map((row) =>
+            companyEntry(row, directory.entries.get(String(row.boothId))),
+          ),
+        );
+        if (ctrl.signal.aborted) return;
+        const changed = [];
+        for (const entry of batch) {
+          if (!entry) continue;
+          ids.add(entry.boothId);
+          if (entry === directory.entries.get(entry.boothId) && !cacheError)
+            continue;
+          directory.put(entry);
+          changed.push(entry);
         }
-        receiveCompanies(rows, !replace);
+        // Persist every batch, including the very first set of names. Only
+        // a completed refresh may remove rows missing from the new list.
+        const removed = [];
+        if (!more && !failed && ids.size && ids.size === result.total) {
+          for (const id of directory.entries.keys()) {
+            if (ids.has(id)) continue;
+            directory.drop(id);
+            removed.push(id);
+          }
+        }
+        receiveCompanies(directory.rows());
+        const stats = companyStats(directory.entries);
+        if (changed.length || removed.length) {
+          try {
+            await writeCompanyCache(changed, removed);
+          } catch {
+            failed = true;
+          }
+          if (ctrl.signal.aborted) return;
+          setCacheError(failed);
+          if (!failed) setCache(stats);
+        }
         if (snapshot == null && next && more && previous === ids.size) {
           setFrame({ status: "timeout" });
           return;
@@ -65,8 +161,8 @@ export function useCompanies(enabled, active, saved, refresh) {
         next = !!more;
         setFrame({
           status: next ? "busy" : "ready",
-          total: ids.size,
-          images: images.size,
+          total: stats.total,
+          images: stats.count,
         });
         if (
           snapshot !== false &&
@@ -97,13 +193,10 @@ export function useCompanies(enabled, active, saved, refresh) {
     } finally {
       if (request.current === ctrl) request.current = null;
     }
-  }, [enabled, refresh]);
+  }, [enabled, directory, refresh, cacheError]);
 
-  // The directory belongs to the signed-in session, not the selected day
-  // or tab. Keep a single in-flight load even if the user switches away.
   useEffect(() => {
     if (!enabled) {
-      receiveCompanies([]);
       loaded.current = false;
       setFrame(initial);
     }
@@ -111,9 +204,16 @@ export function useCompanies(enabled, active, saved, refresh) {
       request.current?.abort();
       request.current = null;
     };
-  }, [enabled]);
+  }, [enabled, local]);
   useEffect(() => {
-    if (enabled && active && !loaded.current) read();
-  }, [enabled, active, read]);
-  return { frame, read };
+    if (local && enabled && active && !loaded.current) read();
+  }, [local, enabled, active, read]);
+  return {
+    frame,
+    read,
+    clear,
+    cache,
+    cacheError,
+    enabled: enabled && !!directory,
+  };
 }

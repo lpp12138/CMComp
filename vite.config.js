@@ -21,8 +21,9 @@ export default ({ mode }) => ({
             },
             {
               name: "core",
-              // Leave chat-only modules to the dynamic assistant and OCR entries.
-              test: /^(?!.*\/node_modules\/).*\/(src|agent)\/(?!nativeSession|windowsSession|mobileCatalog|agentChat|chatMemory|chatMenuReader|assistantPrompt|preferenceCuts)[^/]+\.js$/,
+              // Keep the corporate cache with its UI and leave chat-only
+              // modules to the dynamic assistant and OCR entries.
+              test: /^(?!.*\/node_modules\/).*\/(src|agent)\/(?!useCompanies|companyCache|nativeSession|windowsSession|mobileCatalog|agentChat|chatMemory|chatMenuReader|assistantPrompt|preferenceCuts)[^/]+\.js$/,
             },
           ],
         },

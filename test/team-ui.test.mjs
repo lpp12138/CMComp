@@ -789,6 +789,14 @@ test("corporate tab reads the signed-in viewport, preserves personal stars and c
   await grid.locator(pin).waitFor();
   await grid.locator(".company-name").click();
   await page.locator("dialog[open]").locator(pin).waitFor();
+  await page.addInitScript(() => Object.defineProperty(navigator, "onLine", {value:false}));
+  await page.goto(base);
+  await click(page.locator(".top .days"), "企业摊");
+  await visible(page.locator(".company-session"), "离线");
+  await visible(grid, "Example 11");
+  assert.equal(await grid.locator("article").count(), 1);
+  assert.equal(await grid.locator("img").count(), 0);
+  assert.deepEqual(requests, [false, true, false]);
   assert.deepEqual(errors, []);
 });
 
@@ -851,6 +859,65 @@ test("corporate directory survives tab changes, delayed images and a timed-out r
   await click(session, "重试");
   await session.getByText(/127\/127/).waitFor();
   assert.deepEqual(requests, [false, true, true, false, false]);
+  assert.deepEqual(errors, []);
+});
+
+test("corporate cache restores after reload offline, retains old images on partial refresh and clears independently", async (t) => {
+  const context = await setup(t);
+  if (!context) return;
+  const { base, member, errors } = context;
+  const page = await member(390);
+  await mockCatalogExtension(page);
+  await page.addInitScript(() => {
+    if (localStorage.simulateOffline)
+      Object.defineProperty(navigator, "onLine", { value: false });
+  });
+  const image = "data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw==";
+  let calls = 0;
+  await page.route("**/api/agent/webcatalog", async (route) => {
+    const input = route.request().postDataJSON();
+    if (input.action !== "companies")
+      return route.fulfill({ json: { status: "idle", rows: [] } });
+    calls++;
+    if (calls === 3)
+      return route.fulfill({ json: { status: "timeout" } });
+    const rows = calls === 1
+      ? [{ boothId: "11", name: "First", thumbnailUrl: image },
+         { boothId: "12", name: "Second", thumbnailUrl: image }]
+      : [{ boothId: "11", name: "First updated" }];
+    return route.fulfill({ json: { status: "ready", snapshot: true, more: calls === 2, rows } });
+  });
+  const session = page.locator(".company-session");
+  const grid = page.locator(".company-grid");
+  async function open() {
+    await page.goto(base);
+    await click(page.locator(".top .days"), "企业摊");
+  }
+  await open();
+  await session.locator("summary").filter({ hasText: /2\/2/ }).waitFor();
+  await click(grid, "星标 First");
+  await button(grid, "取消星标 First").waitFor();
+  await click(session, "刷新");
+  await visible(session, "企业列表加载超时，请重试");
+  await page.evaluate(() => { localStorage.simulateOffline = "1"; });
+  await open();
+  await visible(session, "离线");
+  await visible(grid, "Second");
+  await button(grid, "取消星标 First").waitFor();
+  assert.equal(await grid.locator("img").count(), 2);
+  await grid.locator("img").evaluateAll((imgs) => Promise.all(imgs.map(img => img.decode())));
+  assert.equal(calls, 3);
+  await page.locator(".company-filter input").fill("Second");
+  assert.equal(await grid.locator("article").count(), 1);
+  await page.locator(".company-filter input").fill("");
+  await session.locator("summary").click();
+  await click(session, "清空企业摊缓存");
+  await session.locator("summary").waitFor({ state: "detached" });
+  await open();
+  await button(grid, "取消星标 First").waitFor();
+  assert.equal(await grid.locator("article").count(), 1);
+  assert.equal(await grid.locator("img").count(), 0);
+  assert.equal(calls, 3);
   assert.deepEqual(errors, []);
 });
 
