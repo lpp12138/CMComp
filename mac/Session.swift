@@ -9,7 +9,24 @@ final class Session: NSObject, WKScriptMessageHandlerWithReply {
     // Company and legacy cursors have no restart protocol. A modern
     // directory reader can resume from its verified local order after sleep.
     private(set) var listExpired = false
-    func reader(for slot: String, idleDelay: TimeInterval = 45) -> SessionPage {
+    // Keep the live infinite-scroll document like an open browser tab.
+    // Rebuilding it requires a new trip through every earlier batch.
+    private let pressure = DispatchSource.makeMemoryPressureSource(eventMask: [.warning, .critical], queue: .main)
+    override init() {
+        super.init()
+        pressure.setEventHandler { [weak self] in
+            self?.releaseUnderPressure()
+        }
+        pressure.activate()
+    }
+    deinit { pressure.cancel() }
+
+    func releaseUnderPressure() {
+        guard pages["list"]?.resumable == true else { return }
+        _ = releaseDirectory()
+    }
+
+    func reader(for slot: String, idleDelay: TimeInterval? = nil) -> SessionPage {
         if let existing = pages[slot] { return existing }
         let page = SessionPage(slot: slot, social: ["x", "profile", "post"].contains(slot))
         pages[slot] = page
@@ -20,7 +37,7 @@ final class Session: NSObject, WKScriptMessageHandlerWithReply {
                 self.pages.removeValue(forKey: slot)
             }
             page.directory = slot == "list"
-            page.idleDelay = idleDelay
+            page.idleDelay = idleDelay ?? (slot == "list" ? nil : 45)
         }
         return page
     }
@@ -136,12 +153,12 @@ final class SessionPage: NSObject, WKNavigationDelegate, WKUIDelegate, NSWindowD
     private var window: NSWindow?
     private var timeout: DispatchWorkItem?
     fileprivate var directory = false
-    private var resumable = false
+    fileprivate var resumable = false
     // A cancelled navigation may leave a new document with only its first
     // batch mounted. Never apply the previous document's offset to it.
     private(set) var needsResume = false
     fileprivate var onIdle: (() -> Void)?
-    fileprivate var idleDelay: TimeInterval = 45
+    fileprivate(set) var idleDelay: TimeInterval?
     private var eviction: DispatchWorkItem?
     private var pending: Reply?
     private var navigation: WKNavigation?
@@ -201,7 +218,7 @@ final class SessionPage: NSObject, WKNavigationDelegate, WKUIDelegate, NSWindowD
         navigation = nil
         timeout?.cancel()
         timeout = nil
-        if onIdle != nil && window == nil && (!directory || resumable) {
+        if let idleDelay, onIdle != nil && window == nil && (!directory || resumable) {
             eviction?.cancel()
             let task = DispatchWorkItem { [weak self] in
                 guard let self, self.pending == nil, self.window == nil else { return }

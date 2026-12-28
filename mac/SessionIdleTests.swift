@@ -76,6 +76,17 @@ struct SessionIdleTests {
         interrupted.cancel()
         precondition(interrupted.needsResume)
         precondition(!restarted.listExpired && restarted.directoryNeedsResume)
+        let live = Session()
+        weak var retained: SessionPage?
+        do {
+            let page = live.reader(for: "list")
+            retained = page
+            page.run(id: "live", url: nil, script: "", input: ["directory": true, "canResume": true], show: false) { _, _ in }
+            precondition(page.idleDelay == nil)
+        }
+        precondition(retained != nil && !live.directoryNeedsResume)
+        live.releaseUnderPressure()
+        precondition(retained == nil && live.directoryNeedsResume)
         weak var sleeping: SessionPage?
         do {
             let list = session.reader(for: "list", idleDelay: 0.15)

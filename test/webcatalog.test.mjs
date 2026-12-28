@@ -832,3 +832,51 @@ test("a short batch must finish mounting its names before it can end the list", 
   await run();
   assert.equal(paints, 3);
 });
+
+test("directory follows Circle's own spinner beyond 8s without another scroll", async () => {
+  for (const mode of ["slow", "pending", "stalled", "idle"]) {
+    let now = 0,
+      scrolls = 0,
+      count = 100;
+    const list = {
+      scrollHeight: 15000,
+      clientHeight: 900,
+      scrollTop: 0,
+      scrollBy() {
+        scrolls++;
+      },
+    };
+    const pages = {
+      nextElementSibling: {
+        querySelector(selector) {
+          assert.equal(selector, '[role="progressbar"]');
+          return mode !== "idle" && (now > 0 || mode === "pending") ? {} : null;
+        },
+      },
+    };
+    const card = {
+      parentElement: list,
+      closest: () => ({ parentElement: pages }),
+    };
+    const read = runInNewContext("(" + readCards + ")", {
+      innerHeight: 900,
+      innerWidth: 1440,
+      Date: { now: () => now },
+      document: {
+        scrollingElement: list,
+        querySelector: () => card,
+        querySelectorAll: () => ({ length: count }),
+      },
+      setTimeout(done, ms) {
+        now += ms;
+        if (now >= 12000 && ["slow", "pending"].includes(mode)) count += 100;
+        done();
+      },
+    });
+    await read({ selector: "card", scroll: true, pageStart: 100 });
+    assert.equal(scrolls, mode === "pending" ? 0 : 1);
+    const expected =
+      mode === "idle" ? 8000 : mode === "stalled" ? 30000 : 12000;
+    assert.ok(now >= expected && now < expected + 100, mode);
+  }
+});

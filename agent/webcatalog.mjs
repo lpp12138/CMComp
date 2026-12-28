@@ -308,24 +308,30 @@ export function readCards({
   // Circle puts an intersection trigger after the page wrapper while
   // more results exist, and a spinner there during a fetch. Only a known
   // wrapper with neither sibling confirms the end, even at exactly 100.
+  const pageWrapper = () =>
+    document.querySelector(selector)?.closest?.(".page-content > div > #p1")
+      ?.parentElement;
   const exhausted = () => {
-    const pages = document
-      .querySelector(selector)
-      ?.closest?.(".page-content > div > #p1")?.parentElement;
+    const pages = pageWrapper();
     return !!pages && !pages.nextElementSibling;
   };
   if (paged && scroll) {
     // All bridges execute this same wait in the page. A queued next can
     // race the removal of the trigger, including during the wait.
     return (async () => {
-      const deadline = Date.now() + 8000;
-      if (document.querySelectorAll(selector).length === pageStart && !exhausted())
+      const start = Date.now();
+      const pending = () =>
+        pageWrapper()?.nextElementSibling?.querySelector?.('[role="progressbar"]');
+      if (document.querySelectorAll(selector).length === pageStart && !exhausted() && !pending())
         container.scrollBy({ top: remaining, behavior: "instant" });
-      while (Date.now() < deadline) {
+      // Circle replaces the intersection target with a spinner while
+      // appending. Leave that request alone even on a slow connection.
+      while (Date.now() - start < 30000) {
         if (cursorUrl && location.href !== cursorUrl)
           throw Error("官网返回了其他页面，请重试");
         const count = document.querySelectorAll(selector).length;
         if (count !== pageStart || exhausted()) break;
+        if (Date.now() - start >= 8000 && !pending()) break;
         await new Promise((resolve) => setTimeout(resolve, 90));
       }
       return true;

@@ -727,18 +727,8 @@ export function useFeed(active, booths, load, options, clearFilters) {
       }
     }
   }
-  // A long official list can hold thousands of images in a separate
-  // WebKit process. Keep it for quick returns, then resume from the saved
-  // directory URL and local order. Older desktop shells ignore this hint.
-  useEffect(() => {
-    if (active || !globalThis.cmcompNativeLinks) return;
-    const channel = globalThis.webkit?.messageHandlers?.cmcompSession;
-    if (!channel) return;
-    const timeout = setTimeout(() => {
-      channel.postMessage({ releaseDirectory: true }).catch(() => {});
-    }, 45000);
-    return () => clearTimeout(timeout);
-  }, [active]);
+  // The Mac shell keeps the live directory across tab changes and can
+  // discard it under memory pressure. A timer here would force a replay.
   const latestRun = useRef(run);
   latestRun.current = run;
   useEffect(() => {
