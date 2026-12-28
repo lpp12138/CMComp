@@ -99,7 +99,7 @@ export function OfflineQuota({
               type="button"
               onClick={() =>
                 confirm(
-                  tr("清理本届自动缓存并继续下载？已下载的离线资料包会保留。"),
+                  tr("清理本届自动缓存并继续下载？已保存的资料和图片会保留。"),
                 ) && resume()
               }
             >

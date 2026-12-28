@@ -96,3 +96,32 @@
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }
+
+.precache-fields {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+@container (max-width: 415px) {
+  .precache-fields {
+    grid-template-columns: 1fr 1.6fr 1.5fr;
+  }
+  .precache-fields select {
+    padding-inline: 6px;
+  }
+}
+@container (max-width: 335px) {
+  .precache-fields {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .precache-fields label:first-child {
+    grid-column: 1/-1;
+  }
+}
+.offline-list-cache > summary {
+  cursor: pointer;
+  font-weight: 600;
+}
+.offline-list-cache > .offline-pack {
+  border: none;
+  box-shadow: none;
+  padding-inline: 0;
+}

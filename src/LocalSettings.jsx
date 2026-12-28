@@ -145,7 +145,26 @@ function newKey() {
     x.toString(16).padStart(2, "0"),
   ).join("");
 }
+// Wait until explicitly opened before scanning images across a large catalog.
+// Keep a started download alive if the user collapses the panel.
+function ListCache({ t, expanded }) {
+  const [loaded, setLoaded] = useState(expanded);
+  return (
+    <details
+      className="panel offline-list-cache"
+      open={expanded}
+      onToggle={(e) => {
+        if (e.currentTarget.open) setLoaded(true);
+      }}
+    >
+      <summary>{tr("清单与图片")}</summary>
+      {loaded && <OfflinePack t={t} />}
+    </details>
+  );
+}
+
 export function LocalSettings({
+  precache,
   memorySettings,
   accountSettings,
   socialSettings,
@@ -857,10 +876,12 @@ export function LocalSettings({
             aria-labelledby="tab-cache"
             hidden={section !== "cache"}
           >
+            {section === "cache" && precache}
             {section === "cache" && t && (
-              <OfflinePack
+              <ListCache
                 key={JSON.stringify([t.event, t.id, t.me?.id])}
                 t={t}
+                expanded={!precache}
               />
             )}
             {section === "cache" && (

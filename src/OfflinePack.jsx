@@ -335,7 +335,7 @@ export function OfflinePack({ t }) {
     <section className="panel agent-box offline-pack">
       <h3>
         <CloudDownload />
-        {tr("离线资料包")} · {t.personal ? tr("我的收藏") : t.name}
+        {tr("清单与图片")} · {t.personal ? tr("我的收藏") : t.name}
       </h3>
       <small>
         {tr("仅含当前清单中已浏览或导入的社团。相同范围再次保存时会更新资料。")}
@@ -505,7 +505,7 @@ export function OfflinePack({ t }) {
       {running && (
         <progress
           style={{ width: "100%" }}
-          aria-label={tr("离线资料包")}
+          aria-label={tr("清单与图片")}
           value={progress?.done}
           max={progress?.total || 1}
         />

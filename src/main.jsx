@@ -1,3 +1,4 @@
+import { CirclePrecache } from "./CirclePrecache.jsx";
 import { markInk } from "./markColor.js";
 import { discoveryProfile } from "./chatDiscovery.js";
 import { boothKey } from "./tables.js";
@@ -917,8 +918,12 @@ function App() {
   useEffect(() => {
     if (!directoryDetail && detailOrder) setDetailOrder(null);
   }, [directoryDetail, detailOrder]);
+  // An explicit local search must stay local even if connectivity returns.
+  // Keep Circle.ms available to unrelated features (e.g. favorite sync).
+  const [localOnly, setLocalOnly] = useState(false);
+  const onlineDirectory = canBrowse && !localOnly;
   const feed = useFeed(
-    canBrowse && page === 3 && (!modal || directoryDetail) && !!team,
+    onlineDirectory && page === 3 && (!modal || directoryDetail) && !!team,
     t.booths,
     showSavedCuts,
     options,
@@ -928,35 +933,41 @@ function App() {
   // Never let background artwork supersede an explicit lookup.
   const placementSearch = page === 3 && !!feed.placement;
   useVisibleCuts(
-    canBrowse && !modal &&
-      ((page === 1 && !reading) ||
-        (page === 3 && !(placementSearch && (feed.busy || feed.waiting)))),
+    !modal &&
+      ((page === 1 && canBrowse && !reading) ||
+        (page === 3 && onlineDirectory &&
+          !(placementSearch && (feed.busy || feed.waiting)))),
     t.booths,
     showSavedCuts,
     page,
     placementSearch,
   );
   // Only the local list applies personal filters and sorting.
-  const directoryFilter = canBrowse ? emptyDirectoryFilter : criteria;
+  const directoryFilter = onlineDirectory ? emptyDirectoryFilter : criteria;
   // Browser grants end when the tab closes. Keep a saved directory usable
   // before reconnecting, while explicit local filters still search all records.
-  const cachedDirectory =
-    !canBrowse &&
+  const hasCachedOrder =
     isLocal &&
     page === 3 &&
     activeEvent() === "C109" &&
     (feed.rows.length > 0 || feed.hasMoreCached()) &&
-    !Object.keys(feed.filters).length &&
+    !Object.keys(feed.filters).length;
+  const cachedDirectory =
+    !canBrowse &&
+    !localOnly &&
+    hasCachedOrder &&
     (criteria.day || 0) === feed.day &&
     (criteria.query || "").trim() === feed.applied &&
     Object.entries(criteria).every(
       ([key, value]) => !value || key === "day" || key === "query",
     );
   const localDirectory =
-    page === 3 && !canBrowse && !cachedDirectory &&
-    (nativeCatalog || extension !== null || !connected);
+    page === 3 && !onlineDirectory && !cachedDirectory &&
+    (localOnly || nativeCatalog || extension !== null || !connected);
   const expandLocal =
     localDirectory &&
+    connected &&
+    !localOnly &&
     typedQuery === criteria.query &&
     canExpand(options, typedQuery);
   const currentExpansion =
@@ -986,7 +997,14 @@ function App() {
     if (!localDirectory) return [];
     return localDirectoryRows(t.booths, t.items, criteria, prefs, aliases);
   }, [localDirectory, t.booths, t.items, criteria, prefs, aliases]);
-  const circles = canBrowse || cachedDirectory ? feed.rows : localCircles;
+  const circles = onlineDirectory || cachedDirectory ? feed.rows : localCircles;
+  function switchDirectory(local) {
+    if (local ? localOnly : onlineDirectory || cachedDirectory) return;
+    setLocalOnly(local);
+    // An explicit all-days filter bypasses restoration of a previous
+    // official query that could otherwise hide newly cached circles.
+    criteriaChange(local ? { day: 0 } : { day: feed.day, query: feed.applied });
+  }
   const [officialEdit, setOfficialEdit] = useState(null);
   function favorite(v) {
     if (busy) return;
@@ -1013,6 +1031,7 @@ function App() {
     addItem(v.id);
   }
   function switchTo(next) {
+    setLocalOnly(false);
     criteriaChange({});
     gitMode(false);
     version.current++;
@@ -1056,7 +1075,7 @@ function App() {
   function toggleCompanies() {
     if (page === 5) return change(companyOrigin.current);
     companyOrigin.current = page;
-    if (page === 3) date((canBrowse ? feed.day : criteria.day) || day);
+    if (page === 3) date((onlineDirectory ? feed.day : criteria.day) || day);
     change(5);
   }
   function navTo(n) {
@@ -1101,6 +1120,7 @@ function App() {
     change(3);
   }
   function searchOfficial(keyword, selectedDay = 0) {
+    setLocalOnly(false);
     if (canBrowse) criteriaChange({});
     else criteriaChange({ query: keyword, day: selectedDay });
     open("");
@@ -2315,7 +2335,7 @@ function App() {
     </div>
   );
   const selectedDay =
-    page === 5 ? null : page === 3 ? (canBrowse ? feed.day : criteria.day || 0) : day;
+    page === 5 ? null : page === 3 ? (onlineDirectory ? feed.day : criteria.day || 0) : day;
   return (
     <>
       <header className={page === 3 ? "directory-header" : undefined}>
@@ -2470,6 +2490,15 @@ function App() {
         {!modal && refreshWarning}
         {page === 4 ? (
           <LocalSettings
+            precache={activeEvent() === "C109" && c109(t.event) && (
+              <CirclePrecache
+                available={catalogAvailable}
+                connected={connected}
+                connect={() => open("Circle.ms")}
+                booths={isLocal ? t.booths : personalRows}
+                refresh={() => favoriteRefresh.current?.()}
+              />
+            )}
             socialSettings={
               <SocialLookupSettings prefs={socialLookup} available={canInspect} event={t.event} />
             }
@@ -2575,7 +2604,7 @@ function App() {
                         window.scrollTo(0, 0);
                       }
                       if (target === 3) {
-                        if (canBrowse) {
+                        if (onlineDirectory) {
                           feed.searchDirectory(feed.keyword.trim(), n, n ? feed.filters : {});
                           return;
                         }
@@ -2823,21 +2852,22 @@ function App() {
                     ? () => open("Circle.ms")
                     : null
                 }
-                online={canBrowse}
+                online={onlineDirectory}
                 cachedDirectory={cachedDirectory}
+                onDirectorySource={canBrowse || hasCachedOrder ? switchDirectory : null}
                 feed={feed}
                 onFavorite={isLocal ? favorite : null}
                 booths={t.booths}
                 results={circles}
                 items={t.items}
                 filter={directoryFilter}
-                aliases={canBrowse ? feed.aliases : aliases}
+                aliases={onlineDirectory ? feed.aliases : aliases}
                 expansionStatus={
-                  canBrowse ? feed.expansionStatus : expansionStatus
+                  onlineDirectory ? feed.expansionStatus : expansionStatus
                 }
                 onQuery={(value) => {
                   setTypedQuery(value);
-                  if (isLocal) feed.setKeyword(value || "");
+                  if (isLocal && !localOnly) feed.setKeyword(value || "");
                 }}
                 change={criteriaChange}
                 prefs={prefs}
@@ -2846,7 +2876,7 @@ function App() {
                 onOpen={(v) => {
                   setDetailOrder({
                     ids: circles.map((row) => row.id),
-                    url: (canBrowse || cachedDirectory) && feed.url,
+                    url: (onlineDirectory || cachedDirectory) && feed.url,
                     day: feed.day,
                     query: feed.applied,
                   });
@@ -3583,6 +3613,7 @@ function App() {
               <button
                 type="button"
                 onClick={() => {
+                  setLocalOnly(false);
                   criteriaChange({});
                   open("");
                   change(3);
@@ -3948,7 +3979,7 @@ function App() {
                     selected={b.id}
                     booths={t.booths}
                     feed={feed}
-                    online={canBrowse}
+                    online={onlineDirectory}
                     cached={cachedDirectory}
                     onOpen={(v, ids) => {
                       if (dialog.current?.querySelector(".inline-note textarea")) return;

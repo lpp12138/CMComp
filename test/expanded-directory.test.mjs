@@ -185,7 +185,7 @@ test("online directory preserves only official rows and order across four langua
     ["zh-CN", "社团列表", "官网目录", "本地社团"],
     ["zh-TW", "社團列表", "官網目錄", "本地社團"],
     ["ja", "サークル一覧", "公式ウェブサイト目録", "ローカルサークル"],
-    ["en", "Circles", "Official website directory", "Local circle"],
+    ["en", "Circles", "Official website directory", "Local circles"],
   ]) {
     const page = await browser.newPage({
       locale,
@@ -262,7 +262,7 @@ test("online directory preserves only official rows and order across four langua
       );
     await page.goto(base);
     await button(entry).click();
-    assert.equal(await button(online).count(), 0);
+    assert.equal(await button(online).getAttribute("aria-pressed"), "true");
     const names = page.locator(".cg-name");
     const all = async () => {
       await names.nth(2).waitFor();
@@ -288,10 +288,7 @@ test("online directory preserves only official rows and order across four langua
     await all();
     await page.locator(".dir-chips").waitFor({ state: "detached" });
     assert.deepEqual(calls, ["next", ["draft", 0], ["", 0]]);
-    assert.equal(
-      await page.locator(".wc-tabs button").filter({ hasText: local }).count(),
-      0,
-    );
+    assert.equal(await button(local).getAttribute("aria-pressed"), "false");
     await fillSearch(page.locator(".wc-inline input"), "Moon", { touch: true });
     await names.filter({ hasText: "Cloud" }).waitFor();
     assert.deepEqual(await names.allTextContents(), ["Cloud"]);

@@ -2065,3 +2065,50 @@ test("无坐标时企业地图提供对应展馆的官方手册", async (t) => {
   }
   assert.deepEqual(ctx.errors, []);
 });
+
+test("队伍模式预缓存官网社团只写入本机个人目录", async (t) => {
+  const ctx = await setup(t);
+  if (!ctx) return;
+  const { api, app, base, member, token, snapshot, errors } = ctx;
+  await api("booths", token, {
+    day: 1, hall: "西3·4", name: "Team booth", space: "1111",
+  });
+  const before = await snapshot();
+  const page = await member(390);
+  await page.addInitScript((key) => {
+    localStorage["cmcomp.mode"] = "team";
+    localStorage["cmcomp.token"] = key;
+    localStorage["cmcomp.cards"] = "list";
+  }, token);
+  await mockCatalogExtension(page);
+  await page.route("**/api/agent/webcatalog", (route) => {
+    const input = route.request().postDataJSON();
+    if (!input.directory || input.action !== "search")
+      return route.fulfill({ json: { status: "idle", rows: [] } });
+    return route.fulfill({
+      json: {
+        status: "ready", url: input.directoryUrl, more: false, visibleIds: ["551113"],
+        rows: [{ webId: "551113", name: "Private circle", day: 1, space: "ア13b" }],
+      },
+    });
+  });
+  await page.goto(base);
+  await click(page, "队伍列表");
+  await visible(page, "Team booth");
+  const writes = [];
+  app.on("request", (req) => {
+    if (req.method !== "GET") writes.push(req.method + " " + req.url);
+  });
+  await click(page, "本地设置");
+  await page.getByRole("tab", { name: "缓存" }).click();
+  await click(page, "预缓存社团资料");
+  await visible(page, "本机已有 1 个官网社团");
+  await page.reload();
+  await click(page, "个人版");
+  await page.context().setOffline(true);
+  await click(page, "社团列表");
+  await visible(page.locator(".directory article"), "Private circle");
+  assert.deepEqual(writes, []);
+  assert.deepEqual((await snapshot()).booths, before.booths);
+  assert.deepEqual(errors, []);
+});

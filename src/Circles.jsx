@@ -536,6 +536,7 @@ function Directory({
   onConnect,
   online,
   cachedDirectory,
+  onDirectorySource,
   feed,
   onFavorite,
   onManual,
@@ -773,6 +774,24 @@ function Directory({
             <Plug />
             连接 Circle.ms
           </button>
+        )}
+        {onDirectorySource && (
+          <>
+            <button
+              type="button"
+              aria-pressed={!!(online || cachedDirectory)}
+              onClick={() => onDirectorySource(false)}
+            >
+              {tr("官网目录")}
+            </button>
+            <button
+              type="button"
+              aria-pressed={!online && !cachedDirectory}
+              onClick={() => onDirectorySource(true)}
+            >
+              {tr("本地社团")}
+            </button>
+          </>
         )}
         {online && <WebCatalog feed={feed} />}
         <div className="wc-view">

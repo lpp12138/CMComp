@@ -16,7 +16,7 @@ Install the extension in desktop Chrome or Edge.
 
 ## Local vs. Online Search, Filters, and Favorites
 
-Without a Circle.ms connection, search only checks your local imported or manually added booths. Once connected, you can search the live official catalog by circle name, creator, genre, or booth number, such as `星屑工房` or `東1 ケ54a`.
+When disconnected, you can search circles you imported, added manually, or [cached in advance](Offline.md). In personal mode for C109, select **Local circles** to see them. Once connected, you can search the live official catalog by circle name, creator, genre, or booth number, such as `星屑工房` or `東1 ケ54a`.
 
 Switch between **All** and specific days at the top, then narrow results with **Only starred**, **With menus**, or sort options. Select the star icon on any card to save favorites, and use **Refresh from Circle** to sync updates. For long lists, select **Add bookmark** to save your place, **Go to bookmark** to return, or **Delete bookmark** to remove it. Select **Load more** at the bottom to fetch the next screen.
 

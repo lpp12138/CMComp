@@ -1,3 +1,4 @@
+import { precacheDirectory } from "../src/precacheDirectory.js";
 import { catalogSearchUrl } from "../src/directoryUrl.js";
 import test from "node:test";
 import assert from "node:assert/strict";
@@ -153,9 +154,35 @@ function nodeDirectory(scope) {
   })).run;
 }
 
+test("unfiltered prefetch keeps readable cards past an invalid placement across a large directory", async () => {
+  const scope = directory(5103);
+  scope.location = new URL(catalogSearchUrl("", 0));
+  const card = scope.document.querySelectorAll()[50];
+  const select = card.querySelector.bind(card);
+  card.querySelector = (selector) =>
+    selector === ".circle-placement"
+      ? { innerText: "未定", textContent: "未定" }
+      : select(selector);
+  const run = extension(scope);
+  const ids = [];
+  await assert.rejects(
+    precacheDirectory({
+      request: (_, input) => run(input),
+      onPage: (rows) => ids.push(...rows.map((row) => row.webId)),
+    }),
+    /未完成/,
+  );
+  assert.equal(ids.length, 5102);
+  assert.deepEqual(
+    ids,
+    Array.from({ length: 5103 }, (_, i) => String(i + 1)).filter(
+      (id) => id !== "51",
+    ),
+  );
+});
+
 for (const platform of ["native", "extension", "node"]) {
-  test(platform + " resume returns only complete ordered batches already in this DOM", async () => {
-    const scope = directory(300);
+  function readerFor(scope) {
     const plugin = {
       run: async ({ input }) => ({
         result: await runInNewContext(
@@ -164,11 +191,29 @@ for (const platform of ["native", "extension", "node"]) {
         ),
       }),
     };
-    const run = platform === "extension"
+    return platform === "extension"
       ? extension(scope)
       : platform === "node"
         ? nodeDirectory(scope)
         : (input) => mobileCatalog(input, null, plugin, reader);
+  }
+  test(platform + " prefetch reads unvisited Circle pages in order", async () => {
+    const scope = directory(203);
+    const run = readerFor(scope);
+    const pages = [];
+    const count = await precacheDirectory({
+      day: 1,
+      request: (_, input) => run(input),
+      onPage: (rows) => pages.push(rows.map((row) => row.webId)),
+    });
+    assert.equal(count, 203);
+    assert.deepEqual(pages.map((p) => p.length), [100, 100, 3]);
+    assert.deepEqual(pages.flat(), Array.from({ length: 203 }, (_, i) => String(i + 1)));
+  });
+
+  test(platform + " resume returns only complete ordered batches already in this DOM", async () => {
+    const scope = directory(300);
+    const run = readerFor(scope);
     const request = {
       directory: true, action: "resume", directoryUrl: url, resumeLimit: 300,
     };
