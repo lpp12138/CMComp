@@ -10,7 +10,7 @@ import {
 } from "node:fs";
 import { dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { languageNames, wikiUrl } from "../src/i18n.js";
+import { languageNames, wikiPageUrl } from "../src/i18n.js";
 
 const root = fileURLToPath(new URL("../docs/wiki/", import.meta.url));
 const out = process.argv[2];
@@ -44,13 +44,13 @@ for (const lang of languages) {
     throw Error("Page count mismatch in " + dir);
   for (const page of pages) {
     const path = join(dir, page + ".md");
-    files.set(path, { page, lang, url: wikiUrl(page, lang) });
+    files.set(path, { page, lang, url: wikiPageUrl(page, lang) });
   }
   const links = pages.map((page) => {
     const heading = readFileSync(join(dir, page + ".md"), "utf8")
       .split("\n")[0]
       .replace(/^# /, "");
-    return "- [" + heading + "](" + wikiUrl(page, lang) + ")";
+    return "- [" + heading + "](" + wikiPageUrl(page, lang) + ")";
   });
   sidebar.push(
     "<details>\n<summary>" +
@@ -85,7 +85,7 @@ for (const [path, { page, lang, url }] of files) {
     .map((id) =>
       id === lang
         ? "**" + languageNames[id] + "**"
-        : "[" + languageNames[id] + "](" + wikiUrl(page, id) + ")",
+        : "[" + languageNames[id] + "](" + wikiPageUrl(page, id) + ")",
     )
     .join(" · ");
   let body = source
