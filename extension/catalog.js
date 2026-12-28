@@ -222,17 +222,22 @@
       input.offset >= 0
         ? input.offset
         : 0;
+    const cursorUrl = offset ? directoryUrl : undefined;
+    let restarted = false;
     if (paged) {
       if (action === "next" && offset) {
         checkLimit();
         await reading(
-          runIn(tab, readCards, { selector, pageStart: offset, scroll: true }),
+          runIn(tab, readCards, { selector, pageStart: offset, scroll: true, cursorUrl }),
         );
         checkLimit();
       }
-      await reading(
-        runIn(tab, directoryPaint, { selector, offset, size: directorySize }),
+      const painted = await reading(
+        runIn(tab, directoryPaint, {
+          selector, offset, size: directorySize, cursorUrl, watch: action === "watch",
+        }),
       );
+      restarted = painted?.restarted === true;
     } else if (action === "next") {
       checkLimit();
       await runIn(tab, readCards, { selector, scroll: true });
@@ -245,8 +250,12 @@
     const frame = await runIn(tab, readCards, {
       selector,
       limit: paged ? directorySize : 60,
-      pageStart: paged ? offset : undefined,
-      focusId: paged && action === "watch" ? input.focusId : undefined,
+      pageStart: restarted ? 0 : paged ? offset : undefined,
+      cursorUrl,
+      focusId: paged && !restarted && action === "watch" ? input.focusId : undefined,
+      ...(paged && (action === "resume" || restarted) && input.resumeLimit
+        ? { resumeLimit: input.resumeLimit, directoryUrl }
+        : {}),
       passive: until > Date.now(),
       known: known || {},
     });
@@ -284,7 +293,9 @@
       throw Error("官网暂未返回下一页，请稍后重试");
     if (saved.mapLoginRequired && frame.total)
       await chrome.storage.session.set({ mapLoginRequired: false });
-    return screen(tab, frame, paged);
+    const result = screen(tab, frame, paged);
+    if (restarted) result.restarted = true;
+    return result;
   }
   function screen(tab, frame, paged) {
     const rows = frame.cards.map(parseCard).filter(Boolean);
@@ -293,6 +304,9 @@
       url: tab.url,
       rows,
       ...(paged ? { pageSize: directorySize } : {}),
+      ...(frame.verifiedIds
+        ? { verifiedIds: frame.verifiedIds, verifiedMore: frame.verifiedMore }
+        : {}),
       more: !!frame.more,
       atStart: !!frame.atStart,
       visibleIds: frame.visibleIds,

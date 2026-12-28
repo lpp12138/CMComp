@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { setImmediate } from "node:timers/promises";
 import { observeVisibleCuts } from "../src/useVisibleCuts.js";
+import { viewportRange } from "../src/viewportRange.js";
 
 function setup(t, prefix) {
   t.mock.timers.enable({ apis: ["setTimeout", "Date"], now: 100000 });
@@ -22,6 +23,7 @@ function setup(t, prefix) {
   }));
   const mocks = {
     innerHeight: 600,
+    scrollY: 0,
     document: new EventTarget(),
     IntersectionObserver: class {
       constructor(cb, options) {
@@ -76,6 +78,13 @@ function setup(t, prefix) {
     calls,
     reload,
     show,
+    move(y) {
+      Object.defineProperty(globalThis, "scrollY", {
+        value: y,
+        configurable: true,
+      });
+      document.dispatchEvent(new Event("scroll"));
+    },
     dispose,
     nodes,
     booths,
@@ -158,7 +167,7 @@ test("a queued day is not mistaken for an already running request", async (t) =>
 
 test("continuous scrolling starts within 100 ms and prefers in-view cuts over nearby desks", async (t) => {
   const { calls, show, tick, nodes, margin } = setup(t, "continuous");
-  assert.equal(margin, "600px 0px");
+  assert.equal(margin, "1200px 0px");
   nodes[0].getBoundingClientRect = () => ({ top: -300, bottom: -200 });
   nodes[1].getBoundingClientRect = () => ({ top: 700, bottom: 800 });
   nodes[2].getBoundingClientRect = () => ({ top: 200, bottom: 300 });
@@ -328,4 +337,127 @@ test("exhausted cards leave pending state and can start over on a later visit", 
   tick(100);
   assert.equal(calls[4].cutRetry, false);
   assert.equal(nodes[0].dataset.cutState, "loading");
+});
+
+test("candidate margin is directional, bounded and disabled by data saver", () => {
+  const above = { top: -1000, bottom: -900 };
+  const below = { top: 1500, bottom: 1600 };
+  const inView = { top: 599, bottom: 750 };
+  assert.equal(viewportRange(above, 0, 600).near, false);
+  assert.equal(viewportRange(below, 0, 600).near, false);
+  assert.equal(viewportRange(above, 1, 600).near, false);
+  assert.equal(viewportRange(above, -1, 600).near, true);
+  assert.equal(viewportRange(below, -1, 600).near, false);
+  assert.equal(viewportRange(below, 1, 600).near, true);
+  assert.equal(viewportRange(below, 1, 600, true).near, false);
+  assert.equal(viewportRange(inView, 1, 600, true).priority, 0);
+  assert.equal(viewportRange({ top: 1800, bottom: 1850 }, 1, 600).near, false);
+});
+
+test("cuts follow scroll direction inside the same observer margin", async (t) => {
+  const { calls, nodes, show, move, tick } = setup(t, "direction");
+  nodes[0].getBoundingClientRect = () => ({ top: -150, bottom: -50 });
+  nodes[1].getBoundingClientRect = () => ({ top: 1500, bottom: 1600 });
+  nodes[2].getBoundingClientRect = () => ({ top: 100, bottom: 200 });
+  nodes[3].getBoundingClientRect = () => ({ top: -1000, bottom: -900 });
+  show(0, 1, 2, 3);
+  move(200);
+  tick(100);
+  assert.deepEqual(calls[0].spaces, ["ケ52a", "ケ51a", "ケ50a"]);
+  calls[0].finish();
+  await setImmediate();
+  move(150);
+  tick(100);
+  assert.deepEqual(calls[1].spaces, ["ケ53a"]);
+  calls[1].finish();
+  await setImmediate();
+});
+
+test("a jump prioritizes the new screen over a still nearby normal read", async (t) => {
+  const { calls, nodes, show, move, tick } = setup(t, "jump");
+  nodes[0].getBoundingClientRect = () => ({ top: 50, bottom: 150 });
+  nodes[1].getBoundingClientRect = () => ({ top: 1300, bottom: 1400 });
+  show(0, 1);
+  tick(100);
+  assert.deepEqual(calls[0].spaces, ["ケ50a"]);
+  nodes[0].getBoundingClientRect = () => ({ top: -600, bottom: -500 });
+  nodes[1].getBoundingClientRect = () => ({ top: 450, bottom: 550 });
+  move(700);
+  tick(100);
+  assert.equal(calls[0].signal.aborted, true);
+  assert.deepEqual(calls[1].spaces, ["ケ51a"]);
+  calls[0].finish();
+  calls[1].finish();
+  await setImmediate();
+  assert.deepEqual(calls[2].spaces, ["ケ50a"]);
+  calls[2].finish();
+  await setImmediate();
+});
+
+test("a cancelled screen's late 429 pauses further requests until Retry-After", async (t) => {
+  const { calls, nodes, show, tick } = setup(t, "late-limit");
+  show(0);
+  tick(100);
+  show();
+  tick(100);
+  assert.equal(calls[0].signal.aborted, true);
+  calls[0].finish({ status: 429, retryAfter: " 4 " });
+  await setImmediate();
+  show(0, 1);
+  tick(100);
+  await setImmediate();
+  assert.equal(nodes[1].dataset.cutState, "limited");
+  tick(3899);
+  assert.equal(calls.length, 1);
+  tick(1);
+  assert.deepEqual(calls[1].spaces, ["ケ50a", "ケ51a"]);
+  assert.equal(calls[1].cutRetry, false);
+  calls[1].finish();
+  await setImmediate();
+});
+
+test("hiding cancels pending prefetch and defers the queued day until visible", async (t) => {
+  const { calls, nodes, show, tick } = setup(t, "background");
+  nodes[0].getBoundingClientRect = () => ({ top: 610, bottom: 810 });
+  nodes[3].getBoundingClientRect = () => ({ top: 880, bottom: 1080 });
+  show(0, 3);
+  tick(100);
+  document.hidden = true;
+  document.dispatchEvent(new Event("visibilitychange"));
+  assert.equal(calls[0].signal.aborted, true);
+  calls[0].finish();
+  await setImmediate();
+  tick(30000);
+  assert.equal(calls.length, 1);
+  document.hidden = false;
+  document.dispatchEvent(new Event("visibilitychange"));
+  tick(100);
+  assert.deepEqual(calls[1].spaces, ["ケ50a"]);
+  calls[1].finish();
+  await setImmediate();
+  assert.deepEqual(calls[2].spaces, ["ケ53a"]);
+  calls[2].finish();
+  await setImmediate();
+});
+
+test("a late shorter limit cannot override a longer deadline on the new screen", async (t) => {
+  const { calls, show, tick } = setup(t, "deadlines");
+  show(0);
+  tick(100);
+  show(1);
+  tick(100);
+  calls[1].finish({ status: "limited", retryAfter: "10" });
+  await setImmediate();
+  tick(1000);
+  calls[0].finish({ status: 429, retryAfter: "1" });
+  await setImmediate();
+  show(2);
+  tick(100);
+  await setImmediate();
+  tick(8899);
+  assert.equal(calls.length, 2);
+  tick(1);
+  assert.deepEqual(calls[2].spaces, ["ケ52a"]);
+  calls[2].finish();
+  await setImmediate();
 });

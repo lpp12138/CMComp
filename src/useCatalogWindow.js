@@ -33,6 +33,17 @@ export function packCatalog(rows, columns, prCount, pendingAt) {
   return { entries, starts, lines };
 }
 
+// Size the mounted window for the image observer. A fixed number of rows
+// can be less than one screen on tall displays. Reserve space for keyboard
+// focus separately and cap speculative rows on dense, wide grids.
+export function catalogMargins(height, pitch, columns, direction, saveData) {
+  const screen = Math.ceil(height / pitch);
+  const extra = Math.max(4, Math.floor(240 / columns) - screen - 5);
+  const behind = saveData ? 2 : Math.max(2, Math.min(screen, Math.floor(extra / 2)));
+  const ahead = saveData || !direction ? behind : Math.min(2 * screen, extra - behind);
+  return direction < 0 ? [ahead, behind] : [behind, ahead];
+}
+
 export function useCatalogWindow(
   rows,
   size,
@@ -42,6 +53,7 @@ export function useCatalogWindow(
   positionRef,
 ) {
   const grid = useRef(null);
+  const motion = useRef({ y: 0, direction: 0 });
   const [width, setWidth] = useState(0);
   const [range, setRange] = useState([0, 12]);
   const [focused, setFocused] = useState(-1);
@@ -130,12 +142,20 @@ export function useCatalogWindow(
         top + 1,
         Math.min(total, Math.ceil((y + innerHeight) / pitch)),
       );
+      if (window.scrollY !== motion.current.y) {
+        motion.current.direction = Math.sign(window.scrollY - motion.current.y);
+        motion.current.y = window.scrollY;
+      }
+      const [before, after] = catalogMargins(
+        innerHeight, pitch, columns, motion.current.direction, navigator.connection?.saveData,
+      );
       if (
-        (first === 0 || top >= first + 2) &&
-        (end === total || bottom <= end - 2)
+        (first === 0 || top >= first + before) &&
+        (end === total || bottom <= end - after)
       )
         return;
-      setRange([Math.max(0, top - 5), Math.min(total, bottom + 5)]);
+      // Two spare rows prevent a React window change on every row crossing.
+      setRange([Math.max(0, top - before - 2), Math.min(total, bottom + after + 2)]);
     };
     if (positionRef)
       positionRef.current = {
@@ -160,7 +180,7 @@ export function useCatalogWindow(
       window.removeEventListener("scroll", update);
       window.removeEventListener("resize", update);
     };
-  }, [virtual, layout, first, end, total, pitch, gap, positionRef]);
+  }, [virtual, layout, first, end, total, pitch, gap, positionRef, columns]);
   return {
     grid,
     entries,

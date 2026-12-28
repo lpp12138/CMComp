@@ -320,22 +320,36 @@ export function saveOrder(key, order, more = false) {
   }
 }
 
-// A flick needs more runway than reading row by row. Only user input arms a
-// request; rendering a short page or resolving a previous request never does.
-export function runway(height, speed = 0) {
-  return Math.min(height * 1.25, height * 0.65 + speed * 240);
+// Speed is in px/ms. Allow for one page read and half a screen of slack.
+// A fast fling still needs a head start after a cheap cached response.
+export function runway(height, speed = 0, latency = 1800) {
+  const travel = speed * latency + height / 2;
+  const minimum = Math.min(height * 4, Math.max(height * 2, speed * 1600));
+  return Math.min(height * 6, Math.max(minimum, travel));
 }
 
+// Only user input arms one request. A short result, a timer or a busy ->
+// idle transition cannot start a chain of speculative directory reads.
 export function createScrollGate() {
   let pending = false,
-    lead = 0;
+    height = 0,
+    speed = 0,
+    latency = 1800;
   return {
-    move(down, height, speed) {
+    move(down, viewport, velocity = 0) {
       pending = down;
-      lead = down ? runway(height, speed) : 0;
+      height = viewport;
+      speed = velocity;
     },
-    take({ distance, busy, more }) {
+    loaded(ms) {
+      // Dampen outliers from slow recoveries. A queued gesture uses the
+      // latest estimate when it rechecks the newly appended page.
+      latency = 0.6 * latency + 0.4 * Math.min(4500, ms);
+    },
+    take({ distance, busy, more, saveData }) {
       if (!pending) return 0;
+      // Save-Data keeps demand paging at the edge, with no speculative lead.
+      const lead = saveData ? 1 : runway(height, speed, latency);
       if (!more || distance > lead) {
         pending = false;
         return 0;

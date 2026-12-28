@@ -748,6 +748,7 @@ test("private directory reads every label without waiting for artwork and waits 
   const cards = Array.from({ length: 100 }, (_, i) => card(i));
   const scope = {
     URL,
+    location: new URL(url),
     innerHeight: 1000,
     innerWidth: 1440,
     CSS: { escape: String },

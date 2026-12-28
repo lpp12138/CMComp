@@ -28,7 +28,7 @@ export function Art({
     cut ? [b.thumbnailUrl, b.secondThumbnailUrl] : [b.imageUrl]
   ).filter((u) => u && !broken.has(u));
   const first = useMenuImage(urls[0], ref, !cut, { releaseDistant });
-  const second = useMenuImage(urls[1], ref, false, { releaseDistant });
+  const second = useMenuImage(urls[1], ref, false, { releaseDistant, side: 1 });
   const cutLabel = b.corporate ? "企业头图" : "社团头图";
   const zoomLabel = b.corporate ? "放大企业头图" : "放大社团头图";
   const opensDetails = !standalone && (details || cut);
@@ -70,7 +70,9 @@ export function Art({
             onClick={standalone || opensDetails ? undefined : open}
             src={i ? second : first}
             alt={i ? "" : b.name}
-            loading="lazy"
+            loading={
+              releaseDistant && /^(?:https?|blob):/i.test(src) ? "eager" : "lazy"
+            }
             decoding="async"
             referrerPolicy="no-referrer"
             onError={() => hide((prev) => new Set(prev).add(src))}

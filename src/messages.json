@@ -1,4 +1,7 @@
 {
+  "正在恢复官网目录": ["Restoring Circle.ms catalog","Circle.ms のカタログを復元中","正在恢復官網目錄","Circle.ms 목록 복원 중"],
+  "官网暂未返回下一页，请稍后重试": ["Circle.ms hasn’t returned the next page yet. Try again shortly.","Circle.ms から次のページを取得できませんでした。少し待ってから再試行してください。","官網尚未傳回下一頁，請稍後重試。","Circle.ms에서 아직 다음 페이지를 불러오지 못했습니다. 잠시 후 다시 시도하세요."],
+  "重试加载下一屏": ["Retry loading more","続きを再読み込み","重試載入下一頁","다음 화면 다시 불러오기"],
   "目录翻页方式": ["Directory paging","カタログのページ送り","目錄翻頁方式","목록 페이지 이동"],
   "滚动时自动加载": ["Load on scroll","スクロールで自動読み込み","捲動時自動載入","스크롤 시 자동 로드"],
   "仅点击加载": ["Load by button only","ボタンでのみ読み込み","僅按按鈕載入","버튼으로만 로드"],

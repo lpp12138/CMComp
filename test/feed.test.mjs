@@ -26,18 +26,33 @@ test("overlapping viewports keep official order and discard previous query on na
     { url: "b", ids: ["z"], more: false },
   );
 });
-test("slower reads trigger within two thirds of a screen, flings at up to 1.25 screens", () => {
+test("ordinary scrolling buffers two screens and fast flings at most six", () => {
   const g = createScrollGate(),
-    edge = { distance: 500, more: true, busy: false };
+    edge = { distance: 1750, more: true, busy: false };
   assert.equal(g.take(edge), 0);
   g.move(true, 900, 0);
-  assert.equal(g.take(edge), 585);
+  assert.equal(g.take(edge), 1800);
   assert.equal(g.take(edge), 0);
   g.move(true, 900, 0);
-  assert.equal(g.take({ ...edge, distance: 700 }), 0);
+  assert.equal(g.take({ ...edge, distance: 2000 }), 0);
   g.move(true, 900, 5);
-  assert.equal(g.take({ ...edge, distance: 700 }), 1125);
-  assert.equal(runway(600, 100), 750);
+  assert.equal(g.take({ ...edge, distance: 5000 }), 5400);
+  assert.equal(runway(600, 100), 3600);
+  assert.equal(runway(600, 2, 100), 2400);
+});
+test("a slow page increases lead, fast responses recover, Save-Data only pages at the edge", () => {
+  const g = createScrollGate();
+  function check(distance, saveData = false) {
+    g.move(true, 800, 1);
+    return g.take({ distance, more: true, busy: false, saveData });
+  }
+  assert.equal(check(2500), 0);
+  g.loaded(4000);
+  assert.ok(check(2500) > 2500);
+  assert.equal(check(150, true), 0);
+  assert.equal(check(0, true), 1);
+  g.loaded(250);
+  assert.equal(check(2500), 0);
 });
 test("one pending gesture survives busy, rechecks remaining distance, and cancels on reversal", () => {
   const g = createScrollGate(),
@@ -48,7 +63,7 @@ test("one pending gesture survives busy, rechecks remaining distance, and cancel
   assert.equal(g.take({ ...edge, busy: false }), 0);
   g.move(true, 800, 1);
   assert.equal(g.take(edge), 0);
-  assert.equal(g.take({ ...edge, busy: false, distance: 2000 }), 0);
+  assert.equal(g.take({ ...edge, busy: false, distance: 3000 }), 0);
   assert.equal(g.take({ ...edge, busy: false }), 0);
   g.move(true, 800, 1);
   g.move(false, 800);

@@ -44,6 +44,22 @@ export function Countdown({ until }) {
 
 const emptyRows = [];
 
+// A mounted reader can prove more than its first page without a trip to the
+// network. Only trust the exact sequence we can already render locally.
+function verifiedResume(frame, result, limit) {
+  const ids = result.verifiedIds;
+  if (
+    !limit || !result.atStart || result.url !== frame.url || result.status !== "ready" ||
+    result.pageSize !== 100 || typeof result.verifiedMore !== "boolean" ||
+    !Array.isArray(ids) || ids.length <= 100 || ids.length > limit ||
+    ids.length % 100 || new Set(ids).size !== ids.length ||
+    result.visibleIds?.length !== 100 ||
+    !ids.every((id, i) =>
+      id === frame.order.ids[i] && (i >= 100 || id === result.visibleIds[i]))
+  ) return;
+  return ids;
+}
+
 export function useFeed(active, booths, load, options, clearFilters) {
   const event = activeEvent();
   active = !!active && event === "C109";
@@ -52,6 +68,17 @@ export function useFeed(active, booths, load, options, clearFilters) {
   const dayKey = eventKey("cmcomp.directoryDay");
   const sourceKey = eventKey("cmcomp.directorySource");
   const restoring = useRef(false);
+  // Revealing a cached batch and asking for the first *new* batch are
+  // different intents. Coalesce requests at the same visible boundary.
+  const [demand, setDemand] = useState(null);
+  const [retryNext, setRetryNext] = useState(false);
+  const [awaitingResume, setAwaitingResume] = useState(true);
+  const recovery = useRef({});
+  function resetDemand() {
+    recovery.current = {};
+    setDemand(null);
+    setRetryNext(false);
+  }
   // Readers accept a nonzero offset only for the exact URL of their tab.
   // The saved order can use equivalent parameters in a different order.
   const readerAddress = useRef(null);
@@ -135,6 +162,15 @@ export function useFeed(active, booths, load, options, clearFilters) {
     () => new Map(booths.filter((b) => b.webId).map((b) => [b.webId, b])),
     [booths],
   );
+  const resumeLimit = React.useMemo(() => {
+    if (frame.order?.pageSize !== 100 || frame.order.partial) return 0;
+    const count = Math.min(frame.through || 0, frame.order.ids.length);
+    const limit = Math.floor(count / 100) * 100;
+    if (limit <= 100) return 0;
+    for (let i = 0; i < limit; i++)
+      if (!byId.has(frame.order.ids[i])) return 0;
+    return limit;
+  }, [frame.order?.pageSize, frame.order?.partial, frame.order?.ids, frame.through, byId]);
   // Bound bridge traffic, prioritizing the current viewport and first page.
   function knownRevisions(offset) {
     const revisions = new Map();
@@ -329,6 +365,8 @@ export function useFeed(active, booths, load, options, clearFilters) {
     )
       return;
     if (action === "search") {
+      resetDemand();
+      setAwaitingResume(false);
       restoring.current = false;
       clearTimeout(resumeTimer.current);
       pendingSearch.current = null;
@@ -348,6 +386,7 @@ export function useFeed(active, booths, load, options, clearFilters) {
     setUntil(0);
     retry.current = null;
     const ctrl = new AbortController();
+    let advanced = false;
     if (action === "search") editing.current = false;
     ctrl.action = action;
     request.current = ctrl;
@@ -403,6 +442,7 @@ export function useFeed(active, booths, load, options, clearFilters) {
       }
       const focusId = action === "watch" && frame.order?.pageSize ? visibleCircle() : undefined;
       const offset = directoryOffset(frame, action, focusId);
+      const canResume = ["resume", "watch", "next"].includes(action);
       let result = await agentRequest(
         "webcatalog",
         {
@@ -412,10 +452,10 @@ export function useFeed(active, booths, load, options, clearFilters) {
           known: knownRevisions(offset),
           directory: true,
           directoryUrl:
-            (action === "next" || action === "watch") &&
-            readerAddress.current && readerAddress.current.key === frame.url
+            canResume && readerAddress.current && readerAddress.current.key === frame.url
               ? readerAddress.current.href
               : frame.url,
+          ...(canResume && resumeLimit ? { resumeLimit } : {}),
           offset,
           focusId,
         },
@@ -451,7 +491,13 @@ export function useFeed(active, booths, load, options, clearFilters) {
         }
         return;
       }
-      if (result.restarted && result.atStart && result.pageSize) {
+      if ((result.restarted || (action === "next" && offset)) &&
+          result.atStart && result.pageSize) {
+        if (action === "next") {
+          if (recovery.current.restarted)
+            throw Error("官网暂未返回下一页，请稍后重试");
+          recovery.current.restarted = true;
+        }
         // The warm order and scroll anchor remain local. A visibility
         // check alone must not refetch every earlier page after sleep.
         restoring.current = action !== "next";
@@ -472,6 +518,14 @@ export function useFeed(active, booths, load, options, clearFilters) {
           expected.searchParams.sort();
           actual.searchParams.sort();
           if (expected.href === actual.href) result = { ...result, url: frame.url };
+        }
+        // A stale WebView can still report its previous day. Never splice
+        // that reader's records into an in-flight next or active day list.
+        if (frame.order?.pageSize && frame.url !== result.url &&
+            (browseDay(frame.url) === null || browseDay(frame.url) !== browseDay(result.url))) {
+          if (ctrl.action !== "watch")
+            say({ text: "官网返回了其他页面，请重试", retry: [applied, day] });
+          return;
         }
         if (
           frame.preview && action !== "next" &&
@@ -529,6 +583,21 @@ export function useFeed(active, booths, load, options, clearFilters) {
       }
       if (action === "watch" && result.pageSize && frame.url === result.url)
         result = { ...result, watchOffset: offset };
+      const verified = action === "resume" && verifiedResume(frame, result, resumeLimit);
+      if (verified) result = { ...result, visibleIds: verified, more: result.verifiedMore };
+      if (ctrl.action === "next") {
+        if (result.status === "empty" || (result.more && !result.visibleIds?.length))
+          throw Error("官网暂未返回下一页，请稍后重试");
+        if (action === "next" && result.more) {
+          // A raw 100-record batch can consist entirely of duplicate IDs.
+          // Permit one such step, but never loop on a stalled reader.
+          const seen = new Set(frame.ids);
+          const repeated = result.visibleIds.every((id) => seen.has(id));
+          if (repeated && (!result.pageSize || recovery.current.repeated))
+            throw Error("官网暂未返回下一页，请稍后重试");
+          recovery.current.repeated = repeated;
+        }
+      }
       const date = browseDay(result.url);
       const source = target ?? frame;
       // A different tab may have paged further since this session was saved.
@@ -548,6 +617,7 @@ export function useFeed(active, booths, load, options, clearFilters) {
         result.status === "empty" &&
         !result.visibleIds?.length;
       setBlankList(blank);
+      advanced = true;
       setFrame((prev) => {
         // Repeating a keyword can return different rows at the same URL.
         const fresh = action === "search" && date === null;
@@ -565,6 +635,11 @@ export function useFeed(active, booths, load, options, clearFilters) {
         const updated = fresh
           ? advanceDirectory({ ids: [] }, result)
           : advanceDirectory(previous, result, saved);
+        if (verified) {
+          const ends = Array.from({ length: verified.length / 100 }, (_, i) => (i + 1) * 100);
+          updated.pageEnds = ends;
+          updated.order.ends = [...ends, ...updated.order.ends.filter((n) => n > verified.length)];
+        }
         if (batch?.prefix) {
           return {
             ...updated,
@@ -581,7 +656,10 @@ export function useFeed(active, booths, load, options, clearFilters) {
               initialUrl: prev.initialUrl,
             });
         }
-        if (action === "search") return updated;
+        // A restarted reader may have revalidated exactly our current
+        // prefix. Still wake the queue for its one permitted continuation.
+        if (action === "search" || (ctrl.action === "next" && action === "resume"))
+          return updated;
         return !prev.preview &&
           prev.url === updated.url &&
           prev.through === updated.through &&
@@ -622,6 +700,8 @@ export function useFeed(active, booths, load, options, clearFilters) {
                 directoryEdge(document.querySelector(".wc-end")) >
                   window.innerHeight + lead)
             ) {
+              resetDemand();
+              restoring.current = true;
               setPaging(false);
               setUntil(0);
               say("");
@@ -636,6 +716,12 @@ export function useFeed(active, booths, load, options, clearFilters) {
     } finally {
       if (request.current === ctrl) {
         request.current = null;
+        if (!advanced && !retry.current &&
+            (ctrl.action === "next" || (ctrl.action === "resume" && demand))) {
+          restoring.current = true;
+          setDemand(null);
+          setRetryNext(true);
+        }
         if (!retry.current) setPaging(false);
         working(false);
       }
@@ -662,6 +748,7 @@ export function useFeed(active, booths, load, options, clearFilters) {
     // cannot start paging through cached screens without user input.
     if (frame.through > frame.order?.pageSize) restoring.current = true;
     resumeTimer.current = setTimeout(() => {
+      setAwaitingResume(false);
       const pending = pendingSearch.current;
       pendingSearch.current = null;
       if (pending) run("search", ...pending);
@@ -682,6 +769,7 @@ export function useFeed(active, booths, load, options, clearFilters) {
     window.addEventListener("focus", watch);
     return () => {
       cancelDraft();
+      setAwaitingResume(true);
       clearTimeout(resumeTimer.current);
       clearInterval(poll);
       document.removeEventListener("visibilitychange", visibilityChanged);
@@ -722,21 +810,25 @@ export function useFeed(active, booths, load, options, clearFilters) {
       window.removeEventListener("scroll", follow);
     };
   }, [active, frame.order?.pageSize]);
-  // If the reader scrolled through cached screens while resume was in
-  // flight, advance only up to that requested position. A stalled viewport
-  // leaves frame unchanged, so it cannot start a polling loop.
-  const catchingUp = !restoring.current && frame.through > frame.ids.length && frame.more;
+  const nextQueued = !!demand && demand.url === frame.url &&
+    demand.after === frame.through && frame.more;
+  const catchingUp = (!restoring.current || nextQueued) &&
+    frame.through > frame.ids.length && frame.more && !retryNext;
+  // The last replay fills the visible prefix. A user asking for more at
+  // its edge still needs exactly one page beyond that prefix.
   useEffect(() => {
+    if (demand && !nextQueued) setDemand(null);
     if (
-      active &&
-      catchingUp &&
-      !restoring.current &&
+      active && !awaitingResume &&
+      (catchingUp || nextQueued) &&
+      !busy && !paging && !retryNext &&
+      (!restoring.current || nextQueued) &&
       !editing.current &&
       !request.current &&
       !retry.current
     )
-      latestRun.current("next");
-  }, [frame, catchingUp, active]);
+      latestRun.current("next", undefined, day, demand?.lead);
+  }, [frame, catchingUp, active, busy, paging, retryNext, demand, nextQueued, awaitingResume]);
   const officialRows = React.useMemo(() => {
     return [...new Set([...(frame.prefix || []), ...displayedIds])]
       .map((id) => byId.get(id))
@@ -817,6 +909,7 @@ export function useFeed(active, booths, load, options, clearFilters) {
     day,
     waiting,
     setKeyword(value, typed = false) {
+      resetDemand();
       cancelDraft();
       // Only a completed edit should reach Circle.
       // Keep paid alias expansion and history tied to explicit submissions.
@@ -851,7 +944,7 @@ export function useFeed(active, booths, load, options, clearFilters) {
     },
     run,
     busy,
-    paging,
+    paging: paging || nextQueued,
     message: tr(
       message?.text || message || (frame.pending && !busy ? "查找未完成，请重新搜索" : ""),
     ),
@@ -867,6 +960,14 @@ export function useFeed(active, booths, load, options, clearFilters) {
     hasMoreCached: () =>
       current && !!nextEnd && (cachedNext || !!nextCachedEnd(frame, byId)),
     catchingUp,
+    nextQueued,
+    retryNext: retryNext && current && frame.more,
+    restoreProgress: catchingUp && frame.order?.pageSize
+      ? {
+          current: Math.ceil(frame.ids.length / frame.order.pageSize),
+          total: Math.ceil(frame.through / frame.order.pageSize),
+        }
+      : null,
     more: current && (frame.more || !!cachedNext),
     revealMoreCached() {
       if (!current || !nextEnd) return false;
@@ -891,13 +992,20 @@ export function useFeed(active, booths, load, options, clearFilters) {
       return true;
     },
     next: (lead = 0) => {
+      if (!current || nextQueued || retry.current) return;
       restoring.current = false;
+      recovery.current = {};
+      setRetryNext(false);
       if (cachedNext) {
         setFrame((prev) =>
           prev.order === frame.order ? { ...prev, through: nextEnd } : prev,
         );
-      } else if (!retry.current && !frame.preview)
-        run("next", undefined, day, lead);
+      } else if (frame.more && !frame.preview) {
+        setDemand({ url: frame.url, after: frame.through, lead });
+        // A passive watch may be reopening a released native page. Let it
+        // finish before using its offset, even if it returns the same frame.
+        if (request.current?.action === "watch") setPaging(true);
+      }
     },
   };
 }
@@ -956,25 +1064,59 @@ export function useEndScroll(more, busy, next, scope) {
       previousAt = performance.now(),
       touch = 0,
       intent = 0,
+      requested,
+      loading = false,
       frame = 0;
     const gate = createScrollGate();
+    function reset() {
+      intent = 0;
+      requested = undefined;
+      loading = false;
+      gate.move(false, 0);
+    }
     function check() {
       frame = 0;
       const el = end.current;
       if (!el || document.hidden || document.querySelector("dialog[open]")) {
-        gate.move(false, 0);
+        reset();
         return;
       }
       const lead = gate.take({
         ...opts.current,
         distance: directoryEdge(el) - window.innerHeight,
+        saveData: navigator.connection?.saveData,
       });
-      if (lead) opts.current.next(lead);
+      if (lead) {
+        // A trailing scroll event from the same wheel tick, or a layout
+        // correction after appending, must not request another page.
+        intent = 0;
+        requested = performance.now();
+        opts.current.next(lead);
+      }
     }
     function schedule() {
       if (!frame) frame = requestAnimationFrame(check);
     }
-    wake.current = schedule;
+    wake.current = () => {
+      if (!opts.current.more || document.hidden) {
+        reset();
+        return;
+      }
+      if (requested !== undefined) {
+        const elapsed = performance.now() - requested;
+        if (opts.current.busy) {
+          // Purely local reveals never go busy. Don't time a later search
+          // or refresh as though it were the completion of that reveal.
+          if (elapsed < 500) loading = true;
+          else if (!loading) requested = undefined;
+        } else {
+          if (loading) gate.loaded(elapsed);
+          loading = false;
+          requested = undefined;
+        }
+      }
+      if (!opts.current.busy) schedule();
+    };
     function move(down, speed = 0) {
       intent = down ? performance.now() + 1800 : 0;
       gate.move(down, innerHeight, speed);
@@ -1037,15 +1179,17 @@ export function useEndScroll(more, busy, next, scope) {
     };
     for (const [k, fn] of Object.entries(events))
       window.addEventListener(k, fn, { passive: true });
+    document.addEventListener("visibilitychange", reset);
     return () => {
       wake.current = null;
       cancelAnimationFrame(frame);
+      document.removeEventListener("visibilitychange", reset);
       for (const [k, fn] of Object.entries(events))
         window.removeEventListener(k, fn);
     };
   }, [scope]);
   useEffect(() => {
-    if (!busy) wake.current?.();
+    wake.current?.();
   }, [busy, more]);
   return end;
 }

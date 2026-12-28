@@ -44,7 +44,7 @@ function Cut({ src, menu = false }) {
       onLoad={() => setLoaded(poster)}
       src={poster}
       alt=""
-      loading="lazy"
+      loading={/^(?:https?|blob):/i.test(src) ? "eager" : "lazy"}
       decoding="async"
       referrerPolicy="no-referrer"
       onError={() => fail(true)}

@@ -80,7 +80,7 @@ final class PageMetrics: NSObject, WKScriptMessageHandler {
       }
       for (const type of ['load', 'error']) document.addEventListener(type, e => {
         if (e.target instanceof HTMLImageElement) {
-          const card = e.target.parentElement?.classList.contains('art');
+          const card = e.target.closest('.art, .cg-images');
           add((card ? 'card' : 'image') + (type === 'load' ? 'OK' : 'Failed'));
         }
       }, true);

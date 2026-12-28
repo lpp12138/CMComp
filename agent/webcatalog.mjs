@@ -229,15 +229,23 @@ export function parseCard({
 
 // A short final batch and a batch still being mounted can initially look
 // identical. Check the list across paints, without waiting for lazy artwork.
-export async function directoryPaint({ selector, offset, size }) {
+export async function directoryPaint({ selector, offset, size, cursorUrl, watch }) {
   let previous = "";
+  let ready = true;
   for (let paint = 0; paint < 12; paint++) {
-    const cards = Array.prototype.slice.call(
-      document.querySelectorAll(selector),
-      offset,
-      offset + size,
-    );
-    if (!cards.length) return true;
+    const nodes = document.querySelectorAll(selector);
+    if (cursorUrl && location.href !== cursorUrl)
+      throw Error("官网返回了其他页面，请重试");
+    // A browser reload can replace the DOM without changing its address.
+    // Repaint the first batch before returning a reset cursor. A next at
+    // exactly the mounted count can still be a legitimate exhausted page.
+    if (cursorUrl && offset && (nodes.length < offset || (watch && nodes.length === offset))) {
+      ready = { restarted: true };
+      offset = 0;
+      previous = "";
+    }
+    const cards = Array.prototype.slice.call(nodes, offset, offset + size);
+    if (!cards.length) return ready;
     const complete = cards.every(
       (card) =>
         card.querySelector(".circle-name")?.textContent?.trim() &&
@@ -246,7 +254,7 @@ export async function directoryPaint({ selector, offset, size }) {
     const ids = cards
       .map((card) => card.getAttribute("data-webcatalog-wcid"))
       .join(",");
-    if (complete && (cards.length === size || ids === previous)) return true;
+    if (complete && (cards.length === size || ids === previous)) return ready;
     previous = complete ? ids : "";
     await new Promise((resolve) => {
       if (document.hidden) setTimeout(resolve, 50);
@@ -268,7 +276,12 @@ export function readCards({
   focusId,
   targetIds,
   passive,
+  resumeLimit,
+  directoryUrl,
+  cursorUrl,
 }) {
+  if (cursorUrl && location.href !== cursorUrl)
+    throw Error("官网返回了其他页面，请重试");
   const first = document.querySelector(selector);
   let container = first?.parentElement;
   while (container && container !== document.scrollingElement) {
@@ -306,14 +319,13 @@ export function readCards({
     // race the removal of the trigger, including during the wait.
     return (async () => {
       const deadline = Date.now() + 8000;
-      if (
-        document.querySelectorAll(selector).length <= pageStart &&
-        !exhausted()
-      )
+      if (document.querySelectorAll(selector).length === pageStart && !exhausted())
         container.scrollBy({ top: remaining, behavior: "instant" });
       while (Date.now() < deadline) {
+        if (cursorUrl && location.href !== cursorUrl)
+          throw Error("官网返回了其他页面，请重试");
         const count = document.querySelectorAll(selector).length;
-        if (count > pageStart || (count === pageStart && exhausted())) break;
+        if (count !== pageStart || exhausted()) break;
         await new Promise((resolve) => setTimeout(resolve, 90));
       }
       return true;
@@ -337,6 +349,40 @@ export function readCards({
   const seen = new Set();
   const nodes = document.querySelectorAll(selector);
   const ended = paged && exhausted();
+  // A warm WebView can already contain thousands of ordered cards. Read
+  // only IDs and text presence from the parked groups, without restoring
+  // their images or forcing layout. The client checks the entire sequence
+  // against its own cache before trusting a single additional batch.
+  let prefix;
+  if (
+    pageStart === 0 &&
+    Number.isSafeInteger(resumeLimit) &&
+    resumeLimit >= 2 * limit &&
+    directoryUrl === location.href
+  ) {
+    const ids = [];
+    const unique = new Set();
+    const count = Math.min(nodes.length, resumeLimit);
+    for (let i = 0; i < count; i++) {
+      const card = nodes[i];
+      const id = card.getAttribute("data-webcatalog-wcid");
+      if (
+        !/^\d+$/.test(id) ||
+        unique.has(id) ||
+        !card.querySelector(".circle-name")?.textContent?.trim() ||
+        !card.querySelector(".circle-placement")?.textContent?.trim()
+      )
+        break;
+      ids.push(id);
+      unique.add(id);
+    }
+    ids.length -= ids.length % limit;
+    if (ids.length > limit)
+      prefix = {
+        verifiedIds: ids,
+        verifiedMore: ids.length < nodes.length || !ended,
+      };
+  }
   const candidates = paged
     ? Array.prototype.slice.call(nodes, pageStart, pageStart + limit)
     : nodes;
@@ -395,6 +441,7 @@ export function readCards({
   return {
     total,
     visibleIds,
+    ...prefix,
     atStart: paged ? pageStart === 0 : container.scrollTop <= 1,
     exhausted: ended && pageStart === nodes.length,
     more: paged
@@ -1748,27 +1795,36 @@ export function createWebCatalog(
       const opts = { selector, limit, known };
       if (paged) {
         opts.limit = directorySize;
-        opts.pageStart = offset;
-        if (action === "watch") opts.focusId = input.focusId;
+        if (offset) opts.cursorUrl = input.directoryUrl;
         if (action === "next" && offset) {
           await waitForDirectoryRead(
             page.evaluate(readCards, {
               selector,
               pageStart: offset,
               scroll: true,
+              cursorUrl: opts.cursorUrl,
             }),
             signal,
           );
           signal?.throwIfAborted();
         }
-        await waitForDirectoryRead(
+        const painted = await waitForDirectoryRead(
           page.evaluate(directoryPaint, {
             selector,
             offset,
             size: directorySize,
+            cursorUrl: opts.cursorUrl,
+            watch: action === "watch",
           }),
           signal,
         );
+        if (painted?.restarted) result.restarted = true;
+        opts.pageStart = result.restarted ? 0 : offset;
+        if ((action === "resume" || result.restarted) && input.resumeLimit) {
+          opts.resumeLimit = input.resumeLimit;
+          opts.directoryUrl = input.directoryUrl;
+        }
+        if (action === "watch" && !result.restarted) opts.focusId = input.focusId;
       } else if (action === "next") {
         await page.evaluate(readCards, { selector, scroll: true });
         // Return immediately for a fully painted screen. Keep waiting bounded
@@ -1800,6 +1856,10 @@ export function createWebCatalog(
         if (offset && !snapshot.total && !snapshot.exhausted)
           throw Error("官网暂未返回下一页，请稍后重试");
         result.pageSize = directorySize;
+        if (snapshot.verifiedIds) {
+          result.verifiedIds = snapshot.verifiedIds;
+          result.verifiedMore = snapshot.verifiedMore;
+        }
       }
       if (snapshot.total || snapshot.exhausted) blankLists.delete(page);
       else if (listURL(page.url())) blankLists.set(page, page.url());

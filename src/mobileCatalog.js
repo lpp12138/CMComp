@@ -224,6 +224,9 @@ export async function mobileCatalog(input, signal, plugin, reader) {
       Object.assign(request, {
         directory: true,
         ...(plugin.canResumeDirectory === true ? { canResume: true } : {}),
+        ...(Number.isSafeInteger(input.resumeLimit) && input.resumeLimit > 0
+          ? { resumeLimit: input.resumeLimit }
+          : {}),
         directoryUrl,
         offset,
         focusId,

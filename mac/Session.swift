@@ -25,6 +25,8 @@ final class Session: NSObject, WKScriptMessageHandlerWithReply {
         return page
     }
 
+    var directoryNeedsResume: Bool { listExpired || pages["list"]?.needsResume == true }
+
     private let catalog = Bundle.main.url(forResource: "catalog-reader", withExtension: "js")
         .flatMap { try? String(contentsOf: $0, encoding: .utf8) }
     private let social = Bundle.main.url(forResource: "social-reader", withExtension: "js")
@@ -105,8 +107,10 @@ final class Session: NSObject, WKScriptMessageHandlerWithReply {
         let detail = slot == "work" && action == "mapCuts" &&
             (input["target"] as? [String: Any])?["profileId"] is String
         if slot == "list" {
-            if listExpired && url == nil && input["directory"] as? Bool == true &&
+            if directoryNeedsResume &&
+                url == nil && input["directory"] as? Bool == true &&
                 (action == "watch" || action == "next") {
+                Diagnostics.record("restartRequired", slot)
                 replyHandler(["status": "released"], nil)
                 return
             }
@@ -133,6 +137,9 @@ final class SessionPage: NSObject, WKNavigationDelegate, WKUIDelegate, NSWindowD
     private var timeout: DispatchWorkItem?
     fileprivate var directory = false
     private var resumable = false
+    // A cancelled navigation may leave a new document with only its first
+    // batch mounted. Never apply the previous document's offset to it.
+    private(set) var needsResume = false
     fileprivate var onIdle: (() -> Void)?
     fileprivate var idleDelay: TimeInterval = 45
     private var eviction: DispatchWorkItem?
@@ -161,8 +168,12 @@ final class SessionPage: NSObject, WKNavigationDelegate, WKUIDelegate, NSWindowD
     fileprivate var canRelease: Bool { pending == nil && window == nil }
 
     private func finish(_ result: Any?, _ error: String? = nil) {
+        let data = result as? [String: Any]
+        if pending != nil, resumable, error == nil,
+           let state = data?["status"] as? String, ["ready", "empty", "login"].contains(state) {
+            needsResume = false
+        }
         if pending != nil && Diagnostics.enabled {
-            let data = result as? [String: Any]
             let status = data?["status"] as? String ?? data?["stage"] as? String ?? ""
             let known = ["ready", "login", "limited", "idle", "paused", "loading", "wrongEvent"]
             let outcome: String
@@ -173,8 +184,15 @@ final class SessionPage: NSObject, WKNavigationDelegate, WKUIDelegate, NSWindowD
             else if action == "favorite", data?["value"] != nil { outcome = "readBack" }
             else if error != nil || data?["error"] != nil { outcome = "failed" }
             else { outcome = known.contains(status) ? status : "other" }
-            Diagnostics.record(action + "." + outcome, slot,
-                               ["ms": Int((ProcessInfo.processInfo.systemUptime - started) * 1000)])
+            var metrics = ["ms": Int((ProcessInfo.processInfo.systemUptime - started) * 1000)]
+            if directory {
+                if let ids = data?["visibleIds"] as? [String] { metrics["rows"] = ids.count }
+                if let ids = data?["verifiedIds"] as? [String] { metrics["verified"] = ids.count }
+                for flag in ["more", "atStart", "restarted"] {
+                    if let value = data?[flag] as? Bool { metrics[flag] = value ? 1 : 0 }
+                }
+            }
+            Diagnostics.record(action + "." + outcome, slot, metrics)
         }
         let reply = pending
         pending = nil
@@ -244,8 +262,13 @@ final class SessionPage: NSObject, WKNavigationDelegate, WKUIDelegate, NSWindowD
         started = ProcessInfo.processInfo.systemUptime
         let name = input["action"] as? String ?? ""
         action = ["search", "next", "watch", "mapCuts", "resume", "open", "retry", "favorite", "refreshFavorites"].contains(name) ? name : "other"
-        Diagnostics.record(action + ".start", slot, ["navigate": url == nil ? 0 : 1])
+        var metrics = ["navigate": url == nil ? 0 : 1]
+        if directory, let offset = input["offset"] as? Int, offset >= 0 {
+            metrics["offset"] = offset
+        }
+        Diagnostics.record(action + ".start", slot, metrics)
         resumable = input["directory"] as? Bool == true && input["canResume"] as? Bool == true
+        if resumable && url != nil { needsResume = true }
         // A background profile view may be throttled before it can scroll.
         if social, input["handle"] != nil {
             page.frame.size.height = input["timeline"] as? Bool == true && input["profileOnly"] as? Bool != true ? 6800 : 1000
@@ -317,6 +340,10 @@ final class SessionPage: NSObject, WKNavigationDelegate, WKUIDelegate, NSWindowD
     }
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
         Diagnostics.record("terminated", slot)
+        if resumable {
+            needsResume = true
+            if pending != nil { finish(["status": "released"]) }
+        }
     }
     func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
         if navigation === self.navigation { finish(nil, error.localizedDescription) }

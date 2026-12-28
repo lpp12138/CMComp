@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { runInNewContext } from "node:vm";
 import {
+  createWebCatalog,
   directoryPaint,
   directorySize,
   parseCard,
@@ -132,6 +133,98 @@ function extension(scope, inject, tab = { id: 1, url, status: "complete" }) {
   return env.cmcompCatalog;
 }
 
+function nodeDirectory(scope) {
+  const page = {
+    url: () => url,
+    locator: () => ({ first: () => ({ async waitFor() {} }) }),
+    async waitForLoadState() {},
+    async evaluate(fn, arg) {
+      if (fn !== readCards && fn !== directoryPaint) return true;
+      return structuredClone(
+        await runInNewContext("(" + fn.toString() + ")(arg)", { ...scope, arg }),
+      );
+    },
+  };
+  return createWebCatalog(async () => ({
+    pages: () => [page],
+    once() {},
+  })).run;
+}
+
+for (const platform of ["native", "extension", "node"]) {
+  test(platform + " resume returns only complete ordered batches already in this DOM", async () => {
+    const scope = directory(300);
+    const plugin = {
+      run: async ({ input }) => ({
+        result: await runInNewContext(
+          "(async()=>{" + reader.script + "\nreturn read(input)})()",
+          { ...scope, input },
+        ),
+      }),
+    };
+    const run = platform === "extension"
+      ? extension(scope)
+      : platform === "node"
+        ? nodeDirectory(scope)
+        : (input) => mobileCatalog(input, null, plugin, reader);
+    const request = {
+      directory: true, action: "resume", directoryUrl: url, resumeLimit: 300,
+    };
+    const cold = await run(request);
+    assert.equal(cold.verifiedIds, undefined);
+    for (const action of ["next", "watch"]) {
+      const stale = await run({ ...request, action, offset: 5100 });
+      assert.equal(stale.restarted, true);
+      assert.equal(stale.atStart, true);
+      assert.equal(stale.more, true);
+      assert.equal(stale.verifiedIds, undefined);
+      assert.equal(scope.document.querySelectorAll().length, 100);
+    }
+    await run({ ...request, action: "next", offset: 100 });
+    const list = scope.document.scrollingElement;
+    const query = scope.document.querySelectorAll;
+    const scroll = list.scrollBy;
+    list.scrollBy = () => {
+      scope.document.querySelectorAll = () => query().slice(0, 100);
+    };
+    const reset = await run({ ...request, action: "next", offset: 200 });
+    assert.equal(reset.restarted, true);
+    assert.equal(reset.atStart, true);
+    assert.equal(reset.visibleIds[0], "1");
+    scope.document.querySelectorAll = query;
+    list.scrollBy = () => { scope.location.href = url + "&sort=2"; };
+    await assert.rejects(run({ ...request, action: "next", offset: 200 }), /其他页面/);
+    scope.location.href = url;
+    list.scrollBy = scroll;
+    await run({ ...request, action: "next", offset: 200 });
+    const warm = await run(request);
+    const ordered = Array.from({ length: 300 }, (_, i) => String(i + 1));
+    assert.deepEqual([...warm.verifiedIds], ordered);
+    assert.equal(warm.verifiedMore, false);
+    assert.equal(warm.rows.length, 100);
+    const restarted = await run({ ...request, action: "next", offset: 5100 });
+    assert.equal(restarted.restarted, true);
+    assert.deepEqual([...restarted.verifiedIds], ordered);
+    assert.equal(restarted.verifiedMore, false);
+    const end = await run({ ...request, action: "next", offset: 300 });
+    assert.equal(end.restarted, undefined);
+    assert.equal(end.more, false);
+    assert.equal(end.visibleIds.length, 0);
+    const cards = scope.document.querySelectorAll();
+    cards[230].querySelector = () => null;
+    const partial = await run(request);
+    assert.deepEqual([...partial.verifiedIds], ordered.slice(0, 200));
+    assert.equal(partial.verifiedMore, true);
+    cards[151].getAttribute = () => "100";
+    assert.equal((await run(request)).verifiedIds, undefined);
+    cards[151].getAttribute = () => "9999";
+    assert.equal((await run(request)).verifiedIds[151], "9999");
+    scope.location = new URL(url + "&sort=2");
+    assert.equal((await run(request)).verifiedIds, undefined);
+    if (platform !== "native")
+      await assert.rejects(run({ ...request, action: "next", offset: 5100 }), /其他页面/);
+  });
+}
 for (const platform of ["native", "extension"]) {
   test(
     platform + " wakes only nearby official cuts and picks them up on watch",

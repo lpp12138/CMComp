@@ -65,6 +65,17 @@ struct SessionIdleTests {
         busy.cancel()
         precondition(cancelled && deferred.listExpired)
         precondition(deferred.reader(for: "list") !== busy)
+        // A wheel event can supersede the automatic resume after idle
+        // eviction before the first reply. A stale offset must not survive.
+        let restarted = Session()
+        let interrupted = restarted.reader(for: "list")
+        precondition(!restarted.directoryNeedsResume)
+        interrupted.run(id: "restart", url: URL(string: "about:blank"), script: "",
+                        input: ["action": "resume", "directory": true, "canResume": true],
+                        show: false) { _, error in precondition(error != nil) }
+        interrupted.cancel()
+        precondition(interrupted.needsResume)
+        precondition(!restarted.listExpired && restarted.directoryNeedsResume)
         weak var sleeping: SessionPage?
         do {
             let list = session.reader(for: "list", idleDelay: 0.15)
@@ -103,6 +114,7 @@ private func checkImageMetrics() {
                                            forMainFrameOnly: true, in: world))
     view.loadHTMLString("""
         <div class="art"><img src="data:image/png;base64,AA=="></div>
+        <span class="cg-images"><img src="data:image/png;base64,AQ=="></span>
         <img src="data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw==">
         <script>
         window.addEventListener('load', () => window.dispatchEvent(new Event('pagehide')));
@@ -115,6 +127,6 @@ private func checkImageMetrics() {
             RunLoop.main.run(until: Date().addingTimeInterval(0.05))
         }
     }
-    precondition(probe.counts == ["cardFailed": 1, "imageOK": 1, "cutRequested": 7])
+    precondition(probe.counts == ["cardFailed": 2, "imageOK": 1, "cutRequested": 7])
     print("WebKit image and counter diagnostics passed")
 }

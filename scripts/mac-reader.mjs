@@ -7,8 +7,8 @@ const resources = process.argv[2];
 await writeFile(
   join(resources, "catalog-reader.js"),
   reader.script +
-    "\n(" +
+    "\nreturn JSON.parse(JSON.stringify(await read(input, " +
     windowDirectory.toString() +
-    ")(input);\nreturn JSON.parse(JSON.stringify(await read(input)));",
+    ")));",
 );
 await writeFile(join(resources, "social-reader.js"), macSocialScript());

@@ -621,9 +621,15 @@ function Directory({
     rendered >= results.length &&
     !feed.cachedNext &&
     (feed.busy || feed.paging || !!feed.until);
+  // A read of an earlier cached page can run while the user requests the
+  // first unseen page. Accept that action once without disabling cached rows.
+  const canQueue = feed.catchingUp && !feed.nextQueued && !feed.until;
+  const waitingForPage = loading && !canQueue;
+  const retryNext = online && feed.retryNext && !feed.cachedNext;
+  const progress = online && !feed.until && !retryNext && feed.restoreProgress;
   const end = useEndScroll(
-    more,
-    loading || (online && feed.waiting),
+    more && !retryNext && !(online && feed.until),
+    waitingForPage || (online && feed.waiting),
     next,
     positionKey,
   );
@@ -714,6 +720,7 @@ function Directory({
     !feed.waiting &&
     !feed.until &&
     !feed.retryList &&
+    !retryNext &&
     !address &&
     (!feed.message || feed.message === tr("当前屏幕没有社团"));
   const remote = (key) =>
@@ -1023,14 +1030,28 @@ function Directory({
         />
       )}
       <div ref={end} className="wc-end">
-        {online && shown.length > 40 && (feed.until || feed.message) ? (
+        {progress ? (
+          <div
+            className="wc-status"
+            role="progressbar"
+            aria-label={tr("正在恢复官网目录")}
+            aria-valuenow={progress.current}
+            aria-valuemax={progress.total}
+          >
+            {tr("正在恢复官网目录")} {progress.current} / {progress.total}
+          </div>
+        ) : online && shown.length > 40 && (feed.until || feed.message) ? (
           <div className="wc-status">
             {feed.until ? <Countdown until={feed.until} /> : feed.message}
           </div>
         ) : null}
         {more ? (
-          <button type="button" disabled={loading} onClick={() => next()}>
-            {loading ? "正在加载下一屏…" : tr("加载下一屏")}
+          <button type="button" disabled={waitingForPage} onClick={() => next()}>
+            {waitingForPage
+              ? tr("正在加载下一屏…")
+              : retryNext
+                ? tr("重试加载下一屏")
+                : tr("加载下一屏")}
           </button>
         ) : results.length > 0 && !(online && feed.preview) ? (
           "已到底"

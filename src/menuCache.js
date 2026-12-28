@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { observeCatalogImage, showCatalogImage } from "./catalogImages.js";
 import {
   imageDatabase,
   packedImage,
@@ -184,11 +185,13 @@ async function store(url, blob, signal) {
   });
 }
 
-async function load(url, signal) {
-  const cached = await readMenuImage(url);
-  signal.throwIfAborted();
-  globalThis.cmcompCount?.(cached ? "cacheHit" : "cacheMiss");
-  if (cached) return cached;
+async function load(url, signal, checked) {
+  if (!checked) {
+    const cached = await readMenuImage(url);
+    signal.throwIfAborted();
+    globalThis.cmcompCount?.(cached ? "cacheHit" : "cacheMiss");
+    if (cached) return cached;
+  }
   // Keep warm reads independent of network work. A batch of newly filled
   // booths must not decode hundreds of full-resolution posters at once.
   if (downloading < 3) downloading++;
@@ -198,10 +201,15 @@ async function load(url, signal) {
     signal.throwIfAborted();
     const blob = await download(url, signal);
     if (blob) await store(url, blob, signal);
-    else globalThis.cmcompCount?.(signal.aborted ? "downloadCancelled" : "downloadFailed");
+    else
+      globalThis.cmcompCount?.(
+        signal.aborted ? "downloadCancelled" : "downloadFailed",
+      );
     return blob;
   } catch (error) {
-    globalThis.cmcompCount?.(signal.aborted ? "downloadCancelled" : "downloadFailed");
+    globalThis.cmcompCount?.(
+      signal.aborted ? "downloadCancelled" : "downloadFailed",
+    );
     throw error;
   } finally {
     // IntersectionObserver delivers each card's callback separately. On a
@@ -304,7 +312,7 @@ export async function verifiedImage(blob) {
   return blob;
 }
 
-function ensure(url, consumer) {
+function ensure(url, consumer, checked = false) {
   if (!url) return Promise.resolve();
   if (!globalThis.indexedDB || !menuCachePolicy().enabled)
     return readMenuImage(url);
@@ -315,6 +323,7 @@ function ensure(url, consumer) {
     job.promise = load(
       url,
       AbortSignal.any([generation.signal, controller.signal]),
+      checked,
     )
       .catch(() => undefined)
       .finally(() => {
@@ -366,63 +375,87 @@ export function useMenuImage(
   value,
   ref,
   automatic = true,
-  { releaseDistant = false } = {},
+  { releaseDistant = false, side = 0 } = {},
 ) {
-  const url = remote(value);
+  const local = releaseDistant && /^blob:/i.test(value);
+  const url = local ? value : remote(value);
   const [resolved, set] = useState();
   useEffect(() => {
     if (!url) return;
     let live = true,
       object,
-      pending,
       observer;
     set(undefined);
-    function watchVisibility() {
-      observer = new IntersectionObserver((entries) => {
-        if (live && entries.at(-1).isIntersecting) display();
-      });
-      observer.observe(ref.current);
+    function revoke() {
+      if (object) URL.revokeObjectURL(object);
+      object = undefined;
     }
-    async function display() {
-      observer?.disconnect();
-      const request = (pending = new AbortController());
-      if (releaseDistant && observer && ref.current) {
-        observer = new IntersectionObserver(
-          (entries) => {
-            if (
-              !live ||
-              request.signal.aborted ||
-              entries.at(-1).isIntersecting
-            )
-              return;
-            observer.disconnect();
-            request.abort();
-            if (object) URL.revokeObjectURL(object);
-            object = undefined;
-            set(undefined);
-            if (ref.current) watchVisibility();
-          },
-          { rootMargin: "600px 0px" },
-        );
-        observer.observe(ref.current);
+    function display(blob) {
+      if (blob) {
+        try {
+          object = URL.createObjectURL(blob);
+        } catch {
+          // The browser can still display the original remote URL.
+        }
       }
-      const blob = await (automatic
-        ? ensure(url, releaseDistant ? request.signal : undefined)
-        : readMenuImage(url, false));
-      if (!live || request.signal.aborted) return;
-      if (blob) object = URL.createObjectURL(blob);
-      else observer?.disconnect(); // Leave direct remote images to native lazy loading.
       set({ url, src: object || url });
     }
-    if (ref?.current && globalThis.IntersectionObserver) watchVisibility();
-    else display();
+    if (releaseDistant && ref?.current) {
+      const element = ref.current;
+      const image = element.matches("img")
+        ? element
+        : element.querySelector('img[data-side="' + side + '"]');
+      if (!image) return;
+      const stop = observeCatalogImage(
+        image,
+        async (signal, enqueue) => {
+          // Offline packs and warm posters never wait for a network slot.
+          const cached = local
+            ? undefined
+            : await readMenuImage(url, automatic).catch(() => undefined);
+          if (signal.aborted) return;
+          if (!local)
+            globalThis.cmcompCount?.(cached ? "cacheHit" : "cacheMiss");
+          const lane = local || cached ? "local" : automatic ? "poster" : "cut";
+          enqueue(lane, async (visible) => {
+            const blob =
+              lane === "poster"
+                ? await ensure(url, signal, true).catch(() => undefined)
+                : cached;
+            if (signal.aborted) return;
+            return showCatalogImage(image, signal, visible, () =>
+              display(blob),
+            );
+          });
+        },
+        () => {
+          revoke();
+          set(undefined);
+        },
+      );
+      return () => {
+        stop();
+        revoke();
+      };
+    }
+    if (local) return;
+    async function loadVisible() {
+      observer?.disconnect();
+      const blob = await (automatic ? ensure(url) : readMenuImage(url, false));
+      if (live) display(blob);
+    }
+    if (ref?.current && globalThis.IntersectionObserver) {
+      observer = new IntersectionObserver((entries) => {
+        if (live && entries.at(-1).isIntersecting) loadVisible();
+      });
+      observer.observe(ref.current);
+    } else loadVisible();
     return () => {
       live = false;
-      pending?.abort();
       observer?.disconnect();
-      if (object) URL.revokeObjectURL(object);
+      revoke();
     };
-  }, [url, ref, automatic, releaseDistant]);
+  }, [url, ref, automatic, releaseDistant, side, local, value]);
   return url ? (resolved?.url === url ? resolved.src : undefined) : value;
 }
 
