@@ -47,7 +47,7 @@ import {
   Users,
   MapPin,
 } from "lucide-react";
-import { c109, locate, normalize, groupForHall, resolveSpace } from "./layout";
+import { c109, corporatePlans, locate, normalize, groupForHall, resolveSpace } from "./layout";
 import { dayNumbers } from "./events";
 import { swatches } from "./circle";
 import { SocialLinks } from "./MenuReader.jsx";
@@ -449,6 +449,8 @@ function Mini({ camera, rect, move }) {
   );
 }
 function Atlas({
+  companyFeed,
+  onCompanyFloor,
   purchases,
   printView,
   expanded,
@@ -539,6 +541,10 @@ function Atlas({
       ? fit(customBox, size)
       : camera || fit(world, size);
   const { floor, k } = view;
+  useEffect(() => {
+    onCompanyFloor?.(detail && floor === 4);
+    return () => onCompanyFloor?.(false);
+  }, [floor, detail, onCompanyFloor]);
   const rect = {
     x: view.x - size.w / (2 * k),
     y: view.y - size.h / (2 * k),
@@ -552,6 +558,10 @@ function Atlas({
   const centerGroup = Object.values(hallBoxes).find(
     (p) => p.floor === floor && contains(p, view.x, view.y),
   )?.group;
+  const companyPlan = floor === 4 && corporatePlans[centerGroup];
+  const hasCompanyDesks = floor === 4 && (companyPlan
+    ? companyPlan.tables.length > 0
+    : Object.values(corporatePlans).some((plan) => plan.tables.length));
   const selectedGroup = k <= fit(world, size).k * 1.12 ? "all" : centerGroup;
   function applyStep(action) {
     const next = routeStep(plan, action);
@@ -630,6 +640,7 @@ function Atlas({
     }
     if (!focus) return;
     if (!detail) return say("本届配置图尚未公布");
+    if (focus.companyGroup) return group(focus.companyGroup);
     if (focus.placement) {
       const query = queryForTarget(focus.placement);
       input(query);
@@ -760,7 +771,7 @@ function Atlas({
   });
   const islands = useMemo(
     () =>
-      detail && !custom && options.radius != null
+      detail && floor === 1 && !custom && options.radius != null
         ? islandView(day, floor, marked, options.radius)
         : null,
     [day, floor, marked, detail, custom, options.radius],
@@ -769,7 +780,7 @@ function Atlas({
     if (!detail || !ready || custom) return [];
     const all = visibleTables(floor, rect, day);
     return islands ? all.filter((t) => islands.codes.has(t.code)) : all;
-  }, [camera, size, day, detail, custom, islands]);
+  }, [camera, size, day, detail, custom, islands, floor === 4 && companyFeed?.frame]);
   const genres = useMemo(
     () => (layers.genre && detail && !custom ? genreLayer(day, tables) : null),
     [layers.genre, detail, custom, day, tables],
@@ -1549,6 +1560,29 @@ function Atlas({
             <Maximize />
           </button>
         </div>
+        {floor === 4 && companyFeed && !panel && !target && !blocking && !message && (
+          <div className="atlas-load" role="status">
+            {companyFeed.frame.status === "busy" ? (
+              <><span className="cut-spinner" />{tr("正在加载摊位图…")}</>
+            ) : !layers.companies ? (
+              <button onClick={() => patchLayers({ companies: true })}>{tr("企业摊")}</button>
+            ) : hasCompanyDesks ? tr("企业摊位置示意图") : (
+              <>
+                {tr("暂无企业摊坐标")}
+                {companyPlan && (
+                  <a href={companyPlan.source} target="_blank" rel="noreferrer">
+                    {tr("官方企业手册 ↗")}
+                  </a>
+                )}
+                {!companyFeed.enabled || companyFeed.frame.status === "login" ? (
+                  <button onClick={onConnect}>{tr("连接 Circle.ms")}</button>
+                ) : (
+                  <button onClick={companyFeed.read}>{tr("刷新")}</button>
+                )}
+              </>
+            )}
+          </div>
+        )}
         {cutState === "loading" && !blocking && !message && !panel && (
           <div className="atlas-load" role="status">
             <span className="cut-spinner" />

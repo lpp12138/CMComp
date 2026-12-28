@@ -1,7 +1,7 @@
 // A planimetric schematic in approximate metres. Survey sources and limits
 // are documented in docs/venue.md. +x points from the East 3 to East 1 hall.
 import floorPaths from "./venuePaths.json" with { type: "json" };
-import { mapPlans, locate, available } from "./layout.js";
+import { mapPlans, locate, available, corporatePlans, replaceCompanyTables } from "./layout.js";
 
 // Page 4 of the circle guide faces the other way from the site plan.
 const buildings = {
@@ -120,7 +120,8 @@ const bins = new Map(),
   tile = 16;
 const bounds = new Map();
 const bin = (f, x, y) => f * 1000000 + y * 1000 + x;
-for (const t of desks.values()) {
+for (const t of desks.values()) indexDesk(t);
+function indexDesk(t) {
   const x = Math.floor(t.x / tile),
     y = Math.floor(t.y / tile);
   const box = bounds.get(t.floor) || { left: x, right: x, top: y, bottom: y };
@@ -132,6 +133,27 @@ for (const t of desks.values()) {
   const id = bin(t.floor, x, y);
   if (!bins.has(id)) bins.set(id, []);
   bins.get(id).push(t);
+}
+// Corporate coordinates arrive after the signed-in reader or cache opens.
+// Replace only 4F, including the search, hit-test and route indexes.
+let companySignature = "";
+export function updateCompanyMap(rows) {
+  const positioned = rows.filter((r) => r.rect);
+  const signature = JSON.stringify(positioned.map(({ hall, space, rect, name }) =>
+    [hall, space, rect, name]));
+  if (signature === companySignature) return;
+  companySignature = signature;
+  for (const plan of Object.values(corporatePlans))
+    for (const t of plan.tables) desks.delete(t.code);
+  for (const [id, list] of bins) if (list[0].floor === 4) bins.delete(id);
+  bounds.delete(4);
+  replaceCompanyTables(positioned);
+  for (const plan of Object.values(corporatePlans))
+    for (const cell of plan.tables) {
+      const point = tablePoint(cell);
+      desks.set(cell.code, point);
+      indexDesk(point);
+    }
 }
 export function visibleTables(floor, rect, day) {
   const output = [];

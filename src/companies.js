@@ -61,11 +61,13 @@ export function missingCompanyPlacement(saved, row) {
 }
 export function displayCompany(b) {
   if (!b.corporate) return b;
-  const row = directory.get(b.id);
+  const row = directory.get(b.id) || directory.get("corp-" + b.day + "-ms-" + b.boothId);
   if (!row) return b;
+  // Sheet templates require nonempty placeholders for an unplaced ID.
+  const placeholder = b.hall === "企業" && b.space === "Circle.ms #" + row.boothId;
   return {
     ...b,
-    ...missingCompanyPlacement(b, row),
+    ...missingCompanyPlacement(placeholder ? {} : b, row),
     thumbnailUrl: b.thumbnailUrl || row.thumbnailUrl,
   };
 }
@@ -74,6 +76,8 @@ export function missingCompanies(saved, day) {
   const existing = new Set();
   for (const booth of saved) {
     existing.add(booth.id);
+    if (booth.corporate && booth.boothId)
+      existing.add("corp-" + booth.day + "-ms-" + booth.boothId);
     existing.add(companyKey(booth));
   }
   return [...directory.values()].filter(

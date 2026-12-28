@@ -87,6 +87,7 @@ test("serialized booth reader reads offscreen metadata, skips hidden cards and n
     boothId: "21",
     name: "サンプルＡ",
     space: "4321",
+    rect: [2, 65, 4, 67],
     hall: "西3·4",
     circleUrl: origin + "/booth/21",
   });
@@ -95,6 +96,7 @@ test("serialized booth reader reads offscreen metadata, skips hidden cards and n
     boothId: "22",
     name: "Sample B",
     space: "080",
+    rect: [3, 19, 5, 20],
     hall: "南3·4",
     circleUrl: origin + "/booth/22",
     thumbnailUrl: "",

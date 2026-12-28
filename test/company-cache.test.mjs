@@ -73,3 +73,27 @@ test("corporate cache stores one local Blob for all days, never private fields o
   await clearCompanyCache();
   assert.deepEqual(await readCompanyCache(), []);
 });
+
+test("4F coordinate updates replace stale hit targets and clear independently of 1F", async () => {
+  const { updateCompanyMap, desks, visibleTables } = await import("../src/venueData.js");
+  const { resolveSpace } = await import("../src/layout.js");
+  const circle = desks.get("ケ54");
+  const row = { name: "Test", boothId: "101", hall: "西3·4", space: "1111", rect: [5, 70, 9, 76] };
+  const stored = await companyEntry(row);
+  assert.deepEqual((await companyEntry({ name: "Test", boothId: "101" }, stored)).rect, row.rect);
+  const moved = await companyEntry({ ...row, space: "1122", rect: undefined }, stored);
+  assert.equal(moved.rect, undefined);
+  updateCompanyMap([stored, { ...row, space: "1123", rect: [1, 10, 2, 11] }]);
+  const desk = desks.get("1111");
+  assert.equal(desk.floor, 4);
+  assert.equal(desks.has("1123"), false);
+  const hit = (day) => visibleTables(4, { x: desk.x, y: desk.y, w: 0, h: 0 }, day);
+  for (const day of [1, 2, 3]) assert.deepEqual(hit(day), [desk]);
+  updateCompanyMap([{ ...row, rect: [10, 80, 14, 86] }]);
+  assert.equal(hit(1).length, 0);
+  assert.notEqual(desks.get("1111").x, desk.x);
+  updateCompanyMap([]);
+  assert.equal(desks.has("1111"), false);
+  assert.equal(resolveSpace("1111", 1), null);
+  assert.equal(desks.get("ケ54"), circle);
+});

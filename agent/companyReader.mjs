@@ -27,6 +27,19 @@ export async function readCompanies({ next = false } = {}) {
     if (/^(?:[19]|2[1-69])\d{2}$/.test(desk)) return "南3·4";
     return "";
   }
+  // Keep the official c1 rectangle in the local cache. A cut is the
+  // fallback when the booth has no separately published footprint.
+  function footprint(booth, hall) {
+    if (booth.area !== "c1") return;
+    const west = hall === "西3·4";
+    const valid = (r) => Array.isArray(r) && r.length === 4 &&
+      r.every(Number.isFinite) && r[0] >= 0 && r[2] > r[0] && r[2] <= 60 &&
+      r[1] >= (west ? 58 : 0) && r[3] > r[1] && r[3] <= (west ? 112 : 58);
+    const boxes = Array.isArray(booth.geo?.spaces) ? booth.geo.spaces.filter(valid) : [];
+    if (!boxes.length) return valid(booth.geo?.cut) ? booth.geo.cut : undefined;
+    return [Math.min(...boxes.map(r => r[0])), Math.min(...boxes.map(r => r[1])),
+      Math.max(...boxes.map(r => r[2])), Math.max(...boxes.map(r => r[3]))];
+  }
   async function placements(found) {
     const result = new Map();
     const request = (req) =>
@@ -87,7 +100,7 @@ export async function readCompanies({ next = false } = {}) {
           const space = String(booth.displayNumber ?? "")
             .normalize("NFKC")
             .trim();
-          if (space && hall) result.set(id, { space, hall });
+          if (space && hall) result.set(id, { space, hall, rect: footprint(booth, hall) });
         }
       }
     } catch {
@@ -208,6 +221,7 @@ export async function readCompanies({ next = false } = {}) {
             name: img.alt.trim(),
             space: desk?.space || "",
             hall: desk?.hall || "",
+            ...(desk?.rect && { rect: desk.rect }),
             thumbnailUrl,
             circleUrl: location.origin + "/booth/" + boothId,
           });

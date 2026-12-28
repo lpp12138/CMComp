@@ -1895,3 +1895,80 @@ test("队伍地图沿用个人目录，空桌和邻侧可加载，只有提交�
   assert.equal(await page.locator(".atlas-photo img").count(), 4);
   assert.deepEqual(errors, []);
 });
+
+for (const mode of ["personal", "team"]) {
+  test(mode + " 企业地图从主图直读坐标、分馆跳转、定位、下单并从缓存恢复", async (t) => {
+    const ctx = await setup(t);
+    if (!ctx) return;
+    const { base, member, token, errors, snapshot } = ctx;
+    const page = await member(390);
+    await mockCatalogExtension(page);
+    await page.addInitScript(({ mode, token }) => {
+      localStorage["cmcomp.mode"] = mode;
+      localStorage["cmcomp.token"] = token;
+    }, { mode, token });
+    const companies = [
+      { boothId: "81", name: "West Demo", hall: "西3·4", space: "1111", rect: [26, 75, 30, 79] },
+      { boothId: "82", name: "South Demo", hall: "南3·4", space: "2121", rect: [31, 25, 36, 31] },
+    ];
+    let calls = 0;
+    await page.route("**/api/agent/webcatalog", (route) => {
+      if (route.request().postDataJSON().action !== "companies")
+        return route.fulfill({ json: { status: "idle", rows: [] } });
+      calls++;
+      return route.fulfill({ json: calls > 1 ? { status: "timeout" } : {
+        status: "ready", total: 2, more: false, rows: companies.map((b) => ({
+          ...b, thumbnailUrl: "data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw==",
+        })),
+      } });
+    });
+    await page.goto(base);
+    await page.locator(".cv-company").first().tap();
+    await page.locator(".atlas-load").filter({ hasText: "企业摊位置示意图" }).waitFor();
+    assert.equal(calls, 1);
+    const tab = button(page.locator(".top .days"), "企业摊");
+    await tab.tap();
+    await page.locator(".company-maps button").last().tap();
+    await page.locator('.cv-company[aria-pressed="true"]').filter({ hasText: "南" }).waitFor();
+    await tab.tap();
+    await page.locator(".company-grid article").filter({ hasText: "West Demo" })
+      .getByTitle("地图定位").tap();
+    await page.locator(".cv-circle").filter({ hasText: "West Demo" }).waitFor();
+    await page.waitForFunction(() => document.querySelector('.atlas-photo img[alt="West Demo"]')?.naturalWidth);
+    assert.equal((await snapshot()).booths.length, 0);
+    await page.locator(".cv-circle [data-add-item]").tap();
+    const dialog = page.locator("dialog[open]");
+    await dialog.locator('[name="name"]').first().fill("Gift");
+    await dialog.locator("button.primary").last().tap();
+    await dialog.waitFor({ state: "hidden" });
+    await page.locator(".cv-circle").getByText("Gift", { exact: true }).first().waitFor();
+    const state = await snapshot();
+    assert.equal(state.booths.length, mode === "team" ? 1 : 0);
+    if (mode === "team") {
+      assert.equal(state.items[0].boothId, state.booths[0].id);
+      assert.equal(state.booths[0].space, "1111");
+    }
+    await page.reload();
+    await page.waitForFunction(() => document.querySelector('.atlas-photo img[alt="West Demo"]')?.naturalWidth);
+    await searchMapByTouch(page, "2121");
+    await page.locator(".cv-circle").filter({ hasText: "South Demo" }).waitFor();
+    assert.deepEqual(errors, []);
+  });
+}
+
+test("无坐标时企业地图提供对应展馆的官方手册", async (t) => {
+  const ctx = await setup(t);
+  if (!ctx) return;
+  const page = await ctx.member(390);
+  await mockCatalogExtension(page);
+  await page.route("**/api/agent/webcatalog", (r) =>
+    r.fulfill({ json: { status: "empty", rows: [] } }));
+  await page.goto(ctx.base);
+  for (const [index, number] of [[0, 10], [1, 12]]) {
+    await page.locator(".cv-company").nth(index).tap();
+    const fallback = page.locator(".atlas-load").filter({ hasText: "暂无企业摊坐标" });
+    await fallback.locator('a[href$=".pdf#page=' + number + '"]').waitFor();
+    assert.equal(await page.locator(".atlas-tile").count(), 0);
+  }
+  assert.deepEqual(ctx.errors, []);
+});

@@ -767,24 +767,26 @@ function App() {
     local: isLocal || personalMap,
     refresh: favoriteRefresh,
   });
-  const localCompanies = isLocal && c109(workspace.event);
+  const [companyFloor, setCompanyFloor] = useState(false);
+  const companyEvent = c109(workspace.event) && activeEvent() === "C109";
+  const localCompanies = isLocal && companyEvent;
   const companyFeed = useCompanies(
-    localCompanies,
-    canBrowse,
-    page === 5 && modal !== "Circle.ms",
-    workspace.booths,
+    companyEvent,
+    catalogAvailable,
+    (page === 5 || (page === 0 && companyFloor)) && modal !== "Circle.ms",
+    isLocal ? workspace.booths : personalRows || [],
     currentPersonal,
   );
   // A cut patch replaces just the affected workspace rows. Reuse the
   // remaining snapshots until one of their external inputs changes.
   const displayRows = React.useMemo(
     () => new WeakMap(),
-    [workspace.event, canBrowse, localCompanies, favorites.errors, companyFeed.frame],
+    [workspace.event, canBrowse, companyEvent, favorites.errors, companyFeed.frame],
   );
   const t = React.useMemo(() => {
     function decorate(b) {
       const row = c109(workspace.event) ? withCompanyArt(b) : b;
-      const result = snapshot(localCompanies ? displayCompany(row) : row);
+      const result = snapshot(companyEvent ? displayCompany(row) : row);
       result.syncError = favorites.errorFor(b);
       result.syncing = canBrowse && !!b.favoritePending && !result.syncError;
       return result;
@@ -1158,10 +1160,19 @@ function App() {
     [t, day, page],
   );
   const extra = React.useMemo(
-    () => personalMap && personalRows
-      ? mapNeighbors(personalRows, todays, day)
-      : companies.filter((v) => v.day === day),
-    [companies, day, personalMap, personalRows, todays],
+    () => {
+      if (isLocal) return companies.filter((v) => v.day === day);
+      if (!companyEvent || (page !== 0 && page !== 5)) return [];
+      const personalCompanies = (personalRows || []).filter((b) => b.day === day && b.corporate);
+      const localById = new Map(personalCompanies.map((b) => [b.id, b]));
+      const exhibitors = missingCompanies(todays, day).map((v) => {
+        const local = localById.get(v.id);
+        return { ...v, marked: !!local?.marked, color: local?.color || 0, mapOnly: true };
+      });
+      if (page === 5 || !personalRows) return exhibitors;
+      return exhibitors.concat(mapNeighbors(personalRows, todays.concat(exhibitors), day));
+    },
+    [companies, day, companyEvent, page, isLocal, personalRows, todays],
   );
   const entries = React.useMemo(() => {
     const entries = new Map();
@@ -1503,7 +1514,7 @@ function App() {
   }
   function fieldActions(v) {
     const rows = entries.get(v.id);
-    if (!v.mapOnly && !rows && !todays.some((row) => row.id === v.id)) return null;
+    if (!v.mapOnly && !v.corporate && !rows && !todays.some((row) => row.id === v.id)) return null;
     if (!rows && (isLocal || v.mapOnly) && !canBuy) return null;
     return (
       <div className={rows || (!isLocal && !v.mapOnly) ? "field-order" : "field-empty"}>
@@ -2241,7 +2252,8 @@ function App() {
   }
   const companyDays = new Map();
   if (modal === "添加物品" && c109(t.event) && b?.corporate) {
-    for (const booth of ctx.t.booths)
+    const options = b.mapOnly ? [...t.booths, ...missingCompanies(t.booths)] : ctx.t.booths;
+    for (const booth of options)
       if (sameCompany(booth, b)) companyDays.set(booth.day, booth.id);
   }
   const offerShare =
@@ -2778,8 +2790,12 @@ function App() {
               />
             ) : page === 5 ? (
               <Companies
-                feed={localCompanies ? companyFeed : null}
-                connect={isLocal && connected ? () => open("Circle.ms") : null}
+                feed={companyEvent ? companyFeed : null}
+                connect={connected ? () => open("Circle.ms") : null}
+                onHall={(companyGroup) => {
+                  change(0);
+                  focusBooth({ companyGroup });
+                }}
                 readOnly={!canBuy}
                 teamButton={teamButton}
                 rows={[...todays, ...extra]}
@@ -2886,6 +2902,8 @@ function App() {
                     <div className="stage">
                       <Venue
                         purchases={purchases}
+                        companyFeed={companyEvent ? companyFeed : null}
+                        onCompanyFloor={setCompanyFloor}
                         printView={printView}
                         key={t.id}
                         scope={t.id}

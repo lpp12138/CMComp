@@ -14,6 +14,7 @@ export function Companies({
   day,
   open,
   map,
+  onHall,
   buy,
   star,
   entries,
@@ -44,6 +45,15 @@ export function Companies({
     .sort((a, b) => Number(a.space) - Number(b.space));
   return (
     <section className="company-directory">
+      {onHall && (
+        <div className="company-maps">
+          {["西", "南"].map((side) => (
+            <button key={side} type="button" onClick={() => onHall(side === "西" ? "w34" : "s34")}>
+              <MapPin size={16} />{tr(side)} 3·4 · {tr("在地图查看")}
+            </button>
+          ))}
+        </div>
+      )}
       <div className="company-session" role="status">
         {login && connect && (
           <button className="primary" onClick={connect}>
@@ -170,7 +180,7 @@ export function Companies({
                   添加物品
                 </button>
               )}
-              {star && (
+              {star && !b.mapOnly && (
                 <button
                   aria-label={(b.marked ? "取消星标 " : "星标 ") + b.name}
                   onClick={() => star(b)}

@@ -68,15 +68,18 @@ export async function companyEntry(row, old) {
   const name = row.name.trim();
   const space = row.space || old?.space || "";
   const hall = row.hall || old?.hall || "";
+  const samePlace = space === old?.space && hall === old?.hall;
+  const rect = Array.isArray(row.rect) && row.rect.length === 4 && row.rect.every(Number.isFinite)
+    ? row.rect : samePlace ? old?.rect : undefined;
   if (
     old &&
     name === old.name &&
-    space === old.space &&
-    hall === old.hall &&
+    samePlace &&
+    String(rect) === String(old.rect) &&
     image === old.image
   )
     return old;
-  return { boothId, name, space, hall, image, updated: Date.now() };
+  return { boothId, name, space, hall, rect, image, updated: Date.now() };
 }
 
 export function companyStats(entries) {
@@ -121,7 +124,8 @@ export function companyDirectory() {
       for (const id of entries.keys()) drop(id);
     },
     rows() {
-      return Array.from(entries.values(), ({ boothId, name, space, hall }) => ({
+      return Array.from(entries.values(), ({ boothId, name, space, hall, rect }) => ({
+        rect,
         boothId,
         name,
         space,

@@ -11,6 +11,13 @@ import {
   companyStats,
 } from "./companyCache.js";
 
+import { updateCompanyMap } from "./venueData.js";
+
+function publish(rows) {
+  updateCompanyMap(rows);
+  receiveCompanies(rows);
+}
+
 const initial = { status: "idle" };
 export function useCompanies(local, enabled, active, saved, refresh) {
   const existing = useRef(saved);
@@ -32,7 +39,7 @@ export function useCompanies(local, enabled, active, saved, refresh) {
       .then((entries) => {
         if (gone) return;
         for (const entry of entries) current.put(entry);
-        receiveCompanies(current.rows());
+        publish(current.rows());
         setCache(companyStats(current.entries));
         setCacheError(false);
       })
@@ -48,7 +55,7 @@ export function useCompanies(local, enabled, active, saved, refresh) {
     return () => {
       gone = true;
       current.reset();
-      receiveCompanies([]);
+      publish([]);
       loaded.current = false;
       setDirectory(undefined);
       setCache(undefined);
@@ -65,7 +72,7 @@ export function useCompanies(local, enabled, active, saved, refresh) {
       await clearCompanyCache();
       if (ctrl.signal.aborted) return;
       directory.reset();
-      receiveCompanies([]);
+      publish([]);
       loaded.current = false;
       setCache(undefined);
       setFrame({ status: "idle" });
@@ -107,7 +114,7 @@ export function useCompanies(local, enabled, active, saved, refresh) {
         if (status !== "ready") {
           if (status === "login") {
             directory.reset();
-            receiveCompanies([]);
+            publish([]);
             loaded.current = false;
             setCache(undefined);
             await clearCompanyCache().catch(() => setCacheError(true));
@@ -142,7 +149,7 @@ export function useCompanies(local, enabled, active, saved, refresh) {
             removed.push(id);
           }
         }
-        receiveCompanies(directory.rows());
+        publish(directory.rows());
         const stats = companyStats(directory.entries);
         if (changed.length || removed.length) {
           try {

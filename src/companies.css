@@ -118,3 +118,19 @@
 .company-session a {
   margin-left: auto;
 }
+
+.company-maps {
+  display: flex;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+.company-maps button {
+  flex: 1;
+  min-height: 44px;
+  padding: 6px;
+  white-space: normal;
+  color: var(--blue);
+}
+.company-maps svg {
+  flex-shrink: 0;
+}
