@@ -49,19 +49,28 @@ function companyKey(b, day = b.day) {
     .replace(/^([西南])[34]$/, "$134");
   return day + "-" + hall + "-" + b.space;
 }
-// One exhibitor card per event. Keep the actual daily records intact so
-// purchases can still target the selected day, even for a star on another day.
-export function companyCards(rows, day) {
+// A manually entered desk can bridge days only when it identifies one
+// exhibitor. Never merge two different official IDs through a shared desk.
+function companyIdentity(rows) {
   const byDesk = new Map();
   for (const row of rows) {
-    if (row.boothId && row.space)
-      byDesk.set(companyKey(row, ""), String(row.boothId));
+    if (!row.boothId || !row.space) continue;
+    const desk = companyKey(row, "");
+    const id = String(row.boothId);
+    byDesk.set(desk, byDesk.has(desk) && byDesk.get(desk) !== id ? null : id);
   }
+  return (row) => {
+    const desk = row.space && companyKey(row, "");
+    const id = row.boothId || byDesk.get(desk);
+    return id ? "ms-" + id : desk || row;
+  };
+}
+
+export function companyCards(rows, day) {
+  const identity = companyIdentity(rows);
   const cards = new Map();
   for (const row of rows) {
-    const desk = companyKey(row, "");
-    const id = row.boothId || byDesk.get(desk);
-    const key = id ? "ms-" + id : desk;
+    const key = identity(row);
     const card = cards.get(key);
     if (!card) {
       cards.set(key, { booth: row, purchase: row });
@@ -74,9 +83,20 @@ export function companyCards(rows, day) {
 }
 
 export function sameCompany(a, b) {
-  if (a.boothId || b.boothId) return a.boothId === b.boothId;
-  return !!a.space && a.hall === b.hall && a.space === b.space;
+  const identity = companyIdentity([a, b]);
+  return identity(a) === identity(b);
 }
+
+export function companyPurchaseDays(rows, selected) {
+  const companies = rows.filter((row) => row.corporate);
+  const identity = companyIdentity(companies);
+  const key = identity(selected);
+  const days = new Map();
+  for (const row of companies)
+    if (identity(row) === key) days.set(row.day, row.id);
+  return days;
+}
+
 export function missingCompanyPlacement(saved, row) {
   if (!row?.space || !row.hall || (saved.space && saved.hall)) return;
   if (saved.space && saved.space !== row.space) return;

@@ -52,7 +52,7 @@ import { Progress } from "./Progress.jsx";
 import { Companies, CompanyMapLink } from "./Companies.jsx";
 import { withCompanyArt } from "./companyArt.js";
 import { useCompanies } from "./useCompanies.js";
-import { displayCompany, sameCompany, missingCompanies } from "./companies.js";
+import { displayCompany, companyPurchaseDays, missingCompanies } from "./companies.js";
 import { GoogleTeam, takeGasInvite } from "./GasTeam.jsx";
 import {
   desktop,
@@ -1826,8 +1826,8 @@ function App() {
   function addItem(id) {
     if (page === 5 && b?.corporate && id === b.id && b.day !== day) {
       // Details can show a saved star from a different purchase day.
-      const target = [...todays, ...extra].find((row) => row.corporate && sameCompany(row, b));
-      if (target) id = target.id;
+      const target = companyDays.get(day);
+      if (target) id = target;
       else date(b.day);
     }
     fromList.current = !modal && [0, 1, 6].includes(page);
@@ -2256,11 +2256,13 @@ function App() {
       </div>
     );
   }
-  const companyDays = new Map();
-  if (modal === "添加物品" && c109(t.event) && b?.corporate) {
-    const options = b.mapOnly ? [...t.booths, ...missingCompanies(t.booths)] : ctx.t.booths;
-    for (const booth of options)
-      if (sameCompany(booth, b)) companyDays.set(booth.day, booth.id);
+  let companyDays = new Map();
+  if (b?.corporate && c109(t.event) &&
+      (modal === "添加物品" || (page === 5 && modal === "摊位详情"))) {
+    const options = !isLocal && (page === 5 || page === 0)
+      ? [...t.booths, ...missingCompanies(t.booths)]
+      : ctx.t.booths;
+    companyDays = companyPurchaseDays(options, b);
   }
   const offerShare =
     modal === "添加物品" && canShare && b && !sharingList.shared(b);

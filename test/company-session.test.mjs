@@ -3,6 +3,7 @@ import test from "node:test";
 import {
   companyById,
   companyCards,
+  companyPurchaseDays,
   displayCompany,
   missingCompanies,
   receiveCompanies,
@@ -94,5 +95,50 @@ test("one event-wide company card keeps the star and targets the selected purcha
   assert.equal(
     companyCards([manual, { ...manual, hall: "西34", day: 1 }], 1).length,
     1,
+  );
+});
+
+test("mixed manual and official purchase days share the card's unambiguous desk identity", () => {
+  const manual = {
+    id: "manual",
+    corporate: true,
+    day: 1,
+    hall: "西 3·4",
+    space: "1111",
+    marked: true,
+  };
+  const official = {
+    ...manual,
+    id: "second",
+    day: 2,
+    hall: "西34",
+    boothId: "81",
+    marked: false,
+  };
+  const third = { ...official, id: "third", day: 3, boothId: 81 };
+  const other = { ...manual, id: "south", day: 3, hall: "南3·4" };
+  const rows = [manual, official, third, other];
+  assert.ok(sameCompany(official, manual));
+  assert.ok(sameCompany(official, third));
+  assert.ok(!sameCompany(manual, other));
+  assert.deepEqual(companyCards(rows, 2)[0], {
+    booth: manual,
+    purchase: official,
+  });
+  for (const selected of [manual, official, third])
+    assert.deepEqual(
+      [...companyPurchaseDays(rows, selected)],
+      [
+        [1, "manual"],
+        [2, "second"],
+        [3, "third"],
+      ],
+    );
+  const conflict = { ...third, boothId: "82" };
+  assert.ok(!sameCompany(official, conflict));
+  assert.equal(companyCards([manual, official, conflict], 2).length, 3);
+  assert.deepEqual(
+    [...companyPurchaseDays([manual, official, conflict], manual)],
+    [[1, "manual"]],
   );
 });

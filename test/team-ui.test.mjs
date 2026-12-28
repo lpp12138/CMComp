@@ -742,6 +742,73 @@ test("offline edits to a deleted booth can be reviewed and dismissed after recon
   assert.deepEqual(errors, []);
 });
 
+test("corporate detail and card use the same purchase day for a manual star and an official booth", async (t) => {
+  const context = await setup(t);
+  if (!context) return;
+  const { base, member, errors } = context;
+  const page = await member(390);
+  await mockCatalogExtension(page);
+  await page.route("**/api/agent/webcatalog", (route) =>
+    route.fulfill({
+      json: route.request().postDataJSON().action === "companies"
+        ? {
+            status: "ready", snapshot: true, more: false,
+            rows: [{ boothId: "81", name: "Official", hall: "西3·4", space: "1111" }],
+          }
+        : { status: "idle", rows: [] },
+    }),
+  );
+  await page.goto(base);
+  const days = page.locator(".top .days");
+  const grid = page.locator(".company-grid");
+  const dialog = page.locator("dialog[open]");
+  await click(days, "企业摊");
+  await visible(grid, "Official");
+  await click(page.locator(".top"), "添加摊位");
+  await dialog.locator('[name="name"]').fill("Manual");
+  await dialog.locator('[name="space"]').fill("1111");
+  await dialog.locator('button[type="submit"].primary').click();
+  await visible(grid, "Manual");
+  if (await button(grid, "星标 Manual").count()) await click(grid, "星标 Manual");
+  await button(grid, "取消星标 Manual").waitFor();
+  const manual = await grid.locator("article").getAttribute("data-settings-id");
+  await days.getByRole("button", { name: /Day 2/ }).click();
+  await click(days, "企业摊");
+  await button(grid, "取消星标 Manual").waitFor();
+  assert.equal(await grid.locator("article").count(), 1);
+  const target = dialog.locator('select[name="boothId"]');
+  const date = dialog.getByLabel("购买日期");
+  await click(grid, "添加物品");
+  assert.equal(await target.inputValue(), "corp-2-ms-81");
+  await page.keyboard.press("Escape");
+  await dialog.waitFor({ state: "hidden" });
+  await grid.locator(".company-name").click();
+  await dialog.locator("[data-add-item]").click();
+  assert.equal(await target.inputValue(), "corp-2-ms-81");
+  assert.equal(await date.inputValue(), "2");
+  await date.selectOption("1");
+  assert.equal(await target.inputValue(), manual);
+  await date.selectOption("3");
+  assert.equal(await target.inputValue(), "corp-3-ms-81");
+  await date.selectOption("2");
+  assert.equal(await target.inputValue(), "corp-2-ms-81");
+  await dialog.getByPlaceholder("物品名称").first().fill("Day two order");
+  await dialog.locator("button.primary").last().click();
+  await visible(dialog, "Day two order");
+  const saved = await page.evaluate(async () => {
+    const read = (req) => new Promise((resolve, reject) => {
+      req.onsuccess = () => resolve(req.result);
+      req.onerror = () => reject(req.error);
+    });
+    const db = await read(indexedDB.open("cmcomp-personal"));
+    const data = await read(db.transaction("workspace").objectStore("workspace").get("C109"));
+    db.close();
+    return data.items.find((item) => item.name === "Day two order")?.boothId;
+  });
+  assert.equal(saved, "corp-2-ms-81");
+  assert.deepEqual(errors, []);
+});
+
 test("corporate tab reads the signed-in viewport, preserves personal stars and clears session images on login loss", async (t) => {
   const context = await setup(t);
   if (!context) return;
