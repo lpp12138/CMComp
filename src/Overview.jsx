@@ -1,5 +1,11 @@
 import { resolveSpace } from "./layout.js";
-import { indexRoutePoints, manualStop, replanPending } from "./mapScene.js";
+import {
+  indexRoutePoints,
+  initialLayers,
+  manualStop,
+  read,
+  replanPending,
+} from "./mapScene.js";
 import React, { useState } from "react";
 import {
   MapPin,
@@ -10,30 +16,83 @@ import {
   Check,
   ChevronRight,
 } from "lucide-react";
-import { hallBoxes, layersList, links, presets, desks } from "./venueData.js";
+import {
+  hallBoxes,
+  layersList,
+  links,
+  preset,
+  presets,
+  desks,
+} from "./venueData.js";
 import { tr } from "./i18n.js";
 import "./overview.css";
+
+export function useMapLayers() {
+  const [value, configure] = useState(() => {
+    const saved = read("cmcomp.layers.v2", initialLayers);
+    return saved.layers ? saved : initialLayers;
+  });
+  const [failed, fail] = useState(false);
+  function saveLayers(next) {
+    try {
+      localStorage.setItem("cmcomp.layers.v2", JSON.stringify(next));
+      fail(false);
+    } catch {
+      fail(true);
+    }
+    configure(next);
+  }
+  function patchLayers(patch) {
+    const layers = { ...value.layers, ...patch };
+    saveLayers({ ...value, layers, preset: "custom", custom: layers });
+  }
+  return { value, saveLayers, patchLayers, failed };
+}
 
 export function LayerPanel({
   children,
   value,
-  apply,
-  toggle,
-  reset,
+  saveLayers,
+  patchLayers,
+  failed,
   close,
-  hideAux,
-  setRadius,
+  showRadius,
 }) {
+  function apply(id) {
+    saveLayers({
+      ...value,
+      preset: id,
+      layers: id === "custom" ? value.custom || value.layers : preset(id),
+    });
+  }
+  function hideAux() {
+    patchLayers({
+      mini: false,
+      scale: false,
+      directions: false,
+      legend: false,
+    });
+  }
   return (
-    <section className="atlas-panel" aria-label="图层设置">
-      <div className="atlas-header">
-        <strong>地图图层</strong>
-        <button onClick={close} aria-label="关闭图层">
-          <X />
-        </button>
-      </div>
+    <section
+      className={close ? "atlas-panel" : "atlas-panel panel map-settings"}
+      aria-label="图层设置"
+    >
+      {close ? (
+        <div className="atlas-header">
+          <strong>地图图层</strong>
+          <button onClick={close} aria-label="关闭图层">
+            <X />
+          </button>
+        </div>
+      ) : (
+        <h3>地图图层</h3>
+      )}
+      {failed && (
+        <small role="alert">显示设置未保存，请检查本机存储空间后重试。</small>
+      )}
       {children}
-      {setRadius && (
+      {showRadius && (
         <div className="map-density">
           <label>
             摊位显示
@@ -41,9 +100,11 @@ export function LayerPanel({
               aria-label="摊位显示"
               value={value.radius ?? "all"}
               onChange={(e) =>
-                setRadius(
-                  e.target.value === "all" ? null : Number(e.target.value),
-                )
+                saveLayers({
+                  ...value,
+                  radius:
+                    e.target.value === "all" ? null : Number(e.target.value),
+                })
               }
             >
               <option value="all">全部摊位</option>
@@ -75,7 +136,7 @@ export function LayerPanel({
       </div>
       <div className="atlas-quick">
         <button onClick={hideAux}>隐藏辅助图层</button>
-        <button onClick={reset}>
+        <button onClick={() => saveLayers(initialLayers)}>
           <RotateCcw size={14} />
           恢复默认
         </button>
@@ -88,7 +149,7 @@ export function LayerPanel({
               <input
                 type="checkbox"
                 checked={!!value.layers[id]}
-                onChange={() => toggle(id)}
+                onChange={() => patchLayers({ [id]: !value.layers[id] })}
               />
               {tr(label)}
             </label>
@@ -177,111 +238,15 @@ function Destination({ name, point, options, set, day }) {
   );
 }
 
-export function WalkPanel({
-  day,
-  points,
-  pointsById = indexRoutePoints(points),
-  route,
-  settings,
-  update,
-  close,
-  jump,
-  pending,
-  block,
-  finish,
-  clear,
-  detail,
-}) {
-  const [adding, add] = useState(false);
-  const { mode, start, end, via, closed, avoid, barriers } = settings;
-  const autoStops = settings.autoStops || [];
-  const get = (id) => pointsById.get(id);
-  const viaIds = adding && new Set(via);
-  const options = adding && points.filter(
-    (p) => p !== get(start) && p !== get(end) && !viaIds.has(p.id),
-  );
-  const toggle = (arr, v) =>
-    arr.includes(v) ? arr.filter((x) => x !== v) : [...arr, v];
+function toggle(arr, v) {
+  return arr.includes(v) ? arr.filter((x) => x !== v) : [...arr, v];
+}
+
+export function WalkPreferences({ settings, update, detail, block }) {
+  const { mode, closed, avoid, barriers } = settings;
   const scope = detail ? ["e123", "e7", "w12", "s12", "w34", "s34"] : [];
-  const conflicts = avoid.filter((group) =>
-    route?.failed?.some((point) => point.group === group),
-  );
   return (
-    <section className="atlas-panel atlas-walk" aria-label="路线设置">
-      <div className="atlas-header">
-        <strong>
-          <Route size={18} /> 步行路线
-        </strong>
-        <button onClick={close} aria-label="关闭路线">
-          <X />
-        </button>
-      </div>
-      <small>
-        按公开场馆资料估算，非实时通行指引。出入口、无障碍通行及管制以现场为准。
-      </small>
-      <div className="atlas-endpoints">
-        <div>
-          <Destination
-            day={detail ? day : null}
-            name="起点"
-            point={get(start)}
-            set={(p) => update(manualStop(settings, "start", p.id))}
-            options={points}
-          />
-          <Destination
-            day={detail ? day : null}
-            name="终点"
-            point={get(end)}
-            set={(p) => update(manualStop(settings, "end", p.id))}
-            options={points}
-          />
-        </div>
-        <button
-          title="交换起终点"
-          onClick={() =>
-            update({
-              start: end, end: start, via: [...via].reverse(),
-              autoStops: autoStops.filter((id) => id !== end),
-            })
-          }
-        >
-          <ArrowRightLeft />
-        </button>
-      </div>
-      <div className="atlas-quick">
-        <button onClick={() => add(!adding)}>添加必经点</button>
-        <button
-          disabled={!pending.length && !autoStops.length}
-          onClick={() => update(replanPending(settings, pending))}
-        >
-          {autoStops.length ? tr("重算剩余待购 ·") : tr("加入待购摊位 ·")} {pending.length}
-        </button>
-      </div>
-      {adding && (
-        <Destination
-          day={detail ? day : null}
-          name="途经"
-          set={(p) => {
-            update(manualStop(settings, "via", p.id));
-            add(false);
-          }}
-          options={options}
-        />
-      )}
-      {via.map((id) => (
-        <div className="atlas-via" key={id}>
-          <span>{get(id) ? pointName(get(id)) : tr("位置已失效")}</span>
-          <button
-            onClick={() => update({
-              via: toggle(via, id),
-              autoStops: autoStops.filter((v) => v !== id),
-            })}
-            aria-label="移除必经点"
-          >
-            <X size={15} />
-          </button>
-        </div>
-      ))}
+    <>
       <label className="atlas-strategy">
         规划方式
         <select value={mode} onChange={(e) => update({ mode: e.target.value })}>
@@ -307,7 +272,7 @@ export function WalkPanel({
         {detail && (
           <>
             <div className="atlas-quick">
-              <button onClick={block}>在图上标记封闭点</button>
+              {block && <button onClick={block}>在图上标记封闭点</button>}
               <button
                 onClick={() => update({ barriers: [], closed: [], avoid: [] })}
               >
@@ -355,6 +320,120 @@ export function WalkPanel({
           </label>
         ))}
       </details>
+    </>
+  );
+}
+
+export function WalkPanel({
+  day,
+  points,
+  pointsById = indexRoutePoints(points),
+  route,
+  settings,
+  update,
+  close,
+  jump,
+  pending,
+  block,
+  finish,
+  clear,
+  detail,
+}) {
+  const [adding, add] = useState(false);
+  const { start, end, via, avoid } = settings;
+  const autoStops = settings.autoStops || [];
+  const get = (id) => pointsById.get(id);
+  const viaIds = adding && new Set(via);
+  const options =
+    adding &&
+    points.filter(
+      (p) => p !== get(start) && p !== get(end) && !viaIds.has(p.id),
+    );
+  const conflicts = avoid.filter((group) =>
+    route?.failed?.some((point) => point.group === group),
+  );
+  return (
+    <section className="atlas-panel atlas-walk" aria-label="路线设置">
+      <div className="atlas-header">
+        <strong>
+          <Route size={18} /> 步行路线
+        </strong>
+        <button onClick={close} aria-label="关闭路线">
+          <X />
+        </button>
+      </div>
+      <small>
+        按公开场馆资料估算，非实时通行指引。出入口、无障碍通行及管制以现场为准。
+      </small>
+      <div className="atlas-endpoints">
+        <div>
+          <Destination
+            day={detail ? day : null}
+            name="起点"
+            point={get(start)}
+            set={(p) => update(manualStop(settings, "start", p.id))}
+            options={points}
+          />
+          <Destination
+            day={detail ? day : null}
+            name="终点"
+            point={get(end)}
+            set={(p) => update(manualStop(settings, "end", p.id))}
+            options={points}
+          />
+        </div>
+        <button
+          title="交换起终点"
+          onClick={() =>
+            update({
+              start: end,
+              end: start,
+              via: [...via].reverse(),
+              autoStops: autoStops.filter((id) => id !== end),
+            })
+          }
+        >
+          <ArrowRightLeft />
+        </button>
+      </div>
+      <div className="atlas-quick">
+        <button onClick={() => add(!adding)}>添加必经点</button>
+        <button
+          disabled={!pending.length && !autoStops.length}
+          onClick={() => update(replanPending(settings, pending))}
+        >
+          {autoStops.length ? tr("重算剩余待购 ·") : tr("加入待购摊位 ·")}{" "}
+          {pending.length}
+        </button>
+      </div>
+      {adding && (
+        <Destination
+          day={detail ? day : null}
+          name="途经"
+          set={(p) => {
+            update(manualStop(settings, "via", p.id));
+            add(false);
+          }}
+          options={options}
+        />
+      )}
+      {via.map((id) => (
+        <div className="atlas-via" key={id}>
+          <span>{get(id) ? pointName(get(id)) : tr("位置已失效")}</span>
+          <button
+            onClick={() =>
+              update({
+                via: toggle(via, id),
+                autoStops: autoStops.filter((v) => v !== id),
+              })
+            }
+            aria-label="移除必经点"
+          >
+            <X size={15} />
+          </button>
+        </div>
+      ))}
+      <WalkPreferences {...{ settings, update, detail, block }} />
       {route?.failed ? (
         <p role="alert">
           {pointName(route.failed[0])} → {pointName(route.failed[1])}{" "}

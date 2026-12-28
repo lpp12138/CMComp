@@ -6,6 +6,7 @@ import { tr } from "./i18n.js";
 import { activeEvent, eventKey, dayNumbers } from "./events.js";
 import React, { useState, useLayoutEffect, useRef } from "react";
 import { X, Star, MapPin, ShoppingBag, BookOpen, Plug } from "lucide-react";
+import { CatalogViewControls, useCatalogView } from "./BrowsingSettings.jsx";
 import CatalogGrid from "./CatalogGrid.jsx";
 import VirtualDetails from "./VirtualDetails.jsx";
 import WebCatalog, { Countdown, useEndScroll } from "./WebCatalog.jsx";
@@ -603,12 +604,8 @@ function Directory({
     }
     setJump(mark);
   }
-  const [size, resize] = useState(
-    () => localStorage["cmcomp.cards"] || "large",
-  );
-  const [prCount, setPr] = useState(() =>
-    Number(localStorage["cmcomp.pr"] ?? 3),
-  );
+  const view = useCatalogView(preserveLayout);
+  const { size, prCount } = view;
   const rendered = paged ? results.length : count;
   const nextPage = online ? feed.more : cachedDirectory && feed.hasMoreCached();
   const more = nextPage || rendered < results.length;
@@ -749,36 +746,7 @@ function Directory({
         )}
         {online && <WebCatalog feed={feed} />}
         <div className="wc-view">
-          <select
-            aria-label="展示方式"
-            value={size}
-            onChange={(e) => {
-              preserveLayout();
-              resize(e.target.value);
-              localStorage["cmcomp.cards"] = e.target.value;
-            }}
-          >
-            <option value="large">大图</option>
-            <option value="small">小图</option>
-            <option value="list">详细列表</option>
-          </select>
-          {size !== "list" && (
-            <select
-              aria-label="社团 PR 数量"
-              value={prCount}
-              onChange={(e) => {
-                preserveLayout();
-                setPr(Number(e.target.value));
-                localStorage["cmcomp.pr"] = e.target.value;
-              }}
-            >
-              {[0, 1, 2, 3].map((n) => (
-                <option key={n} value={n}>
-                  {n ? "PR · " + n + " 张" : "隐藏 PR"}
-                </option>
-              ))}
-            </select>
-          )}
+          <CatalogViewControls view={view} compact />
         </div>
         <DirectoryBookmarks
           key={bookKey}

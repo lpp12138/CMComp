@@ -1,0 +1,45 @@
+.ac-memory-title,
+.ac-memory-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.ac-memory-title {
+  justify-content: space-between;
+}
+.ac-memory-title strong {
+  color: var(--blue);
+}
+.ac-panel .ac-memory button {
+  padding: 8px;
+  white-space: normal;
+}
+:is(.ac-memory, .memory-settings) textarea {
+  width: 100%;
+  min-height: 78px;
+  resize: vertical;
+}
+.ac-memory-row {
+  border-top: 1px solid var(--line);
+  padding-top: 10px;
+}
+.ac-memory-row span {
+  flex: 1;
+  min-width: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font-size: 14px;
+}
+.ac-memory-row button {
+  flex: none;
+}
+.ac-memory-row svg {
+  width: 16px;
+  height: 16px;
+}
+:is(.ac-memory, .memory-settings) .ac-memory-clear {
+  color: #bc3652;
+}
+.memory-settings .ac-memory-title {
+  flex-wrap: wrap;
+}

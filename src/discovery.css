@@ -265,3 +265,12 @@
     min-height: 40px;
   }
 }
+
+.settings-content .agent-box .discovery-colors button {
+  width: 42px;
+  height: 42px;
+}
+.settings-content .discovery-text,
+.settings-content .discovery-bottom {
+  margin: 0;
+}

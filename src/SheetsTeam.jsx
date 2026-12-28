@@ -26,16 +26,22 @@ export function GoogleOAuthSettings({ onSave }) {
   const [saved, change] = useState(googleClientId);
   const [value, edit] = useState(saved);
   const [invalid, warn] = useState(false);
-  const [open] = useState(() => sessionStorage["cmcomp.googleSetup"] === "1");
+  // The team dialog can also be opened over an already mounted settings page.
+  const requested = !onSave && sessionStorage["cmcomp.googleSetup"] === "1";
+  const [open, setOpen] = useState(requested);
   const panel = React.useRef(null);
   useEffect(() => {
-    if (!open) return;
+    if (!requested) return;
+    if (!open) {
+      setOpen(true);
+      return;
+    }
     sessionStorage.removeItem("cmcomp.googleSetup");
-    const frame = requestAnimationFrame(() =>
-      panel.current?.scrollIntoView({ block: "center" }),
-    );
-    return () => cancelAnimationFrame(frame);
-  }, [open]);
+    requestAnimationFrame(() => {
+      panel.current?.scrollIntoView({ block: "center" });
+      panel.current?.querySelector("input")?.focus({ preventScroll: true });
+    });
+  }, [requested, open]);
   function save() {
     const client = value.trim();
     if (client && !/^[\w-]+\.apps\.googleusercontent\.com$/i.test(client)) {
@@ -49,7 +55,7 @@ export function GoogleOAuthSettings({ onSave }) {
     onSave?.(client);
   }
   return (
-    <details className="oauth-settings" ref={panel} open={open || undefined}>
+    <details className="oauth-settings" ref={panel} open={open} onToggle={(e) => setOpen(e.currentTarget.open)}>
       <summary>Google 表格 · 自用 OAuth</summary>
       <div className="pref-options">
         <label>
@@ -92,12 +98,21 @@ function keyOf(url) {
     return "";
   }
 }
+// Restore the form once after visiting settings. Never carry over OAuth tokens,
+// confirmation state or permission to install the optional Apps Script macro.
+let pendingSheet;
 export function SheetsFields({ run, done, event = "C109", onSettings }) {
   const localKey = event === "C109" ? "cmcomp.sheet" : "cmcomp.sheet." + event;
   const [client, configure] = useState(googleClientId);
-  const [url, update] = useState(localStorage[localKey] || "");
+  const draft = pendingSheet?.event === event ? pendingSheet : null;
+  const [url, update] = useState(draft?.url ?? localStorage[localKey] ?? "");
   const key = keyOf(url);
-  const [member, rename] = useState(localStorage[localKey + "." + key] || "");
+  const [member, rename] = useState(
+    draft?.member ?? localStorage[localKey + "." + key] ?? "",
+  );
+  useEffect(() => {
+    pendingSheet = undefined;
+  }, []);
   const [sdk, status] = useState(
     window.google?.accounts?.oauth2 ? "ready" : "loading",
   );
@@ -339,21 +354,34 @@ export function SheetsFields({ run, done, event = "C109", onSettings }) {
               本机未配置 OAuth。已有 Apps Script 队伍链接可直接加入。
             </small>
           )}
-          {onSettings ? (
-            <button
-              type="button"
-              onClick={() => {
-                if (key) localStorage[localKey] = url.trim();
-                sessionStorage["cmcomp.googleSetup"] = "1";
-                onSettings();
-              }}
-            >
-              配置自己的 OAuth
-            </button>
-          ) : (
-            <GoogleOAuthSettings onSave={configure} />
-          )}
         </>
+      )}
+      {onSettings ? (
+        <button
+          type="button"
+          disabled={checking}
+          onClick={() => {
+            pendingSheet = { event, url, member };
+            if (!client && key) {
+              try {
+                localStorage[localKey] = url.trim();
+              } catch {
+                // The in-memory draft still survives the settings round trip.
+              }
+            }
+            sessionStorage["cmcomp.googleSetup"] = "1";
+            onSettings();
+          }}
+        >
+          配置自己的 OAuth
+        </button>
+      ) : (
+        <GoogleOAuthSettings
+          onSave={(next) => {
+            clearCheck();
+            configure(next);
+          }}
+        />
       )}
     </>
   );

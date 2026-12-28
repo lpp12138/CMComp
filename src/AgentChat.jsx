@@ -1,15 +1,6 @@
 import { circleTranscript } from "./circleReply.js";
-import { ChatMemory } from "./ChatMemory.jsx";
-import {
-  memoryKey,
-  canKeepChat,
-  readMemory,
-  saveMemory,
-  memoryCommand,
-  notesForModel,
-  maxNotes,
-  maxNoteLength,
-} from "./chatMemory.js";
+import { ChatMemory, useChatMemory } from "./ChatMemory.jsx";
+import { memoryKey, memoryCommand, notesForModel } from "./chatMemory.js";
 import { chatMenuReader } from "./chatMenuReader.js";
 import { agentRequest, linked } from "./agent.js";
 import { swatches } from "./circle.js";
@@ -457,110 +448,34 @@ function ScopedChat({
     () => new Map(ctx.t.booths.map((b) => [b.id, b])),
     [ctx.t.booths],
   );
-  const [memory, setMemory] = useState(() => readMemory(storageKey));
-  const latestMemory = useRef(memory);
-  const [lines, setLines] = useState(() => memory.history);
-  const transcript = React.useMemo(() => circleTranscript(lines, index), [lines, index]);
-  const restored = useRef(memory.history.length > 0);
-  const [managing, manage] = useState(false);
-  const [notice, say] = useState("");
-  const storageError = "本地记忆无法保存，请检查设备存储空间和浏览器权限。";
-  const unavailable = memory.unavailable ? storageError : notice;
-  useEffect(() => {
-    function refresh(event) {
-      if (event.key !== null && event.key !== storageKey) return;
-      const next = readMemory(storageKey);
-      const keep = event.key !== null && canKeepChat(latestMemory.current, next);
-      latestMemory.current = next;
-      setMemory(next);
-      if (keep) return;
-      running.current?.abort();
-      menuReader.clear();
-      restored.current = next.history.length > 0;
-      setLines(next.history);
-      manage(false);
-      say("");
-    }
-    window.addEventListener("storage", refresh);
-    return () => window.removeEventListener("storage", refresh);
-  }, [storageKey]);
-  function memoryCurrent() {
-    const next = readMemory(storageKey);
-    if (
-      memory === latestMemory.current &&
-      JSON.stringify(next) === JSON.stringify(memory)
-    )
-      return true;
-    const keep =
-      canKeepChat(latestMemory.current, next) && canKeepChat(memory, next);
-    latestMemory.current = next;
-    setMemory(next);
-    if (keep) return true;
-    restored.current = next.history.length > 0;
-    setLines(next.history);
-    manage(false);
-    menuReader.clear();
-    return false;
-  }
-  function updateMemory(patch, message = "") {
-    if (!memoryCurrent()) return false;
-    // A pending reply may still hold the state from before a storage event.
-    const current = latestMemory.current;
-    if (
-      patch.notes &&
-      JSON.stringify(current.notes) !== JSON.stringify(memory.notes)
-    )
-      return false;
-    const reset =
-      patch.enabled === false ||
-      (patch.notes && memory.notes.some((n) => !patch.notes.includes(n)));
-    try {
-      const next = saveMemory(storageKey, {
-        ...current,
-        ...patch,
-        history: reset ? [] : (patch.history ?? lines),
-      });
-      latestMemory.current = next;
-      setMemory(next);
-      if (reset) {
-        restored.current = false;
-        setLines([]);
-        menuReader.clear();
-      }
-      say(message);
-      return true;
-    } catch {
-      say(storageError);
-      return false;
-    }
-  }
-  function storeNote(value, previous = null) {
-    const note = value.trim();
-    if (!note || note.length > maxNoteLength) {
-      say("每条记忆最多 240 个字符");
-      return false;
-    }
-    if (memory.notes.includes(note) && note !== previous) {
-      say("这条记忆已经存在");
-      return false;
-    }
-    if (previous === null && memory.notes.length >= maxNotes) {
-      say("记忆已满，请先删除一条");
-      return false;
-    }
-    const notes =
-      previous === null
-        ? [note, ...memory.notes]
-        : memory.notes.map((n) => (n === previous ? note : n));
-    return updateMemory(
-      { notes },
-      memory.enabled ? "已保存到本地记忆" : "已保存，记忆已暂停使用",
-    );
-  }
   const menuReader = React.useMemo(
     () => chatMenuReader(agentRequest),
     [ctx.t.id, ctx.t.event, options.base, options.model],
   );
+  const running = useRef(null);
+  const [managing, manage] = useState(false);
+  const resetChat = React.useCallback(
+    (external) => {
+      if (external) {
+        running.current?.abort();
+        manage(false);
+      }
+      menuReader.clear();
+    },
+    [menuReader],
+  );
+  const {
+    memory,
+    lines,
+    setLines,
+    restored,
+    say,
+    unavailable,
+    memoryCurrent,
+    updateMemory,
+    storeNote,
+  } = useChatMemory(storageKey, resetChat);
+  const transcript = React.useMemo(() => circleTranscript(lines, index), [lines, index]);
   // Keep the text in the textarea. Only the send button needs to know
   // whether it is empty, so typing need not rebuild the whole transcript.
   const [hasDraft, setHasDraft] = useState(false);
@@ -620,8 +535,7 @@ function ScopedChat({
           ctx.showOnMap(b);
         },
   };
-  const running = useRef(null),
-    pane = useRef(null),
+  const pane = useRef(null),
     input = useRef(null),
     latest = useRef(ctx);
   latest.current = ctx;

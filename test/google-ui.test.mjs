@@ -255,6 +255,31 @@ test("Google 表格只使用本机 ID，忽略服务端与静态构建的旧配�
       await page.locator("dialog input:not([type=checkbox])").count(),
       2,
     );
+    let activeClient = client;
+    if (mode === "saved") {
+      assert.equal(await page.locator("dialog .oauth-settings").count(), 0);
+      await button(page, "配置自己的 OAuth").click();
+      const settings = page.locator("#panel-connections .oauth-settings");
+      const input = settings.getByLabel("Google OAuth 客户端 ID");
+      await settings.locator("input:focus").waitFor();
+      assert.equal(await input.inputValue(), client);
+      activeClient = "changed.apps.googleusercontent.com";
+      await input.fill(activeClient);
+      await settings.locator("summary").click();
+      // Re-entering from the settings page keeps the unsaved client draft.
+      await open(page);
+      await button(page, "配置自己的 OAuth").click();
+      await settings.locator("input:focus").waitFor();
+      assert.equal(await input.inputValue(), activeClient);
+      assert.equal(
+        await page.evaluate(() => sessionStorage["cmcomp.googleSetup"]),
+        undefined,
+      );
+      await button(settings, "保存到本机").click();
+      await open(page);
+      assert.equal(await page.locator("[name=member]").inputValue(), "小林");
+      assert.equal(await page.locator("[name=sheet]").inputValue(), sheet);
+    }
     await button(page, "添加").click();
     await button(page, "初始化表格").waitFor();
     assert.equal(sheets.length, 0);
@@ -262,11 +287,11 @@ test("Google 表格只使用本机 ID，忽略服务端与静态构建的旧配�
       await page.locator(".sheet-setup").innerText(),
       /本届队伍格式/,
     );
-    await button(page, "重新检查").click();
+    await button(page.locator("dialog"), "重新检查").click();
     await button(page, "初始化表格").click();
     await button(page, "查看合并地图").waitFor();
     assert.deepEqual(await page.evaluate(() => window.authorizations), [
-      [client, "https://www.googleapis.com/auth/spreadsheets"],
+      [activeClient, "https://www.googleapis.com/auth/spreadsheets"],
     ]);
     // The controls are usable while the first background sync is still running.
     await page

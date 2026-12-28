@@ -58,7 +58,7 @@ import { paintPurchases } from "./purchaseLabels.js";
 import { purchaseAnchors } from "./purchaseAnchors.js";
 import {
   atlasKey,
-  initialLayers,
+  readWalkSettings,
   emptyRoute,
   manualStop,
   read,
@@ -77,12 +77,11 @@ import {
   hallBoxes,
   miniPlans,
   contains,
-  preset,
   stops,
   visibleTables,
 } from "./venueData.js";
 
-import { LayerPanel, WalkPanel, pointName } from "./Overview.jsx";
+import { LayerPanel, WalkPanel, pointName, useMapLayers } from "./Overview.jsx";
 import "./venue.css";
 
 const icons = {
@@ -481,19 +480,12 @@ function Atlas({
   const background = useMenuImage(imageUrl, undefined, false);
   const detail = c109(event),
     key = atlasKey(event, day, team, scope);
-  const [options, configure] = useState(() =>
-    read("cmcomp.layers.v2", initialLayers),
-  );
+  const layerState = useMapLayers();
+  const { value: options, patchLayers } = layerState;
   const layers = options.layers;
-  const [plan, changePlan] = useState(() => {
-    const saved = read(key + ".walk", emptyRoute);
-    return {
-      settings:
-        saved.mode === "accessible"
-          ? { ...saved, mode: "short", accessible: true }
-          : saved,
-    };
-  });
+  const [plan, changePlan] = useState(() => ({
+    settings: readWalkSettings(key),
+  }));
   const { settings } = plan;
   const [camera, move] = useState(() => read(key, null));
   const lastCamera = useRef();
@@ -549,21 +541,6 @@ function Atlas({
     (p) => p.floor === floor && contains(p, view.x, view.y),
   )?.group;
   const selectedGroup = k <= fit(world, size).k * 1.12 ? "all" : centerGroup;
-  function saveLayers(value) {
-    configure(value);
-    save("cmcomp.layers.v2", value);
-  }
-  function apply(id) {
-    saveLayers({
-      ...options,
-      preset: id,
-      layers: id === "custom" ? options.custom || options.layers : preset(id),
-    });
-  }
-  function patchLayers(patch) {
-    const next = { ...layers, ...patch };
-    saveLayers({ ...options, layers: next, preset: "custom", custom: next });
-  }
   function applyStep(action) {
     const next = routeStep(plan, action);
     changePlan(next);
@@ -1415,23 +1392,8 @@ function Atlas({
         </button>
         {panel === "layers" && (
           <LayerPanel
-            value={options}
-            setRadius={
-              detail && floor === 1
-                ? (radius) => saveLayers({ ...options, radius })
-                : null
-            }
-            apply={apply}
-            hideAux={() =>
-              patchLayers({
-                mini: false,
-                scale: false,
-                directions: false,
-                legend: false,
-              })
-            }
-            toggle={(id) => patchLayers({ [id]: !layers[id] })}
-            reset={() => saveLayers(initialLayers)}
+            {...layerState}
+            showRadius={detail && floor === 1}
             close={() => show("")}
           >
             {cutState && cutState !== "loading" && (

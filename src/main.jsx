@@ -121,6 +121,10 @@ import "./next.css";
 import "./field.css";
 import { Circles, revealDirectoryFocus } from "./Circles.jsx";
 import { useRelease } from "./useRelease.js";
+import { AccountSettings, TripSettings } from "./WorkspaceSettings.jsx";
+import { ChatMemorySettings } from "./ChatMemory.jsx";
+import { BrowsingSettings } from "./BrowsingSettings.jsx";
+import { CirclePreferenceSettings } from "./Discovery.jsx";
 import { LocalSettings } from "./LocalSettings.jsx";
 import { useSettingsReturn } from "./useSettingsReturn.js";
 import { canExpand, findWords } from "./queryExpansion.js";
@@ -762,7 +766,28 @@ function App() {
   const invoke = useRef();
   const updates = useRelease();
   const [settingsTab, setSettingsTab] = useState("model");
+  const [settingsDay, setSettingsDay] = useState(day);
+  const mapDay = page === 4 ? settingsDay : day;
+  function changePrefs(next) {
+    setPrefs(next);
+    setPrefsUnsaved(!saveCirclePreferences(next));
+  }
+  function changeView(key, value, apply) {
+    try {
+      localStorage[key] = value;
+      apply();
+    } catch {
+      notify("显示设置未保存，请检查本机存储空间后重试。", "error");
+    }
+  }
+  function changeReading(next) {
+    changeView("cmcomp.reading", next ? "on" : "off", () => setReading(next));
+  }
+  function changeHideList(next) {
+    changeView("cmcomp.map.hideList", next ? "1" : "0", () => setHideList(next));
+  }
   function settingsPage() {
+    if (page !== 4) setSettingsDay(day);
     setSettingsTab(
       sessionStorage["cmcomp.googleSetup"] === "1" ? "connections" : "model",
     );
@@ -2058,7 +2083,7 @@ function App() {
               aria-current={page === 4 ? "page" : undefined}
               title="本地设置"
               aria-label="本地设置"
-              onClick={settingsPage}
+              onClick={() => page !== 4 && settingsPage()}
             >
               <Settings size={18} />
               {updates.available && <i className="update-dot" title={tr("发现新版本")} />}
@@ -2181,6 +2206,44 @@ function App() {
             updates={updates}
             checkingTransport={checkingTransport}
             section={settingsTab}
+            memorySettings={
+              <ChatMemorySettings t={t} local={isLocal} viewGit={viewGit} base={options.base} />
+            }
+            accountSettings={
+              <AccountSettings
+                onCircle={() => open("Circle.ms")}
+                onTeam={() => isLocal ? open("组队服务") : viewGit ? manageGit() : open("我的队伍")}
+                onSheet={isLocal && git ? manageGit : null}
+                backend={backend}
+                linkTitle={linkTitle}
+                privateList={!git && !modal && privateList.available ? privateList : null}
+              />
+            }
+            catalogSettings={
+              <>
+                <BrowsingSettings
+                  reading={reading}
+                  setReading={changeReading}
+                  hideList={hideList}
+                  setHideList={changeHideList}
+                />
+                <CirclePreferenceSettings
+                  preferences={prefs}
+                  onPreferences={changePrefs}
+                  booths={t.booths}
+                  unsaved={prefsUnsaved}
+                />
+              </>
+            }
+            tripSettings={
+              <TripSettings
+                t={t}
+                local={isLocal}
+                day={settingsDay}
+                selectDay={setSettingsDay}
+                onMap={() => need("地图设置")}
+              />
+            }
             select={setSettingsTab}
             local={isLocal}
             t={t}
@@ -2499,10 +2562,7 @@ function App() {
                 change={criteriaChange}
                 prefs={prefs}
                 prefsUnsaved={prefsUnsaved}
-                setPrefs={(v) => {
-                  setPrefs(v);
-                  setPrefsUnsaved(!saveCirclePreferences(v));
-                }}
+                setPrefs={changePrefs}
                 onOpen={(v) => {
                   setDetailOrder({
                     ids: circles.map((row) => row.id),
@@ -2557,12 +2617,7 @@ function App() {
                         title={
                           hideList ? tr("展开摊位列表") : tr("收起摊位列表")
                         }
-                        onClick={() => {
-                          localStorage["cmcomp.map.hideList"] = hideList
-                            ? "0"
-                            : "1";
-                          setHideList(!hideList);
-                        }}
+                        onClick={() => changeHideList(!hideList)}
                       >
                         {hideList ? <PanelRightOpen /> : <PanelRightClose />}
                       </button>
@@ -2728,10 +2783,7 @@ function App() {
                           <button
                             key={tr(label)}
                             aria-pressed={reading === !!i}
-                            onClick={() => {
-                              setReading(!!i);
-                              localStorage["cmcomp.reading"] = i ? "on" : "off";
-                            }}
+                            onClick={() => changeReading(!!i)}
                           >
                             {tr(label)}
                           </button>
@@ -3922,7 +3974,7 @@ function App() {
               <>
                 <p>
                   {modal === "地图设置"
-                    ? "替换 Day " + day + " 的本地底图后，请核对各摊位的位置。"
+                    ? "替换 Day " + mapDay + " 的本地底图后，请核对各摊位的位置。"
                     : "图片仅保存在当前设备。队友可以通过共享的原帖和图片链接查看品书。"}
                 </p>
                 <label>
@@ -3935,7 +3987,7 @@ function App() {
                       if (file)
                         mutate(
                           modal === "地图设置"
-                            ? "map?day=" + day
+                            ? "map?day=" + mapDay
                             : "booths/" + b.id + "/image",
                           "POST",
                           file,
@@ -3943,12 +3995,12 @@ function App() {
                     }}
                   />
                 </label>
-                {modal === "地图设置" && t.maps?.[day] && (
+                {modal === "地图设置" && t.maps?.[mapDay] && (
                   <button
                     type="button"
                     onClick={() => {
                       if (confirm("移除当天底图？"))
-                        mutate("map?day=" + day, "DELETE");
+                        mutate("map?day=" + mapDay, "DELETE");
                     }}
                   >
                     恢复示意图
