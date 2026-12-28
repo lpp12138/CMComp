@@ -4,7 +4,7 @@ import { execFileSync } from "node:child_process";
 import { mkdtempSync, readFileSync, readdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { wikiPageUrl, wikiUrl } from "../src/i18n.js";
+import { wikiUrl } from "../src/i18n.js";
 
 test("Wiki guide links switch language without changing topic", (t) => {
   const dir = mkdtempSync(join(tmpdir(), "cmcomp-wiki-"));
@@ -35,7 +35,7 @@ test("Wiki guide links switch language without changing topic", (t) => {
     );
     for (const source of ["Home", "Assistant"]) {
       const page = source + suffix + ".md";
-      const link = "](" + wikiPageUrl("MCP", lang) + ")";
+      const link = "](" + wikiUrl("MCP", lang) + ")";
       assert.ok(
         readFileSync(join(dir, page), "utf8").includes(link),
         page + " → MCP",
@@ -43,10 +43,10 @@ test("Wiki guide links switch language without changing topic", (t) => {
     }
     for (const topic of topics) {
       assert.equal(
-        wikiPageUrl(topic, lang),
+        wikiUrl(topic, lang),
         "https://github.com/lpp12138/CMComp/wiki/" + topic + suffix,
       );
-      assert.ok(sidebar.includes("](" + wikiPageUrl(topic, lang) + ")"));
+      assert.ok(sidebar.includes("](" + wikiUrl(topic, lang) + ")"));
       assert.ok(pages.includes(topic + suffix + ".md"));
     }
   }
@@ -54,21 +54,24 @@ test("Wiki guide links switch language without changing topic", (t) => {
     const body = readFileSync(join(dir, name), "utf8");
     const topic = name.replace(/(-en|-ja|-zh-Hant|-ko)?\.md$/, "");
     for (const lang of Object.keys(suffixes)) {
-      const target = wikiPageUrl(topic, lang);
+      const target = wikiUrl(topic, lang);
       if (!target.endsWith("/" + name.slice(0, -3)))
         assert.ok(body.includes("](" + target + ")"), name + " → " + target);
     }
   }
 });
 
-test("Korean app links use published English guides until Korean pages go live", () => {
-  const base = "https://github.com/lpp12138/CMComp/wiki/";
-  for (const topic of ["Home", "Getting-Started", "Apps-Script"]) {
-    const page = topic === "Home" ? undefined : topic;
-    assert.equal(wikiUrl(page, "ko"), base + topic + "-en");
-    assert.equal(wikiPageUrl(topic, "ko"), base + topic + "-ko");
-    for (const lang of ["zh-CN", "zh-TW", "ja", "en"]) {
-      assert.equal(wikiUrl(page, lang), wikiPageUrl(topic, lang));
-    }
+test("the default guide opens the published home for each app language", () => {
+  for (const [lang, home] of Object.entries({
+    "zh-CN": "Home",
+    "zh-TW": "Home-zh-Hant",
+    ja: "Home-ja",
+    en: "Home-en",
+    ko: "Home-ko",
+  })) {
+    assert.equal(
+      wikiUrl(undefined, lang),
+      "https://github.com/lpp12138/CMComp/wiki/" + home,
+    );
   }
 });

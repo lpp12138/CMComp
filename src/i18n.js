@@ -70,14 +70,8 @@ export function localDate(date) {
   }).format(new Date(date + "T12:00:00+09:00"));
 }
 
-// The exporter needs canonical URLs even for languages awaiting publication.
-export function wikiPageUrl(page, lang) {
+export function wikiUrl(page = "Home", lang = language) {
   const suffix =
     { "zh-TW": "-zh-Hant", ja: "-ja", en: "-en", ko: "-ko" }[lang] ?? "";
   return "https://github.com/lpp12138/CMComp/wiki/" + page + suffix;
-}
-
-export function wikiUrl(page = "Home", lang = language) {
-  // Remove the Korean fallback once the -ko pages are live on GitHub Wiki.
-  return wikiPageUrl(page, lang === "ko" ? "en" : lang);
 }
