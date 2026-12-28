@@ -192,12 +192,17 @@ async function load(url, signal) {
   // booths must not decode hundreds of full-resolution posters at once.
   if (downloading < 3) downloading++;
   else await new Promise((resolve) => waiting.push(resolve));
+  const started = !signal.aborted;
   try {
     signal.throwIfAborted();
     const blob = await download(url, signal);
     if (blob) await store(url, blob, signal);
     return blob;
   } finally {
+    // IntersectionObserver delivers each card's callback separately. On a
+    // jump let the rest cancel before dispatching another old-screen poster.
+    if (started && signal.aborted && waiting.length)
+      await new Promise((resolve) => setTimeout(resolve, 0));
     const next = waiting.shift();
     if (next) next();
     else downloading--;
@@ -294,20 +299,38 @@ export async function verifiedImage(blob) {
   return blob;
 }
 
-function ensure(url) {
+function ensure(url, consumer) {
   if (!url) return Promise.resolve();
   if (!globalThis.indexedDB || !menuCachePolicy().enabled)
     return readMenuImage(url);
-  if (!flight.has(url)) {
-    const signal = generation.signal;
-    const job = load(url, signal)
+  let job = flight.get(url);
+  if (!job) {
+    const controller = new AbortController();
+    job = { controller, users: 0 };
+    job.promise = load(
+      url,
+      AbortSignal.any([generation.signal, controller.signal]),
+    )
       .catch(() => undefined)
       .finally(() => {
         if (flight.get(url) === job) flight.delete(url);
       });
     flight.set(url, job);
   }
-  return flight.get(url);
+  // A virtual card can disappear before its poster gets a network slot.
+  // Keep shared downloads alive for other cards and explicit cache requests.
+  job.users++;
+  if (!consumer) return job.promise;
+  const release = () => {
+    if (--job.users === 0 && flight.get(url) === job) {
+      flight.delete(url);
+      job.controller.abort();
+    }
+  };
+  consumer.addEventListener("abort", release, { once: true });
+  return job.promise.finally(() =>
+    consumer.removeEventListener("abort", release),
+  );
 }
 
 export async function cacheMenuImage(value) {
@@ -346,6 +369,7 @@ export function useMenuImage(
     if (!url) return;
     let live = true,
       object,
+      pending,
       observer;
     set(undefined);
     function watchVisibility() {
@@ -356,30 +380,40 @@ export function useMenuImage(
     }
     async function display() {
       observer?.disconnect();
-      const blob = await (automatic ? ensure(url) : readMenuImage(url, false));
-      if (!live) return;
+      const request = (pending = new AbortController());
+      if (releaseDistant && observer && ref.current) {
+        observer = new IntersectionObserver(
+          (entries) => {
+            if (
+              !live ||
+              request.signal.aborted ||
+              entries.at(-1).isIntersecting
+            )
+              return;
+            observer.disconnect();
+            request.abort();
+            if (object) URL.revokeObjectURL(object);
+            object = undefined;
+            set(undefined);
+            if (ref.current) watchVisibility();
+          },
+          { rootMargin: "600px 0px" },
+        );
+        observer.observe(ref.current);
+      }
+      const blob = await (automatic
+        ? ensure(url, releaseDistant ? request.signal : undefined)
+        : readMenuImage(url, false));
+      if (!live || request.signal.aborted) return;
       if (blob) object = URL.createObjectURL(blob);
+      else observer?.disconnect(); // Leave direct remote images to native lazy loading.
       set({ url, src: object || url });
-      // Only recycle local blobs. Keep remote images and the initial
-      // visibility threshold unchanged, and avoid churn on short scrolls.
-      if (!releaseDistant || !object || !observer || !ref.current) return;
-      observer = new IntersectionObserver(
-        (entries) => {
-          if (!live || entries.at(-1).isIntersecting) return;
-          observer.disconnect();
-          URL.revokeObjectURL(object);
-          object = undefined;
-          set(undefined);
-          if (ref.current) watchVisibility();
-        },
-        { rootMargin: "600px 0px" },
-      );
-      observer.observe(ref.current);
     }
     if (ref?.current && globalThis.IntersectionObserver) watchVisibility();
     else display();
     return () => {
       live = false;
+      pending?.abort();
       observer?.disconnect();
       if (object) URL.revokeObjectURL(object);
     };

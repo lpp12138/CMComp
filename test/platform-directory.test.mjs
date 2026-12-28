@@ -82,7 +82,13 @@ function directory(total = 203) {
 function extension(scope, inject, tab = { id: 1, url, status: "complete" }) {
   const session = {};
   const chrome = {
-    webRequest: { onCompleted: { addListener() {} } },
+    webRequest: {
+      onCompleted: {
+        addListener(fn, filter) {
+          if (filter.types.includes("image")) scope.imageResponse = fn;
+        },
+      },
+    },
     storage: {
       session: {
         get: async () => ({ ...session }),
@@ -127,6 +133,80 @@ function extension(scope, inject, tab = { id: 1, url, status: "complete" }) {
 }
 
 for (const platform of ["native", "extension"]) {
+  test(
+    platform + " wakes only nearby official cuts and picks them up on watch",
+    async () => {
+      const scope = directory(100);
+      const cards = scope.document.querySelectorAll();
+      const lazy = (src) => ({ src, complete: false, loading: "lazy" });
+      const cuts = cards.map((card, i) => {
+        const images = [
+          lazy(scope.location.origin + "/Spa/CachedImage/" + i),
+          lazy(scope.location.origin + "/images/banner"),
+          lazy("https://example.org/Spa/CachedImage/" + i),
+        ];
+        card.querySelectorAll = (selector) =>
+          selector === "img" ? images : [];
+        card.scrollIntoView = () => {};
+        return images;
+      });
+      scope.document.createElement = () => ({
+        getContext: () => ({ drawImage() {} }),
+        toDataURL: () => "data:image/jpeg;base64,YQ==",
+      });
+      const run =
+        platform === "extension"
+          ? extension(scope)
+          : (input) =>
+              runInNewContext(
+                "(async()=>{" + reader.script + "\nreturn read(input)})()",
+                { ...scope, input },
+              );
+      const input = { directory: true, directoryUrl: url, day: 1 };
+      const first = await run({ ...input, action: "resume" });
+      assert.equal(first.rows.length, 100);
+      assert.equal(first.rows[0].images.length, 0);
+      const eager = () => cuts.flat().filter((img) => img.loading === "eager");
+      assert.equal(eager().length, 20);
+      assert.equal(cuts[0][0].loading, "eager");
+      assert.equal(cuts[68][0].loading, "lazy");
+      const known = Object.fromEntries(
+        first.rows.map((r) => [r.webId, r.revision]),
+      );
+      const watch = { ...input, action: "watch", focusId: "69", known };
+      assert.equal((await run(watch)).rows.length, 0);
+      assert.equal(eager().length, 40);
+      assert.equal(cuts[68][0].loading, "eager");
+      assert.equal(cuts[99][0].loading, "lazy");
+      assert.ok(
+        cuts.every(
+          ([, banner, ad]) =>
+            banner.loading === "lazy" && ad.loading === "lazy",
+        ),
+      );
+      Object.assign(cuts[68][0], {
+        complete: true,
+        clientWidth: 50,
+        clientHeight: 70,
+        naturalWidth: 50,
+        naturalHeight: 70,
+      });
+      const loaded = await run(watch);
+      assert.equal(loaded.rows.length, 1);
+      assert.equal(loaded.rows[0].webId, "69");
+      assert.equal(loaded.rows[0].images.length, 1);
+      assert.equal(eager().length, 40);
+      if (platform === "extension") {
+        scope.imageResponse({
+          statusCode: 429,
+          responseHeaders: [{ name: "Retry-After", value: "20" }],
+        });
+        await run({ ...watch, focusId: "99" });
+        assert.equal(eager().length, 40, "cooldown keeps watch passive");
+        await assert.rejects(run({ ...input, action: "next" }), /已限流/);
+      }
+    },
+  );
   for (const total of [100, 200, 203])
     test(
       platform +

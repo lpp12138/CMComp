@@ -105,6 +105,82 @@ test("C109 tiles stitch seams, reuse adjacent pieces and honor main AB placement
     ),
   );
   assert.equal(closed.length, 4);
+  // A stalled tile unique to L19 should not discard M27's completed pair.
+  const fetchTile = context.fetch;
+  context.fetch = async (path, { signal }) => {
+    if (!path.includes("/0-0.png")) return fetchTile(path);
+    return new Promise((_, reject) =>
+      signal.addEventListener("abort", () => reject(signal.reason)),
+    );
+  };
+  const delays = [];
+  context.setTimeout = (abort, ms) => {
+    delays.push(ms);
+    setImmediate(abort);
+  };
+  for (const visibleCuts of [true, false]) {
+    const partial = await read({ ...wanted, visibleCuts });
+    assert.deepEqual(
+      Array.from(partial.rows, (row) => row.space),
+      ["M27ab"],
+    );
+  }
+  assert.deepEqual(delays, [2500, 5000]);
   context.fetch = async () => ({ status: 429, ok: false });
   assert.equal((await read(wanted)).status, "limited");
+  for (const retryAfter of ["12", "Wed, 21 Oct 2037 07:28:00 GMT"]) {
+    context.fetch = async () => ({
+      status: 429,
+      ok: false,
+      headers: { get: (key) => (key === "retry-after" ? retryAfter : null) },
+    });
+    const result = await read(wanted);
+    assert.equal(result.status, "limited");
+    assert.equal(result.retryAfter, retryAfter);
+    assert.equal(result.rows.length, 0);
+  }
+});
+
+test("sparse directory previews bound tile requests and stop queued work on 429", async () => {
+  const spaces = Array.from({ length: 48 }, (_, i) => "L" + (10 + i));
+  const desks = new Map(
+    spaces.map((space, i) => [
+      "1/" + space,
+      [{ space, parts: [{ area: "e", cut: [i * 32, 0, i * 32 + 1, 1] }] }],
+    ]),
+  );
+  let active = 0,
+    peak = 0,
+    requests = 0,
+    limited = false;
+  const read = runInNewContext("(" + mapTiles.toString() + ")", {
+    location: { origin: "https://webcatalog.circle.ms" },
+    document: {
+      querySelector: () => null,
+      createElement: () => ({
+        getContext: () => ({ drawImage() {} }),
+        toDataURL: () => "done",
+      }),
+    },
+    cmcompMapIndex: { expires: Infinity, desks },
+    AbortController,
+    setTimeout,
+    clearTimeout,
+    fetch: async () => {
+      requests++;
+      peak = Math.max(peak, ++active);
+      await new Promise(setImmediate);
+      active--;
+      return limited ? { status: 429, ok: false } : { ok: true, blob() {} };
+    },
+    createImageBitmap: async () => ({ close() {} }),
+  });
+  const input = { day: 1, spaces, visibleCuts: true };
+  assert.equal((await read(input)).rows.length, 48);
+  assert.equal(peak, 6);
+  assert.equal(requests, 48);
+  limited = true;
+  requests = 0;
+  assert.equal((await read(input)).status, "limited");
+  assert.equal(requests, 6);
 });

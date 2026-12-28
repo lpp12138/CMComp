@@ -69,23 +69,27 @@ function setup(t, prefix, read) {
   };
 }
 
-test("stationary missing cuts get only two automatic retries with backoff", async (t) => {
+test("stationary missing cuts get only three automatic retries at one, three and eight seconds", async (t) => {
   const { calls, show, advance } = setup(t, "backoff", (attempt) => {
     if (attempt === 1) throw Error("offline");
     return { status: "ready", missing: 1 };
   });
   show(0);
   await advance(240);
-  await advance(29999);
+  await advance(999);
   assert.equal(calls.length, 1);
   await advance(1);
   assert.equal(calls.length, 2);
-  await advance(59999);
+  await advance(2999);
   assert.equal(calls.length, 2);
   await advance(1);
   assert.equal(calls.length, 3);
-  for (let i = 0; i < 4; i++) await advance(300000);
+  await advance(7999);
   assert.equal(calls.length, 3);
+  await advance(1);
+  assert.equal(calls.length, 4);
+  for (let i = 0; i < 4; i++) await advance(300000);
+  assert.equal(calls.length, 4);
 });
 
 test("retry skips offscreen, newly filled and successful cuts", async (t) => {
@@ -98,7 +102,7 @@ test("retry skips offscreen, newly filled and successful cuts", async (t) => {
   show(0, 1);
   await advance(240);
   rows[1].thumbnailUrl = "filled";
-  await advance(29760);
+  await advance(760);
   await advance(120000);
   assert.deepEqual(calls, [["ケ51a", "ケ52a", "ケ53a"], ["ケ51a"]]);
 });
@@ -129,12 +133,12 @@ test("newly visible cuts retain independent deadlines", async (t) => {
   }));
   show(0);
   await advance(240);
-  await advance(9760);
+  await advance(260);
   show(0, 1);
   await advance(240);
-  await advance(20000);
+  await advance(500);
   assert.deepEqual(calls, [["ケ51a"], ["ケ52a"], ["ケ51a"]]);
-  await advance(10000);
+  await advance(500);
   await advance(60000);
   assert.deepEqual(calls.slice(3), [["ケ52a"]]);
 });

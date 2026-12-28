@@ -9,6 +9,7 @@ const effect = main.slice(main.indexOf("useEffect(", main.indexOf("const refresh
 const mount = Function("scope", `
   const { token, api, setTeam, setOffline, version, document, window } = scope;
   const setSavedRefreshFailed = () => {};
+  const readingTeam = { current: null };
   const sessionRevision = 0, root = "", viewGit = false, isLocal = false, refreshing = { current: false };
   const useEffect = fn => fn();
   ${loader}

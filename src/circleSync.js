@@ -290,6 +290,25 @@ export async function fetchBoothSocial({
   }
 }
 
+function byBlock(codes) {
+  const groups = new Map();
+  for (const code of codes) {
+    const block = code.slice(0, -2);
+    if (!groups.has(block)) groups.set(block, []);
+    groups.get(block).push(code);
+  }
+  return [...groups.values()];
+}
+
+// A tile can contain both sides of a desk, or a namesake on the other side.
+// A saved WCID is authoritative even when its owner renamed the booth locally.
+function sameCut({ target, side }, row, rowSide) {
+  if (side && rowSide && side !== rowSide) return false;
+  if (target.webId) return String(target.webId) === String(row.webId);
+  const name = (value) => value.normalize("NFKC").replace(/\s/g, "");
+  return !target.name || name(target.name) === name(row.name);
+}
+
 // A moving map should neither wake a signed-out browser nor replace its
 // current search. The connector additionally checks the active session.
 const recent = new Map();
@@ -301,6 +320,10 @@ export async function fetchMapCuts({
   retry = false,
   query = "",
   requirePair = false,
+  visibleCuts = false,
+  targets,
+  isCurrent,
+  cutRetry = false,
   signal,
   request = agentRequest,
   api = personalApi,
@@ -314,6 +337,7 @@ export async function fetchMapCuts({
     return empty;
   signal?.throwIfAborted();
   const wanted = new Set();
+  const deskKey = (code) => JSON.stringify([day, query, requirePair, code]);
   for (const space of spaces || []) {
     const p = resolveSpace(
       typeof space === "string" ? space : space?.code || space?.space,
@@ -321,24 +345,50 @@ export async function fetchMapCuts({
     );
     if (p && !p.corporate) wanted.add(p.code);
   }
-  if (!wanted.size) return empty;
-  const groups = new Map();
-  const tiles = requirePair && !force && !query;
-  const deskKey = (code) => JSON.stringify([day, query, requirePair, code]);
-  for (const code of wanted) {
-    const stamp = recent.get(deskKey(code));
-    if (!force && stamp && Date.now() - stamp < 30000) continue;
-    const block =
-      tiles && groups.size ? groups.keys().next().value : code.slice(0, -2);
-    if (!groups.has(block)) groups.set(block, []);
-    groups.get(block).push(code);
+  if (!visibleCuts && !wanted.size) return empty;
+  // Visible cards track retry state per booth. A recent A must not mask B.
+  if (!visibleCuts && !force) {
+    for (const code of wanted) {
+      const stamp = recent.get(deskKey(code));
+      if (stamp && Date.now() - stamp < 30000) wanted.delete(code);
+    }
   }
-  // Tile reads span blocks. List reads and repairs use one printed block at a time.
+  const expected = new Map();
+  if (visibleCuts) {
+    for (const entry of targets ?? spaces ?? []) {
+      const target = typeof entry === "string" ? { space: entry } : entry;
+      if (target?.day != null && target.day !== day) continue;
+      const p = resolveSpace(target?.space || target?.code, day);
+      if (!p || !wanted.has(p.code)) continue;
+      if (!expected.has(p.code)) expected.set(p.code, []);
+      expected.get(p.code).push({ side: p.side, target });
+    }
+  }
   const total = { ...empty, status: "ready", missing: 0 };
   const gaps = [];
-  for (const [block, desks] of groups) {
-    signal?.throwIfAborted();
-    if (globalThis.document?.hidden) break;
+  const jobs = [];
+  // The tile index can cover many printed blocks in one read. Bound each
+  // request like the map viewport, and keep normal full cuts for one block.
+  if (visibleCuts && !force && !query && !cutRetry) {
+    const codes = [...wanted];
+    for (let i = 0; i < codes.length; i += 80) {
+      const desks = codes.slice(i, i + 80);
+      jobs.push({ desks, tiles: byBlock(desks).length > 1, cold: true });
+    }
+  } else if (requirePair && !force && !query && wanted.size)
+    jobs.push({ desks: [...wanted], tiles: true });
+  else for (const desks of byBlock(wanted)) jobs.push({ desks });
+
+  async function readBatch({ desks, tiles, cold }) {
+    // An overlapping request can survive a scroll. Drop stale follow-up
+    // blocks rather than keeping new cards behind a long list of old ones.
+    if (visibleCuts && isCurrent) {
+      desks = desks.filter((code) =>
+        expected.get(code)?.some(({ target }) => isCurrent(target)),
+      );
+      if (!desks.length) return;
+    }
+    const block = desks[0].slice(0, -2);
     const result = await request(
       "webcatalog",
       {
@@ -348,32 +398,57 @@ export async function fetchMapCuts({
         spaces: desks,
         ...(tiles ? { tiles } : {}),
         ...(force ? { force: true } : {}),
-        ...(retry ? { retry: true } : {}),
+        ...(retry && !visibleCuts ? { retry: true } : {}),
+        ...(visibleCuts && !cutRetry ? { visibleCuts: true } : {}),
         ...(query ? { query } : {}),
       },
       signal,
     );
     retry = false;
     signal?.throwIfAborted();
-    if (!["ready", "empty"].includes(result.status))
-      return { ...total, status: result.status, message: result.message };
+    if (!["ready", "empty"].includes(result.status)) {
+      total.status = result.status;
+      total.message = result.message;
+      if (result.retryAfter != null) total.retryAfter = result.retryAfter;
+      return;
+    }
     const selected = new Set(desks);
-    const rows = (result.rows || []).filter(
-      (b) =>
-        b.day === day &&
-        (!query ||
-          b.name.normalize("NFKC").replace(/\s/g, "") ===
-            query.normalize("NFKC").replace(/\s/g, "")) &&
-        selected.has(resolveSpace(b.space, day)?.code),
-    );
-    // A successful A cut must not mask a failed B cut from the same desk.
+    const rows = [];
     const loaded = new Map();
-    for (const row of rows) {
-      const code = resolveSpace(row.space, day).code;
-      loaded.set(code, loaded.get(code) !== false && hasCompleteCut(row));
+    const complete = new Set();
+    for (const b of result.rows || []) {
+      if (b.day !== day || (visibleCuts && !b.name?.trim())) continue;
+      if (
+        query &&
+        b.name.normalize("NFKC").replace(/\s/g, "") !==
+          query.normalize("NFKC").replace(/\s/g, "")
+      )
+        continue;
+      const p = resolveSpace(b.space, day);
+      if (!selected.has(p?.code)) continue;
+      if (visibleCuts) {
+        const matches = expected
+          .get(p.code)
+          ?.filter((t) => sameCut(t, b, p.side));
+        if (!matches?.length) continue;
+        // Leave favorite synchronization and its change token to the list.
+        const { favoriteColor, circleNote, revision, ...row } = b;
+        rows.push(row);
+        for (const t of matches) {
+          if (
+            hasCompleteCut(b) &&
+            (t.side !== "ab" || b.secondThumbnailUrl || b.images?.[1])
+          )
+            complete.add(t);
+        }
+      } else {
+        rows.push(b);
+        // A successful A cut must not mask a failed B cut from the same desk.
+        loaded.set(p.code, loaded.get(p.code) !== false && hasCompleteCut(b));
+      }
     }
     // A single returned side is not evidence that the neighbouring cut is absent.
-    if (requirePair && !query) {
+    if (requirePair && !query && !visibleCuts) {
       const sides = new Set(
         rows
           .map((b) => resolveSpace(b.space, day))
@@ -388,14 +463,48 @@ export async function fetchMapCuts({
           loaded.set(code, false);
     }
     if (rows.length) {
-      const saved = await api("webcatalog", "POST", { rows }, "C109");
-      for (const code of saved?.missingCuts || []) loaded.set(code, false);
+      const saved = await api(
+        "webcatalog",
+        "POST",
+        { rows, ...(visibleCuts ? { visibleCuts: true } : {}) },
+        "C109",
+      );
+      for (const code of saved?.missingCuts || []) {
+        loaded.set(code, false);
+        for (const target of expected.get(code) || []) complete.delete(target);
+      }
       for (const field of Object.keys(empty))
         total[field] += saved?.[field] || 0;
       if (saved?.matched || saved?.added || saved?.enriched)
         await onBatch?.(saved);
     }
     signal?.throwIfAborted();
+    if (visibleCuts) {
+      // Keep the missing half of a shared desk eligible for repair without
+      // writing the successful half again when a fallback returns both.
+      for (const code of desks) {
+        const pending = expected.get(code)?.filter((t) => !complete.has(t));
+        if (pending?.length === 0) wanted.delete(code);
+        else if (pending) expected.set(code, pending);
+      }
+      if (tiles) {
+        // A cold/legacy reader falls back to the first printed block only.
+        // Never refetch that block immediately. A partial tile result, however,
+        // can have holes in any block, so repair just those missing desks.
+        const preview = result.rows?.some((row) => row.mapPreview);
+        const pending = desks.filter(
+          (code) =>
+            wanted.has(code) && (preview || code.slice(0, -2) !== block),
+        );
+        const blocks = byBlock(pending);
+        // Native readers need one successful list read to warm the tile
+        // WebView. Make at most one more aggregated attempt after that.
+        if (cold && !preview && result.status === "ready" && blocks.length > 1)
+          jobs.unshift({ desks: pending, tiles: true });
+        else jobs.unshift(...blocks.map((desks) => ({ desks })));
+      }
+      return;
+    }
     for (const code of desks) {
       const key = deskKey(code);
       if (loaded.get(code)) recent.set(key, Date.now());
@@ -406,6 +515,21 @@ export async function fetchMapCuts({
       }
     }
     while (recent.size > 1500) recent.delete(recent.keys().next().value);
+  }
+  try {
+    while (jobs.length && !globalThis.document?.hidden) {
+      signal?.throwIfAborted();
+      await readBatch(jobs.shift());
+      if (total.status !== "ready") break;
+    }
+  } catch (error) {
+    if (visibleCuts && !signal?.aborted && Object.isExtensible(error))
+      error.missingSpaces = [...wanted];
+    throw error;
+  }
+  if (visibleCuts) {
+    total.missingSpaces = [...wanted];
+    total.missing = wanted.size;
   }
   if (requirePair) total.gaps = gaps;
   return total;

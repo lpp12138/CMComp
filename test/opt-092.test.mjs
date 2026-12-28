@@ -44,6 +44,7 @@ function workspace() {
     viewGit: false,
     team: state.team,
     version: { current: 0 },
+    readingTeam: { current: null },
     run: (action) => {
       state.pending = action();
     },
@@ -70,7 +71,9 @@ function workspace() {
     },
   };
   const code = ["load", "mutate", "submit"].map(appFunction).join("\n");
-  const retry = source.match(/const refreshWarning[\s\S]*?onClick=\{([^}]+)\}/)[1];
+  const retry = source.match(
+    /const refreshWarning[\s\S]*?onClick=\{([^}]+)\}/,
+  )[1];
   return Object.assign(
     state,
     new Function(
@@ -79,6 +82,50 @@ function workspace() {
     )(...Object.values(scope)),
   );
 }
+
+test("committed cuts patch only matching records and supersede a stale in-flight team read", async () => {
+  const currentPersonal = {};
+  const rows = [{ id: "a" }, { id: "b" }];
+  const initial = { personal: true, event: "C109", booths: rows };
+  const updated = { id: "a", thumbnailUrl: "blob:current" };
+  const pending = Promise.withResolvers();
+  let team = initial,
+    reads = 0;
+  const scope = {
+    version: { current: 0 },
+    readingTeam: { current: null },
+    currentPersonal,
+    activeEvent: () => "C109",
+    api: () =>
+      ++reads === 1
+        ? pending.promise
+        : { ...initial, booths: [updated, rows[1]] },
+    setTeam: (value) => {
+      team = typeof value === "function" ? value(team) : value;
+    },
+    setOffline() {},
+    setSavedRefreshFailed() {},
+  };
+  const { load, showSavedCuts } = new Function(
+    ...Object.keys(scope),
+    appFunction("load") +
+      "\n" +
+      appFunction("showSavedCuts") +
+      "\nreturn { load, showSavedCuts }",
+  )(...Object.values(scope));
+  currentPersonal.current = load;
+  await showSavedCuts({ cutUpdates: [updated] });
+  assert.equal(reads, 0);
+  assert.equal(team.booths[0], updated);
+  assert.equal(team.booths[1], rows[1]);
+  const stale = load();
+  await showSavedCuts({ cutUpdates: [updated] });
+  assert.equal(reads, 2);
+  pending.resolve(initial);
+  await stale;
+  assert.equal(team.booths[0], updated);
+  assert.equal(scope.readingTeam.current, null);
+});
 
 test("saved mutation exposes a persistent read-only retry until reload succeeds", async () => {
   const app = workspace();

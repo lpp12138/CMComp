@@ -67,7 +67,7 @@ test("reconnecting during cut cooldown recovers a stationary partial AB card", a
   // canBrowse unmounts the observer offline. Another view fills one cut.
   stop();
   stop = undefined;
-  await advance(5000);
+  await advance(500);
   const refreshed = rows.map((row, i) =>
     i === 2 ? { ...row, thumbnailUrl: "cached" } : row,
   );
@@ -78,7 +78,7 @@ test("reconnecting during cut cooldown recovers a stationary partial AB card", a
     { target: nodes[1], isIntersecting: false },
   ]);
   await advance(240);
-  await advance(24759);
+  await advance(259);
   assert.equal(calls.length, 1);
   await advance(1);
   await advance(240);

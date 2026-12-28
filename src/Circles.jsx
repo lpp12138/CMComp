@@ -950,7 +950,7 @@ function Directory({
               className="dir-row cg-booth"
             >
               <button className="dir-main flat" onClick={() => onOpen(b)}>
-                <Art b={b} />
+                <Art b={b} releaseDistant />
                 <div className="dir-copy">
                   <div>
                     <strong>{b.name}</strong>

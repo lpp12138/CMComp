@@ -482,6 +482,7 @@ function App() {
     [notice, tell] = useState("");
   const [sessionRevision, refreshSession] = useState(0);
   const version = useRef(0),
+    readingTeam = useRef(null),
     dialog = useRef(null);
   useEffect(() => {
     function switched(e) {
@@ -872,12 +873,6 @@ function App() {
     );
   }, [options.enabled, options.bridgeKey]);
 
-  useVisibleCuts(
-    canBrowse && !modal && ((page === 1 && !reading) || page === 3),
-    t.booths,
-    load,
-    page,
-  );
   const [typedQuery, setTypedQuery] = useState("");
   const [expanded, setExpanded] = useState(null);
   const expandLocal =
@@ -916,9 +911,21 @@ function App() {
   const feed = useFeed(
     canBrowse && page === 3 && (!modal || directoryDetail) && !!team,
     t.booths,
-    load,
+    showSavedCuts,
     options,
     () => criteriaChange({}),
+  );
+  // A placement search uses the same native work view as a cut repair.
+  // Never let background artwork supersede an explicit lookup.
+  const placementSearch = page === 3 && !!feed.placement;
+  useVisibleCuts(
+    canBrowse && !modal &&
+      ((page === 1 && !reading) ||
+        (page === 3 && !(placementSearch && (feed.busy || feed.waiting)))),
+    t.booths,
+    showSavedCuts,
+    page,
+    placementSearch,
   );
   // Only the local list applies personal filters and sorting.
   const directoryFilter = canBrowse ? {} : criteria;
@@ -1516,8 +1523,28 @@ function App() {
     clearTimeout(noticeTimer.current);
     noticeTimer.current = setTimeout(() => tell(""), 3200);
   }
+  async function showSavedCuts(saved) {
+    // A full read already in flight might publish a snapshot without this
+    // commit. Supersede it in that case, or when the import added booths.
+    if (!currentPersonal.current || activeEvent() !== "C109") return;
+    if (!saved?.cutUpdates || readingTeam.current === version.current)
+      return currentPersonal.current();
+    if (saved.cutUpdates.length) {
+      const updates = new Map(saved.cutUpdates.map((row) => [row.id, row]));
+      setTeam((prev) =>
+        prev?.personal && prev.event === "C109"
+          ? {
+              ...prev,
+              booths: prev.booths.map((row) => updates.get(row.id) ?? row),
+            }
+          : prev,
+      );
+    }
+    return true;
+  }
   async function load(reason) {
     const seq = ++version.current;
+    readingTeam.current = seq;
     try {
       const next = await api("team");
       if (version.current === seq) {
@@ -1535,6 +1562,8 @@ function App() {
         if (reason === "saved") setSavedRefreshFailed(true);
         setOffline(e.code === "TEAM_HTTPS_REQUIRED" ? "https" : true);
       }
+    } finally {
+      if (readingTeam.current === seq) readingTeam.current = null;
     }
   }
   function logout() {

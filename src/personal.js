@@ -428,7 +428,7 @@ function favorites(state, rows, complete = false) {
   return { added, updated };
 }
 
-function mutate(state, path, method, data, images, deleted) {
+function mutate(state, path, method, data, images, deleted, updates) {
   const [route, id, action] = path.split("?")[0].split("/");
   function byId(key) {
     const saved = state.booths.find((v) => v.id === key);
@@ -512,8 +512,9 @@ function mutate(state, path, method, data, images, deleted) {
       { rows: data.rows },
       images,
       deleted,
+      updates,
     );
-    const cuts = mutate(state, "cuts", "POST", data, images, deleted);
+    const cuts = mutate(state, "cuts", "POST", data, images, deleted, updates);
     return {
       ...result,
       matched: cuts.matched,
@@ -522,11 +523,17 @@ function mutate(state, path, method, data, images, deleted) {
     };
   }
   if (route === "catalog" && method === "POST") {
-    const index = placementIndex();
     const webIndex = new Map();
-    for (const b of state.booths) {
-      index.add(b);
-      if (b.webId) webIndex.set(b.webId, b);
+    for (const b of state.booths) if (b.webId) webIndex.set(b.webId, b);
+    // Most cut repairs target known WCIDs. Only normalize the whole
+    // directory's names and placements if a positional match is needed.
+    let index;
+    function matchPlacement(b) {
+      if (!index) {
+        index = placementIndex();
+        for (const booth of state.booths) index.add(booth);
+      }
+      return index.match(b);
     }
     let added = 0,
       enriched = 0;
@@ -546,20 +553,21 @@ function mutate(state, path, method, data, images, deleted) {
         },
         true,
       );
-      const candidate = index.match(b);
+      const candidate = webIndex.get(b.webId) || matchPlacement(b);
       const old =
-        webIndex.get(b.webId) ||
-        (b.webId && candidate?.webId && b.webId !== candidate.webId
+        b.webId && candidate?.webId && b.webId !== candidate.webId
           ? null
-          : candidate);
+          : candidate;
       if (!old) {
         b.id = createId();
         state.booths.push(b);
-        index.add(b);
+        index?.add(b);
         if (b.webId) webIndex.set(b.webId, b);
         added++;
         continue;
       }
+      const revision = old.catalogRevision;
+      const waiting = old.waitForFavorite;
       if (b.catalogRevision) old.catalogRevision = b.catalogRevision;
       let changed = false;
       if (data.manualCatalog && !old.manualCatalog) {
@@ -634,6 +642,12 @@ function mutate(state, path, method, data, images, deleted) {
         }
       }
       if (changed) enriched++;
+      if (
+        changed ||
+        revision !== old.catalogRevision ||
+        waiting !== old.waitForFavorite
+      )
+        updates?.booths.add(old);
     }
     return { added, enriched };
   }
@@ -683,16 +697,21 @@ function mutate(state, path, method, data, images, deleted) {
       }
       const blobs = data.cuts.get(key);
       if (!blobs || (data.rows && b.cutIds?.length > blobs.length)) continue;
-      // A preview cropped from a 56×80 map cell must not replace a
-      // full catalog cut when fetching the other half of the desk.
-      if (data.previews?.has(key) && b.cutIds?.length >= blobs.length) continue;
+      const preview = data.previews?.has(key);
+      if (preview && b.cutIds?.length >= blobs.length) continue;
       data.cuts.delete(key);
-      b.cutIds?.forEach(discard);
-      b.cutIds = blobs.map((blob) => {
+      // An AB preview can fill a missing half without downsampling the
+      // full-resolution first half. A later directory read replaces both.
+      const keep = preview ? b.cutIds || [] : [];
+      if (!preview) b.cutIds?.forEach(discard);
+      b.cutIds = blobs.map((blob, i) => {
+        if (keep[i]) return keep[i];
         const imageId = createId();
         images.put(blob, imageId);
+        updates?.blobs.set(imageId, blob);
         return imageId;
       });
+      updates?.booths.add(b);
       matched++;
     }
     return { matched, skipped: data.total - matched };
@@ -1032,7 +1051,10 @@ export async function personalApi(
       data = { ...decodeCuts(data, true), rows };
     } else data = decodeCuts(data);
   }
+  let updates;
   if (path === "webcatalog" && method === "POST") {
+    if (data.visibleCuts === true)
+      updates = { booths: new Set(), blobs: new Map() };
     const previews = new Set();
     const rows = [];
     const accepted = [];
@@ -1190,7 +1212,8 @@ export async function personalApi(
           } else if (path === "inherit") {
             state.following = data;
             result = { count: data.length };
-          } else result = mutate(state, path, method, data, images, deleted);
+          } else
+            result = mutate(state, path, method, data, images, deleted, updates);
           if (restore || (method !== "DELETE" && path.split("/")[0] === "items"))
             validateAmounts(state.items);
           state.event = event;
@@ -1205,8 +1228,11 @@ export async function personalApi(
               "booths",
               "import",
             ].includes(path.split("/")[0])
-          )
+          ) {
+            const before = state.following.length;
             carryFavorites(state);
+            if (state.following.length !== before) updates = undefined;
+          }
           if (path !== "booth-social" || result.changed) records.put(state, event);
         } catch (e) {
           tx.abort();
@@ -1218,6 +1244,13 @@ export async function personalApi(
     db.close();
   }
   for (const id of deleted) forget(id);
+  // Publish only committed URLs. A new booth or an uncached attachment
+  // requires a normal team reload; never emit incomplete replacements.
+  if (updates && !result.added && updates.booths.size) {
+    const subset = { event, maps: {}, booths: [...updates.booths] };
+    if (mediaKeys(subset).every((id) => updates.blobs.has(id) || urls.has(id)))
+      result.cutUpdates = render(subset, updates.blobs).booths;
+  }
   // The pack has its own database and may share URLs with other workspaces.
   // Publish only after the personal transaction has committed.
   if (downloads) {

@@ -86,6 +86,75 @@
   color: var(--cg-color, #797e95);
   background: color-mix(in srgb, var(--cg-color, #9799c3) 12%, white);
 }
+/* Keep feedback inside the image box so an update never changes a virtual
+   row's height. Do not obscure the first side of a partially loaded AB cut. */
+.cg-images,
+[data-cut-state] .art {
+  position: relative;
+}
+[data-cut-state] .cg-fallback,
+[data-cut-state] .art {
+  color: transparent;
+}
+.directory-cut-status:empty,
+[data-cut-state] .cut-error {
+  display: none;
+}
+.directory-cut-status,
+.cut-error {
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1.25;
+  text-align: center;
+  color: #414569;
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+.directory-cut-status {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  width: max-content;
+  max-width: 100%;
+  padding: 3px 5px;
+  background: #e8ebfa;
+  border-radius: 5px;
+  pointer-events: none;
+}
+img ~ .directory-cut-status {
+  top: auto;
+  bottom: 2px;
+  left: 2px;
+  transform: none;
+  max-width: calc(100% - 4px);
+}
+.cg-images img ~ .directory-cut-status {
+  bottom: 50%;
+  transform: translateY(50%);
+}
+.cg-double .cg-images img ~ .directory-cut-status {
+  position: static;
+  flex: 1 1 0;
+  align-self: center;
+  transform: none;
+}
+[data-cut-state="limited"] .directory-cut-status,
+[data-cut-state="unavailable"] .directory-cut-status {
+  color: #843e18;
+  background: #fff0dc;
+}
+:root[data-theme="dark"] .directory-cut-status,
+:root[data-theme="dark"] .cut-error {
+  color: #e8ebff;
+  background: #353859;
+}
+:root[data-theme="dark"]
+  :is([data-cut-state="limited"], [data-cut-state="unavailable"])
+  .directory-cut-status {
+  color: #ffe2bd;
+  background: #5e3927;
+}
 .cg-name,
 .cg-space {
   display: block;
