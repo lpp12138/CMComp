@@ -428,6 +428,7 @@
   "纵向": ["Portrait","縦","縱向","세로"],
   "刷新链接": ["Refresh links","リンクを更新","重新整理連結","링크 새로고침"],
   "官网链接已保留，跨平台补全暂不可用": ["Circle.ms links are saved. Cross-platform lookup is temporarily unavailable.","Circle.ms のリンクは保存済みです。他のサービスのリンクは現在取得できません。","官網連結已保留，跨平台補全暫不可用","Circle.ms 링크는 저장되었습니다. 다른 플랫폼의 링크를 지금은 가져올 수 없습니다."],
+  "请先核对参展日期和摊位号。": ["Check the event day and booth number first.","参加日とスペース番号を確認してください。","請先核對參展日期和攤位號。","참가일과 부스 번호를 먼저 확인하세요."],
   "未能核对官网链接，请重试": ["Could not verify the links on Circle.ms. Please try again.","Circle.ms のリンクを確認できませんでした。もう一度お試しください。","未能核對官網連結，請重試","Circle.ms 링크를 확인하지 못했습니다. 다시 시도해 주세요."],
   "正在更新": ["Updating","更新中","正在更新","업데이트 중"],
   "备份中的编号无效或重复": ["The backup contains invalid or duplicate IDs.","バックアップに無効または重複したIDがあります。","備份中的編號無效或重複","백업에 잘못되거나 중복된 ID가 있습니다."],

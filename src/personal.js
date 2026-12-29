@@ -558,6 +558,18 @@ function mutate(state, path, method, data, images, deleted, updates) {
     return { changed };
   }
   if (route === "webcatalog" && method === "POST") {
+    // A profile lookup must still match the same unique local row at commit
+    // time. Never create a replacement or update a neighbouring favorite.
+    if (data.bindId) {
+      const [row] = data.rows;
+      const index = placementIndex();
+      for (const b of state.booths) index.add(b);
+      const target = index.match(row);
+      if (data.rows.length !== 1 || target?.id !== data.bindId ||
+          target.webId || target.corporate ||
+          state.booths.some((b) => b.webId === row.webId))
+        throw Error("未能核对官网链接，请重试");
+    }
     const result = mutate(
       state,
       "catalog",
@@ -716,8 +728,21 @@ function mutate(state, path, method, data, images, deleted, updates) {
     }
     return { added, enriched };
   }
-  if (route === "favorites" && method === "POST")
+  if (route === "favorites" && method === "POST") {
+    // Imported cuts without a catalog ID may include page controls. Drop
+    // only that cache after Circle has returned a complete export. Visible
+    // cards will fetch new cuts, without touching photos or purchase data.
+    if (data.refreshCuts && data.complete) {
+      const present = new Set(data.rows.map((row) => row.sourceId));
+      for (const b of state.booths) {
+        if (!b.sourceId || b.webId || !present.has(b.sourceId)) continue;
+        b.cutIds?.forEach(discard);
+        delete b.cutIds;
+        delete b.catalogRevision;
+      }
+    }
     return favorites(state, data.rows, data.complete);
+  }
   if (route === "favoritePending" && method === "PATCH")
     return queueFavorite(byId(id), data);
   if (route === "confirmed" && method === "PATCH") {
@@ -1183,6 +1208,7 @@ export async function personalApi(
     requireValue(rows.length, "未找到与 C109 会场匹配的摊位");
     data = {
       ...decodeCuts({ format: "cmcomp-cuts-C109", rows: accepted }, true),
+      bindId: data.bindId,
       rows,
       previews,
       skipped: data.rows.length - rows.length,

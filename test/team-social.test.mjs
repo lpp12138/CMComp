@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {
   personalProfiles,
-  resolveTeamProfile,
+  resolveBoothProfile,
   withPersonalLinks,
 } from "../src/teamSocial.js";
 import { fetchBoothSocial } from "../src/circleSync.js";
@@ -36,7 +36,7 @@ test("shared Circle URL reads once into a personal catalog entry without copying
     note: "private",
     marked: true,
   };
-  const target = await resolveTeamProfile({
+  const target = await resolveBoothProfile({
     booth: shared,
     signal,
     refresh() {},
@@ -66,7 +66,7 @@ test("shared Circle URL reads once into a personal catalog entry without copying
 test("cancelling a team lookup before the desk returns leaves personal data alone", async () => {
   const ctrl = new AbortController();
   await assert.rejects(
-    resolveTeamProfile({
+    resolveBoothProfile({
       booth,
       signal: ctrl.signal,
       profileFor: personalProfiles([]),
@@ -104,7 +104,7 @@ test("opening team ケ54a never binds a same-name personal favorite on ケ54b", 
     webId: "92345",
     socialUrls: [link],
   };
-  const target = await resolveTeamProfile({
+  const target = await resolveBoothProfile({
     booth: { ...booth, name },
     signal,
     refresh() {},

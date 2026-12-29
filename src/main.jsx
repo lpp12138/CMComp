@@ -21,7 +21,7 @@ import { supportsWebSearch } from "../agent/webSearch.js";
 import { Art } from "./Art.jsx";
 import { MapListRows } from "./MapListRows.jsx";
 import { MenuGridRows } from "./MenuGridRows.jsx";
-import { useVisibleCuts } from "./useVisibleCuts.js";
+import { fetchVisibleCuts, missingVisibleCut, useVisibleCuts } from "./useVisibleCuts.js";
 import { indexCuts, attachCuts, mapNeighbors } from "./mapCuts";
 import { inLibrary } from "./library";
 import { activeEvent, events, eventKey, dayNumbers } from "./events.js";
@@ -40,7 +40,7 @@ import { useOrderView } from "./useOrderView.js";
 import { CircleRefresh } from "./Buyer.jsx";
 import { SocialLinks } from "./MenuReader.jsx";
 import { DirectoryNeighbors } from "./DirectoryNeighbors.jsx";
-import { personalProfiles, resolveTeamProfile, withPersonalLinks } from "./teamSocial.js";
+import { personalProfiles, resolveBoothProfile, withPersonalLinks } from "./teamSocial.js";
 import { SocialLookupSettings, useSocialLookup } from "./SocialLookupSettings.jsx";
 import { crossSocial, timedSocialRequest } from "./crossSocial.js";
 import { useFavoriteSync } from "./useFavoriteSync.js";
@@ -1432,10 +1432,12 @@ function App() {
       : refreshCuts((n) => n + 1);
     try {
       let target = { booth };
-      if (!isLocal) {
+      const repairing = isLocal && !booth.webId;
+      if (!isLocal || repairing) {
         start();
-        target = await resolveTeamProfile({
+        target = await resolveBoothProfile({
           booth, signal, request, refresh, profileFor: profiles.current,
+          bindLocal: repairing,
         });
         if (!target) return failed();
       }
@@ -1446,10 +1448,10 @@ function App() {
         onUnavailable: failed,
         request,
         enrich: crossSocial,
-        onDirect: refresh,
+        onDirect: repairing ? undefined : refresh,
         onStart: start,
       });
-      if (changed) await refresh();
+      if (changed || repairing) await refresh();
     } catch (error) {
       failed(error?.name === "TimeoutError" ? "timeout" : undefined);
     } finally {
@@ -1462,7 +1464,7 @@ function App() {
       if (owner.aborted) return;
       const key = JSON.stringify([
         isLocal, t.id, booth.id, booth.webId, booth.day, booth.space,
-        !isLocal && booth.name, !isLocal && booth.circleUrl,
+        booth.webId ? null : booth.name, booth.webId ? null : booth.circleUrl,
       ]);
       let read = socialRead.current;
       if (read?.key !== key || read.controller.signal.aborted) {
@@ -1511,8 +1513,21 @@ function App() {
       extra.find((v) => v.id === selected),
     [t.booths, extra, selected],
   );
+  // Opening a sheet unmounts the gallery's thumbnail observer. Continue
+  // loading this one verified favorite even when its card just left view.
+  const needsDetailCut = canBrowse && modal === "摊位详情" &&
+    b?.webId && b.sourceId && missingVisibleCut(b) && !(page === 3 && localOnly);
   useEffect(() => {
-    if (!canInspect || modal !== "摊位详情" || !b || (isLocal && !b.webId) || b.corporate) return;
+    if (!needsDetailCut) return;
+    const controller = new AbortController();
+    fetchVisibleCuts([b], {
+      signal: controller.signal,
+      onBatch: showSavedCuts,
+    }).catch(() => {}); // Keep the profile usable offline.
+    return () => controller.abort();
+  }, [needsDetailCut, b?.id, b?.day, b?.space, b?.webId]);
+  useEffect(() => {
+    if (!canInspect || modal !== "摊位详情" || !b || b.corporate) return;
     const ctrl = new AbortController();
     const start = () => {
       if (document.hidden) return;
@@ -1528,7 +1543,7 @@ function App() {
       ctrl.abort();
     };
   }, [
-    canInspect, isLocal, modal, !isLocal && b?.name, !isLocal && b?.circleUrl,
+    canInspect, isLocal, modal, b?.webId ? null : b?.name, b?.webId ? null : b?.circleUrl,
     b?.id, b?.webId, b?.space, b?.day, b?.corporate, inspectSocial, socialRefresh, socialLookup.auto,
   ]);
   const groups = React.useMemo(
@@ -4128,11 +4143,11 @@ function App() {
                   )}
                 </div>
                 <SocialLinks b={socialCard(b)} includeMenu includeCircle>
-                  {canInspect && (b.webId || !isLocal) && !b.corporate && (
+                  {c109(t.event) && !b.corporate && (
                     <button
                       type="button"
                       className="mr-refresh-links"
-                      disabled={updating?.id === b.id && !updating.signal.aborted}
+                      disabled={!canInspect || !resolveSpace(b.space, b.day) || (updating?.id === b.id && !updating.signal.aborted)}
                       onClick={() => setSocialRefresh((n) => n + 1)}
                     >
                       <RefreshCw />
@@ -4140,6 +4155,11 @@ function App() {
                     </button>
                   )}
                 </SocialLinks>
+                {c109(t.event) && !b.corporate && (!canInspect || !resolveSpace(b.space, b.day)) && (
+                  <small role="status">{tr(!canInspect
+                    ? "需要联网并连接 Circle.ms 目录。"
+                    : "请先核对参展日期和摊位号。")}</small>
+                )}
                 {canInspect && socialFailure?.id === b.id && (
                   <small role="status">
                     {socialFailure.stage === "timeout"

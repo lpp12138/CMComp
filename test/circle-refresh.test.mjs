@@ -230,3 +230,31 @@ test("Circle links offscreen favorites by update ID and retains a manually selec
     ["BOOTH", "Pixiv", "X", "example.org"],
   );
 });
+
+test("complete Circle sync replaces unbound favorite artwork without dropping the purchase or note", async () => {
+  const name = "Old cut";
+  const row = { name, day: 1, space: "ア17", sourceId: "C109:888", marked: true };
+  const saved = async () => (await personalApi("team")).booths.find(b => b.name === name);
+  await personalApi("favorites", "POST", { rows: [row] });
+  await personalApi("cuts", "POST", {
+    format: "cmcomp-cuts-C109",
+    rows: [{ ...row, images: ["data:image/png;base64,YQ=="] }],
+  });
+  const before = await saved();
+  assert.ok(before.thumbnailUrl);
+  await personalApi("booths/" + before.id, "PATCH", { note: "keep" });
+  await personalApi("items", "POST", { boothId: before.id, name: "Book" });
+  const run = status => refreshCircle({ request: async () => ({
+    status, csv: csv.replace(",101,", ",888,").replace(",16,", ",17,").replace("Test", name),
+    profiles: status === "ready" ? [{ updateId: "888", webId: "99901", links: [] }] : [],
+  }) });
+  await run("partial");
+  assert.equal((await saved()).thumbnailUrl, before.thumbnailUrl);
+  await run("ready");
+  const after = await saved();
+  assert.ok(!after.thumbnailUrl);
+  assert.equal(after.id, before.id);
+  assert.equal(after.webId, "99901");
+  assert.equal(after.note, "keep");
+  assert.ok((await personalApi("team")).items.some(b => b.boothId === before.id));
+});

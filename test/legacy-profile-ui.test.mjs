@@ -1,0 +1,153 @@
+import assert from "node:assert/strict";
+import { existsSync } from "node:fs";
+import test from "node:test";
+import { createServer } from "vite";
+import { searchMapByTouch } from "./search-input.mjs";
+
+test("legacy favorite can refresh links and replace a stale thumbnail on mobile", async (t) => {
+  const { chromium } = await import("playwright-core").catch(() => ({}));
+  if (!chromium || !existsSync(chromium.executablePath()))
+    return t.skip("Install Chromium first");
+  const server = await createServer({
+    mode: "pages",
+    server: { host: "127.0.0.1", port: 0, hmr: false },
+  });
+  await server.listen();
+  t.after(() => server.close());
+  const origin = server.resolvedUrls.local[0];
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage({
+    locale: "zh-CN",
+    viewport: { width: 320, height: 640 },
+    hasTouch: true,
+    deviceScaleFactor: 2,
+    isMobile: true,
+    serviceWorkers: "block",
+  });
+  page.setDefaultTimeout(10000);
+  await page.route("**/*", (route) =>
+    route.request().url().startsWith(origin) ? route.continue() : route.abort(),
+  );
+  await page.addInitScript(() => {
+    window.cmcompNativeLinks = true;
+    window.cmcompDetailReader = true;
+    localStorage.setItem("cmcomp.socialLookup", '{"auto":false}');
+    window.webkit = {
+      messageHandlers: {
+        cmcompSession: {
+          async postMessage({ input }) {
+            const target = input?.target;
+            if (target?.visibleCuts && target.spaces.includes("ケ55")) {
+              const art = document.createElement("canvas");
+              art.width = 180;
+              art.height = 256;
+              return {
+                status: "ready",
+                rows: [
+                  {
+                    webId: "34002",
+                    name: "Rebuilt",
+                    day: 1,
+                    space: "ケ55a",
+                    images: [art.toDataURL()],
+                  },
+                ],
+              };
+            }
+            if (!target?.lookup && !target?.profileId)
+              return { status: "idle" };
+            const row = {
+              name: "Legacy",
+              day: 1,
+              space: "ケ54a",
+              webId: "34001",
+            };
+            if (target.lookup) {
+              const art = document.createElement("canvas");
+              art.width = 90;
+              art.height = 128;
+              row.images = [art.toDataURL()];
+            } else row.socialUrls = ["https://x.com/legacy"];
+            return { status: "ready", rows: [row] };
+          },
+        },
+      },
+    };
+  });
+  await page.goto(origin + "?event=C109");
+  await page.evaluate(async () => {
+    const { personalApi } = await import("./src/personal.js");
+    const row = {
+      name: "Legacy",
+      day: 1,
+      space: "ケ54",
+      marked: true,
+      sourceId: "C109:42",
+      rawRow: ["Circle", "42"],
+      color: 1,
+    };
+    await personalApi("favorites", "POST", { rows: [row] });
+    const art = document.createElement("canvas");
+    art.width = 56;
+    art.height = 80;
+    await personalApi("cuts", "POST", {
+      format: "cmcomp-cuts-C109",
+      rows: [{ ...row, images: [art.toDataURL()] }],
+    });
+  });
+  await page.reload();
+  await searchMapByTouch(page, "ケ54");
+  await page
+    .locator(".cv-info .cv-circle")
+    .filter({ hasText: "Legacy" })
+    .locator(":scope > button")
+    .first()
+    .tap();
+  const sheet = page.locator("dialog[open].booth-sheet");
+  await page.waitForFunction(
+    () => document.querySelector(".detail img")?.naturalWidth === 56,
+  );
+  await sheet.getByRole("button", { name: "刷新链接" }).tap();
+  await sheet.locator('.mr-links a[href="https://x.com/legacy"]').waitFor();
+  await page.waitForFunction(
+    () => document.querySelector(".detail img")?.naturalWidth === 90,
+  );
+  const saved = await page.evaluate(async () => {
+    const { personalApi } = await import("./src/personal.js");
+    return (await personalApi("team")).booths.map((b) => [
+      b.webId,
+      b.space,
+      b.marked,
+    ]);
+  });
+  assert.deepEqual(saved, [["34001", "ケ54a", true]]);
+  // A freshly synchronized favorite has a verified ID but no cut yet.
+  await page.evaluate(async () => {
+    const { personalApi } = await import("./src/personal.js");
+    await personalApi("favorites", "POST", {
+      rows: [
+        {
+          name: "Rebuilt",
+          day: 1,
+          space: "ケ55a",
+          marked: true,
+          sourceId: "C109:43",
+          webId: "34002",
+          color: 1,
+        },
+      ],
+    });
+  });
+  await page.reload();
+  await searchMapByTouch(page, "ケ55");
+  await page
+    .locator(".cv-info .cv-circle")
+    .filter({ hasText: "Rebuilt" })
+    .locator(":scope > button")
+    .first()
+    .tap();
+  await page.waitForFunction(
+    () => document.querySelector(".detail img")?.naturalWidth === 180,
+  );
+});

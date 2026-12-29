@@ -87,6 +87,7 @@ export async function refreshCircle({
         "POST",
         {
           rows: changed,
+          refreshCuts: true,
           complete: result.status === "ready" && !imported.skipped.length,
         },
         event,
