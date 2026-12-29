@@ -3,6 +3,8 @@ import { existsSync } from "node:fs";
 import test from "node:test";
 import { createServer } from "vite";
 import { searchMapByTouch } from "./search-input.mjs";
+import { desks } from "../src/venueData.js";
+import { atlasKey } from "../src/mapScene.js";
 
 test("map checklist edits the tapped booth and keeps partial purchases on mobile", async (t) => {
   const { chromium } = await import("playwright-core").catch(() => ({}));
@@ -21,6 +23,7 @@ test("map checklist edits the tapped booth and keeps partial purchases on mobile
     locale: "zh-CN",
     viewport: { width: 320, height: 640 },
     hasTouch: true,
+    deviceScaleFactor: 2,
     isMobile: true,
     serviceWorkers: "block",
   });
@@ -127,4 +130,56 @@ test("map checklist edits the tapped booth and keeps partial purchases on mobile
   await info.getByText(/清除筛选/).tap();
   await b.locator('.line-check[aria-pressed="true"]').waitFor();
   assert.equal(await a.count(), 0);
+
+  // At this scale the two halves are too small to tap directly. The
+  // painted purchase labels must still lead to their own checklist.
+  await page.addInitScript(
+    ([key, { x, y, floor }]) => {
+      localStorage[key] = JSON.stringify({ x, y, floor, k: 1.5 });
+      localStorage["cmcomp.layers.v2"] = JSON.stringify({
+        preset: "custom",
+        layers: { purchases: true },
+      });
+    },
+    [atlasKey("C109", 1, false), desks.get("ケ54")],
+  );
+  await page.reload();
+  await page.locator(".cv-expand").tap();
+  const expanded = page.locator(".map-shell.expanded");
+  const label = (side) =>
+    expanded.getByRole("button", {
+      name: "购买列表 · ケ54" + side,
+      exact: true,
+    });
+  await label("b").tap();
+  await b.getByText("Badge").waitFor();
+  assert.equal(await a.count(), 0);
+  await b.locator('.line-check[aria-pressed="true"]').tap();
+  await b.locator('.line-check[aria-pressed="false"]').waitFor();
+  await info.locator(".close-desk").tap();
+  await label("a").tap();
+  await a.getByText(/待购 2 件 · ¥1,000/).waitFor();
+  assert.equal(await b.count(), 0);
+  assert.equal(await expanded.locator(".atlas-slot").count(), 0);
+  await a.locator("[data-edit-item]").tap();
+  assert.equal(await dialog.locator('[name="name"]').inputValue(), "New book");
+  await save();
+  await expanded.locator(".cv-info .close-desk").tap();
+
+  const card = await label("a").boundingBox();
+  const x = card.x + card.width / 2,
+    y = card.y + card.height / 2;
+  const client = await page.context().newCDPSession(page);
+  const touch = (type, ...touchPoints) =>
+    client.send("Input.dispatchTouchEvent", { type, touchPoints });
+  await touch("touchStart", { x, y });
+  await touch("touchMove", { x: x + 35, y });
+  await touch("touchEnd");
+  await label("a").waitFor();
+  assert.equal(await info.count(), 0);
+  assert.equal(await dialog.count(), 0);
+  await expanded.locator(".atlas-menu button").last().tap();
+  await expanded.getByRole("checkbox", { name: "购买内容" }).uncheck();
+  await expanded.locator(".atlas-header button").tap();
+  assert.equal(await expanded.locator(".atlas-purchase").count(), 0);
 });

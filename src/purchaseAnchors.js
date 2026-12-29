@@ -39,12 +39,12 @@ export function indexPurchases(rows) {
   for (const row of rows) {
     if (!byId.has(row.boothId)) byId.set(row.boothId, new Map());
     const items = byId.get(row.boothId);
-    const key = JSON.stringify([row.name, row.price, row.bundle || ""]);
+    const key = JSON.stringify([row.name, row.price, row.bundle || "", row.requesterKey]);
     const item = items.get(key);
     if (item) item.quantity += row.quantity;
     else
       items.set(key, {
-        label: [row.name, row.bundle].filter(Boolean).join(" · "),
+        label: [row.requesterLabel, row.name, row.bundle].filter(Boolean).join(" · "),
         quantity: row.quantity,
       });
   }

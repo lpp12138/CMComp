@@ -233,6 +233,19 @@ button.cv-pin {
   height: 100%;
   display: block;
 }
+.cm-venue button.atlas-purchase {
+  position: absolute;
+  min-width: 0;
+  min-height: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  box-shadow: none;
+  cursor: pointer;
+}
+.cm-venue button.atlas-purchase:is(:focus-visible, :hover) {
+  outline: 2px solid var(--blue);
+}
 .cv-find,
 .cv-expand,
 .cv-info,
@@ -360,6 +373,17 @@ button.cv-pin {
   flex: 1;
   padding: 6px;
 }
+.cv-days .map-checklist-toggle {
+  flex: 0 0 auto;
+  gap: 4px;
+  font-size: 13px;
+}
+@media (max-width: 359px) {
+  .cv-days .map-checklist-toggle span {
+    display: none;
+  }
+}
+.cv-days .map-checklist-toggle[aria-expanded="true"],
 .cv-days button[aria-pressed="true"] {
   color: var(--blue);
   background: #efefff;

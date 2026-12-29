@@ -6,6 +6,28 @@ import { purchasedQuantity } from "./shopping.js";
 // This key cannot be supplied by a JSON team snapshot.
 export const personalOrder = Symbol("personal map order");
 
+// Only the live team map needs per-requester labels. Keep print/export
+// aggregates independent of the private orders overlaid on that map.
+export function mapPurchaseRows(booths, entries, members, privateLabel) {
+  if (!booths.length) return [];
+  const names = members && new Map(members.map((m) => [m.id, m.name]));
+  const rows = [];
+  for (const booth of booths) {
+    for (const item of entries.get(booth.id) || []) {
+      const { boothId, name, price, bundle, quantity } = item;
+      const row = { boothId, name, price, bundle, quantity };
+      if (names) {
+        row.purchased = purchasedQuantity(item, booth);
+        const personal = item[personalOrder];
+        row.requesterKey = personal ? null : item.requesterId ?? "";
+        row.requesterLabel = personal ? privateLabel : names.get(item.requesterId) || "?";
+      }
+      rows.push(row);
+    }
+  }
+  return rows;
+}
+
 function side(row, point) {
   return hasThumbnail(row, true) ? "ab" : point.side || "a";
 }

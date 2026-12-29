@@ -33,9 +33,9 @@ import {
 } from "./circlePreferences.js";
 import { TeamDirectory } from "./TeamDirectory.jsx";
 import { Totals, InlineNote, BoothOrder } from "./Shopping.jsx";
-import { overlayOrders, personalOrder } from "./mapOrders.js";
+import { mapPurchaseRows, overlayOrders, personalOrder } from "./mapOrders.js";
 import { purchaseRows } from "./purchaseExport.js";
-import { purchaseAction, purchasedQuantity } from "./shopping.js";
+import { orderProgress, purchaseAction, purchasedQuantity } from "./shopping.js";
 import { useOrderView } from "./useOrderView.js";
 import { CircleRefresh } from "./Buyer.jsx";
 import { SocialLinks } from "./MenuReader.jsx";
@@ -1252,7 +1252,7 @@ function App() {
           ),
     [page, t, companies, entries, isLocal, sharingList.sharedBooths],
   );
-  const mapLayers = useMapLayers();
+  const mapLayers = useMapLayers(undefined, !isLocal);
   const todo = page === 0 && !!mapLayers.value.layers.todo;
   const [mapFiltersOpen, setMapFiltersOpen] = useState(true);
   const [menuFiltersOpen, setMenuFiltersOpen] = useState(true);
@@ -1281,15 +1281,10 @@ function App() {
     },
     [page, todays, extra, aliasesByBooth, mapEntries, isLocal, sharingList.sharedBooths, seen, personalMap, profileFor],
   );
-  const purchases = React.useMemo(() => {
-    if (page !== 0) return [];
-    if (mapEntries === entries) return purchaseRows(t, day);
-    return purchaseRows({
-      booths: mapCatalog,
-      members: t.members,
-      items: Array.from(mapEntries.values()).flat(),
-    }, day);
-  }, [page, mapEntries, entries, mapCatalog, t, day]);
+  const purchases = React.useMemo(
+    () => mapPurchaseRows(mapCatalog, mapEntries, isLocal ? null : t.members, tr("个人版")),
+    [mapCatalog, mapEntries, isLocal, t.members, language],
+  );
   const hallCounts = React.useMemo(() => {
     if (page === 3) return [];
     const counts = new Map();
@@ -1515,6 +1510,7 @@ function App() {
                   {
                     booth,
                     rows,
+                    phase: orderProgress(booth, rows),
                     total: rows.reduce((n, i) => n + i.quantity * i.price, 0),
                   },
                 ]
@@ -1533,13 +1529,14 @@ function App() {
     orderQuery,
     remainingOnly,
   );
-  const paid = groups.filter((g) => g.booth.progress === "bought");
+  const paid = groups.filter((g) => g.phase === "bought");
   const totalPrice = (rows) => yen(rows.reduce((n, g) => n + g.total, 0));
-  function progressControl(booth) {
+  function progressControl(booth, phase = orderProgress(booth, entries.get(booth.id))) {
     return (
       <Progress
         key={booth.id}
         b={booth}
+        orderPhase={phase}
         busy={busy}
         onChange={
           !sharingList.canProgress
@@ -3434,7 +3431,7 @@ function App() {
                       {tr(label)}{" "}
                       {
                         groups.filter(
-                          (g) => (g.booth.progress || "pending") === state,
+                          (g) => g.phase === state,
                         ).length
                       }
                     </span>
@@ -3480,7 +3477,7 @@ function App() {
                   </div>
                 )}
                 {shownOrders.map(
-                  ({ booth, rows, units, missing, outstanding }) => (
+                  ({ booth, phase, rows, units, missing, outstanding }) => (
                     <section
                       className="purchase-group"
                       key={booth.id}
@@ -3529,7 +3526,7 @@ function App() {
                             <LocateFixed />
                           </button>
                         )}
-                        {progressControl(booth)}
+                        {progressControl(booth, phase)}
                       </div>
                       {teamButton(booth)}
                       {rows.map((i) => purchase(i, booth))}

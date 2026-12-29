@@ -220,6 +220,43 @@ const fills = {
   9: "#e8d2f6",
 };
 
+// Use the complete plan so the ends stay fixed when panning or filtering
+// booths. Work in printed coordinates: toSite also handles East 7's rotation.
+const rowLabels = new WeakMap();
+function withRowEnds(plan) {
+  if (rowLabels.has(plan)) return rowLabels.get(plan);
+  const rows = new Map();
+  for (const { block, x, y } of plan.tables) {
+    if (!rows.has(block)) rows.set(block, { xs: [], ys: [] });
+    const { xs, ys } = rows.get(block);
+    xs.push(x);
+    ys.push(y);
+  }
+  const labels = [...plan.labels];
+  const { size } = plan;
+  for (const [block, { xs, ys }] of rows) {
+    // Double rows run horizontally in South. Skip irregular perimeter blocks.
+    const vertical = Math.max(...xs) - Math.min(...xs) <= size * 1.1;
+    if (!vertical && Math.max(...ys) - Math.min(...ys) > size * 1.1) continue;
+    const [across, along] = vertical ? [xs, ys] : [ys, xs];
+    const mid = (Math.min(...across) + Math.max(...across)) / 2;
+    // Leave space for the facing row's letter in East 7's shared aisle.
+    const gap = size * 1.2;
+    for (const end of [Math.min(...along) - gap, Math.max(...along) + gap]) {
+      const [x, y] = vertical ? [mid, end] : [end, mid];
+      // The printed N, O and P labels are already at one end.
+      if (
+        !plan.labels.some(
+          ([b, u, v]) => b === block && Math.hypot(u - x, v - y) < size,
+        )
+      )
+        labels.push([block, x, y]);
+    }
+  }
+  rowLabels.set(plan, labels);
+  return labels;
+}
+
 export function draw(
   canvas,
   {
@@ -533,16 +570,20 @@ export function draw(
       );
     }
     if (detail && layers.zones && k >= 2.5 && !plan.corporate) {
-      for (const [block, u, v] of plan.labels) {
+      const deskPixels = plan.size * ratio * k;
+      for (const [block, u, v] of deskPixels >= 8
+        ? withRowEnds(plan)
+        : plan.labels) {
         if (!available({ block, n: 1 }, day)) continue;
         const p = toSite(group, u, v);
         label(
           block,
           p.x,
           p.y,
-          "#126860",
+          "#06423e",
           null,
-          Math.min(20, Math.max(9, plan.size * ratio * k * 0.8)),
+          Math.min(20, Math.max(9, deskPixels * 0.8)),
+          20,
         );
       }
     }

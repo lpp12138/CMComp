@@ -9,7 +9,7 @@ export const progressIcons = {
   bought: CheckCircle2,
   other: MessageSquareText,
 };
-export function Progress({ b, onChange, busy, compact = false }) {
+export function Progress({ b, onChange, busy, compact = false, orderPhase }) {
   const [draft, edit] = useState(null);
   const current = compact ? mapProgress(b) : b.progress || "pending";
   const Icon = progressIcons[current] || Circle;
@@ -59,6 +59,14 @@ export function Progress({ b, onChange, busy, compact = false }) {
   if (compact) return badge;
   return (
     <div className="booth-progress">
+      {orderPhase && orderPhase !== current && (
+        <small>
+          <span className={"progress-badge p-" + orderPhase}>
+            {tr("购买清单")} · {tr(orderPhase === "bought" ? "已买齐" : "待购")}
+          </span>{" "}
+          {tr("摊位进度")} · {tr(progressLabels[current])}
+        </small>
+      )}
       {onChange ? (
         <div
           role="group"

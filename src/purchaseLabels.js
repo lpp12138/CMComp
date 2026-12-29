@@ -110,6 +110,7 @@ export function paintPurchases(
     unplaced = [],
     gutter,
     cards,
+    paint = !cards,
     large = false,
     fixed = false,
   } = {},
@@ -218,7 +219,7 @@ export function paintPurchases(
     });
     placed++;
   }
-  if (!cards) paintCards(c, collected);
+  if (paint) paintCards(c, collected);
   c.restore();
   return { placed, omitted: visible.length - placed };
 }

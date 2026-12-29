@@ -1,5 +1,6 @@
 import { useDeskPreview } from "./useDeskPreview.js";
 import { useWalkingRoute } from "./useWalkingRoute.js";
+import MapChecklist from "./MapChecklist.jsx";
 import CustomPins from "./CustomPins.jsx";
 import { useMenuImage } from "./menuCache.js";
 import { routeStep } from "./routeStep.js";
@@ -23,6 +24,7 @@ import React, {
   useLayoutEffect,
 } from "react";
 import {
+  ListChecks,
   Layers,
   Maximize,
   Minus,
@@ -792,9 +794,11 @@ function Atlas({
     () => (purchaseRows?.length ? indexPurchases(purchaseRows) : null),
     [purchaseRows],
   );
-  const [omittedPurchases, setOmittedPurchases] = useState(0);
+  const [purchaseLayout, setPurchaseLayout] = useState(null);
+  const omittedPurchases = purchaseLayout?.omitted ?? 0;
   useLayoutEffect(() => {
-    if (!purchaseIndex || custom) setOmittedPurchases(0);
+    // A pending repaint must never leave invisible targets on the new map.
+    setPurchaseLayout(null);
     if (!ready || custom) return;
     let timer;
     const id = requestAnimationFrame(() => {
@@ -824,10 +828,14 @@ function Atlas({
             layers,
             byId: purchaseIndex,
           });
+          const cards = [];
           const { omitted } = paintPurchases(canvas.current, anchors, {
             pixelRatio,
+            cards,
+            paint: true,
           });
-          setOmittedPurchases(omitted);
+          const { width, height } = canvas.current;
+          setPurchaseLayout({ cards, omitted, width, height });
         }, 120);
     });
     return () => {
@@ -1100,6 +1108,19 @@ function Atlas({
   function inspect(booth) {
     onSelect(booth.id);
   }
+  function openPurchase(id) {
+    const point = pointsById.get("b:" + id);
+    if (!point) return;
+    const list = marked.get(point.code) || [];
+    const booth = list.find((b) => b.id === id);
+    if (!booth) return;
+    const slots = !point.cell.corporate && deskSlots(list);
+    const side = slots ? (slots[1] === booth ? "b" : "a") : "";
+    // The sheet reduces the map viewport. Keep its scale and centre the
+    // selected booth in the remaining space, even from a fitted overview.
+    navigate({ ...view, x: point.x, y: point.y });
+    pick({ ...sidePoint(point, side), purchaseId: id });
+  }
   function hit(e, favorite = false) {
     const r = port.current.getBoundingClientRect();
     const x = view.x + (e.clientX - r.left - r.width / 2) / k,
@@ -1192,7 +1213,7 @@ function Atlas({
     if (!withinTap(start, e)) return;
     // Activate only on confirmed taps. Depending on the browser, the native
     // click may land on the captured map or on the original marker.
-    const marker = start.target.closest(".cv-pin, .atlas-point");
+    const marker = start.target.closest(".cv-pin, .atlas-point, .atlas-purchase");
     if (marker) return marker.click();
     // A small drift on release must not change the chosen side of a desk.
     hit(
@@ -1256,6 +1277,19 @@ function Atlas({
               Day {n}
             </button>
           ))}
+          {team && (
+            <button
+              type="button"
+              className="map-checklist-toggle"
+              title={tr("查看购买清单")}
+              aria-label={tr("查看购买清单")}
+              aria-expanded={panel === "orders"}
+              onClick={() => show(panel === "orders" ? "" : "orders")}
+            >
+              <ListChecks size={18} />
+              <span>{tr("购买清单")}</span>
+            </button>
+          )}
         </div>
       )}
       {!placing && (
@@ -1296,6 +1330,12 @@ function Atlas({
           onPointerCancel={cancelPointer}
           onLostPointerCapture={cancelPointer}
           onContextMenu={(e) => {
+            // A label may be far from its booth. Never act on the desk
+            // underneath it when a mobile browser emits a context menu.
+            if (e.target.closest(".atlas-purchase")) {
+              e.preventDefault();
+              return;
+            }
             if (onFavorite) {
               e.preventDefault();
               // A touch long press is committed only on pointerup.
@@ -1337,6 +1377,24 @@ function Atlas({
           ) : (
             <>
               <canvas ref={canvas} aria-label="多楼层场馆地图" />
+              {!blocking && purchaseLayout?.cards.map((card) => (
+                <button
+                  type="button"
+                  key={card.id}
+                  className="atlas-purchase"
+                  aria-label={tr("购买列表") + " · " + card.title}
+                  aria-description={card.text.join("\n")}
+                  style={{
+                    left: (100 * card.left) / purchaseLayout.width + "%",
+                    top: (100 * card.top) / purchaseLayout.height + "%",
+                    width: (100 * card.bw) / purchaseLayout.width + "%",
+                    height: (100 * card.bh) / purchaseLayout.height + "%",
+                  }}
+                  onClick={(e) => {
+                    if (!e.detail) openPurchase(card.id);
+                  }}
+                />
+              ))}
               {tables.map((p) => {
                 const list = marked.get(p.code);
                 if (!list?.length || (p.cell.corporate && !layers.companies))
@@ -1461,10 +1519,21 @@ function Atlas({
         <button
           className="cv-expand"
           title={expanded ? "退出全屏" : "全屏地图"}
-          onClick={() => expand(!expanded)}
+          onClick={() => {
+            if (panel === "orders") show("");
+            expand(!expanded);
+          }}
         >
           {expanded ? <Shrink /> : <Expand />}
         </button>
+        {panel === "orders" && (
+          <MapChecklist
+            catalog={catalog}
+            purchases={purchases}
+            inspect={inspect}
+            close={() => show("")}
+          />
+        )}
         {panel === "layers" && (
           <LayerPanel
             {...layerState}
