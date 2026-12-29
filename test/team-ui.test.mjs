@@ -1838,15 +1838,24 @@ test("队伍社团卡片通过个人目录自动补全链接，不修改队伍�
     localStorage["cmcomp.token"] = key;
   }, token);
   const reads = [], artwork = [];
+  const art = await page.evaluate(() => {
+    const canvas = document.createElement("canvas");
+    canvas.width = 180;
+    canvas.height = 256;
+    return canvas.toDataURL();
+  });
   const pixiv = "https://www.pixiv.net/users/777";
   const x = "https://x.com/teamcircle";
   await page.route("**/api/agent/webcatalog", (route) => {
     const input = route.request().postDataJSON();
     if (input.tiles || input.action !== "mapCuts")
       return route.fulfill({ json: { status: "empty", rows: [] } });
-    if (input.visibleCuts) artwork.push(input.spaces);
+    if (input.visibleCuts) {
+      assert.equal(input.cutId, "12345");
+      artwork.push(input.spaces);
+    }
     else reads.push(input.profileId || "desk");
-    const profile = { ...row, webId: "12345" };
+    const profile = { ...row, webId: "12345", ...(input.visibleCuts && { images: [art] }) };
     const rows = input.profileId
       ? [{ ...profile, socialUrls: [pixiv] }]
       : [{ ...profile, webId: "12346", space: "ケ54b" }, profile];
@@ -1861,7 +1870,10 @@ test("队伍社团卡片通过个人目录自动补全链接，不修改队伍�
   const sheet = page.locator("dialog[open].booth-sheet");
   await sheet.locator('a[href="' + x + '"]').waitFor();
   await sheet.locator('a[href="' + pixiv + '"]').waitFor();
-  assert.deepEqual(artwork, []); // the initial identity lookup also read the cut
+  // The identity lookup contained no artwork. The very first open must
+  // repair it, without requiring a close and reopen.
+  await page.waitForFunction(() => document.querySelector(".detail img")?.naturalWidth === 180);
+  assert.deepEqual(artwork, [["ケ54"]]);
   await page.keyboard.press("Escape");
   await sheet.waitFor({ state: "detached" });
   await page.locator('.mr-pane a[href="' + x + '"]').waitFor();
@@ -1874,7 +1886,7 @@ test("队伍社团卡片通过个人目录自动补全链接，不修改队伍�
   await refreshed;
   await sheet.locator(".mr-refresh-links:enabled").waitFor();
   assert.deepEqual(reads, ["desk", "12345", "12345"]);
-  assert.deepEqual(artwork, [["ケ54"]]);
+  assert.deepEqual(artwork, [["ケ54"], ["ケ54"]]);
   // Reload clears in-memory request coalescing. The team map should use
   // the saved personal identity and links without a second desk lookup.
   await page.reload();

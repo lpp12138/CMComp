@@ -31,8 +31,6 @@ test("legacy favorite can refresh links and replace a stale thumbnail on mobile"
   );
   await page.addInitScript(() => {
     window.cmcompNativeLinks = true;
-    window.cmcompDetailReader = true;
-    window.cmcompDetailSlot = true;
     localStorage.setItem("cmcomp.socialLookup", '{"auto":false}');
     window.webkit = {
       messageHandlers: {
@@ -199,16 +197,21 @@ test("legacy favorite can refresh links and replace a stale thumbnail on mobile"
     });
   await openAgain();
   assert.equal(await width(), 180);
+  await sheet.locator(".detail .art").tap();
+  await page.waitForFunction(() => document.querySelector(".mr-zoom img")?.naturalWidth === 180);
   await page.evaluate(() => window.finishCut());
   await page.waitForFunction(
     () => document.querySelector(".detail img")?.naturalWidth === 240,
   );
+  await page.waitForFunction(() => document.querySelector(".mr-zoom img")?.naturalWidth === 240);
+  await page.locator(".mr-zoom-bar button").last().tap();
   await openAgain();
   assert.equal(await width(), 240);
   await page.evaluate(() => window.finishCut());
   await page.waitForFunction(() => !window.finishCut);
   assert.equal(await width(), 240);
   assert.equal(await page.evaluate(() => window.cutReads), 3);
+  await sheet.getByRole("button", { name: /社团头图.*重试/ }).waitFor();
   // Let recovery find a legacy favorite on another day without scrolling.
   await page.evaluate(async () => {
     const { personalApi } = await import("./src/personal.js");

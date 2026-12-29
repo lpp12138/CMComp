@@ -44,10 +44,6 @@ export async function macRequest(route, body, signal) {
       signal,
       {
         canResumeDirectory: true,
-        // The local service can update before the running Mac shell restarts.
-        // Older shells route profile URLs to their own page within "work".
-        legacyWorkSlot: !globalThis.cmcompDetailSlot,
-        separateProfiles: globalThis.cmcompDetailReader === true,
         cancel: ({ requestId }) =>
           globalThis.webkit?.messageHandlers?.cmcompSession?.postMessage({
             cancel: requestId,

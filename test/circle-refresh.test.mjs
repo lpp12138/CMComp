@@ -252,7 +252,8 @@ test("complete Circle sync replaces unbound favorite artwork without dropping th
   assert.equal((await saved()).thumbnailUrl, before.thumbnailUrl);
   await run("ready");
   const after = await saved();
-  assert.equal(after.thumbnailUrl, before.thumbnailUrl);
+  assert.equal(after.thumbnailUrl, undefined);
+  await assert.rejects(fetch(before.thumbnailUrl));
   await personalApi("webcatalog", "POST", {
     rows: [{ ...row, webId: after.webId, images: ["data:image/png;base64,Yg=="] }],
   });
@@ -262,4 +263,28 @@ test("complete Circle sync replaces unbound favorite artwork without dropping th
   assert.equal(after.webId, "99901");
   assert.equal(after.note, "keep");
   assert.ok((await personalApi("team")).items.some(b => b.boothId === before.id));
+});
+
+test("a changed official ID discards only the conflicting favorite artwork and revision", async () => {
+  const target = { name: "Moved", thumbnailUrl: "https://example.org/old.jpg", day: 1, space: "ケ54a", webId: "84301", sourceId: "C109:843" };
+  const neighbor = { name: "Neighbor", day: 1, space: "ケ54b", webId: "84302", sourceId: "C109:844" };
+  const rows = [target, neighbor];
+  await personalApi("favorites", "POST", { rows });
+  await personalApi("webcatalog", "POST", {
+    rows: rows.map(row => ({ ...row, images: ["data:image/png;base64,Yg=="], revision: "before" })),
+  });
+  const load = async () => {
+    const { booths } = await personalApi("team");
+    return rows.map(row => booths.find(b => b.sourceId === row.sourceId));
+  };
+  const [one, two] = await load();
+  assert.ok(one.thumbnailUrl && two.thumbnailUrl);
+  await personalApi("favorites", "POST", { rows: [{ ...target, thumbnailUrl: undefined, webId: "84303" }, neighbor] });
+  const [after, other] = await load();
+  assert.equal(after.id, one.id);
+  assert.equal(after.webId, "84303");
+  assert.equal(after.thumbnailUrl, undefined);
+  assert.equal(after.catalogRevision, undefined);
+  assert.equal(other.thumbnailUrl, two.thumbnailUrl);
+  await assert.rejects(fetch(one.thumbnailUrl));
 });

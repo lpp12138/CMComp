@@ -11,7 +11,7 @@ import { boothHall, hallForSave } from "./boothHall.js";
 import { BoothSearchInput } from "./BoothSearchInput.jsx";
 import { bindAndroidBack } from "./androidBack.js";
 import { LinkPreview } from "./LinkPreview.jsx";
-import { ImagePreview, usePreview } from "./ImagePreview.jsx";
+import { ImagePreview, usePreview, usePreviewCut } from "./ImagePreview.jsx";
 import { imageUpgradeBlocked, subscribeImageUpgrade } from "./offline.js";
 import { cacheMenuImage, useMenuImage } from "./menuCache.js";
 import { hasSeenMenu, loadMenuSeen } from "./menuSeen.js";
@@ -1442,9 +1442,12 @@ function App() {
   const [socialFailure, setSocialFailure] = useState(null);
   const [socialRefresh, setSocialRefresh] = useState(0);
   const lastRefresh = useRef(0);
+  const [cutFailure, setCutFailure] = useState(null);
+  const [cutRetry, retryDetailCut] = useState(0);
   const detailDeskRead = useRef(null);
   useEffect(() => {
     detailDeskRead.current = null;
+    setCutFailure(null);
   }, [modal, selected, t.id]);
   const readSocial = React.useCallback(async (booth, signal, force) => {
     const request = timedSocialRequest(agentRequest, socialLookup.seconds);
@@ -1542,10 +1545,12 @@ function App() {
       extra.find((v) => v.id === selected),
     [t.booths, extra, selected],
   );
+  usePreviewCut(modal === "摊位详情" ? b : null);
   // Keep Art mounted with its existing URL until the replacement has
   // decoded and committed. Depend on identity, never on thumbnail URLs.
   const detailProfile = isLocal ? b : b && profileFor?.(b);
   const detailId = detailProfile?.webId;
+  const waitForIdentity = !detailId && socialLookup.auto && socialFailure?.id !== b?.id;
   const refreshDetail = canInspect && modal === "摊位详情" && b && !b.corporate &&
     !(isLocal && page === 3 && localOnly);
   useEffect(() => {
@@ -1554,11 +1559,15 @@ function App() {
     if (!desk || desk.corporate) return;
     // With automatic lookup enabled, the profile reader resolves the ID
     // first. Sharing its work avoids racing two native placement searches.
-    if (!detailId && socialLookup.auto) return;
+    if (waitForIdentity) return;
     const controller = new AbortController();
     const start = () => {
       if (document.hidden) return;
       document.removeEventListener("visibilitychange", start);
+      setCutFailure(null);
+      const failed = () => {
+        if (!controller.signal.aborted) setCutFailure(b.id);
+      };
       upgradeMapCuts({
         day: b.day,
         upgrades: [{
@@ -1572,7 +1581,7 @@ function App() {
           if (currentPersonal.current) return showSavedCuts(saved);
           refreshCuts((n) => n + 1);
         },
-      }).catch(() => {}); // An interrupted read leaves the cached cut intact.
+      }).then(ok => { if (!ok) failed(); }, failed);
     };
     if (document.hidden) document.addEventListener("visibilitychange", start);
     else start();
@@ -1580,7 +1589,7 @@ function App() {
       document.removeEventListener("visibilitychange", start);
       controller.abort();
     };
-  }, [refreshDetail, t.id, isLocal, b?.id, b?.space, b?.day, detailId, socialLookup.auto]);
+  }, [refreshDetail, t.id, isLocal, b?.id, b?.space, b?.day, detailId, waitForIdentity, cutRetry]);
   useEffect(() => {
     if (!canInspect || modal !== "摊位详情" || !b || b.corporate) return;
     const ctrl = new AbortController();
@@ -4197,6 +4206,11 @@ function App() {
                     </button>
                   )}
                 </div>
+                {refreshDetail && cutFailure === b.id && (
+                  <button type="button" className="flat" onClick={() => retryDetailCut(n => n + 1)}>
+                    {tr("社团头图")} · {tr("加载失败")} · {tr("重试")}
+                  </button>
+                )}
                 <SocialLinks b={socialCard(b)} includeMenu includeCircle>
                   {c109(t.event) && !b.corporate && (
                     <button

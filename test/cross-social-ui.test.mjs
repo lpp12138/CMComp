@@ -57,7 +57,6 @@ test("opening a circle paints its official links before Pixiv enrichment and ret
   });
   await page.addInitScript((socialUrls) => {
     window.cmcompNativeLinks = true;
-    window.cmcompDetailReader = true;
     window.profileIds = [];
     const rows = Array.from({ length: 100 }, (_, i) => ({
       webId: String(11000 + i),

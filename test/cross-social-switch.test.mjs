@@ -41,7 +41,6 @@ async function fixture(t) {
   });
   await page.addInitScript(() => {
     window.cmcompNativeLinks = true;
-    window.cmcompDetailReader = true;
     window.profileReads = [];
     const rows = ["a", "b"].map((side, i) => ({
       webId: String(12300 + i),

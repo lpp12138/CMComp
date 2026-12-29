@@ -490,7 +490,7 @@ export async function fetchMapCuts({
         else if (pending) expected.set(code, pending);
       }
       if (tiles) {
-        // A cold/legacy reader falls back to the first printed block only.
+        // A cold reader falls back to the first printed block only.
         // Never refetch that block immediately. A partial tile result, however,
         // can have holes in any block, so repair just those missing desks.
         const preview = result.rows?.some((row) => row.mapPreview);
@@ -663,13 +663,20 @@ export async function upgradeMapCuts({
       "webcatalog",
       {
         action: "mapCuts", day, block, spaces,
-        ...(detail && { detailCut: true, force: true, visibleCuts: true }),
+        ...(detail && {
+          detailCut: true, force: true, visibleCuts: true,
+          cutId: targets[0].webId || officialId(detail.booth) || undefined,
+        }),
       },
       signal,
     );
     signal?.throwIfAborted();
     if (response.status !== "ready") return;
-    const selected = (response.rows || []).filter(
+    const selected = (response.rows || []).map(row =>
+      detail && response.freshCut?.webId === row.webId && row.webId
+        ? { ...row, images: response.freshCut.images }
+        : row,
+    ).filter(
       (row) =>
         row.webId &&
         row.day === day &&
@@ -689,7 +696,7 @@ export async function upgradeMapCuts({
     );
     if (detail) {
       if (selected.length !== 1) return;
-      if (targets[0].webId && await unchangedCut(detail.booth, selected[0].images, signal)) return;
+      if (targets[0].webId && await unchangedCut(detail.booth, selected[0].images, signal)) return true;
       signal?.throwIfAborted();
     }
     const verified = await Promise.all(
@@ -710,7 +717,7 @@ export async function upgradeMapCuts({
         visibleCuts: true,
       }, "C109");
       if (saved.matched) await onBatch?.(saved);
-      return;
+      return !!saved.matched;
     }
     const result = await api(
       "cuts",
@@ -719,5 +726,6 @@ export async function upgradeMapCuts({
       "C109",
     );
     if (result.matched) await onBatch?.(result);
+    if (detail) return !!result.matched;
   }
 }

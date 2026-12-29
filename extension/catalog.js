@@ -636,6 +636,10 @@
           checkGrant?.();
           checkLimit();
           if (result.status === "login") return signedOut();
+          if (result.status === "limited") {
+            await cooldown(result.retryAfter);
+            checkLimit();
+          }
           if (target?.profileId) return result;
           if (result.status === "wrongEvent") return { ...result, rows: [] };
           const { targetIds } = result;

@@ -38,15 +38,13 @@ export async function mobileCatalog(input, signal, plugin, reader) {
   const sequence = map && !detail && !repair ? ++viewport : 0;
   if (sequence) cancelViewport?.();
   const chat = input.chat && ["search", "watch"].includes(action);
-  const dedicated = detail && !plugin.legacyWorkSlot;
-  const slot = dedicated ? "detail" : chat
+  const slot = detail ? "detail" : chat
     ? "chat"
     : action === "companies"
       ? "companies"
       : map || ["favorite", "refreshFavorites"].includes(action)
         ? "work"
         : "list";
-  const queue = input.profileId && map && plugin.separateProfiles ? "detail" : slot;
   function check() {
     signal?.throwIfAborted();
   }
@@ -74,7 +72,7 @@ export async function mobileCatalog(input, signal, plugin, reader) {
         try {
           await plugin.cancel({ slot, requestId });
         } catch {
-          // Older native bridges may only support draining the original call.
+          // The original call must still settle before the next navigation.
         }
       };
       if (requestId && sequence) cancelViewport = cancel;
@@ -144,7 +142,7 @@ export async function mobileCatalog(input, signal, plugin, reader) {
         return { ...idle, status: "login", message: login };
       const target = reader.mapRequest(input);
       if (!target) return idle;
-      if (queue === "detail") return page({ action, target }, target.url);
+      if (detail) return page({ action, target }, target.url);
       if ((mapReady || input.visibleCuts) && input.tiles && !input.query && !input.force) {
         const tiles = await page({ action: "tiles", target });
         if (tiles.status === "ready") {
@@ -311,8 +309,8 @@ export async function mobileCatalog(input, signal, plugin, reader) {
     if (result.status === "idle") return idle;
     return result;
   }
-  const task = (queues[queue] || Promise.resolve()).then(run);
-  queues[queue] = task.then(
+  const task = (queues[slot] || Promise.resolve()).then(run);
+  queues[slot] = task.then(
     () => {},
     () => {},
   );

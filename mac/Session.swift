@@ -121,8 +121,6 @@ final class Session: NSObject, WKScriptMessageHandlerWithReply {
         if slot == "profile", input["timeline"] as? Bool == true {
             pages.removeValue(forKey: slot)?.cancel()
         }
-        let detail = slot == "work" && action == "mapCuts" &&
-            (input["target"] as? [String: Any])?["profileId"] is String
         if slot == "list" {
             if directoryNeedsResume &&
                 url == nil && input["directory"] as? Bool == true &&
@@ -138,7 +136,7 @@ final class Session: NSObject, WKScriptMessageHandlerWithReply {
             }
             listExpired = false
         }
-        let page = reader(for: detail ? "detail" : slot)
+        let page = reader(for: slot)
         let checkX = slot == "x" && action != "open" && action != "retry"
         page.run(id: id, url: checkX ? nil : url, script: script, input: input,
                  show: slot == "x" || body["show"] as? Bool == true, reply: replyHandler)

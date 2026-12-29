@@ -9,6 +9,7 @@ export function mapRequest({
   profileId,
   lookup,
   visibleCuts,
+  cutId,
 }) {
   if (![1, 2, 3].includes(day) || !Array.isArray(spaces)) return null;
   if (typeof block === "string") block = block.normalize("NFKC");
@@ -52,6 +53,7 @@ export function mapRequest({
     block,
     spaces: [...desks],
     ...(lookup ? { lookup: true } : {}),
+    ...(/^\d+$/.test(cutId) ? { cutId: String(cutId) } : {}),
     ...(visibleCuts === true ? { visibleCuts: true } : {}),
     ...(tiles ? { tileSpaces: [...tileSpaces] } : {}),
   };

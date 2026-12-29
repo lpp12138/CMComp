@@ -359,7 +359,7 @@ function queueFavorite(b, data) {
   return b;
 }
 
-function favorites(state, rows, complete = false) {
+function favorites(state, rows, complete, discard) {
   const byWebId = new Map();
   const sources = new Map();
   const positions = new Map();
@@ -408,13 +408,16 @@ function favorites(state, rows, complete = false) {
           socialUrls: [...next.socialUrls, ...(old.socialUrls || [])],
         }).map((link) => link.href);
       }
-      if (next.webId && old.circleUrl === lookupCircle(old.name))
-        old.circleUrl = next.circleUrl;
       if (next.webId && next.webId !== old.webId) {
         const previous = old.webId;
         old.webId = next.webId;
-        // A legacy import can contain duplicates. Keep first-match semantics
-        // if a source ID transfers one of them to a different official ID.
+        // An unbound or differently bound cut cannot identify this circle.
+        old.cutIds?.forEach(discard);
+        delete old.cutIds;
+        delete old.thumbnailUrl;
+        delete old.secondThumbnailUrl;
+        delete old.catalogRevision;
+        old.circleUrl = "https://webcatalog.circle.ms/circle/" + next.webId;
         if (previous && byWebId.get(previous) === old)
           byWebId.set(previous, state.booths.find((b) => b.webId === previous));
       }
@@ -729,7 +732,7 @@ function mutate(state, path, method, data, images, deleted, updates) {
     return { added, enriched };
   }
   if (route === "favorites" && method === "POST")
-    return favorites(state, data.rows, data.complete);
+    return favorites(state, data.rows, data.complete, discard);
   if (route === "favoritePending" && method === "PATCH")
     return queueFavorite(byId(id), data);
   if (route === "confirmed" && method === "PATCH") {

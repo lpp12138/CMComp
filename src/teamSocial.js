@@ -89,7 +89,7 @@ export async function resolveBoothProfile({
     row.images?.length === (space.endsWith("ab") ? 2 : 1) &&
     (await Promise.all(row.images.map(fullCut))).every(Boolean);
   signal.throwIfAborted();
-  await api(
+  const committed = await api(
     "webcatalog",
     "POST",
     {
@@ -107,7 +107,7 @@ export async function resolveBoothProfile({
     },
     "C109",
   );
-  if (!profileId && !signal.aborted) onDeskRead?.();
+  if (includeCuts && committed?.matched && !signal.aborted) onDeskRead?.();
   // Updating the open local sheet here would cancel its own profile read.
   if (!bindLocal) await refresh();
   signal.throwIfAborted();
