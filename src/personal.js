@@ -359,7 +359,7 @@ function queueFavorite(b, data) {
   return b;
 }
 
-function favorites(state, rows, complete, discard) {
+function favorites(state, rows, complete = false) {
   const byWebId = new Map();
   const sources = new Map();
   const positions = new Map();
@@ -408,17 +408,13 @@ function favorites(state, rows, complete, discard) {
           socialUrls: [...next.socialUrls, ...(old.socialUrls || [])],
         }).map((link) => link.href);
       }
+      if (next.webId && old.circleUrl === lookupCircle(old.name))
+        old.circleUrl = next.circleUrl;
       if (next.webId && next.webId !== old.webId) {
         const previous = old.webId;
         old.webId = next.webId;
-        if (previous) {
-          old.cutIds?.forEach(discard);
-          delete old.cutIds;
-          delete old.thumbnailUrl;
-          delete old.secondThumbnailUrl;
-          delete old.catalogRevision;
-        }
-        old.circleUrl = "https://webcatalog.circle.ms/circle/" + next.webId;
+        // A legacy import can contain duplicates. Keep first-match semantics
+        // if a source ID transfers one of them to a different official ID.
         if (previous && byWebId.get(previous) === old)
           byWebId.set(previous, state.booths.find((b) => b.webId === previous));
       }
@@ -562,18 +558,6 @@ function mutate(state, path, method, data, images, deleted, updates) {
     return { changed };
   }
   if (route === "webcatalog" && method === "POST") {
-    // A profile lookup must still match the same unique local row at commit
-    // time. Never create a replacement or update a neighbouring favorite.
-    if (data.bindId) {
-      const [row] = data.rows;
-      const index = placementIndex();
-      for (const b of state.booths) index.add(b);
-      const target = index.match(row);
-      if (data.rows.length !== 1 || target?.id !== data.bindId ||
-          target.webId || target.corporate ||
-          state.booths.some((b) => b.webId === row.webId))
-        throw Error("未能核对官网链接，请重试");
-    }
     const result = mutate(
       state,
       "catalog",
@@ -733,7 +717,7 @@ function mutate(state, path, method, data, images, deleted, updates) {
     return { added, enriched };
   }
   if (route === "favorites" && method === "POST")
-    return favorites(state, data.rows, data.complete, discard);
+    return favorites(state, data.rows, data.complete);
   if (route === "favoritePending" && method === "PATCH")
     return queueFavorite(byId(id), data);
   if (route === "confirmed" && method === "PATCH") {
@@ -1126,14 +1110,13 @@ export async function personalApi(
       .map(({ name, author, note, color }) => ({ name, author, note, color }));
   }
 
-  let updates;
   if (path === "cuts" && method === "POST") {
     if (data.upgrade) {
       const { rows } = data;
-      if (data.visibleCuts) updates = { booths: new Set(), blobs: new Map() };
-      data = { ...decodeCuts(data, true), rows, visibleCuts: data.visibleCuts };
+      data = { ...decodeCuts(data, true), rows };
     } else data = decodeCuts(data);
   }
+  let updates;
   const directory = path === "webcatalog" && data?.directory === true;
   const incremental = data?.visibleCuts === true;
   if (path === "webcatalog" && method === "POST") {
@@ -1200,7 +1183,6 @@ export async function personalApi(
     requireValue(rows.length, "未找到与 C109 会场匹配的摊位");
     data = {
       ...decodeCuts({ format: "cmcomp-cuts-C109", rows: accepted }, true),
-      bindId: data.bindId,
       rows,
       previews,
       skipped: data.rows.length - rows.length,

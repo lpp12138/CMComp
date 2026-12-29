@@ -58,22 +58,6 @@ button.cv-pin {
   box-shadow: 2px 2px 5px #33376442;
   transform: rotate(45deg);
 }
-.cv-pin[data-bought]::before,
-.cv-pin[data-bought] > * {
-  opacity: 0.48;
-}
-.cv-pin[data-bought]::after {
-  content: "✓";
-  position: absolute;
-  right: -7px;
-  top: -7px;
-  background: #007256;
-  color: white;
-  border: 2px solid white;
-  border-radius: 50%;
-  width: 18px;
-  line-height: 18px;
-}
 .cv-pin span {
   z-index: 1;
 }
@@ -376,17 +360,6 @@ button.cv-pin {
   flex: 1;
   padding: 6px;
 }
-.cv-days .map-checklist-toggle {
-  flex: 0 0 auto;
-  gap: 4px;
-  font-size: 13px;
-}
-@media (max-width: 359px) {
-  .cv-days .map-checklist-toggle span {
-    display: none;
-  }
-}
-.cv-days .map-checklist-toggle[aria-expanded="true"],
 .cv-days button[aria-pressed="true"] {
   color: var(--blue);
   background: #efefff;
@@ -591,33 +564,6 @@ button.cv-pin {
   left: 50%;
   z-index: 2;
 }
-/* Fade artwork and labels independently so the completion badge stays opaque. */
-.atlas-tile[data-bought] > .atlas-photo,
-.atlas-tile[data-bought] > :is(.atlas-name, .atlas-note, .atlas-tags),
-.atlas-slot[data-bought] > :is(div, b, small) {
-  opacity: 0.48;
-}
-/* The divider used to be a solid slab under both slots. Let the map
-   show through a completed half without dimming the other half or check. */
-.atlas-halves:has(.atlas-slot[data-bought]) {
-  background: linear-gradient(#53617c70, #53617c70) center / 1px 100% no-repeat;
-}
-.atlas-halves .atlas-slot[data-bought] {
-  background: #ffffff62;
-}
-.atlas-tile [data-progress="bought"] {
-  color: #fff;
-  background: #007256;
-  border-radius: 50%;
-  box-shadow: 0 0 0 1px white, 0 1px 3px #152f30a0;
-  stroke-width: 3;
-}
-.atlas-tile [data-progress="bought"] svg {
-  stroke-width: 3;
-}
-.atlas-tile[data-bought] > .cv-progress {
-  transform: translateX(-50%);
-}
 .atlas-photo {
   display: flex;
   flex-direction: column;
@@ -664,10 +610,6 @@ button.cv-pin {
 }
 .atlas-tile:has(.cv-progress) .atlas-tags {
   top: 13px;
-}
-.atlas-tile[data-bought] > .atlas-tags {
-  top: 0;
-  max-width: calc(50% - 15px);
 }
 .atlas-note {
   bottom: 11px;
@@ -914,11 +856,6 @@ button.cv-pin {
   color: white;
   font-size: 10px;
   border-radius: 0 0 4px 0;
-}
-.atlas-slot[data-bought] .atlas-slot-tags {
-  padding: 1px 0;
-  background: #ffffff80;
-  color: #334155;
 }
 .atlas-slot .atlas-placeholder {
   overflow-wrap: anywhere;

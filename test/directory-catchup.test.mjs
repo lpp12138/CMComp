@@ -66,6 +66,7 @@ async function seed({ url, pixel, spaces, paging }) {
 
 function installReader({ url, pixel, spaces, warm }) {
   window.cmcompNativeLinks = true;
+  window.cmcompDetailReader = true;
   window.offsets = [];
   window.pauseReader = Promise.withResolvers();
   async function postMessage({ input, slot }) {
@@ -266,6 +267,7 @@ async function venues(t, browser, assets) {
   await page.addInitScript(
     ({ url, pixel }) => {
       window.cmcompNativeLinks = true;
+      window.cmcompDetailReader = true;
       let current = url;
       async function postMessage({ slot, input, url: target }) {
         if (slot !== "list" || !input?.directory) return { status: "idle" };

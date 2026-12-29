@@ -30,11 +30,7 @@ export function useDeskPreview({
   const [review, setReview] = useState(null);
   const matches = useMemo(() => {
     if (!target?.code) return [];
-    const group = marked.get(target.code) || [];
-    const atTarget =
-      target.purchaseId == null
-        ? group
-        : group.filter((b) => b.id === target.purchaseId);
+    const atTarget = marked.get(target.code) || [];
     const halves = target.side && deskSlots(atTarget);
     const visible = halves
       ? [halves[target.side === "b" ? 1 : 0]].filter(Boolean)

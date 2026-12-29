@@ -210,7 +210,7 @@ export function parseCard({
     const match = line
       .normalize("NFKC")
       .match(
-        /^([123])日目\s*(?:\([日月火水木金土]\)\s*)?[東西南]\s*(?:[1237](?:ホール)?)?\s*[「『]?([ァ-ヺぁ-ゖA-Za-z])[」』]?\s*[-‐ー]?\s*(\d{1,2})\s*(ab|[ab])?$/iu,
+        /^([123])日目\s*[東西南]\s*(?:[1237]ホール)?\s*[「『]?([ァ-ヺぁ-ゖA-Za-z])[」』]?\s*[-‐ー]?\s*(\d{1,2})\s*(ab|[ab])?$/iu,
       );
     if (!match || !lines[i + 1]) continue;
     const [, day, block, number, side = ""] = match;
@@ -720,7 +720,6 @@ export async function catalogPanel({
   spaces,
   profileId,
   lookup,
-  cutId,
   visibleCuts,
 }) {
   const wait = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -948,7 +947,7 @@ export async function catalogPanel({
         const match = text
           .map((line) =>
             line.match(
-              /^([123])日目\s*(?:\([日月火水木金土]\)\s*)?[東西南]\s*(?:[1237](?:ホール)?)?\s*[「『]?([ァ-ヺぁ-ゖA-Za-z])[」』]?\s*[-‐ー]?\s*(\d{1,2})\s*(ab|[ab])?$/iu,
+              /^([123])日目\s*[東西南]\s*(?:[1237]ホール)?\s*[「『]?([ァ-ヺぁ-ゖA-Za-z])[」』]?\s*[-‐ー]?\s*(\d{1,2})\s*(ab|[ab])?$/iu,
             ),
           )
           .find(Boolean);
@@ -959,9 +958,7 @@ export async function catalogPanel({
           (Number(match[3]) === last && side === "a");
         const desk = block + match[3].padStart(2, "0");
         if (!wanted.has(desk)) continue;
-        const id = card.getAttribute("data-webcatalog-wcid");
-        if (cutId && id !== cutId) continue;
-        targets.set(id, card);
+        targets.set(card.getAttribute("data-webcatalog-wcid"), card);
         for (const half of side) halves.add(desk + half);
         const cuts = card.querySelectorAll(cutSelector);
         if (cuts.length < side.length) pending = true;
@@ -971,7 +968,6 @@ export async function catalogPanel({
             img.loading = "eager";
           }
         }
-        if (cutId && !pending) return true;
       }
       return (
         !pending &&
@@ -985,7 +981,7 @@ export async function catalogPanel({
     for (let page = 0; page < 2; page++) {
       await until(collect, 450);
       if (signedOut()) return { status: "login" };
-      if ((cutId && targets.has(cutId)) || page || !needMore || list.length !== 100) break;
+      if (page || !needMore || list.length !== 100) break;
       const area = list.at(-1).closest(".page-content");
       const sentinel = area?.lastElementChild;
       if (sentinel?.contains(list.at(-1))) break;
@@ -1006,46 +1002,6 @@ export async function catalogPanel({
     const cuts = [...targets.values()].flatMap((card) => [
       ...card.querySelectorAll(cutSelector),
     ]);
-    // A new page can still display an old HTTP-cached image at the same
-    // URL. Revalidate only the selected card, never the whole block.
-    if (cutId && targets.has(cutId)) {
-      const urls = [...new Set(cuts.map(img => img.currentSrc || img.src))];
-      if (urls.length && urls.length <= 2 && urls.every(src => {
-        const url = URL.parse(src);
-        return url?.origin === location.origin && /^\/Spa\/(CachedImage|BigImage)\//i.test(url.pathname);
-      })) {
-        const controller = new AbortController();
-        const timer = setTimeout(() => controller.abort(), 8000);
-        const images = [];
-        try {
-          for (const url of urls) {
-            const response = await fetch(url, {
-              cache: "reload", mode: "same-origin", signal: controller.signal,
-            });
-            if (response.status === 429)
-              return { status: "limited", retryAfter: response.headers.get("retry-after"), targetIds: [] };
-            if (!response.ok) return { status: "empty", targetIds: [] };
-            const img = await createImageBitmap(await response.blob());
-            const canvas = document.createElement("canvas");
-            try {
-              const scale = Math.min(1, 256 / img.width, 360 / img.height);
-              canvas.width = Math.round(img.width * scale);
-              canvas.height = Math.round(img.height * scale);
-              canvas.getContext("2d").drawImage(img, 0, 0, canvas.width, canvas.height);
-              images.push(canvas.toDataURL("image/jpeg", 0.91));
-            } finally {
-              img.close();
-              canvas.width = canvas.height = 0;
-            }
-          }
-          return { status: "ready", targetIds: [cutId], freshCut: { webId: cutId, images } };
-        } catch {
-          return { status: "empty", targetIds: [] };
-        } finally {
-          clearTimeout(timer);
-        }
-      }
-    }
     if (cuts.length) {
       // A single stalled cut must not hold a whole screen for ten seconds.
       // Once usable artwork arrives allow nearby images to finish too.
@@ -1718,7 +1674,6 @@ export function createWebCatalog(
             ...target,
           });
           if (result.status === "login" || !official(work)) return signedOut();
-          if (result.status === "limited") cooldown(result.retryAfter);
           if (target?.profileId) {
             checkLimit();
             keep = result.status === "ready";

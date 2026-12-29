@@ -1,6 +1,6 @@
 import { useEffect, useRef } from "react";
 import { fetchMapCuts } from "./circleSync.js";
-import { catalogResult, cutAttempts as attempts, setCutState } from "./cutState.js";
+import { setCutState } from "./cutState.js";
 import { resolveSpace } from "./layout.js";
 import { hasCompleteCut } from "./mapCuts.js";
 import { viewportRange } from "./viewportRange.js";
@@ -15,6 +15,7 @@ export function missingVisibleCut(b) {
 }
 
 // Share deadlines with the reader, including across partial AB saves.
+const attempts = new Map();
 const retryDelays = [1000, 3000, 8000];
 let limitedUntil = 0;
 const retryable = (entry) =>
@@ -49,8 +50,6 @@ function noteResult(pending, result, failed, isCurrent) {
     );
   }
   const stop = stopped(result);
-  const reason = stop ? (status === "paused" || status === "wrongEvent" ? status : "login") : undefined;
-  if (reason && pending.size) catalogResult(reason);
   const missing = result?.missingSpaces && new Set(result.missingSpaces);
   for (const [key, row] of pending) {
     if (isCurrent && !isCurrent(row)) continue;
@@ -75,7 +74,6 @@ function noteResult(pending, result, failed, isCurrent) {
     attempts.set(key, {
       until: limited ? limitedUntil : now + delay,
       failures,
-      reason: incomplete ? reason : undefined,
       limits,
       cutRetry:
         failures > 0 &&
@@ -87,25 +85,7 @@ function noteResult(pending, result, failed, isCurrent) {
   while (attempts.size > 1500) attempts.delete(attempts.keys().next().value);
 }
 
-let activeReads = 0;
-let recovery;
-const identity = row => row.webId ? "web:" + row.webId : row.sourceId;
-export function repairDelay() {
-  return Math.max(0, limitedUntil - Date.now(), activeReads ? 1000 : 0);
-}
-export function repairAttempt(row) {
-  return attempts.get(cutKey(row));
-}
-
 export async function fetchVisibleCuts(rows, options, read = fetchMapCuts) {
-  // A newly visible favorite may already be on its way. Share its commit
-  // and retry deadline. Unrelated background work yields to the screen.
-  if (recovery && !options.background) {
-    if (rows.some(row => recovery.ids.has(identity(row)))) {
-      await recovery.done;
-      options.signal?.throwIfAborted();
-    } else recovery.controller.abort();
-  }
   const now = Date.now();
   if (now < limitedUntil) return { status: "limited" };
   limitedUntil = 0;
@@ -120,16 +100,7 @@ export async function fetchVisibleCuts(rows, options, read = fetchMapCuts) {
     pending.set(key, b);
   }
   if (!pending.size) return {};
-  activeReads++;
   const targets = [...pending.values()];
-  let release;
-  if (options.background) {
-    recovery = {
-      controller: options.background,
-      ids: new Set(targets.map(identity)),
-      done: new Promise(resolve => { release = resolve; }),
-    };
-  }
   globalThis.cmcompCount?.("cutRequested", targets.length);
   if (cutRetry) globalThis.cmcompCount?.("cutRetry", targets.length);
   try {
@@ -160,19 +131,11 @@ export async function fetchVisibleCuts(rows, options, read = fetchMapCuts) {
       options.isCurrent,
     );
     throw error;
-  } finally {
-    if (release) {
-      recovery = undefined;
-      release();
-    }
-    activeReads--;
   }
 }
 
 const collection = (scope) =>
-  scope?.current || document.querySelector(
-    scope === 0 ? "#map-list .rows" : ".directory, .gallery .rows",
-  );
+  scope?.current || document.querySelector(".directory, .gallery .rows");
 
 // A successful block can update booths before the other blocks arrive.
 // Reconcile the mounted cards without cancelling the active request.
@@ -182,7 +145,6 @@ export function useVisibleCuts(
   reload,
   scope,
   recentLookup = false,
-  renderedRows,
 ) {
   const latest = useRef(reload);
   latest.current = reload;
@@ -201,7 +163,7 @@ export function useVisibleCuts(
           })
         : undefined;
     } else session.current?.update(booths);
-  }, [enabled, booths, scope, recentLookup, renderedRows]);
+  }, [enabled, booths, scope, recentLookup]);
   useEffect(
     () => () => {
       session.current?.();
@@ -241,7 +203,7 @@ export function observeVisibleCuts(booths, reload, scope, read = fetchMapCuts) {
         : active?.ids.has(row.id)
           ? "loading"
           : attempt?.failures > retryDelays.length
-            ? attempt.reason || "unavailable"
+            ? "unavailable"
             : attempt?.failures
               ? "retry"
               : "pending";
@@ -316,9 +278,6 @@ export function observeVisibleCuts(booths, reload, scope, read = fetchMapCuts) {
     }
     dirty = false;
     const ctrl = new AbortController();
-    // A dense grid may contain several screens inside the observer margin.
-    // Publish the visible desks before waiting on speculative tile seams.
-    const splitPrefetch = urgent || ordered.length > 48;
     // Do not turn an entire screen into slow per-block repairs just
     // because a single desk is due for another attempt.
     for (const { row, retry, visible } of ordered.sort(
@@ -327,7 +286,7 @@ export function observeVisibleCuts(booths, reload, scope, read = fetchMapCuts) {
       const days = retry ? retries : firstReads;
       // Keep ordinary cross-block tile reads batched. After preemption
       // avoid immediately reattaching the stale work to the urgent read.
-      const key = splitPrefetch && !visible ? "prefetch:" + row.day : row.day;
+      const key = urgent && !visible ? "prefetch:" + row.day : row.day;
       if (!days.has(key)) days.set(key, { rows: [], retry, visible });
       days.get(key).rows.push(row);
     }
@@ -375,7 +334,7 @@ export function observeVisibleCuts(booths, reload, scope, read = fetchMapCuts) {
         const waiting = batches.flatMap(({ rows }) =>
           rows.map((row) => [cutKey(row), row]),
         );
-        noteResult(waiting, failure, true, isCurrent);
+        noteResult(waiting, { status: "paused" }, true, isCurrent);
       }
       active = null;
       if (dirty) schedule();
@@ -488,7 +447,6 @@ export function observeVisibleCuts(booths, reload, scope, read = fetchMapCuts) {
     clearTimeout(retryTimer);
     timer = retryTimer = null;
   }
-  document.addEventListener("cmcomp-catalog-resumed", schedule);
   document.addEventListener("visibilitychange", visibilityChanged);
   document.addEventListener("scroll", scroll, { passive: true });
   globalThis.addEventListener?.("resize", watchRange);
@@ -503,7 +461,6 @@ export function observeVisibleCuts(booths, reload, scope, read = fetchMapCuts) {
     observed.clear();
     clearTimeout(timer);
     clearTimeout(retryTimer);
-    document.removeEventListener("cmcomp-catalog-resumed", schedule);
     document.removeEventListener("visibilitychange", visibilityChanged);
     document.removeEventListener("scroll", scroll);
     globalThis.removeEventListener?.("resize", watchRange);

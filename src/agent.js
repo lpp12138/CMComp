@@ -1,4 +1,3 @@
-import { catalogResult } from "./cutState.js";
 import { circleRequest } from "./circleTimeout.js";
 import { listItems, rosterLookup } from "./mcpItems.js";
 import { catalogScreen } from "./mcpCatalog.js";
@@ -78,12 +77,7 @@ export function saveSettings(value) {
   sessionStorage["cmcomp.agent"] = JSON.stringify(tab);
 }
 export async function agentRequest(route, body, signal) {
-  if (route === "webcatalog") {
-    const result = await circleRequest(sendRequest, body, signal);
-    if (!signal?.aborted && body.action !== "companies")
-      catalogResult(result?.status);
-    return result;
-  }
+  if (route === "webcatalog") return circleRequest(sendRequest, body, signal);
   return sendRequest(route, body, signal);
 }
 async function sendRequest(route, body, signal) {

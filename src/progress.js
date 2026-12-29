@@ -8,10 +8,12 @@ export const progressLabels = {
 // Map badges follow item counts without overwriting a booth's manual status.
 export function mapProgress(b) {
   const status = b.progress || "pending";
-  if (b.hasItems && b.remaining != null) {
-    if (b.remaining === 0) return "bought";
-    if (status === "bought") return "pending";
-  }
+  if (
+    b.hasItems &&
+    b.remaining != null &&
+    (status === "pending" || status === "bought")
+  )
+    return b.remaining > 0 ? "pending" : "bought";
   return status;
 }
 

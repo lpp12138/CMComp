@@ -366,7 +366,7 @@ test("typing in the venue search leaves the canvas intact while panning and lang
   });
 
   await t.test(
-    "split desks show imported progress and retain long scrolling shopping lists",
+    "split desks show imported progress and warn about crowded shopping labels",
     async () => {
       await page.evaluate(({ x, y, floor }) => {
         localStorage["cmcomp.atlas.v3.C109.1.team.crowded"] = JSON.stringify({
@@ -401,9 +401,9 @@ test("typing in the venue search leaves the canvas intact while panning and lang
           })),
         });
       }, desks.get("A01"));
-      const list = page.locator(".atlas-purchase .live-rows[data-scroll]");
-      await list.waitFor();
-      assert.equal(await list.locator(".live-row").count(), 60);
+      const warning = page.locator('.atlas-captions [role="status"]');
+      await warning.waitFor();
+      assert.match(await warning.innerText(), /^1 .*标注/);
       assert.equal(
         await page.locator('[data-side="a"] [data-progress="queued"]').count(),
         1,
@@ -434,7 +434,7 @@ test("typing in the venue search leaves the canvas intact while panning and lang
           ],
         });
       });
-      await list.waitFor({ state: "detached" });
+      await warning.waitFor({ state: "detached" });
       assert.equal(
         await page.locator('[data-side="a"] [data-progress="bought"]').count(),
         1,

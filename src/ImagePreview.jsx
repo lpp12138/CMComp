@@ -2,16 +2,6 @@ import React, { createContext, useContext, useState, useCallback } from "react";
 import { MenuZoom } from "./MenuZoom.jsx";
 
 const Preview = createContext(null);
-const UpdateCut = createContext(null);
-
-// If a user zoomed the cached cut, follow the same booth's replacement.
-export function usePreviewCut(booth) {
-  const update = useContext(UpdateCut);
-  React.useEffect(() => {
-    if (booth?.id && booth.thumbnailUrl)
-      update?.(booth.id, [booth.thumbnailUrl, booth.secondThumbnailUrl].filter(Boolean));
-  }, [booth?.id, booth?.thumbnailUrl, booth?.secondThumbnailUrl, update]);
-}
 export const usePreview = () => useContext(Preview);
 
 // Keep the lightbox outside the underlying form and scrollable card list.
@@ -28,23 +18,11 @@ export function ImagePreview({ children }) {
       hall: booth.hall,
       space: booth.space,
     }));
-    setView({ stories, index, label, boothId: booth.id });
-  }, []);
-  const update = useCallback((id, urls) => {
-    setView(current => {
-      if (current?.boothId !== id || current.label !== "社团头图") return current;
-      if (current.stories.length === urls.length &&
-          current.stories.every((story, i) => story.imageUrl === urls[i])) return current;
-      return {
-        ...current,
-        index: Math.min(current.index, urls.length - 1),
-        stories: urls.map((imageUrl, i) => ({ ...current.stories[0], id: i, imageUrl })),
-      };
-    });
+    setView({ stories, index, label });
   }, []);
   return (
     <Preview.Provider value={open}>
-      <UpdateCut.Provider value={update}>{children}</UpdateCut.Provider>
+      {children}
       {view && (
         <MenuZoom
           {...view}

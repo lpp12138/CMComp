@@ -11,7 +11,7 @@ import { boothHall, hallForSave } from "./boothHall.js";
 import { BoothSearchInput } from "./BoothSearchInput.jsx";
 import { bindAndroidBack } from "./androidBack.js";
 import { LinkPreview } from "./LinkPreview.jsx";
-import { ImagePreview, usePreview, usePreviewCut } from "./ImagePreview.jsx";
+import { ImagePreview, usePreview } from "./ImagePreview.jsx";
 import { imageUpgradeBlocked, subscribeImageUpgrade } from "./offline.js";
 import { cacheMenuImage, useMenuImage } from "./menuCache.js";
 import { hasSeenMenu, loadMenuSeen } from "./menuSeen.js";
@@ -21,7 +21,6 @@ import { supportsWebSearch } from "../agent/webSearch.js";
 import { Art } from "./Art.jsx";
 import { MapListRows } from "./MapListRows.jsx";
 import { MenuGridRows } from "./MenuGridRows.jsx";
-import { useFavoriteCuts } from "./useFavoriteCuts.js";
 import { useVisibleCuts } from "./useVisibleCuts.js";
 import { indexCuts, attachCuts, mapNeighbors } from "./mapCuts";
 import { inLibrary } from "./library";
@@ -34,14 +33,14 @@ import {
 } from "./circlePreferences.js";
 import { TeamDirectory } from "./TeamDirectory.jsx";
 import { Totals, InlineNote, BoothOrder } from "./Shopping.jsx";
-import { mapPurchaseRows, overlayOrders, personalOrder } from "./mapOrders.js";
+import { overlayOrders, personalOrder } from "./mapOrders.js";
 import { purchaseRows } from "./purchaseExport.js";
-import { orderProgress, purchaseAction, purchasedQuantity } from "./shopping.js";
+import { purchaseAction, purchasedQuantity } from "./shopping.js";
 import { useOrderView } from "./useOrderView.js";
 import { CircleRefresh } from "./Buyer.jsx";
 import { SocialLinks } from "./MenuReader.jsx";
 import { DirectoryNeighbors } from "./DirectoryNeighbors.jsx";
-import { personalProfiles, resolveBoothProfile, withPersonalLinks } from "./teamSocial.js";
+import { personalProfiles, resolveTeamProfile, withPersonalLinks } from "./teamSocial.js";
 import { SocialLookupSettings, useSocialLookup } from "./SocialLookupSettings.jsx";
 import { crossSocial, timedSocialRequest } from "./crossSocial.js";
 import { useFavoriteSync } from "./useFavoriteSync.js";
@@ -106,7 +105,7 @@ import {
   CircleAlert,
   Info,
 } from "lucide-react";
-import { mapBoothFields, officialId } from "./boothFields.js";
+import { mapBoothFields } from "./boothFields.js";
 import { importCatalog, personalApi } from "./personal";
 import BatchItems from "./BatchItems";
 import { useGallerySelection } from "./GallerySelection.jsx";
@@ -169,9 +168,6 @@ import {
 import { useFeed } from "./WebCatalog.jsx";
 import { CirclePanel } from "./Buyer";
 import { swatches, readFavorites, shareFields } from "./circle";
-import { logDetail, startDetailLog } from "./detailLog.js";
-
-startDetailLog();
 const loadingTeam = {
   id: "loading",
   event: activeEvent(),
@@ -694,38 +690,7 @@ function App() {
       {tr(linkStatus)}
     </span>
   );
-  const mode = isLocal ? "personal" : "team";
-  useEffect(() => {
-    logDetail("page.change", { page, day, mode });
-  }, [page, day, mode]);
-
-  async function api(path, method = "GET", data) {
-    const started = performance.now();
-    const [name, id] = path.split("/");
-    const resource = ["team", "items", "booths"].includes(name) ? name : "other";
-    const context = { page, day, mode, method, resource, ref: data?.boothId || id };
-    try {
-      const result = await sharingList.api(path, method, data);
-      logDetail(method === "GET" ? "workspace.load" : "workspace.write", {
-        ...context, success: true, durationMs: Math.round(performance.now() - started),
-        count: result?.items?.length ?? data?.rows?.length,
-      });
-      if (resource === "items" && method !== "GET")
-        logDetail("purchase.save", {
-          ...context, purchased: data?.purchased, quantity: data?.quantity,
-          count: data?.rows?.length, success: true,
-        });
-      if (resource === "booths" && data?.progress)
-        logDetail("purchase.progress", { ...context, status: data.progress, success: true });
-      return result;
-    } catch (error) {
-      logDetail("workspace.error", {
-        ...context, code: error?.status, success: false,
-        durationMs: Math.round(performance.now() - started),
-      });
-      throw error;
-    }
-  }
+  const api = sharingList.api;
   const canBuy = !viewGit || !git?.client.offline;
   const [cutRevision, refreshCuts] = useState(0);
   const viewport = React.useCallback(
@@ -975,6 +940,19 @@ function App() {
     showSavedCuts,
     options,
     () => criteriaChange({}),
+  );
+  // A placement search uses the same native work view as a cut repair.
+  // Never let background artwork supersede an explicit lookup.
+  const placementSearch = page === 3 && !!feed.placement;
+  useVisibleCuts(
+    !modal &&
+      ((page === 1 && canBrowse && !reading) ||
+        (page === 3 && onlineDirectory &&
+          !(placementSearch && (feed.busy || feed.waiting)))),
+    t.booths,
+    showSavedCuts,
+    page,
+    placementSearch,
   );
   // Only the local list applies personal filters and sorting.
   const directoryFilter = onlineDirectory ? emptyDirectoryFilter : criteria;
@@ -1274,7 +1252,7 @@ function App() {
           ),
     [page, t, companies, entries, isLocal, sharingList.sharedBooths],
   );
-  const mapLayers = useMapLayers(undefined, !isLocal);
+  const mapLayers = useMapLayers();
   const todo = page === 0 && !!mapLayers.value.layers.todo;
   const [mapFiltersOpen, setMapFiltersOpen] = useState(true);
   const [menuFiltersOpen, setMenuFiltersOpen] = useState(true);
@@ -1303,10 +1281,15 @@ function App() {
     },
     [page, todays, extra, aliasesByBooth, mapEntries, isLocal, sharingList.sharedBooths, seen, personalMap, profileFor],
   );
-  const purchases = React.useMemo(
-    () => mapPurchaseRows(mapCatalog, mapEntries, isLocal ? null : t.members, tr("个人版")),
-    [mapCatalog, mapEntries, isLocal, t.members, language],
-  );
+  const purchases = React.useMemo(() => {
+    if (page !== 0) return [];
+    if (mapEntries === entries) return purchaseRows(t, day);
+    return purchaseRows({
+      booths: mapCatalog,
+      members: t.members,
+      items: Array.from(mapEntries.values()).flat(),
+    }, day);
+  }, [page, mapEntries, entries, mapCatalog, t, day]);
   const hallCounts = React.useMemo(() => {
     if (page === 3) return [];
     const counts = new Map();
@@ -1378,42 +1361,6 @@ function App() {
     color,
     stars,
   ]);
-  const sidebarCuts = React.useMemo(() => {
-    if (page !== 0 || !personalMap) return mapCatalog;
-    // A team row can carry just a public link or a personal placement.
-    // Resolve it for the reader without changing the shared record.
-    return mapCatalog.map((row) => {
-      if (row.webId || row.corporate) return row;
-      const webId = officialId(row) || profileFor?.(row)?.webId;
-      return webId ? mapBoothFields(row, (b) => ({ ...b, webId })) : row;
-    });
-  }, [page, personalMap, mapCatalog, profileFor]);
-  function publishCuts(saved) {
-    if (currentPersonal.current) return showSavedCuts(saved);
-    refreshCuts((n) => n + 1);
-  }
-  // A placement search uses the same native work view as a cut repair.
-  // Never let background artwork supersede an explicit lookup.
-  const placementSearch = page === 3 && !!feed.placement;
-  useVisibleCuts(
-    (!modal || modal === "摊位详情") &&
-      ((page === 0 && syncFavorites && !hideList) ||
-        (page === 1 && canBrowse && !reading) ||
-        (page === 3 && onlineDirectory &&
-          !(placementSearch && (feed.busy || feed.waiting)))),
-    page === 0 ? sidebarCuts : t.booths,
-    publishCuts,
-    page,
-    placementSearch,
-    list,
-  );
-  useFavoriteCuts(
-    syncFavorites && (page === 0 || (page === 1 && !reading)),
-    isLocal ? workspace : personalState,
-    day,
-    publishCuts,
-    !!modal || busy,
-  );
   const batch = useGallerySelection({
     scope:
       page === 1 && canShare
@@ -1442,13 +1389,6 @@ function App() {
   const [socialFailure, setSocialFailure] = useState(null);
   const [socialRefresh, setSocialRefresh] = useState(0);
   const lastRefresh = useRef(0);
-  const [cutFailure, setCutFailure] = useState(null);
-  const [cutRetry, retryDetailCut] = useState(0);
-  const detailDeskRead = useRef(null);
-  useEffect(() => {
-    detailDeskRead.current = null;
-    setCutFailure(null);
-  }, [modal, selected, t.id]);
   const readSocial = React.useCallback(async (booth, signal, force) => {
     const request = timedSocialRequest(agentRequest, socialLookup.seconds);
     const failed = (stage) => {
@@ -1463,13 +1403,10 @@ function App() {
       : refreshCuts((n) => n + 1);
     try {
       let target = { booth };
-      const repairing = isLocal && !booth.webId;
-      if (!isLocal || repairing) {
+      if (!isLocal) {
         start();
-        target = await resolveBoothProfile({
+        target = await resolveTeamProfile({
           booth, signal, request, refresh, profileFor: profiles.current,
-          bindLocal: repairing,
-          onDeskRead: () => { detailDeskRead.current = booth.id; },
         });
         if (!target) return failed();
       }
@@ -1480,10 +1417,10 @@ function App() {
         onUnavailable: failed,
         request,
         enrich: crossSocial,
-        onDirect: repairing ? undefined : refresh,
+        onDirect: refresh,
         onStart: start,
       });
-      if (changed || repairing) await refresh();
+      if (changed) await refresh();
     } catch (error) {
       failed(error?.name === "TimeoutError" ? "timeout" : undefined);
     } finally {
@@ -1496,7 +1433,7 @@ function App() {
       if (owner.aborted) return;
       const key = JSON.stringify([
         isLocal, t.id, booth.id, booth.webId, booth.day, booth.space,
-        booth.webId ? null : booth.name, booth.webId ? null : booth.circleUrl,
+        !isLocal && booth.name, !isLocal && booth.circleUrl,
       ]);
       let read = socialRead.current;
       if (read?.key !== key || read.controller.signal.aborted) {
@@ -1545,53 +1482,8 @@ function App() {
       extra.find((v) => v.id === selected),
     [t.booths, extra, selected],
   );
-  usePreviewCut(modal === "摊位详情" ? b : null);
-  // Keep Art mounted with its existing URL until the replacement has
-  // decoded and committed. Depend on identity, never on thumbnail URLs.
-  const detailProfile = isLocal ? b : b && profileFor?.(b);
-  const detailId = detailProfile?.webId;
-  const waitForIdentity = !detailId && socialLookup.auto && socialFailure?.id !== b?.id;
-  const refreshDetail = canInspect && modal === "摊位详情" && b && !b.corporate &&
-    !(isLocal && page === 3 && localOnly);
   useEffect(() => {
-    if (!refreshDetail || detailDeskRead.current === b.id) return;
-    const desk = resolveSpace(b.space, b.day);
-    if (!desk || desk.corporate) return;
-    // With automatic lookup enabled, the profile reader resolves the ID
-    // first. Sharing its work avoids racing two native placement searches.
-    if (waitForIdentity) return;
-    const controller = new AbortController();
-    const start = () => {
-      if (document.hidden) return;
-      document.removeEventListener("visibilitychange", start);
-      setCutFailure(null);
-      const failed = () => {
-        if (!controller.signal.aborted) setCutFailure(b.id);
-      };
-      upgradeMapCuts({
-        day: b.day,
-        upgrades: [{
-          code: desk.code, space: b.space, name: b.name,
-          webId: detailId && String(detailId),
-        }],
-        detail: { booth: b, isLocal },
-        signal: controller.signal,
-        onBatch: (saved) => {
-          if (!controller.signal.aborted) detailDeskRead.current = b.id;
-          if (currentPersonal.current) return showSavedCuts(saved);
-          refreshCuts((n) => n + 1);
-        },
-      }).then(ok => { if (!ok) failed(); }, failed);
-    };
-    if (document.hidden) document.addEventListener("visibilitychange", start);
-    else start();
-    return () => {
-      document.removeEventListener("visibilitychange", start);
-      controller.abort();
-    };
-  }, [refreshDetail, t.id, isLocal, b?.id, b?.space, b?.day, detailId, waitForIdentity, cutRetry]);
-  useEffect(() => {
-    if (!canInspect || modal !== "摊位详情" || !b || b.corporate) return;
+    if (!canInspect || modal !== "摊位详情" || !b || (isLocal && !b.webId) || b.corporate) return;
     const ctrl = new AbortController();
     const start = () => {
       if (document.hidden) return;
@@ -1607,7 +1499,7 @@ function App() {
       ctrl.abort();
     };
   }, [
-    canInspect, isLocal, modal, b?.webId ? null : b?.name, b?.webId ? null : b?.circleUrl,
+    canInspect, isLocal, modal, !isLocal && b?.name, !isLocal && b?.circleUrl,
     b?.id, b?.webId, b?.space, b?.day, b?.corporate, inspectSocial, socialRefresh, socialLookup.auto,
   ]);
   const groups = React.useMemo(
@@ -1623,7 +1515,6 @@ function App() {
                   {
                     booth,
                     rows,
-                    phase: orderProgress(booth, rows),
                     total: rows.reduce((n, i) => n + i.quantity * i.price, 0),
                   },
                 ]
@@ -1642,14 +1533,13 @@ function App() {
     orderQuery,
     remainingOnly,
   );
-  const paid = groups.filter((g) => g.phase === "bought");
+  const paid = groups.filter((g) => g.booth.progress === "bought");
   const totalPrice = (rows) => yen(rows.reduce((n, g) => n + g.total, 0));
-  function progressControl(booth, phase = orderProgress(booth, entries.get(booth.id))) {
+  function progressControl(booth) {
     return (
       <Progress
         key={booth.id}
         b={booth}
-        orderPhase={phase}
         busy={busy}
         onChange={
           !sharingList.canProgress
@@ -2203,8 +2093,6 @@ function App() {
           if (savePrivate) {
             if (!privateTarget || !personalMap) throw Error("请选择摊位");
             await personalApi("items/batch", "POST", { boothId: privateTarget, rows }, activeEvent());
-            logDetail("purchase.save", { page, day, mode: "personal", method: "POST",
-              ref: privateTarget, count: rows.length, success: true });
             refreshCuts((n) => n + 1);
             notify("已保存到购买清单");
             open(fromList.current ? "" : "摊位详情");
@@ -2310,8 +2198,6 @@ function App() {
   }
   async function writePrivateOrder(order, method, patch) {
     await personalApi("items/" + order.item.id, method, patch, "C109");
-    logDetail("purchase.save", { page, day, mode: "personal", method,
-      ref: order.item.id, purchased: patch?.purchased, quantity: patch?.quantity, success: true });
     refreshCuts((n) => n + 1);
   }
   function purchase(row, v, teamCard = false) {
@@ -2356,11 +2242,6 @@ function App() {
                 const patch = { purchased: action.purchased };
                 if (origin) await writePrivateOrder(origin, "PATCH", patch);
                 else await writeWorkspace("items/" + i.id, "PATCH", patch);
-                logDetail("purchase.toggle", {
-                  ref: i.id, day, page, mode: origin ? "personal" : mode,
-                  purchased: purchasedQuantity({ ...i, ...patch }, source),
-                  quantity: i.quantity, success: true,
-                });
                 if (action.previous) purchaseHistory.set(row.id, action.previous);
                 else purchaseHistory.delete(row.id);
                 if (!origin && !viewGit) await load();
@@ -3363,7 +3244,7 @@ function App() {
                             }
                             data-settings-id={v.id}
                             data-settings-index={page === 0 ? i : undefined}
-                            data-cut-id={v.id}
+                            data-cut-id={page === 1 ? v.id : undefined}
                             key={v.id}
                           >
                             <button
@@ -3553,7 +3434,7 @@ function App() {
                       {tr(label)}{" "}
                       {
                         groups.filter(
-                          (g) => g.phase === state,
+                          (g) => (g.booth.progress || "pending") === state,
                         ).length
                       }
                     </span>
@@ -3599,7 +3480,7 @@ function App() {
                   </div>
                 )}
                 {shownOrders.map(
-                  ({ booth, phase, rows, units, missing, outstanding }) => (
+                  ({ booth, rows, units, missing, outstanding }) => (
                     <section
                       className="purchase-group"
                       key={booth.id}
@@ -3648,7 +3529,7 @@ function App() {
                             <LocateFixed />
                           </button>
                         )}
-                        {progressControl(booth, phase)}
+                        {progressControl(booth)}
                       </div>
                       {teamButton(booth)}
                       {rows.map((i) => purchase(i, booth))}
@@ -4206,17 +4087,12 @@ function App() {
                     </button>
                   )}
                 </div>
-                {refreshDetail && cutFailure === b.id && (
-                  <button type="button" className="flat" onClick={() => retryDetailCut(n => n + 1)}>
-                    {tr("社团头图")} · {tr("加载失败")} · {tr("重试")}
-                  </button>
-                )}
                 <SocialLinks b={socialCard(b)} includeMenu includeCircle>
-                  {c109(t.event) && !b.corporate && (
+                  {canInspect && (b.webId || !isLocal) && !b.corporate && (
                     <button
                       type="button"
                       className="mr-refresh-links"
-                      disabled={!canInspect || !resolveSpace(b.space, b.day) || (updating?.id === b.id && !updating.signal.aborted)}
+                      disabled={updating?.id === b.id && !updating.signal.aborted}
                       onClick={() => setSocialRefresh((n) => n + 1)}
                     >
                       <RefreshCw />
@@ -4224,11 +4100,6 @@ function App() {
                     </button>
                   )}
                 </SocialLinks>
-                {c109(t.event) && !b.corporate && (!canInspect || !resolveSpace(b.space, b.day)) && (
-                  <small role="status">{tr(!canInspect
-                    ? "需要联网并连接 Circle.ms 目录。"
-                    : "请先核对参展日期和摊位号。")}</small>
-                )}
                 {canInspect && socialFailure?.id === b.id && (
                   <small role="status">
                     {socialFailure.stage === "timeout"

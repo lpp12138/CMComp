@@ -52,17 +52,3 @@
 body:has(.map-shell.expanded) .toast {
   z-index: 31;
 }
-.atlas .map-checklist button {
-  min-height: 44px;
-}
-.atlas .map-checklist .map-order {
-  display: grid;
-  justify-content: stretch;
-  gap: 5px;
-  text-align: left;
-  overflow-wrap: anywhere;
-}
-.atlas .map-checklist input {
-  width: 100%;
-  font-size: 16px;
-}

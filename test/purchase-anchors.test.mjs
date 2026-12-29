@@ -1,35 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { purchaseAnchors } from "../src/purchaseAnchors.js";
-import { mapPurchaseRows, personalOrder } from "../src/mapOrders.js";
-
-test("live team labels separate submitters and private orders without attributing them to the buyer", () => {
-  const booth = { id: "a", space: "ケ54a", x: 0, y: 0, progressBy: "Buyer" };
-  const members = [{ id: "self", name: "Ann" }, { id: "b", name: "Ben" }];
-  const item = { boothId: "a", name: "本", bundle: "特典", requesterId: "self", quantity: 1 };
-  const entries = new Map([["a", [
-    item,
-    { ...item, requesterId: "b", quantity: 2 },
-    { ...item, quantity: 3 },
-    { ...item, [personalOrder]: { item, booth } },
-  ]]]);
-  const lines = (rows) => purchaseAnchors({
-    camera: { x: 0, y: 0, k: 1 },
-    size: { w: 320, h: 600 },
-    paper: { ratio: 1, booths: [booth] },
-    layers: {},
-    rows,
-  })[0].lines;
-  assert.deepEqual(lines(mapPurchaseRows([booth], entries, members, "个人版")), [
-    "Ann · 本 · 特典 ×4", "Ben · 本 · 特典 ×2", "个人版 · 本 · 特典 ×1",
-  ]);
-  const namesakes = members.map((m) => ({ ...m, name: "Tom" }));
-  assert.deepEqual(lines(mapPurchaseRows([booth], entries, namesakes, "个人版")), [
-    "Tom · 本 · 特典 ×4", "Tom · 本 · 特典 ×2", "个人版 · 本 · 特典 ×1",
-  ]);
-  assert.deepEqual(lines(mapPurchaseRows([booth], entries, null)), ["本 · 特典 ×7"]);
-  assert.deepEqual(lines([{ ...item, requester: "Ann" }, { ...item, requester: "Ben" }]), ["本 · 特典 ×2"]);
-});
 
 test("desk labels separate sides, combine identical requests and exclude filtered booths", () => {
   const data = {

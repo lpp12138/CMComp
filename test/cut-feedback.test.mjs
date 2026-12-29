@@ -81,9 +81,6 @@ test("grid and detail cuts show bounded progress and recover after a failed URL"
     loading: "加载中",
     retry: "稍后重试",
     limited: "已限流",
-    login: "需登录 Circle.ms",
-    paused: "读图已暂停",
-    wrongEvent: "届次不符",
     unavailable: "加载失败",
   })) {
     await page.evaluate((state) => statusForBoth(state), state);

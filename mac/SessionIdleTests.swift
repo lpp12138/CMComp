@@ -53,22 +53,6 @@ struct SessionIdleTests {
         precondition(refs["list"]!() == nil && !session.releaseDirectory())
         // about:blank has no external traffic. Cancel before navigation
         // completes, exactly as a user would when leaving the directory.
-        let repairs = session.reader(for: "work")
-        let detail = session.reader(for: "detail")
-        precondition(detail !== repairs)
-        var stopped = Set<String>()
-        for (key, page) in [("work", repairs), ("detail", detail)] {
-            page.run(id: key, url: URL(string: "about:blank"), script: "",
-                     input: ["action": "mapCuts"], show: false) { _, error in
-                precondition(error != nil)
-                stopped.insert(key)
-            }
-        }
-        precondition(stopped.isEmpty)
-        detail.cancel()
-        precondition(stopped == ["detail"] && repairs.id == "work")
-        repairs.cancel()
-        precondition(stopped == ["detail", "work"])
         let deferred = Session()
         let busy = deferred.reader(for: "list")
         var cancelled = false

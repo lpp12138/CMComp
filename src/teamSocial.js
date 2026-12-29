@@ -1,5 +1,4 @@
 import { officialId } from "./boothFields.js";
-import { fullCut } from "./mapCuts.js";
 import { resolveSpace } from "./layout.js";
 import { socialLinks } from "./social.js";
 import { personalApi } from "./personal.js";
@@ -48,13 +47,11 @@ export function withPersonalLinks(booth, profile) {
   };
 }
 
-export async function resolveBoothProfile({
+export async function resolveTeamProfile({
   booth,
   signal,
   refresh,
   profileFor,
-  bindLocal = false,
-  onDeskRead,
   api = personalApi,
   request = agentRequest,
 }) {
@@ -63,7 +60,7 @@ export async function resolveBoothProfile({
   if (!desk || desk.corporate || booth.corporate) return;
   const find = async () =>
     personalProfiles((await api("team", "GET", {}, "C109")).booths)(booth);
-  const local = !bindLocal && (profileFor ? profileFor(booth) : await find());
+  const local = profileFor ? profileFor(booth) : await find();
   signal.throwIfAborted();
   if (local) return { booth: local };
   const profileId = officialId(booth);
@@ -74,29 +71,22 @@ export async function resolveBoothProfile({
       day: booth.day,
       block: desk.code.slice(0, -2),
       spaces: [desk.code],
-      ...(profileId ? { profileId } : { lookup: true, detailCut: true }),
+      ...(profileId ? { profileId } : { lookup: true }),
     },
     signal,
   );
   signal.throwIfAborted();
   if (result.status !== "ready") return;
   const row = personalProfiles(result.rows || [])(booth);
-  if (!row?.name || !/^\d+$/.test(row.webId)) return;
+  if (!row?.name) return;
   // Seed only the verified catalog identity, never team fields or favorites.
   const { name, webId, day, space } = row;
-  const includeCuts =
-    !row.mapPreview &&
-    row.images?.length === (space.endsWith("ab") ? 2 : 1) &&
-    (await Promise.all(row.images.map(fullCut))).every(Boolean);
-  signal.throwIfAborted();
-  const committed = await api(
+  await api(
     "webcatalog",
     "POST",
     {
-      ...(bindLocal && { bindId: booth.id }),
       rows: [
         {
-          ...(includeCuts && { images: row.images }),
           name,
           webId,
           day,
@@ -107,15 +97,9 @@ export async function resolveBoothProfile({
     },
     "C109",
   );
-  if (includeCuts && committed?.matched && !signal.aborted) onDeskRead?.();
-  // Updating the open local sheet here would cancel its own profile read.
-  if (!bindLocal) await refresh();
+  await refresh();
   signal.throwIfAborted();
   const saved = await find();
-  if (
-    saved &&
-    (!bindLocal || saved.id === booth.id) &&
-    String(saved.webId) === String(webId)
-  )
+  if (saved && String(saved.webId) === String(webId))
     return { booth: saved, profile: profileId ? result : undefined };
 }

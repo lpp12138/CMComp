@@ -146,12 +146,12 @@ internal sealed class MainWindow : Form
         try
         {
             var request = JsonSerializer.Deserialize<Call>(e.WebMessageAsJson);
-            if (request == null || request.slot is not ("list" or "work" or "detail" or "companies" or "chat")) return;
+            if (request == null || request.slot is not ("list" or "work" or "companies" or "chat")) return;
             id = request.id;
             // Leave the WebView2 callback before creating a new controller.
             await Task.Yield();
             if (IsDisposed) return;
-            if ((request.slot is "list" or "work" or "detail") && request.input.TryGetProperty("action", out var action)
+            if ((request.slot is "list" or "work") && request.input.TryGetProperty("action", out var action)
                 && action.GetString() == "cancel")
             {
                 if (readers.TryGetValue(request.slot, out var current)) current.Cancel(request.id);

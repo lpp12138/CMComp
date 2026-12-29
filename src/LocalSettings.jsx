@@ -9,7 +9,6 @@ import {
   expansionTimes,
   expansionTimeout,
 } from "../agent/expansion.js";
-import { DetailLogSettings } from "./DetailLogSettings.jsx";
 import { SearchHistorySettings } from "./SearchHistorySettings.jsx";
 import { WebSearchSettings } from "./WebSearchSettings.jsx";
 import { ModelPicker } from "./ModelPicker.jsx";
@@ -18,7 +17,6 @@ import { desktop, mobile, modelProxy } from "./runtime.js";
 import { XConnection } from "./XConnection.jsx";
 import React, { useState, useEffect, useRef } from "react";
 import {
-  ScrollText,
   ShieldCheck,
   Brain,
   Database,
@@ -57,7 +55,6 @@ const sections = [
   ["display", "界面", Palette],
   ["catalog", "浏览偏好", LayoutGrid],
   ["trip", "地图与预算", MapPin],
-  ["logs", "详细日志", ScrollText],
   ["updates", "更新", RefreshCw],
 ];
 
@@ -927,14 +924,6 @@ export function LocalSettings({
             hidden={section !== "trip"}
           >
             {section === "trip" && tripSettings}
-          </div>
-          <div
-            role="tabpanel"
-            id="panel-logs"
-            aria-labelledby="tab-logs"
-            hidden={section !== "logs"}
-          >
-            {section === "logs" && <DetailLogSettings />}
           </div>
           <div
             role="tabpanel"

@@ -1,5 +1,4 @@
-import { isPrintMark, showMapProgress } from "./printMarks.js";
-import { mapProgress } from "./progress.js";
+import { isPrintMark } from "./printMarks.js";
 import { paintGenreAreas } from "./genreAreas.js";
 import { deskSlots } from "./deskSlots.js";
 // World positions use approximate metres. Always draw to the viewport rather
@@ -221,43 +220,6 @@ const fills = {
   9: "#e8d2f6",
 };
 
-// Use the complete plan so the ends stay fixed when panning or filtering
-// booths. Work in printed coordinates: toSite also handles East 7's rotation.
-const rowLabels = new WeakMap();
-function withRowEnds(plan) {
-  if (rowLabels.has(plan)) return rowLabels.get(plan);
-  const rows = new Map();
-  for (const { block, x, y } of plan.tables) {
-    if (!rows.has(block)) rows.set(block, { xs: [], ys: [] });
-    const { xs, ys } = rows.get(block);
-    xs.push(x);
-    ys.push(y);
-  }
-  const labels = [...plan.labels];
-  const { size } = plan;
-  for (const [block, { xs, ys }] of rows) {
-    // Double rows run horizontally in South. Skip irregular perimeter blocks.
-    const vertical = Math.max(...xs) - Math.min(...xs) <= size * 1.1;
-    if (!vertical && Math.max(...ys) - Math.min(...ys) > size * 1.1) continue;
-    const [across, along] = vertical ? [xs, ys] : [ys, xs];
-    const mid = (Math.min(...across) + Math.max(...across)) / 2;
-    // Leave space for the facing row's letter in East 7's shared aisle.
-    const gap = size * 1.2;
-    for (const end of [Math.min(...along) - gap, Math.max(...along) + gap]) {
-      const [x, y] = vertical ? [mid, end] : [end, mid];
-      // The printed N, O and P labels are already at one end.
-      if (
-        !plan.labels.some(
-          ([b, u, v]) => b === block && Math.hypot(u - x, v - y) < size,
-        )
-      )
-        labels.push([block, x, y]);
-    }
-  }
-  rowLabels.set(plan, labels);
-  return labels;
-}
-
 export function draw(
   canvas,
   {
@@ -266,7 +228,6 @@ export function draw(
     hall,
     pixelRatio,
     deferRoute,
-    livePhotoSize = 0,
     camera,
     size,
     layers,
@@ -450,9 +411,6 @@ export function draw(
         c.strokeRect(x, y, w, h);
       }
     }
-    // Below the DOM tile threshold, paint the ticks after the desks so a
-    // neighbouring desk cannot crop a small badge. Keep the number below it.
-    const ticks = [];
     for (const t of tables) {
       if (t.cell.corporate && !layers.companies) continue;
       const { x, y, w, h, cell, code } = t;
@@ -463,22 +421,7 @@ export function draw(
       const tint = active && markColor(active, layers);
       const highlight = selected ? "#e36e3c" : tint;
       const px = Math.min(w, h) * k;
-      const slots = px >= 14 && !cell.corporate && deskSlots(list);
-      const status =
-        layers.progress &&
-        !slots &&
-        list.length &&
-        list.filter(showMapProgress);
-      const bought =
-        status?.length && status.every((b) => mapProgress(b) === "bought");
-      const tick = bought && px < 24;
-      if (tick)
-        ticks.push([
-          x,
-          y - (px >= 10 ? h / 4 : 0),
-          Math.min(12, Math.max(8, px / 2)),
-        ]);
-      if (px < 3.5 && !highlight && !tick) {
+      if (px < 3.5 && !highlight) {
         if (layers.zones && (!layers.genre || cell.corporate) && px >= 0.35) {
           c.fillStyle = cell.corporate
             ? "#b08d61"
@@ -492,51 +435,8 @@ export function draw(
         }
         continue;
       }
-      // Don't paint an opaque full desk underneath a translucent half.
-      if (slots) {
-        for (let i = 0; i < 2; i++) {
-          const b = slots[i],
-            side = i ? "b" : "a";
-          const sx = x + ((i ? 1 : -1) * w) / 4;
-          const focused = selected && (!focus.side || focus.side === side);
-          const color = focused
-            ? "#e36e3c"
-            : b && isPrintMark(b) && markColor(b, layers);
-          const done = layers.progress && b && mapProgress(b) === "bought";
-          const small = done && px < 24;
-          if (small) ticks.push([sx, y - h / 4, px / 2]);
-          if (done) c.globalAlpha = focused ? 0.55 : 0.34;
-          c.fillStyle =
-            color ||
-            (layers.genre && "#ffffff80") ||
-            (layers.zones && colors[zone(cell, day)]) ||
-            "#edf1f8";
-          c.fillRect(sx - w / 4, y - h / 2, w / 2, h);
-          c.strokeStyle = "#8795a6";
-          c.lineWidth = 0.75 / k;
-          c.strokeRect(sx - w / 4, y - h / 2, w / 2, h);
-          if (
-            !(livePhotoSize && done && px >= 44) &&
-            (numbers || layers.ab) &&
-            (!layers.markedNumbers || (b && isPrintMark(b)))
-          )
-            label(
-              (numbers ? code.slice(-2) : "") + (layers.ab ? side : ""),
-              sx,
-              y + (small ? h / 4 : 0),
-              color && !done ? markInk(color) : "#273952",
-              null,
-              Math.min(12, px * 0.48),
-              w * k * 0.45,
-            );
-          if (done) c.globalAlpha = 1;
-        }
-        continue;
-      }
       const dw = highlight ? Math.max(4 / k, w) : w,
         dh = highlight ? Math.max(4 / k, h) : h;
-      // Apply alpha to the real table surface, border and number together.
-      if (bought) c.globalAlpha = selected ? 0.55 : 0.34;
       c.fillStyle =
         highlight ||
         (layers.genre && !cell.corporate && "#ffffff9c") ||
@@ -554,34 +454,57 @@ export function draw(
         c.strokeStyle = "#8795a6";
         c.strokeRect(x - w / 2, y - h / 2, w, h);
       }
-      if (px < 7) {
-        if (bought) c.globalAlpha = 1;
-        continue;
-      }
-      // A translucent photo must not reveal another copy of its text below.
-      if (livePhotoSize && bought && px >= livePhotoSize &&
-          (cell.corporate ? layers.companyMenus : layers.thumbnails) &&
-          list.some((b) => b.thumbnailUrl || b.imageUrl)) {
-        c.globalAlpha = 1;
+      if (px < 7) continue;
+      const slots = !cell.corporate && deskSlots(list);
+      if (slots && px >= 14) {
+        for (let i = 0; i < 2; i++) {
+          const b = slots[i],
+            side = i ? "b" : "a";
+          const sx = x + ((i ? 1 : -1) * w) / 4;
+          const color =
+            selected && (!focus.side || focus.side === side)
+              ? "#e36e3c"
+              : b && isPrintMark(b) && markColor(b, layers);
+          c.fillStyle =
+            color ||
+            (layers.genre && "#ffffff80") ||
+            (layers.zones && colors[zone(cell, day)]) ||
+            "#edf1f8";
+          c.fillRect(sx - w / 4, y - h / 2, w / 2, h);
+          c.strokeStyle = "#8795a6";
+          c.lineWidth = 0.75 / k;
+          c.strokeRect(sx - w / 4, y - h / 2, w / 2, h);
+          if (
+            (numbers || layers.ab) &&
+            (!layers.markedNumbers || (b && isPrintMark(b)))
+          )
+            label(
+              (numbers ? code.slice(-2) : "") + (layers.ab ? side : ""),
+              sx,
+              y,
+              color ? markInk(color) : "#273952",
+              null,
+              Math.min(12, px * 0.48),
+              w * k * 0.45,
+            );
+        }
         continue;
       }
       const name = cell.corporate
         ? layers.companyNames && (list[0]?.name || cell.name)
         : layers.names && list[0]?.name;
-      const ink = highlight && !bought ? markInk(highlight) : "#273952";
-      const underBadge = bought && px < 72;
-      const showName = name && px >= 38 && !underBadge;
-      if (numbers && (!tick || px >= 10))
+      const ink = highlight ? markInk(highlight) : "#273952";
+      if (numbers)
         label(
           cell.corporate ? code : String(cell.n).padStart(2, "0"),
           x,
-          y + (underBadge ? h / 4 : showName ? -7 / k : 0),
+          y - (name && px >= 38 ? 7 / k : 0),
           ink,
           null,
-          Math.min(15, px * (tick ? 0.45 : 0.63)),
+          Math.min(15, px * 0.63),
           w * k * 0.9,
         );
-      if (showName)
+      if (name && px >= 38)
         label(
           Array.from(name)
             .slice(0, Math.max(3, Math.floor((w * k) / 9)))
@@ -593,23 +516,6 @@ export function draw(
           11,
           w * k * 0.9,
         );
-      if (bought) c.globalAlpha = 1;
-    }
-    for (const [x, y, diameter] of ticks) {
-      const r = diameter / (2 * k);
-      c.beginPath();
-      c.arc(x, y, r, 0, 2 * Math.PI);
-      c.fillStyle = "#007256";
-      c.fill();
-      c.strokeStyle = "#fff";
-      c.lineWidth = 1 / k;
-      c.stroke();
-      c.beginPath();
-      c.moveTo(x - 0.48 * r, y);
-      c.lineTo(x - 0.12 * r, y + 0.34 * r);
-      c.lineTo(x + 0.5 * r, y - 0.36 * r);
-      c.lineWidth = 0.33 * r;
-      c.stroke();
     }
   }
   const hallFont = clip ? Math.max(13, Math.max(size.w, size.h) / 78) : null;
@@ -627,20 +533,16 @@ export function draw(
       );
     }
     if (detail && layers.zones && k >= 2.5 && !plan.corporate) {
-      const deskPixels = plan.size * ratio * k;
-      for (const [block, u, v] of deskPixels >= 8
-        ? withRowEnds(plan)
-        : plan.labels) {
+      for (const [block, u, v] of plan.labels) {
         if (!available({ block, n: 1 }, day)) continue;
         const p = toSite(group, u, v);
         label(
           block,
           p.x,
           p.y,
-          "#06423e",
+          "#126860",
           null,
-          Math.min(20, Math.max(9, deskPixels * 0.8)),
-          20,
+          Math.min(20, Math.max(9, plan.size * ratio * k * 0.8)),
         );
       }
     }

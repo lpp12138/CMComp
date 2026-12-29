@@ -3,8 +3,7 @@ import { personalApi } from "./personal.js";
 import { activeEvent } from "./events.js";
 import { readFavorites } from "./circle.js";
 import { resolveSpace } from "./layout.js";
-import { fullCut, hasCompleteCut } from "./mapCuts.js";
-import { officialId } from "./boothFields.js";
+import { hasCompleteCut } from "./mapCuts.js";
 import { socialLinks } from "./social.js";
 
 function spaceKey({ day, space, name }) {
@@ -401,7 +400,6 @@ export async function fetchMapCuts({
         ...(force ? { force: true } : {}),
         ...(retry && !visibleCuts ? { retry: true } : {}),
         ...(visibleCuts && !cutRetry ? { visibleCuts: true } : {}),
-        ...(visibleCuts && cutRetry ? { repairCuts: true } : {}),
         ...(query ? { query } : {}),
       },
       signal,
@@ -490,7 +488,7 @@ export async function fetchMapCuts({
         else if (pending) expected.set(code, pending);
       }
       if (tiles) {
-        // A cold reader falls back to the first printed block only.
+        // A cold/legacy reader falls back to the first printed block only.
         // Never refetch that block immediately. A partial tile result, however,
         // can have holes in any block, so repair just those missing desks.
         const preview = result.rows?.some((row) => row.mapPreview);
@@ -602,46 +600,25 @@ export function createCutQueue(read, setState) {
   return { update, stop };
 }
 
-function matchesDetailCut(booth, target, row) {
-  if (!/^\d+$/.test(row.webId)) return false;
-  const side = resolveSpace(booth.space, booth.day)?.side;
-  const incoming = resolveSpace(row.space, row.day)?.side;
-  if (side && side !== incoming) return false;
-  if (!side && booth.rawRow && incoming === "b") return false;
-  const id = target.webId || officialId(booth);
-  if (id) return String(row.webId) === id;
-  const normalize = (name) => name?.normalize("NFKC").replace(/\s/g, "");
-  return !!row.name && normalize(row.name) === normalize(booth.name);
-}
-
-// Avoid replacing blob URLs (and repainting the map) when the fresh
-// catalog artwork is byte-for-byte identical to the displayed pair.
-async function unchangedCut(booth, images, signal) {
-  const cached = [booth.thumbnailUrl, booth.secondThumbnailUrl].filter(Boolean);
-  if (cached.length !== images.length) return false;
+// Decode the new pair before releasing either preview. Older profiles can
+// contain 90×128 list icons in addition to the 56×80 map cuts.
+async function fullCut(src) {
+  if (!src?.startsWith("data:image/")) return false;
+  const img = new Image();
+  img.src = src;
   try {
-    for (const [i, url] of cached.entries()) {
-      if (url === images[i]) continue;
-      if (!url.startsWith("blob:")) return false;
-      const response = await fetch(url, { signal });
-      if (!response.ok) return false;
-      const bytes = new Uint8Array(await response.arrayBuffer());
-      const incoming = atob(images[i].split(",")[1]);
-      if (bytes.length !== incoming.length ||
-          bytes.some((byte, j) => byte !== incoming.charCodeAt(j))) return false;
-    }
-    return true;
+    await img.decode();
+    return img.naturalWidth > 90 && img.naturalHeight > 128;
   } catch {
     return false;
   }
 }
 
-// Request only the selected desks. A block list also contains unrelated
-// favorites and notes, so keep those fields out of artwork refreshes.
+// Only upgrade rendered preview images. A block list contains unrelated
+// favorites and notes, so this pass writes image blobs by WCID only.
 export async function upgradeMapCuts({
   day,
   upgrades,
-  detail,
   checkImage = fullCut,
   signal,
   onBatch,
@@ -661,22 +638,12 @@ export async function upgradeMapCuts({
     const spaces = [...new Set(targets.map((t) => t.code))];
     const response = await request(
       "webcatalog",
-      {
-        action: "mapCuts", day, block, spaces,
-        ...(detail && {
-          detailCut: true, force: true, visibleCuts: true,
-          cutId: targets[0].webId || officialId(detail.booth) || undefined,
-        }),
-      },
+      { action: "mapCuts", day, block, spaces },
       signal,
     );
     signal?.throwIfAborted();
     if (response.status !== "ready") return;
-    const selected = (response.rows || []).map(row =>
-      detail && response.freshCut?.webId === row.webId && row.webId
-        ? { ...row, images: response.freshCut.images }
-        : row,
-    ).filter(
+    const selected = (response.rows || []).filter(
       (row) =>
         row.webId &&
         row.day === day &&
@@ -685,20 +652,13 @@ export async function upgradeMapCuts({
         targets.some(
           (t) =>
             t.code === resolveSpace(row.space, day)?.code &&
-            (detail
-              ? matchesDetailCut(detail.booth, t, row)
-              : t.webId
-                ? String(row.webId) === t.webId
-                : t.name === row.name &&
-                  resolveSpace(t.space, day)?.side ===
-                    resolveSpace(row.space, day)?.side),
+            (t.webId
+              ? String(row.webId) === t.webId
+              : t.name === row.name &&
+                resolveSpace(t.space, day)?.side ===
+                  resolveSpace(row.space, day)?.side),
         ),
     );
-    if (detail) {
-      if (selected.length !== 1) return;
-      if (targets[0].webId && await unchangedCut(detail.booth, selected[0].images, signal)) return true;
-      signal?.throwIfAborted();
-    }
     const verified = await Promise.all(
       selected.map(async (row) =>
         (await Promise.all(row.images.map(checkImage))).every(Boolean),
@@ -707,25 +667,12 @@ export async function upgradeMapCuts({
     signal?.throwIfAborted();
     const rows = selected.filter((_, i) => verified[i]);
     if (!rows.length) continue;
-    if (detail && !targets[0].webId) {
-      // Resolve an unbound card even with social lookup off. Never import
-      // other members' fields or the catalog's favorite and memo state.
-      const { name, day, space, webId, images } = rows[0];
-      const saved = await api("webcatalog", "POST", {
-        ...(detail.isLocal && { bindId: detail.booth.id }),
-        rows: [{ name, day, space, webId, images }],
-        visibleCuts: true,
-      }, "C109");
-      if (saved.matched) await onBatch?.(saved);
-      return !!saved.matched;
-    }
     const result = await api(
       "cuts",
       "POST",
-      { format: "cmcomp-cuts-C109", rows, upgrade: true, ...(detail && { visibleCuts: true }) },
+      { format: "cmcomp-cuts-C109", rows, upgrade: true },
       "C109",
     );
     if (result.matched) await onBatch?.(result);
-    if (detail) return !!result.matched;
   }
 }

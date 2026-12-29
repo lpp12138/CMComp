@@ -659,7 +659,6 @@ test("detail links can load while the reusable viewport is busy", async () => {
           if (fn.name === "readCards") return { cards: [], total: 0 };
           assert.equal(fn.name, "catalogPanel");
           if (target.profileId) return { status: "ready", rows: [{ webId: target.profileId }] };
-          if (target.visibleCuts) return { status: "ready", targetIds: [] };
           entered.resolve();
           await release.promise;
           return { status: "ready", targetIds: [] };
@@ -676,11 +675,6 @@ test("detail links can load while the reusable viewport is busy", async () => {
     await new Promise(setImmediate);
     assert.equal(result?.rows[0].webId, "941");
     assert.equal(created[1], origin + "/circle/941");
-    let art;
-    const refresh = run({ ...base, visibleCuts: true, detailCut: true }).then(r => { art = r; });
-    await new Promise(setImmediate);
-    assert.equal(art?.status, "ready");
-    await refresh;
     assert.deepEqual([...tabs.keys()], [1]);
     assert.equal(tabs.get(1).url(), created[0]);
   } finally {
@@ -688,7 +682,7 @@ test("detail links can load while the reusable viewport is busy", async () => {
     await Promise.all([viewport, detail]);
   }
   await run(base);
-  assert.equal(created.length, 3);
+  assert.equal(created.length, 2);
   assert.equal(tabs.get(1).url(), created[0]);
 });
 

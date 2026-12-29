@@ -51,7 +51,7 @@ final class Session: NSObject, WKScriptMessageHandlerWithReply {
 
     static func target(slot: String, input: [String: Any], address: String?) -> URL? {
         switch slot {
-        case "list", "work", "detail", "companies", "chat":
+        case "list", "work", "companies", "chat":
             guard let address, let url = URL(string: address), url.scheme == "https",
                   url.host == "webcatalog.circle.ms", url.port == nil, url.user == nil, url.password == nil,
                   ["/circle/list", "/booth/list", "/user/favorites"].contains(url.path) ||
@@ -105,7 +105,7 @@ final class Session: NSObject, WKScriptMessageHandlerWithReply {
             return
         }
         guard let slot = body["slot"] as? String,
-              ["list", "work", "detail", "companies", "chat", "x", "profile", "post"].contains(slot),
+              ["list", "work", "companies", "chat", "x", "profile", "post"].contains(slot),
               let input = body["input"] as? [String: Any], let id = body["id"] as? String else {
             replyHandler(nil, "无效的网页请求"); return
         }
@@ -121,6 +121,8 @@ final class Session: NSObject, WKScriptMessageHandlerWithReply {
         if slot == "profile", input["timeline"] as? Bool == true {
             pages.removeValue(forKey: slot)?.cancel()
         }
+        let detail = slot == "work" && action == "mapCuts" &&
+            (input["target"] as? [String: Any])?["profileId"] is String
         if slot == "list" {
             if directoryNeedsResume &&
                 url == nil && input["directory"] as? Bool == true &&
@@ -136,7 +138,7 @@ final class Session: NSObject, WKScriptMessageHandlerWithReply {
             }
             listExpired = false
         }
-        let page = reader(for: slot)
+        let page = reader(for: detail ? "detail" : slot)
         let checkX = slot == "x" && action != "open" && action != "retry"
         page.run(id: id, url: checkX ? nil : url, script: script, input: input,
                  show: slot == "x" || body["show"] as? Bool == true, reply: replyHandler)
