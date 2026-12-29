@@ -681,7 +681,8 @@ test("visible desks in one block read the catalog cards directly and write full 
       return { status: "ready", rows: [target] };
     },
     api: async (_, method, data) => {
-      assert.deepEqual(Object.keys(data).sort(), ["rows", "visibleCuts"]);
+      assert.deepEqual(Object.keys(data).sort(), ["cutReadAt", "rows", "visibleCuts"]);
+      assert.ok(Number.isFinite(data.cutReadAt));
       assert.deepEqual(data.rows[0].images, target.images);
       return { matched: 1 };
     },

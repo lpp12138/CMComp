@@ -1495,6 +1495,8 @@ function App() {
         read?.controller.abort();
         const controller = new AbortController();
         read = { key, controller, task: readSocial(booth, controller.signal, force) };
+        if (force && isLocal && !booth.webId)
+          read.manualBinding = { id: booth.id, day: booth.day, code: resolveSpace(booth.space, booth.day)?.code };
         socialRead.current = read;
       }
       // Map preview and sheet are mutually exclusive. When React hands the
@@ -1543,7 +1545,12 @@ function App() {
     const start = () => {
       if (document.hidden) return;
       document.removeEventListener("visibilitychange", start);
-      const force = lastRefresh.current !== socialRefresh;
+      // Artwork may resolve an unbound desk while a manual link lookup
+      // is queued. Carry that tap through the change of identity exactly once.
+      const binding = socialRead.current?.manualBinding;
+      const resume = binding && isLocal && b.webId && binding.id === b.id &&
+        binding.day === b.day && binding.code === resolveSpace(b.space, b.day)?.code;
+      const force = lastRefresh.current !== socialRefresh || !!resume;
       lastRefresh.current = socialRefresh;
       if (force || socialLookup.auto) inspectSocial(b, ctrl.signal, force);
     };

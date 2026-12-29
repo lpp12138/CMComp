@@ -100,12 +100,12 @@ export function CirclePrecache({
         query: scope.query.trim(),
         signal: controller.signal,
         request: requestPage,
-        async onPage(rows) {
+        async onPage(rows, cutReadAt) {
           controller.signal.throwIfAborted();
           const result = await personalApi(
             "webcatalog",
             "POST",
-            { rows, directory: true, precacheCuts: true },
+            { rows, directory: true, precacheCuts: true, cutReadAt },
             "C109",
           );
           committed += rows.length - (result.skipped || 0);

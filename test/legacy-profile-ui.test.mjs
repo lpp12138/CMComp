@@ -4,7 +4,10 @@ import test from "node:test";
 import { createServer } from "vite";
 import { searchMapByTouch } from "./search-input.mjs";
 
-test("legacy favorite can refresh links and replace a stale thumbnail on mobile", async (t) => {
+test("legacy favorite can refresh links and replace a stale thumbnail on mobile", t => exercise(t, false));
+test("release-26 Mac loads both links and updated artwork through its existing work bridge", t => exercise(t, true));
+
+async function exercise(t, sharedWork) {
   const { chromium } = await import("playwright-core").catch(() => ({}));
   if (!chromium || !existsSync(chromium.executablePath()))
     return t.skip("Install Chromium first");
@@ -29,14 +32,24 @@ test("legacy favorite can refresh links and replace a stale thumbnail on mobile"
   await page.route("**/*", (route) =>
     route.request().url().startsWith(origin) ? route.continue() : route.abort(),
   );
-  await page.addInitScript(() => {
+  await page.addInitScript(sharedWork => {
+    if (sharedWork) {
+      window.cmcompDetailReader = true;
+      window.cmcompReleaseTag = "release-26";
+    }
     window.cmcompNativeLinks = true;
     localStorage.setItem("cmcomp.socialLookup", '{"auto":false}');
     window.webkit = {
       messageHandlers: {
         cmcompSession: {
           async postMessage({ input, slot }) {
+            if (sharedWork && input && !["list", "work", "companies", "chat", "x", "profile", "post"].includes(slot))
+              throw Error("无效的网页请求");
             const target = input?.target;
+            const artwork = sharedWork
+              ? slot === "work" && input.action === "mapCuts" && target.spaces.length === 1 &&
+                target.spaces[0] === "ケ54" && !target.visibleCuts && !target.lookup && !target.profileId
+              : slot === "artwork";
             if (target?.visibleCuts && target.day === 2 && target.spaces.includes("A01")) {
               const art = document.createElement("canvas");
               window.gapAt = performance.now();
@@ -46,9 +59,9 @@ test("legacy favorite can refresh links and replace a stale thumbnail on mobile"
                 images: [art.toDataURL()],
               }] };
             }
-            if ((target?.visibleCuts || slot === "artwork") && target.spaces.includes("ケ55")) {
+            if ((target?.visibleCuts || artwork) && target.spaces.includes("ケ55")) {
               const art = document.createElement("canvas");
-              const pass = slot === "artwork"
+              const pass = artwork
                 ? (window.cutReads = (window.cutReads || 0) + 1)
                 : 0;
               if (pass > 1) {
@@ -76,7 +89,7 @@ test("legacy favorite can refresh links and replace a stale thumbnail on mobile"
                 ],
               };
             }
-            if (slot !== "artwork" && !target?.lookup && !target?.profileId)
+            if (!artwork && !target?.lookup && !target?.profileId)
               return { status: "idle" };
             const row = {
               name: "Legacy",
@@ -84,7 +97,7 @@ test("legacy favorite can refresh links and replace a stale thumbnail on mobile"
               space: "ケ54a",
               webId: "34001",
             };
-            if (slot === "artwork") {
+            if (artwork) {
               await new Promise(resolve => { window.releaseOld = resolve; });
               const art = document.createElement("canvas");
               art.width = 180;
@@ -96,7 +109,7 @@ test("legacy favorite can refresh links and replace a stale thumbnail on mobile"
         },
       },
     };
-  });
+  }, sharedWork);
   await page.goto(origin + "?event=C109");
   await page.evaluate(async () => {
     const { personalApi } = await import("./src/personal.js");
@@ -133,9 +146,13 @@ test("legacy favorite can refresh links and replace a stale thumbnail on mobile"
   );
   await page.waitForFunction(() => !!window.releaseOld);
   await sheet.getByRole("button", { name: "刷新链接" }).tap();
+  // The old bridge uses work for both an unbound desk lookup and art.
+  if (sharedWork) await page.evaluate(() => window.releaseOld());
   await sheet.locator('.mr-links a[href="https://x.com/legacy"]').waitFor();
-  assert.equal(await page.locator(".detail img").evaluate(img => img.naturalWidth), 56);
-  await page.evaluate(() => window.releaseOld());
+  if (!sharedWork) {
+    assert.equal(await page.locator(".detail img").evaluate(img => img.naturalWidth), 56);
+    await page.evaluate(() => window.releaseOld());
+  }
   await page.waitForFunction(
     () => document.querySelector(".detail img")?.naturalWidth === 180,
   );
@@ -148,6 +165,7 @@ test("legacy favorite can refresh links and replace a stale thumbnail on mobile"
     ]);
   });
   assert.deepEqual(saved, [["34001", "ケ54a", true]]);
+  if (sharedWork) return;
   // A freshly synchronized favorite has a verified ID but no cut yet.
   await page.evaluate(async () => {
     const { personalApi } = await import("./src/personal.js");
@@ -234,4 +252,4 @@ test("legacy favorite can refresh links and replace a stale thumbnail on mobile"
   }, null, { polling: 300 });
   assert.equal(await savedGap.jsonValue(), true);
   assert.equal(await page.locator('#map-list img[alt="Offscreen"]').count(), 0);
-});
+}

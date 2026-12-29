@@ -35,9 +35,10 @@ async function refreshArtwork(latest, signal) {
   // favorite needs the standard catalog import to establish that WCID.
   const saved = (local ? booth : profile)?.webId
     ? await personalApi("cuts", "POST", {
-        format: "cmcomp-cuts-C109", rows: [row], upgrade: true,
+        format: "cmcomp-cuts-C109", rows: [row], upgrade: true, detailCut: true,
       }, "C109")
     : await personalApi("webcatalog", "POST", {
+        detailCut: true,
         ...(local && { bindId: booth.id }),
         rows: [{ day: row.day, space: row.space, name: row.name, webId: row.webId,
           circleUrl: "https://webcatalog.circle.ms/circle/" + row.webId, images: row.images }],
