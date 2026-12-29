@@ -1,3 +1,4 @@
+import { FilterToggle } from "./FilterToggle.jsx";
 import { CirclePrecache } from "./CirclePrecache.jsx";
 import { markInk } from "./markColor.js";
 import { discoveryProfile } from "./chatDiscovery.js";
@@ -1253,6 +1254,9 @@ function App() {
   );
   const mapLayers = useMapLayers();
   const todo = page === 0 && !!mapLayers.value.layers.todo;
+  const [mapFiltersOpen, setMapFiltersOpen] = useState(true);
+  const [menuFiltersOpen, setMenuFiltersOpen] = useState(true);
+  const filtersOpen = page === 0 ? mapFiltersOpen : menuFiltersOpen;
   const mapQuick = walkFilter.group === "pending" ? "todo" : walkFilter.group;
   const quick = page === 0 ? mapQuick : menuQuick;
   const stars = page === 0 ? walkFilter.starred : menuStars;
@@ -3107,8 +3111,20 @@ function App() {
                     >
                       <Star fill={stars ? "#ffb027" : "none"} />
                     </button>
+                    {todays.length > 0 && (
+                      <FilterToggle
+                        compact
+                        open={filtersOpen}
+                        onChange={page === 0 ? setMapFiltersOpen : setMenuFiltersOpen}
+                        values={[
+                          hallFilter,
+                          quick !== "all" && quick,
+                          Array.isArray(color) ? color.length : color,
+                        ]}
+                      />
+                    )}
                   </div>
-                  {todays.length > 0 && (
+                  {filtersOpen && todays.length > 0 && (
                     <div className="filterbar">
                       <select
                         aria-label="筛选展馆"
@@ -3137,7 +3153,7 @@ function App() {
                       ))}
                     </div>
                   )}
-                  {todays.some((v) => v.color) && (
+                  {filtersOpen && todays.some((v) => v.color) && (
                     <div className="palette">
                       {swatches.map(
                         (hex, i) =>

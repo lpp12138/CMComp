@@ -16,6 +16,7 @@ import "./discovery.css";
 export default function Discovery({
   booths,
   hideSearch = false,
+  filtersOpen = true,
   filter = {},
   onChange,
   preferences = {},
@@ -68,7 +69,9 @@ export default function Discovery({
             <SearchHistory onPick={(query, day) => edit({ query, day })} />
           </div>
         )}
-        <QuickFilters booths={booths} filter={filter} onChange={onChange} />
+        {filtersOpen && (
+          <QuickFilters booths={booths} filter={filter} onChange={onChange} />
+        )}
         <div className="discovery-rank">
           <button
             type="button"

@@ -158,6 +158,14 @@ test("手机邀请入队、跨成员推送、离线重连、同步个人需求�
   assert.equal(await clear.count(), 0);
   await query.fill("第一项");
   await phases.getByRole("button", { name: /在排.*1/ }).click();
+  const toggle = guest.locator(".team-filters .filter-toggle");
+  await toggle.tap();
+  assert.equal(await toggle.locator("span").innerText(), "1");
+  assert.equal(await guest.locator(".team-filters select").first().isVisible(), false);
+  assert.equal(await query.inputValue(), "第一项");
+  assert.ok(await clear.isVisible());
+  await toggle.tap();
+  assert.equal(await guest.locator(".team-filters select").nth(2).inputValue(), "queued");
   await click(guest, "摊位地图");
   await click(guest, "队伍列表");
   assert.equal(await query.inputValue(), "第一项");
@@ -854,7 +862,12 @@ test("corporate tab reads the signed-in viewport, preserves personal stars and c
   await days.getByRole("button", { name: /Day 2/ }).click();
   await click(days, "企业摊");
   await click(page.locator(".company-filter"), "星标");
+  const toggle = page.locator(".company-filter .filter-toggle");
+  await toggle.click();
+  assert.equal(await toggle.locator("span").innerText(), "1");
+  assert.equal(await page.locator(".company-filter input").isVisible(), true);
   await button(grid, "取消星标 Example 11").waitFor();
+  await toggle.click();
   assert.equal(await grid.locator("article").count(), 1);
   await click(grid, "添加物品");
   assert.equal(await page.getByLabel("购买日期").inputValue(), "2");

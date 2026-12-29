@@ -85,7 +85,20 @@ test("clear map and menu filters without losing selected booth or date", async (
     await search.fill("Circle A");
     assert.equal(await selected.count(), 1);
     assert.equal(await title.locator("span").innerText(), "1 / 3");
+    const toggle = panel.locator(".filter-toggle");
+    await toggle.click();
+    assert.equal(await toggle.getAttribute("aria-expanded"), "false");
+    assert.equal(await toggle.locator("span").innerText(), "3");
+    assert.equal(await panel.locator(".filterbar").isVisible(), false);
+    assert.equal(await panel.locator(".palette").isVisible(), false);
+    assert.equal(await search.inputValue(), "Circle A");
+    assert.equal(await title.locator("span").innerText(), "1 / 3");
+    await toggle.press("Enter");
+    assert.equal(await panel.locator(".filterbar select").inputValue(), "东1");
+    await toggle.click();
     await clear.click();
+    assert.equal(await toggle.locator("span").count(), 0);
+    await toggle.click();
     assert.equal(await search.inputValue(), "");
     assert.equal(await panel.locator(".filterbar select").inputValue(), "");
     assert.equal(
@@ -111,6 +124,8 @@ test("clear map and menu filters without losing selected booth or date", async (
       .first()
       .click();
     await page.setViewportSize({ width: 340, height: 865 });
+    await toggle.click();
+    assert.ok(await panel.locator(".tools").evaluate((el) => el.scrollWidth <= el.clientWidth));
     await search.fill("Circle");
     assert.equal(await title.locator("span").innerText(), "2 / 2");
     assert.ok(

@@ -1,3 +1,4 @@
+import { FilterToggle } from "./FilterToggle.jsx";
 import React, { useState } from "react";
 import { ArrowDownNarrowWide, UserMinus } from "lucide-react";
 import MenuReader from "./MenuReader";
@@ -45,6 +46,7 @@ export function TeamDirectory({
   const key =
     "cmcomp.teamFilters." +
     JSON.stringify([team.event, team.id, team.me.id, day]);
+  const [filtersOpen, setFiltersOpen] = useState(true);
   const [filters, setFilters] = useState(() => savedFilters(key));
   const halls = [...new Set(rows.map((b) => b.hall))];
   const member = team.members.some((m) => m.id === filters.member)
@@ -147,14 +149,22 @@ export function TeamDirectory({
   );
   return (
     <div className="team-list panel">
-      <div className="team-filters">
-        <input
-          type="search"
-          aria-label="搜索摊位或商品"
-          placeholder="搜索摊位或商品"
-          value={query}
-          onChange={(e) => update({ query: e.target.value })}
-        />
+      <div className="team-filters" data-collapsed={!filtersOpen || undefined}>
+        <div className="team-search">
+          <input
+            type="search"
+            aria-label="搜索摊位或商品"
+            placeholder="搜索摊位或商品"
+            value={query}
+            onChange={(e) => update({ query: e.target.value })}
+          />
+          <FilterToggle
+            compact
+            open={filtersOpen}
+            onChange={setFiltersOpen}
+            values={[member, hall, phase, level]}
+          />
+        </div>
         <select
           aria-label="成员"
           value={member}

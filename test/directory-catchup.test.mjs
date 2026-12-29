@@ -346,6 +346,16 @@ async function venues(t, browser, assets) {
   await check("keyword=&day=3&area=s12&view=web&sort=1");
   await fields.nth(2).selectOption("0");
   await check("keyword=&day=3&area=s12&view=web&sort=0");
+  const toggle = page.locator(".wc-tabs .filter-toggle");
+  await toggle.click();
+  assert.equal(await page.locator(".dir-filters").isVisible(), false);
+  assert.equal(await toggle.locator("span").innerText(), "2");
+  await toggle.click();
+  assert.equal(await fields.nth(2).inputValue(), "0");
+  assert.equal(
+    await page.locator(".dir-venues button").nth(4).getAttribute("aria-pressed"),
+    "true",
+  );
   assert.ok(
     await page
       .locator(".dir-filters")
