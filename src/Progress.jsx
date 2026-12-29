@@ -1,7 +1,7 @@
 import { tr, locale } from "./i18n.js";
 import React, { useState } from "react";
 import { Circle, Clock3, CheckCircle2, MessageSquareText } from "lucide-react";
-import { progressLabels } from "./progress.js";
+import { mapProgress, progressLabels } from "./progress.js";
 import "./progress.css";
 export const progressIcons = {
   pending: Circle,
@@ -11,7 +11,7 @@ export const progressIcons = {
 };
 export function Progress({ b, onChange, busy, compact = false }) {
   const [draft, edit] = useState(null);
-  const current = b.progress || "pending";
+  const current = compact ? mapProgress(b) : b.progress || "pending";
   const Icon = progressIcons[current] || Circle;
   const when = b.progressAt ? new Date(b.progressAt) : null;
   const by = b.progressBy
@@ -44,7 +44,13 @@ export function Progress({ b, onChange, busy, compact = false }) {
       title={[note, info].filter(Boolean).join(" · ")}
     >
       <Icon size={15} />
-      {tr(progressLabels[current])}
+      {compact &&
+      current === "pending" &&
+      b.hasItems &&
+      b.remaining > 0 &&
+      b.remaining < b.quantity
+        ? tr("已购") + " " + (b.quantity - b.remaining) + "/" + b.quantity
+        : tr(progressLabels[current])}
       {compact && (b.owner || b.progressBy) && (
         <span> · {b.progressBy || b.owner}</span>
       )}

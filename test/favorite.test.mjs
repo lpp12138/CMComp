@@ -40,7 +40,16 @@ const html = `<!doctype html><meta charset="utf-8">
  for(let i=1;i<=18;i++){
    const icon=document.createElement("i");icon.className="favorite-color-icon text-favorite"+i;
    icon.innerText=String(i)+" ♥ ";icon.hidden=i>9;
-   icon.onclick=()=>{data.color=data.color===i?0:i;if(!data.color)data.circleNote="";update()};
+   icon.onclick=async()=>{
+     data.color=data.color===i?0:i;
+     if(!data.color)data.circleNote="";
+     if(localStorage.slow){
+       refresh();
+       fetch("/telemetry",{method:"POST"});
+       await fetch("/favorite/color",{method:"POST"});
+     }
+     update();
+   };
    document.querySelector("#icons").append(icon);
  }
 </script>`;
@@ -62,6 +71,10 @@ test("official favorite actions using an offline simulated WebCatalog", async (t
   await context.route("**/*", (route) =>
     route.fulfill({ contentType: "text/html", body: html }),
   );
+  await context.route("**/favorite/color", async (route) => {
+    await new Promise((resolve) => setTimeout(resolve, 850));
+    await route.fulfill({ json: { ok: true } });
+  });
   const page = await context.newPage();
   await page.goto("https://webcatalog.circle.ms/circle/list");
   const patch = (v) => editFavorite(context, { ...target, ...v });
@@ -93,6 +106,7 @@ test("official favorite actions using an offline simulated WebCatalog", async (t
     color: 0,
     circleNote: "",
   });
+  await page.evaluate(() => (localStorage.slow = "1"));
   assert.deepEqual(await patch({ marked: true, circleNote: "新的备注" }), {
     ...active,
     color: 1,
@@ -102,7 +116,10 @@ test("official favorite actions using an offline simulated WebCatalog", async (t
   assert.deepEqual(await patch(original), original);
   await page.reload();
   assert.deepEqual(await patch({ webId: original.webId, inspect: true }), original);
-  await page.evaluate(() => (localStorage.reject = "1"));
+  await page.evaluate(() => {
+    delete localStorage.slow;
+    localStorage.reject = "1";
+  });
   await assert.rejects(patch({ color: 4 }), /回读结果/);
   assert.equal(context.pages().length, 1);
   await assert.rejects(

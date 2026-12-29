@@ -1,4 +1,5 @@
-import { matchesSide } from "./layout.js";
+import { mapBoothFields } from "./boothFields.js";
+import { halls, groupForHall, matchesSide, locate } from "./layout.js";
 import { events, activeEvent } from "./events.js";
 
 // Normalize kana and text for free text only. A, a, ア and あ are four
@@ -212,12 +213,17 @@ export function directoryHall(booth) {
   return hall || desk(booth.space)?.hall || "";
 }
 
+export function directoryArea(booth) {
+  return groupForHall(directoryHall(booth)) || locate(booth)?.group;
+}
+
 // Official rows have already passed the remote keyword/day search. Preserve
 // the site's order and apply the same structured conditions as local search.
 const storedGenre = (booth) => booth.genre;
 export function matchesDirectory(b, filter, genreOf = storedGenre) {
   return (
     (!filter.day || b.day === filter.day) &&
+    (!filter.area || directoryArea(b) === filter.area) &&
     (!filter.hall || directoryHall(b) === filter.hall) &&
     (!filter.genre || genreOf(b) === filter.genre) &&
     (!filter.marked || !!b.marked) &&
@@ -263,6 +269,27 @@ export function searchCircles(
   return searchCirclePage(booths, items, filter, preferences, aliases).rows;
 }
 
+const spaceOrder = new Intl.Collator("ja", { numeric: true });
+const nameOrder = new Intl.Collator("ja");
+
+// The local list reads preference badges but never displays numeric scores.
+// Reuse the booth objects in ordinary searches, sorting only the result array.
+export function localDirectoryRows(booths, items, filter, preferences, aliases) {
+  const { rows } = searchCirclePage(booths, items, filter, preferences, aliases, {
+    reuseRows: true,
+  });
+  if (filter.order === "space")
+    rows.sort(
+      (a, b) =>
+        a.day - b.day ||
+        halls.indexOf(a.hall) - halls.indexOf(b.hall) ||
+        spaceOrder.compare(a.space, b.space),
+    );
+  if (filter.order === "name")
+    rows.sort((a, b) => nameOrder.compare(a.name, b.name));
+  return rows;
+}
+
 // The caller may need counts across every match but evidence for only one
 // page. Keep stable tie order within score buckets, with aliases ranked last.
 export function searchCirclePage(
@@ -271,8 +298,20 @@ export function searchCirclePage(
   filter,
   preferences = {},
   aliases = [],
-  { offset = 0, accept, matchedOnly = false, genreOf = storedGenre } = {},
+  {
+    offset = 0,
+    accept,
+    matchedOnly = false,
+    genreOf = storedGenre,
+    reuseRows = false,
+  } = {},
 ) {
+  // Imported records may carry stale badges from an earlier search.
+  function result(b, score, reasons) {
+    if (reuseRows && !filter.preferred && !filter.explain && !b.reasons) return b;
+    const scored = (fields) => ({ ...fields, score, reasons: reasons || [] });
+    return reuseRows ? mapBoothFields(b, scored) : scored(b);
+  }
   const limit =
     Number.isInteger(filter.limit) && filter.limit >= 0
       ? filter.limit
@@ -299,8 +338,7 @@ export function searchCirclePage(
     for (const b of booths) {
       if (!matchesDirectory(b, filter, genreOf) || (accept && !accept(b)))
         continue;
-      if (total >= offset && total < end)
-        rows.push({ ...b, score: 0, reasons: [] });
+      if (total >= offset && total < end) rows.push(result(b, 0));
       total++;
     }
     return { rows, total, matchedTotal: 0 };
@@ -387,13 +425,18 @@ export function searchCirclePage(
     const fullName = fullNames.get(parts);
     const exact = fullName && (name === fullName || author === fullName);
     let score = 0;
-    const reasons = [];
+    const reasons = preferred ? [] : null;
     for (const { text } of parts) {
       if (!text) continue;
       if (exact || name === text || author === text) score += 200;
       else if (name.includes(text) || author.includes(text)) score += 100;
     }
-    const hits = include.filter(([term]) => matches(term));
+    // Ranking saturates at four matches and explanations use only two.
+    const hits = include.length ? [] : include;
+    for (const term of include) {
+      if (matches(term[0])) hits.push(term);
+      if (hits.length === 4) break;
+    }
     if (preferred) {
       if (hits.length) {
         score += Math.min(hits.length, 4) * 16;
@@ -424,7 +467,7 @@ export function searchCirclePage(
     }
     // A star contributes to the ordinary sort, but alone cannot establish
     // a preference match, especially when the request already filters stars.
-    const matched = reasons.length > (learned && b.marked ? 1 : 0);
+    const matched = preferred && reasons.length > (learned && b.marked ? 1 : 0);
     if (matchedOnly && !matched) continue;
     total++;
     if (matched) matchedTotal++;
@@ -438,8 +481,8 @@ export function searchCirclePage(
     if (group.length < end)
       group.push(
         filter.explain
-          ? { b, reasons, parts, fields, hits }
-          : { ...b, score, reasons },
+          ? { b, reasons: reasons || [], parts, fields, hits }
+          : result(b, score, reasons),
       );
   }
   const rows = [];

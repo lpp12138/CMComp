@@ -12,6 +12,22 @@ export function appendScreen(previous, frame) {
   return { ids: [...ids], url: frame.url, more: !!frame.more };
 }
 
+// A replay advances only the reader. Check the exact unique batch and its
+// boundaries so overlaps, reorderings and a shorter list take the normal path.
+export function matchesCachedBatch(frame, result) {
+  const order = frame.order;
+  if (
+    !result.pageSize || result.atStart || !result.more || !result.visibleIds?.length ||
+    !order || order.partial || order.pageSize !== result.pageSize ||
+    frame.url !== result.url || order.url !== result.url || !frame.more
+  ) return false;
+  const start = frame.ids.length;
+  const end = start + result.visibleIds.length;
+  const index = order.ends.indexOf(start);
+  return index >= 0 && order.ends[index + 1] === end &&
+    result.visibleIds.every((id, i) => order.ids[start + i] === id);
+}
+
 // Keep the live cursor separate from the cached reading order. Re-reading a
 // matching prefix validates it without discarding screens further down.
 export function advanceDirectory(previous, result, saved) {
@@ -53,8 +69,8 @@ export function advanceDirectory(previous, result, saved) {
       const page = Math.floor(offset / size);
       const start = pageEnds[page - 1] ?? 0;
       if (
-        result.more &&
-        page + 1 < pageEnds.length &&
+        (page + 1 < pageEnds.length ? result.more :
+          previous.url === result.url && previous.more === result.more) &&
         result.visibleIds?.length === pageEnds[page] - start &&
         result.visibleIds.every((id, i) => prefix[start + i] === id)
       )
@@ -64,6 +80,21 @@ export function advanceDirectory(previous, result, saved) {
         watchedEnd = pageEnds[page];
       pageEnds = pageEnds.slice(0, page);
     } else if (result.atStart) pageEnds = [];
+    else if (
+      matchesCachedBatch(previous, result) &&
+      !(saved?.ids.length > old.ids.length)
+    ) {
+      const end = prefix.length + result.visibleIds.length;
+      return {
+        ...previous,
+        ids: prefix.concat(result.visibleIds),
+        pageEnds: [...pageEnds, end],
+        more: !!result.more,
+        through: previous.through < prefix.length
+          ? previous.through
+          : Math.max(end, previous.through || 0),
+      };
+    }
   }
   const live = appendScreen(
     same ? { ids: prefix, url: result.url } : { ids: [] },
@@ -307,9 +338,11 @@ export function saveOrder(key, order, more = false) {
   // Keep ordinary browsing independent of recent searches. Drop older
   // lists first on small WebView storage quotas.
   let searches = 0;
-  const recent = orders.filter(
-    (o) => !URL.parse(o.url).searchParams.get("keyword") || ++searches <= 10,
-  );
+  const recent = orders.filter((o) => {
+    const params = URL.parse(o.url).searchParams;
+    return !["keyword", "genre", "block"].some((key) => params.get(key)) ||
+      ++searches <= 10;
+  });
   while (recent.length) {
     try {
       localStorage.setItem(key, JSON.stringify(recent));
@@ -320,22 +353,36 @@ export function saveOrder(key, order, more = false) {
   }
 }
 
-// A flick needs more runway than reading row by row. Only user input arms a
-// request; rendering a short page or resolving a previous request never does.
-export function runway(height, speed = 0) {
-  return Math.min(height * 1.25, height * 0.65 + speed * 240);
+// Speed is in px/ms. Allow for one page read and half a screen of slack.
+// A fast fling still needs a head start after a cheap cached response.
+export function runway(height, speed = 0, latency = 1800) {
+  const travel = speed * latency + height / 2;
+  const minimum = Math.min(height * 4, Math.max(height * 2, speed * 1600));
+  return Math.min(height * 6, Math.max(minimum, travel));
 }
 
+// Only user input arms one request. A short result, a timer or a busy ->
+// idle transition cannot start a chain of speculative directory reads.
 export function createScrollGate() {
   let pending = false,
-    lead = 0;
+    height = 0,
+    speed = 0,
+    latency = 1800;
   return {
-    move(down, height, speed) {
+    move(down, viewport, velocity = 0) {
       pending = down;
-      lead = down ? runway(height, speed) : 0;
+      height = viewport;
+      speed = velocity;
     },
-    take({ distance, busy, more }) {
+    loaded(ms) {
+      // Dampen outliers from slow recoveries. A queued gesture uses the
+      // latest estimate when it rechecks the newly appended page.
+      latency = 0.6 * latency + 0.4 * Math.min(4500, ms);
+    },
+    take({ distance, busy, more, saveData }) {
       if (!pending) return 0;
+      // Save-Data keeps demand paging at the edge, with no speculative lead.
+      const lead = saveData ? 1 : runway(height, speed, latency);
       if (!more || distance > lead) {
         pending = false;
         return 0;

@@ -1,3 +1,5 @@
+import { catalogSearchUrl } from "./directoryUrl.js";
+import { cleanFilters, urlFilters } from "./directoryFilters.js";
 import { tr } from "./i18n.js";
 import { directoryPaging } from "./BrowsingSettings.jsx";
 import { eventKey, activeEvent, dayNumbers } from "./events.js";
@@ -5,13 +7,14 @@ import React, { useState, useRef, useEffect } from "react";
 import { Search } from "lucide-react";
 import { canExpand, findWords } from "./queryExpansion.js";
 import { boothQuery } from "./discovery.js";
-import { lookupBooth, UnavailableBlock } from "./lookupBooth.js";
+import { hasPlacement, lookupBooth, UnavailableBlock } from "./lookupBooth.js";
 import { SearchHistory, saveSearch } from "./SearchHistory.jsx";
 import { boothTargets } from "./boothSearch.js";
 import { agentRequest } from "./agent.js";
 import { personalApi } from "./personal.js";
 import {
   advanceDirectory,
+  matchesCachedBatch,
   directoryOffset,
   directorySource,
   directoryUrl,
@@ -44,6 +47,22 @@ export function Countdown({ until }) {
 
 const emptyRows = [];
 
+// A mounted reader can prove more than its first page without a trip to the
+// network. Only trust the exact sequence we can already render locally.
+function verifiedResume(frame, result, limit) {
+  const ids = result.verifiedIds;
+  if (
+    !limit || !result.atStart || result.url !== frame.url || result.status !== "ready" ||
+    result.pageSize !== 100 || typeof result.verifiedMore !== "boolean" ||
+    !Array.isArray(ids) || ids.length <= 100 || ids.length > limit ||
+    ids.length % 100 || new Set(ids).size !== ids.length ||
+    result.visibleIds?.length !== 100 ||
+    !ids.every((id, i) =>
+      id === frame.order.ids[i] && (i >= 100 || id === result.visibleIds[i]))
+  ) return;
+  return ids;
+}
+
 export function useFeed(active, booths, load, options, clearFilters) {
   const event = activeEvent();
   active = !!active && event === "C109";
@@ -52,6 +71,17 @@ export function useFeed(active, booths, load, options, clearFilters) {
   const dayKey = eventKey("cmcomp.directoryDay");
   const sourceKey = eventKey("cmcomp.directorySource");
   const restoring = useRef(false);
+  // Revealing a cached batch and asking for the first *new* batch are
+  // different intents. Coalesce requests at the same visible boundary.
+  const [demand, setDemand] = useState(null);
+  const [retryNext, setRetryNext] = useState(false);
+  const [awaitingResume, setAwaitingResume] = useState(true);
+  const recovery = useRef({});
+  function resetDemand() {
+    recovery.current = {};
+    setDemand(null);
+    setRetryNext(false);
+  }
   // Readers accept a nonzero offset only for the exact URL of their tab.
   // The saved order can use equivalent parameters in a different order.
   const readerAddress = useRef(null);
@@ -85,12 +115,49 @@ export function useFeed(active, booths, load, options, clearFilters) {
     } catch {}
     return restoreDirectory(readOrders(orderKey), source, selected, dayNumbers(event));
   });
+  // A catch-up can advance the reader through hundreds of already saved
+  // batches. Coalesce cursor updates, never a new order or viewport.
+  const previousFrame = useRef(null);
+  const deferredSave = useRef(null);
   useEffect(() => {
+    const flush = () => deferredSave.current?.();
+    const hide = () => {
+      if (document.hidden) flush();
+    };
+    window.addEventListener("pagehide", flush);
+    document.addEventListener("visibilitychange", hide);
+    return () => {
+      window.removeEventListener("pagehide", flush);
+      document.removeEventListener("visibilitychange", hide);
+      flush();
+    };
+  }, []);
+  useEffect(() => {
+    const prev = previousFrame.current;
+    if (prev === frame) {
+      if (!active) deferredSave.current?.();
+      return;
+    }
+    previousFrame.current = frame;
+    deferredSave.current = null;
     if (!frame.url) return;
-    try {
-      sessionStorage.setItem(frameKey, JSON.stringify(frame));
-    } catch {}
-  }, [frame]);
+    function save() {
+      deferredSave.current = null;
+      try {
+        sessionStorage.setItem(frameKey, JSON.stringify(frame));
+      } catch {}
+    }
+    if (
+      active && !document.hidden && frame.order && frame.order === prev?.order &&
+      frame.through === prev.through && frame.ids.length > prev.ids.length &&
+      frame.ids.length < frame.through && frame.more === prev.more
+    ) {
+      deferredSave.current = save;
+      const timer = setTimeout(() => deferredSave.current?.(), 500);
+      return () => clearTimeout(timer);
+    }
+    save();
+  }, [active, frameKey, frame]);
   // Selection is independent of the last successfully rendered screen.
   // A reload during a slow day change must not bring the previous day back.
   useEffect(() => {
@@ -115,9 +182,12 @@ export function useFeed(active, booths, load, options, clearFilters) {
     previousOrder.current = frame.order;
     if (frame.order && !frame.preview) saveOrder(orderKey, frame.order, frame.more);
   }, [orderKey, frame.order, frame.preview, frame.more]);
+  // The live cursor can replay many batches without changing the viewport.
+  const orderedIds = frame.order?.ids ?? frame.ids;
+  const through = frame.order ? frame.through : orderedIds.length;
   const displayedIds = React.useMemo(
-    () => (frame.order ? frame.order.ids.slice(0, frame.through) : frame.ids),
-    [frame],
+    () => through === orderedIds.length ? orderedIds : orderedIds.slice(0, through),
+    [orderedIds, through],
   );
   const [message, say] = useState("");
   const [blankList, setBlankList] = useState(false);
@@ -131,18 +201,31 @@ export function useFeed(active, booths, load, options, clearFilters) {
     retry = useRef(),
     last = useRef({}),
     pageUrl = useRef("");
-  const byId = React.useMemo(
-    () => new Map(booths.filter((b) => b.webId).map((b) => [b.webId, b])),
-    [booths],
-  );
+  const byId = React.useMemo(() => {
+    const index = new Map();
+    for (const booth of booths) if (booth.webId) index.set(booth.webId, booth);
+    return index;
+  }, [booths]);
+  const resumeLimit = React.useMemo(() => {
+    if (frame.order?.pageSize !== 100 || frame.order.partial) return 0;
+    const count = Math.min(frame.through || 0, frame.order.ids.length);
+    const limit = Math.floor(count / 100) * 100;
+    if (limit <= 100) return 0;
+    for (let i = 0; i < limit; i++)
+      if (!byId.has(frame.order.ids[i])) return 0;
+    return limit;
+  }, [frame.order?.pageSize, frame.order?.partial, frame.order?.ids, frame.through, byId]);
   // Bound bridge traffic, prioritizing the current viewport and first page.
-  function knownRevisions(offset) {
+  function knownRevisions(offset, target) {
     const revisions = new Map();
     function include(b) {
       if (b?.catalogRevision && !b.circleDirty && !b.waitForFavorite)
         revisions.set(b.webId, b.catalogRevision);
     }
-    for (const id of frame.ids.slice(offset,offset+100)) include(byId.get(id));
+    // Day changes can point deep into the local workspace. Send revisions
+    // for that first batch before filling the bounded map with other IDs.
+    for (const id of target?.order?.ids.slice(0, 100) ?? []) include(byId.get(id));
+    for (const id of frame.ids.slice(offset, offset + 100)) include(byId.get(id));
     for (const id of frame.ids.slice(-250)) include(byId.get(id));
     for (const id of displayedIds.slice(-250)) include(byId.get(id));
     for (const id of frame.order?.ids.slice(
@@ -158,6 +241,7 @@ export function useFeed(active, booths, load, options, clearFilters) {
   }
   const savedDay = Number(URL.parse(frame.url)?.searchParams.get("day"));
   const day = dayNumbers(event).includes(savedDay) ? savedDay : 0;
+  const filters = React.useMemo(() => urlFilters(frame.url), [frame.url]);
   const applied =
     frame.original || URL.parse(frame.url)?.searchParams.get("keyword") || "";
 
@@ -171,10 +255,11 @@ export function useFeed(active, booths, load, options, clearFilters) {
     setAliases([]);
     showExpansion("");
   }
-  function searchDirectory(query, selectedDay = day) {
+  function searchDirectory(query, selectedDay = day, selected = filters) {
     stopExpansion();
     clearFilters();
-    if (!canExpand(options, query)) return run("search", query, selectedDay);
+    if (!canExpand(options, query) || Object.keys(selected).length)
+      return run("search", query, selectedDay, 0, undefined, selected);
     const batch = {
       ctrl: new AbortController(),
       query,
@@ -244,6 +329,7 @@ export function useFeed(active, booths, load, options, clearFilters) {
     setKeyword(query);
     window.scrollTo(0, 0);
     let incomplete;
+    let found = false;
     async function read(targets, other = false) {
       for (const [index, target] of targets.entries()) {
         signal.throwIfAborted();
@@ -268,6 +354,9 @@ export function useFeed(active, booths, load, options, clearFilters) {
         }
         signal.throwIfAborted();
         if (!rows.length) continue;
+        const matched = hasPlacement(rows, target);
+        if (other && !matched) continue;
+        if (matched) found = true;
         await personalApi(
           "webcatalog",
           "POST",
@@ -289,7 +378,7 @@ export function useFeed(active, booths, load, options, clearFilters) {
       }
     }
     await read(boothTargets(booth, selectedDay));
-    if (!incomplete && selectedDay && !ids.size && booth.day !== -1)
+    if (!incomplete && selectedDay && !found && booth.day !== -1)
       await read(
         boothTargets(booth, 0).filter((t) => t.day !== selectedDay),
         true,
@@ -305,7 +394,11 @@ export function useFeed(active, booths, load, options, clearFilters) {
     selectedDay = day,
     lead = 0,
     batch,
+    selected = filters,
   ) {
+    const requested =
+      action === "search" ? cleanFilters(selectedDay, selected) : filters;
+    const filtered = Object.keys(requested).length > 0;
     if (batch?.ctrl.signal.aborted) return;
     if (action === "search") cancelDraft();
     if (action === "search" && !batch) stopExpansion();
@@ -316,7 +409,7 @@ export function useFeed(active, booths, load, options, clearFilters) {
       !last.current.active &&
       event === "C109"
     ) {
-      pendingSearch.current = [query, selectedDay];
+      pendingSearch.current = [query, selectedDay, lead, batch, selected];
       setKeyword(query || "");
       return;
     }
@@ -329,8 +422,11 @@ export function useFeed(active, booths, load, options, clearFilters) {
     )
       return;
     if (action === "search") {
+      resetDemand();
+      setAwaitingResume(false);
       restoring.current = false;
       clearTimeout(resumeTimer.current);
+      resumeTimer.current = null;
       pendingSearch.current = null;
     }
     if (request.current) {
@@ -348,13 +444,21 @@ export function useFeed(active, booths, load, options, clearFilters) {
     setUntil(0);
     retry.current = null;
     const ctrl = new AbortController();
+    let advanced = false;
     if (action === "search") editing.current = false;
     ctrl.action = action;
     request.current = ctrl;
     const switching =
       action === "search" && !query?.trim() && !batch;
     const target = switching
-      ? browsePreview(readOrders(orderKey), selectedDay)
+      ? filtered
+        ? restoreDirectory(
+            readOrders(orderKey),
+            { url: catalogSearchUrl("", selectedDay, requested) },
+            selectedDay,
+            dayNumbers(event),
+          )
+        : browsePreview(readOrders(orderKey), selectedDay)
       : null;
     if (target) setFrame(target);
     if (action === "search" && !batch?.prefix)
@@ -373,6 +477,8 @@ export function useFeed(active, booths, load, options, clearFilters) {
       );
     }
     try {
+      // A printed address starts a map lookup even when the previous
+      // directory page had a venue, block, genre or sort selected.
       if (action === "search" && !batch) {
         const booth = boothQuery(query);
         if (booth?.day > 0) {
@@ -390,32 +496,28 @@ export function useFeed(active, booths, load, options, clearFilters) {
         action === "search" &&
         !target &&
         !batch?.prefix &&
-        (selectedDay !== day || query.trim() !== applied)
+        (selectedDay !== day || query.trim() !== applied || filtered || Object.keys(filters).length)
       ) {
-        const url = new URL("https://webcatalog.circle.ms/circle/list");
-        url.searchParams.set("keyword", query.trim());
-        if (selectedDay) {
-          url.searchParams.set("day", selectedDay);
-          url.searchParams.set("view", "web");
-        }
-        url.searchParams.set("sort", "2");
-        setFrame({ url: url.href, ids: [], more: false, preview: true });
+        const url = catalogSearchUrl(query, selectedDay, requested);
+        setFrame({ url, ids: [], more: false, preview: true });
       }
       const focusId = action === "watch" && frame.order?.pageSize ? visibleCircle() : undefined;
       const offset = directoryOffset(frame, action, focusId);
+      const canResume = ["resume", "watch", "next"].includes(action);
       let result = await agentRequest(
         "webcatalog",
         {
           action,
           query,
           day: selectedDay,
-          known: knownRevisions(offset),
+          known: knownRevisions(offset, target),
+          ...(action === "search" && filtered ? { directoryFilters: requested } : {}),
           directory: true,
           directoryUrl:
-            (action === "next" || action === "watch") &&
-            readerAddress.current && readerAddress.current.key === frame.url
+            canResume && readerAddress.current && readerAddress.current.key === frame.url
               ? readerAddress.current.href
               : frame.url,
+          ...(canResume && resumeLimit ? { resumeLimit } : {}),
           offset,
           focusId,
         },
@@ -440,18 +542,26 @@ export function useFeed(active, booths, load, options, clearFilters) {
         !actual ||
         (action === "search" &&
           ((actual.searchParams.get("keyword") || "") !== (query?.trim() || "") ||
-            Number(actual.searchParams.get("day")) !== selectedDay))
+            Number(actual.searchParams.get("day")) !== selectedDay ||
+            JSON.stringify(urlFilters(result.url)) !==
+              JSON.stringify(urlFilters(catalogSearchUrl(query, selectedDay, requested)))))
       ) {
         // The reader's success message describes a page we cannot use.
         if (action !== "watch") {
           say({
             text: "官网返回了其他页面，请重试",
-            retry: action === "search" ? [query, selectedDay, 0, batch] : [applied, day],
+            retry: action === "search" ? [query, selectedDay, 0, batch, requested] : [applied, day],
           });
         }
         return;
       }
-      if (result.restarted && result.atStart && result.pageSize) {
+      if ((result.restarted || (action === "next" && offset)) &&
+          result.atStart && result.pageSize) {
+        if (action === "next") {
+          if (recovery.current.restarted)
+            throw Error("官网暂未返回下一页，请稍后重试");
+          recovery.current.restarted = true;
+        }
         // The warm order and scroll anchor remain local. A visibility
         // check alone must not refetch every earlier page after sleep.
         restoring.current = action !== "next";
@@ -473,10 +583,19 @@ export function useFeed(active, booths, load, options, clearFilters) {
           actual.searchParams.sort();
           if (expected.href === actual.href) result = { ...result, url: frame.url };
         }
+        // A stale WebView can still report its previous day. Never splice
+        // that reader's records into an in-flight next or active day list.
+        if (frame.order?.pageSize && frame.url !== result.url &&
+            (browseDay(frame.url) === null || browseDay(frame.url) !== browseDay(result.url))) {
+          if (ctrl.action !== "watch")
+            say({ text: "官网返回了其他页面，请重试", retry: [applied, day] });
+          return;
+        }
         if (
           frame.preview && action !== "next" &&
           (browseDay(frame.url) === null
-            ? actual.searchParams.get("keyword") !== expected?.searchParams.get("keyword") ||
+            ? (actual.searchParams.get("keyword") || "") !== (expected?.searchParams.get("keyword") || "") ||
+              JSON.stringify(urlFilters(result.url)) !== JSON.stringify(filters) ||
               Number(actual.searchParams.get("day")) !== day
             : browseDay(result.url) !== day)
         ) {
@@ -486,10 +605,9 @@ export function useFeed(active, booths, load, options, clearFilters) {
         }
       }
       if (result.rows.length) {
-        // A watch often delivers only the few cuts that finished since the
-        // last frame. Keep pagination and new records on the full read path.
-        const incremental =
-          action === "watch" && result.rows.every((row) => byId.has(row.webId));
+        // A resumed or cached batch can also contain only late updates.
+        // The store falls back to a full reload if any attachment is cold.
+        const incremental = result.rows.every((row) => byId.has(row.webId));
         const saved = await personalApi(
           "webcatalog",
           "POST",
@@ -529,10 +647,29 @@ export function useFeed(active, booths, load, options, clearFilters) {
       }
       if (action === "watch" && result.pageSize && frame.url === result.url)
         result = { ...result, watchOffset: offset };
+      const verified = action === "resume" && verifiedResume(frame, result, resumeLimit);
+      if (verified) result = { ...result, visibleIds: verified, more: result.verifiedMore };
+      if (ctrl.action === "next") {
+        if (result.status === "empty" || (result.more && !result.visibleIds?.length))
+          throw Error("官网暂未返回下一页，请稍后重试");
+        if (action === "next" && result.more) {
+          // A raw 100-record batch can consist entirely of duplicate IDs.
+          // Permit one such step, but never loop on a stalled reader.
+          // Most batches start with a new ID. Only build a full index
+          // when the first card actually overlaps the previous screens.
+          const seen = frame.ids.includes(result.visibleIds[0]) && new Set(frame.ids);
+          const repeated = seen && result.visibleIds.every((id) => seen.has(id));
+          if (repeated && (!result.pageSize || recovery.current.repeated))
+            throw Error("官网暂未返回下一页，请稍后重试");
+          recovery.current.repeated = repeated;
+        }
+      }
       const date = browseDay(result.url);
       const source = target ?? frame;
       // A different tab may have paged further since this session was saved.
-      const checkTail = action === "next" && result.more && result.visibleIds?.length;
+      const checkTail = action === "next" && result.more && result.visibleIds?.length &&
+        (frame.ids.length + result.visibleIds.length >= frame.order?.ids.length ||
+          !matchesCachedBatch(frame, result));
       const saved =
         !checkTail && source.url === result.url && source.order
           ? source.order
@@ -548,9 +685,10 @@ export function useFeed(active, booths, load, options, clearFilters) {
         result.status === "empty" &&
         !result.visibleIds?.length;
       setBlankList(blank);
+      advanced = true;
       setFrame((prev) => {
         // Repeating a keyword can return different rows at the same URL.
-        const fresh = action === "search" && date === null;
+        const fresh = action === "search" && date === null && !target;
         // A paged resume reads the first batch even for a warm reader.
         // Reset only its live cursor. advanceDirectory retains the displayed
         // length iff the cached prefix still matches and the list continues.
@@ -565,6 +703,12 @@ export function useFeed(active, booths, load, options, clearFilters) {
         const updated = fresh
           ? advanceDirectory({ ids: [] }, result)
           : advanceDirectory(previous, result, saved);
+        if (action === "watch" && updated === prev) return prev;
+        if (verified) {
+          const ends = Array.from({ length: verified.length / 100 }, (_, i) => (i + 1) * 100);
+          updated.pageEnds = ends;
+          updated.order.ends = [...ends, ...updated.order.ends.filter((n) => n > verified.length)];
+        }
         if (batch?.prefix) {
           return {
             ...updated,
@@ -581,7 +725,10 @@ export function useFeed(active, booths, load, options, clearFilters) {
               initialUrl: prev.initialUrl,
             });
         }
-        if (action === "search") return updated;
+        // A restarted reader may have revalidated exactly our current
+        // prefix. Still wake the queue for its one permitted continuation.
+        if (action === "search" || (ctrl.action === "next" && action === "resume"))
+          return updated;
         return !prev.preview &&
           prev.url === updated.url &&
           prev.through === updated.through &&
@@ -622,12 +769,14 @@ export function useFeed(active, booths, load, options, clearFilters) {
                 directoryEdge(document.querySelector(".wc-end")) >
                   window.innerHeight + lead)
             ) {
+              resetDemand();
+              restoring.current = true;
               setPaging(false);
               setUntil(0);
               say("");
               return;
             }
-            run(action, query, selectedDay, lead, batch);
+            run(action, query, selectedDay, lead, batch, requested);
           },
           1000 * Number(wait[1]) + 200,
         );
@@ -636,23 +785,19 @@ export function useFeed(active, booths, load, options, clearFilters) {
     } finally {
       if (request.current === ctrl) {
         request.current = null;
+        if (!advanced && !retry.current &&
+            (ctrl.action === "next" || (ctrl.action === "resume" && demand))) {
+          restoring.current = true;
+          setDemand(null);
+          setRetryNext(true);
+        }
         if (!retry.current) setPaging(false);
         working(false);
       }
     }
   }
-  // A long official list can hold thousands of images in a separate
-  // WebKit process. Keep it for quick returns, then resume from the saved
-  // directory URL and local order. Older desktop shells ignore this hint.
-  useEffect(() => {
-    if (active || !globalThis.cmcompNativeLinks) return;
-    const channel = globalThis.webkit?.messageHandlers?.cmcompSession;
-    if (!channel) return;
-    const timeout = setTimeout(() => {
-      channel.postMessage({ releaseDirectory: true }).catch(() => {});
-    }, 45000);
-    return () => clearTimeout(timeout);
-  }, [active]);
+  // The Mac shell keeps the live directory across tab changes and can
+  // discard it under memory pressure. A timer here would force a replay.
   const latestRun = useRef(run);
   latestRun.current = run;
   useEffect(() => {
@@ -662,6 +807,8 @@ export function useFeed(active, booths, load, options, clearFilters) {
     // cannot start paging through cached screens without user input.
     if (frame.through > frame.order?.pageSize) restoring.current = true;
     resumeTimer.current = setTimeout(() => {
+      resumeTimer.current = null;
+      setAwaitingResume(false);
       const pending = pendingSearch.current;
       pendingSearch.current = null;
       if (pending) run("search", ...pending);
@@ -679,13 +826,18 @@ export function useFeed(active, booths, load, options, clearFilters) {
       }
     };
     document.addEventListener("visibilitychange", visibilityChanged);
-    window.addEventListener("focus", watch);
+    // Activation itself can focus the window just before the scheduled resume.
+    const focus = () => {
+      if (!resumeTimer.current) watch();
+    };
+    window.addEventListener("focus", focus);
     return () => {
       cancelDraft();
+      setAwaitingResume(true);
       clearTimeout(resumeTimer.current);
       clearInterval(poll);
       document.removeEventListener("visibilitychange", visibilityChanged);
-      window.removeEventListener("focus", watch);
+      window.removeEventListener("focus", focus);
       stopExpansion();
       clearTimeout(retry.current);
       retry.current = null;
@@ -722,26 +874,30 @@ export function useFeed(active, booths, load, options, clearFilters) {
       window.removeEventListener("scroll", follow);
     };
   }, [active, frame.order?.pageSize]);
-  // If the reader scrolled through cached screens while resume was in
-  // flight, advance only up to that requested position. A stalled viewport
-  // leaves frame unchanged, so it cannot start a polling loop.
-  const catchingUp = !restoring.current && frame.through > frame.ids.length && frame.more;
+  const nextQueued = !!demand && demand.url === frame.url &&
+    demand.after === frame.through && frame.more;
+  const catchingUp = (!restoring.current || nextQueued) &&
+    frame.through > frame.ids.length && frame.more && !retryNext;
+  // The last replay fills the visible prefix. A user asking for more at
+  // its edge still needs exactly one page beyond that prefix.
   useEffect(() => {
+    if (demand && !nextQueued) setDemand(null);
     if (
-      active &&
-      catchingUp &&
-      !restoring.current &&
+      active && !awaitingResume &&
+      (catchingUp || nextQueued) &&
+      !busy && !paging && !retryNext &&
+      (!restoring.current || nextQueued) &&
       !editing.current &&
       !request.current &&
       !retry.current
     )
-      latestRun.current("next");
-  }, [frame, catchingUp, active]);
+      latestRun.current("next", undefined, day, demand?.lead);
+  }, [frame, catchingUp, active, busy, paging, retryNext, demand, nextQueued, awaitingResume]);
   const officialRows = React.useMemo(() => {
     return [...new Set([...(frame.prefix || []), ...displayedIds])]
       .map((id) => byId.get(id))
       .filter(Boolean);
-  }, [byId, frame, displayedIds]);
+  }, [byId, frame.prefix, displayedIds]);
   const nextEnd = frame.order?.ends.find((end) => end > frame.through);
   const cachedNext =
     nextEnd &&
@@ -753,6 +909,7 @@ export function useFeed(active, booths, load, options, clearFilters) {
     expansionStatus,
     pendingAliases: frame.more ? aliases.slice(series.current?.index ?? 0) : [],
     searchDirectory,
+    filters,
     rows: current ? officialRows : emptyRows,
     async searchForChat(query, selectedDay = 0, signal) {
       // Chat owns its viewport and cancellation. Only share the booth cache
@@ -817,6 +974,9 @@ export function useFeed(active, booths, load, options, clearFilters) {
     day,
     waiting,
     setKeyword(value, typed = false) {
+      // Editing during activation supersedes an account-panel search.
+      pendingSearch.current = null;
+      resetDemand();
       cancelDraft();
       // Only a completed edit should reach Circle.
       // Keep paid alias expansion and history tied to explicit submissions.
@@ -851,7 +1011,7 @@ export function useFeed(active, booths, load, options, clearFilters) {
     },
     run,
     busy,
-    paging,
+    paging: paging || nextQueued,
     message: tr(
       message?.text || message || (frame.pending && !busy ? "查找未完成，请重新搜索" : ""),
     ),
@@ -867,6 +1027,14 @@ export function useFeed(active, booths, load, options, clearFilters) {
     hasMoreCached: () =>
       current && !!nextEnd && (cachedNext || !!nextCachedEnd(frame, byId)),
     catchingUp,
+    nextQueued,
+    retryNext: retryNext && current && frame.more,
+    restoreProgress: catchingUp && frame.order?.pageSize
+      ? {
+          current: Math.ceil(frame.ids.length / frame.order.pageSize),
+          total: Math.ceil(frame.through / frame.order.pageSize),
+        }
+      : null,
     more: current && (frame.more || !!cachedNext),
     revealMoreCached() {
       if (!current || !nextEnd) return false;
@@ -891,13 +1059,20 @@ export function useFeed(active, booths, load, options, clearFilters) {
       return true;
     },
     next: (lead = 0) => {
+      if (!current || nextQueued || retry.current) return;
       restoring.current = false;
+      recovery.current = {};
+      setRetryNext(false);
       if (cachedNext) {
         setFrame((prev) =>
           prev.order === frame.order ? { ...prev, through: nextEnd } : prev,
         );
-      } else if (!retry.current && !frame.preview)
-        run("next", undefined, day, lead);
+      } else if (frame.more && !frame.preview) {
+        setDemand({ url: frame.url, after: frame.through, lead });
+        // A passive watch may be reopening a released native page. Let it
+        // finish before using its offset, even if it returns the same frame.
+        if (request.current?.action === "watch") setPaging(true);
+      }
     },
   };
 }
@@ -956,25 +1131,59 @@ export function useEndScroll(more, busy, next, scope) {
       previousAt = performance.now(),
       touch = 0,
       intent = 0,
+      requested,
+      loading = false,
       frame = 0;
     const gate = createScrollGate();
+    function reset() {
+      intent = 0;
+      requested = undefined;
+      loading = false;
+      gate.move(false, 0);
+    }
     function check() {
       frame = 0;
       const el = end.current;
       if (!el || document.hidden || document.querySelector("dialog[open]")) {
-        gate.move(false, 0);
+        reset();
         return;
       }
       const lead = gate.take({
         ...opts.current,
         distance: directoryEdge(el) - window.innerHeight,
+        saveData: navigator.connection?.saveData,
       });
-      if (lead) opts.current.next(lead);
+      if (lead) {
+        // A trailing scroll event from the same wheel tick, or a layout
+        // correction after appending, must not request another page.
+        intent = 0;
+        requested = performance.now();
+        opts.current.next(lead);
+      }
     }
     function schedule() {
       if (!frame) frame = requestAnimationFrame(check);
     }
-    wake.current = schedule;
+    wake.current = () => {
+      if (!opts.current.more || document.hidden) {
+        reset();
+        return;
+      }
+      if (requested !== undefined) {
+        const elapsed = performance.now() - requested;
+        if (opts.current.busy) {
+          // Purely local reveals never go busy. Don't time a later search
+          // or refresh as though it were the completion of that reveal.
+          if (elapsed < 500) loading = true;
+          else if (!loading) requested = undefined;
+        } else {
+          if (loading) gate.loaded(elapsed);
+          loading = false;
+          requested = undefined;
+        }
+      }
+      if (!opts.current.busy) schedule();
+    };
     function move(down, speed = 0) {
       intent = down ? performance.now() + 1800 : 0;
       gate.move(down, innerHeight, speed);
@@ -1037,15 +1246,17 @@ export function useEndScroll(more, busy, next, scope) {
     };
     for (const [k, fn] of Object.entries(events))
       window.addEventListener(k, fn, { passive: true });
+    document.addEventListener("visibilitychange", reset);
     return () => {
       wake.current = null;
       cancelAnimationFrame(frame);
+      document.removeEventListener("visibilitychange", reset);
       for (const [k, fn] of Object.entries(events))
         window.removeEventListener(k, fn);
     };
   }, [scope]);
   useEffect(() => {
-    if (!busy) wake.current?.();
+    wake.current?.();
   }, [busy, more]);
   return end;
 }

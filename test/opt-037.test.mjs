@@ -4,6 +4,7 @@ import test from "node:test";
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { transformWithOxc } from "vite";
+import { translateFor } from "../src/i18n.js";
 
 const source = readFileSync(
   new URL("../src/Circles.jsx", import.meta.url),
@@ -19,6 +20,7 @@ function directory(feedOverrides = {}, filter = {}, online = true) {
   const calls = [];
   const stub = () => null;
   const buttons = [];
+  const paging = {};
   // Capture handlers as React renders the directory. Static HTML alone
   // cannot exercise the callbacks for retry, paging and filter reset.
   const bindings = {
@@ -33,13 +35,17 @@ function directory(feedOverrides = {}, filter = {}, online = true) {
     localStorage: {},
     directoryInset: () => 0,
     DirectoryBookmarks: stub,
+    DirectoryFilters: stub,
     CatalogViewControls: stub,
     useCatalogView: () => ({ size: "large", prCount: 3 }),
     useDirectoryPosition: () => ({ count: 40, shown: [] }),
     useState: React.useState,
     useRef: React.useRef,
     useLayoutEffect: React.useLayoutEffect,
-    useEndScroll: stub,
+    useEndScroll(more, busy) {
+      Object.assign(paging, { more, busy });
+      return null;
+    },
     eventKey: String,
     tr: (text) => text,
     activeEvent: () => "C109",
@@ -78,10 +84,53 @@ function directory(feedOverrides = {}, filter = {}, online = true) {
   });
   return {
     html: renderToStaticMarkup(tree),
+    paging,
     buttons: (label) => buttons.filter((button) => button.children === label),
     calls,
   };
 }
+
+test("a restoring directory can queue one unseen page and exposes progress", () => {
+  const feed = {
+    more: true,
+    paging: true,
+    waiting: false,
+    busy: true,
+    catchingUp: true,
+    restoreProgress: { current: 25, total: 51 },
+  };
+  const view = directory(feed);
+  assert.match(view.html, /正在恢复官网目录 25 \/ 51/);
+  assert.match(view.html, /role="progressbar"/);
+  assert.match(view.html, /aria-valuenow="25" aria-valuemax="51"/);
+  const button = view.buttons("加载下一屏")[0];
+  assert.ok(!button.disabled);
+  button.onClick();
+  assert.deepEqual(view.calls, ["next"]);
+  assert.deepEqual(view.paging, { more: true, busy: false });
+  const queued = directory({ ...feed, nextQueued: true });
+  assert.ok(queued.buttons("正在加载下一屏…")[0].disabled);
+  assert.deepEqual(queued.paging, { more: true, busy: true });
+  const paused = directory({ ...feed, until: Date.now() + 30000 });
+  assert.ok(paused.buttons("正在加载下一屏…")[0].disabled);
+  assert.equal(paused.paging.more, false);
+  assert.doesNotMatch(paused.html, /正在恢复官网目录/);
+});
+
+test("stalled directory pauses automatic reads and retries just the next page", () => {
+  const view = directory({ more: true, retryNext: true });
+  assert.doesNotMatch(view.html, /本屏无匹配|已无匹配/);
+  assert.equal(view.paging.more, false);
+  const button = view.buttons("重试加载下一屏")[0];
+  assert.ok(!button.disabled);
+  button.onClick();
+  assert.deepEqual(view.calls, ["next"]);
+  for (const key of ["正在恢复官网目录", "官网暂未返回下一页，请稍后重试", "重试加载下一屏"]) {
+    for (const lang of ["en", "ko", "ja", "zh-TW"]) {
+      assert.notEqual(translateFor(key, lang), key, key + " " + lang);
+    }
+  }
+});
 
 test("online empty directory distinguishes more pages and clears active filters once", () => {
   for (const message of ["", "当前屏幕没有社团"]) {
@@ -100,7 +149,7 @@ test("online empty directory distinguishes more pages and clears active filters 
       assert.deepEqual(view.calls, [
         ...(more ? ["next"] : []),
         "",
-        ["", 0],
+        ["", 0, {}],
         { order: "name" },
       ]);
     }

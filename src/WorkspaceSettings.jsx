@@ -1,3 +1,4 @@
+import { CircleTimeoutSettings } from "./CircleTimeoutSettings.jsx";
 import React from "react";
 import { Users, CalendarDays } from "lucide-react";
 import { tr } from "./i18n.js";
@@ -6,7 +7,7 @@ import { MapSettings } from "./MapSettings.jsx";
 import { BudgetSettings } from "./Shopping.jsx";
 import { PersonalSyncSettings } from "./TeamRecovery.jsx";
 
-export function TripSettings({ t, local, day, selectDay, onMap }) {
+export function TripSettings({ t, local, day, selectDay, onMap, layers }) {
   return (
     <>
       <section className="panel agent-box">
@@ -39,7 +40,7 @@ export function TripSettings({ t, local, day, selectDay, onMap }) {
         t={t}
         day={day}
       />
-      <MapSettings t={t} day={day} local={local} onMap={onMap} />
+      <MapSettings layers={layers} t={t} day={day} local={local} onMap={onMap} />
     </>
   );
 }
@@ -72,6 +73,7 @@ export function AccountSettings({
         )}
       </div>
       {linkTitle && <small>{linkTitle}</small>}
+      <CircleTimeoutSettings />
       {privateList && <PersonalSyncSettings privateList={privateList} />}
     </section>
   );

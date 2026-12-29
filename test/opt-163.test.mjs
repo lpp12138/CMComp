@@ -58,7 +58,7 @@ MainActor.assumeIsolated {
 }
 `);
   const binary = join(dir, "reload");
-  const dependencies = ["Bridge.swift", "Session.swift", "LinkReader.swift"];
+  const dependencies = ["Bridge.swift", "Diagnostics.swift", "Session.swift", "LinkReader.swift"];
   for (const file of dependencies) {
     copyFileSync(new URL("../mac/" + file, import.meta.url), join(dir, file));
   }

@@ -113,10 +113,24 @@
   }
 }
 .team-list .mr-pane {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 328px), 1fr));
+  align-content: start;
+  align-items: start;
+  gap: 12px;
+  padding-block: 10px;
   border-top: 1px solid var(--line);
 }
 .team-list .mr-story {
+  container: team-card / inline-size;
+  width: 100%;
+  min-width: 0;
   max-width: none;
+  margin: 0;
+  padding: clamp(10px, 1.2vw, 16px);
+}
+.team-list .mr-story:last-child {
+  min-height: 0;
 }
 .team-list .mr-story[aria-current="true"] {
   border-color: color-mix(in srgb, var(--blue) 42%, var(--line));
@@ -127,7 +141,7 @@
 }
 .team-list .mr-heading .mr-name {
   order: 0;
-  flex: 1 1 8em;
+  flex: 1 1 5em;
   --size: 1.2rem;
   font-weight: 700;
 }
@@ -139,6 +153,7 @@
 }
 .team-list .mr-heading .mr-team {
   max-width: none;
+  min-width: 0;
   flex: 1 1 100%;
 }
 .team-list .booth-progress {
@@ -162,37 +177,54 @@
   padding: 8px;
   align-self: start;
 }
-@container team (width < 50rem) {
+.team-list .mr-body {
+  grid-template-columns: minmax(0, 1fr);
+  gap: 10px;
+}
+.team-list .mr-body:has(.item) .mr-info {
+  grid-row: 1;
+}
+.team-list .mr-poster {
+  height: clamp(220px, 88cqw, 48dvh);
+}
+.team-list .mr-cuts > span {
+  height: clamp(100px, 35cqw, 170px);
+}
+.team-list .mr-info {
+  gap: 8px;
+}
+.team-list .item .team-remove-item {
+  flex: none;
+  padding: 6px;
+  color: #b33945;
+}
+.team-list .mr-heading .team-withdraw {
+  margin-inline-start: auto;
+  padding: 8px;
+  gap: 4px;
+  white-space: normal;
+  border-color: #eac1c5;
+  color: #a22b3b;
+}
+:root[data-theme="dark"] .team-list :is(.team-withdraw, .team-remove-item) {
+  color: #ffb6bf;
+}
+@container team-card (min-width: 660px) {
   .team-list .mr-body {
-    grid-template-columns: minmax(0, 1fr);
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
   }
-  .team-list .mr-body:has(.item) .mr-info {
-    grid-row: 1;
+  .team-list .mr-body .mr-info {
+    grid-column: 2;
   }
 }
-/* Keep the booth and its menu together, with purchases alongside them. */
-@container team (min-width: 50rem) {
-  .team-list .mr-story {
-    display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    grid-template-rows: auto 1fr;
-    gap: 12px 20px;
-  }
-  .team-list .mr-body {
-    display: contents;
-  }
+@container team-card (max-width: 330px) {
   .team-list .mr-heading {
-    margin: 0;
-    align-self: start;
+    gap: 6px;
   }
-  .team-list .mr-story .mr-body .mr-info {
-    grid-column: 2;
-    grid-row: 1 / span 2;
+  .team-list .item {
+    gap: 4px;
   }
-  .team-list .mr-poster {
-    height: clamp(260px, 48dvh, 580px);
-  }
-  .team-list .mr-cuts {
-    align-self: start;
+  .team-list .item > button.flat {
+    padding-inline: 4px;
   }
 }

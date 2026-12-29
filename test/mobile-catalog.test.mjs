@@ -101,9 +101,28 @@ test("mobile app reads synthetic Circle pages, retains scroll and verifies favor
     <div>2日目 西「え」17ab</div><div>Test</div><a href="https://example.org/">Homepage</a>
    </div>
    <div data-webcatalog-wcid="44"><div>2日目 西「え」18a</div><div>More</div></div>
-   <section hidden class="menu-favorite-card-root"><textarea onblur="localStorage.memo=this.value"></textarea>
-    <button onclick="this.parentElement.hidden=true">閉じる</button>
-   </section><script>document.querySelector("textarea").value=localStorage.memo||"";</script>`;
+   <section hidden class="menu-favorite-card-root"><textarea></textarea>
+    <i class="favorite-color-icon text-favorite4"></i>
+    <button id="closeMemo"><span>閉じる</span></button>
+   </section><script>const memo=document.querySelector("textarea");
+    const heart=document.querySelector(".menu-favorite");
+    memo.value=localStorage.memo||"";
+    // A background WKWebView exposes textContent but no innerText.
+    const closeMemoButton=document.querySelector("#closeMemo");
+    Object.defineProperty(closeMemoButton,"innerText",{get:()=>""});
+    closeMemoButton.onclick=()=>{
+      localStorage.memo=memo.value;
+      closeMemoButton.parentElement.hidden=true;
+    };
+    if(localStorage.color)heart.className="menu-favorite text-favorite"+localStorage.color;
+    document.querySelector("i").onclick=()=>{
+      const oldMemo=memo.value;
+      heart.className="menu-favorite text-favorite4";
+      setTimeout(()=>{
+        localStorage.color="4";
+        localStorage.memo=memo.value=oldMemo;
+      },850);
+    };</script>`;
   let signedIn = false;
   await context.route("**/*", (r) =>
     r.fulfill({
@@ -178,6 +197,13 @@ test("mobile app reads synthetic Circle pages, retains scroll and verifies favor
     calls.slice(-2).every((c) => c.slot === "work" && !c.show && !!c.url),
     true,
   );
+  // An optimistic heart can precede the response restoring the old memo.
+  const beforeEdit = calls.length;
+  const cleared = await run("favorite", { ...edit, color: 4, circleNote: "" });
+  // Color, guarded memo-only update on a fresh page, final verification.
+  assert.equal(calls.length - beforeEdit, 3);
+  assert.equal(cleared.color, 4);
+  assert.equal(cleared.circleNote, "");
   assert.equal((await run("resume")).status, "ready");
   assert.equal(await pages.list.evaluate(() => scrollY), scroll);
   assert.equal((await run("open")).status, "login");
@@ -232,6 +258,8 @@ test("native readback verifies the first lookup's identity and marked state for 
     { webId: "2" },
     { marked: false },
     { marked: undefined },
+    { color: 4 },
+    { circleNote: "old" },
   ]) {
     const calls = [];
     const plugin = {
@@ -253,10 +281,26 @@ test("native readback verifies the first lookup's identity and marked state for 
         plugin,
         reader,
       ),
-      /回读/,
+      mismatch.color ? /收藏色/ : mismatch.circleNote ? /官网备注/ : /回读/,
     );
     assert.equal(calls.length, 2);
     assert.equal(calls[1].webId, "1");
     assert.equal(calls[1].inspect, true);
   }
+});
+
+test("an explicit booth retry rechecks the native session while background cuts stay paused", async () => {
+  const { mobileCatalog: read } = await import("../src/mobileCatalog.js?retry");
+  const target = { action: "mapCuts", day: 1, spaces: ["オ08"] };
+  let attempts = 0;
+  const run = async () => ({
+    result: { status: ++attempts === 1 ? "login" : "ready", rows: [] },
+  });
+  const load = (lookup) => read({ ...target, lookup }, null, { run }, reader);
+  assert.equal((await load(true)).status, "login");
+  assert.equal((await load(false)).status, "login");
+  assert.equal(attempts, 1);
+  assert.equal((await load(true)).status, "ready");
+  assert.equal((await load(false)).status, "ready");
+  assert.equal(attempts, 3);
 });

@@ -97,7 +97,7 @@
   }
 }
 /* Keep the camera centered in the part of the map above the purchase sheet. */
-@container (max-width: 560px) and (min-height: 370px) {
+@container (max-width: 560px) and (min-height: 330px) {
   .atlas .cv-frame:has(.field-order) .cm-venue {
     height: calc(49% - 48px);
     margin-top: 48px;

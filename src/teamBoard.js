@@ -300,6 +300,12 @@ function reduce(state, action) {
     return;
   }
   const [kind, id] = path.split("/");
+  if (kind === "empty-booths" && method === "DELETE") {
+    if (!state.items.some(i => i.boothId === id) &&
+        !state.shares?.some(s => s.boothId === id))
+      state.booths = state.booths.filter(b => b.id !== id || b.creatorId !== state.me.id);
+    return;
+  }
   if (!["items", "booths"].includes(kind)) return;
   if (method === "POST") {
     const row = fallback(action);

@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from "react";
-import { directoryNeighbors } from "./directoryNeighbors.js";
+import { directoryBooths, directorySequence, neighborsAt } from "./directoryNeighbors.js";
 import { tr } from "./i18n.js";
 
 export function DirectoryNeighbors({
@@ -20,20 +20,25 @@ export function DirectoryNeighbors({
     feed.applied === order.query
       ? feed.rows
       : null;
-  const { ids, matches, previous, next } = useMemo(
-    () => directoryNeighbors(order.ids, selected, booths, page),
-    [order, selected, booths, page],
+  const byId = useMemo(() => directoryBooths(booths), [booths]);
+  const sequence = useMemo(
+    () => directorySequence(order.ids, page),
+    [order.ids, page],
   );
+  const { ids, matches, index, previous, next } = neighborsAt(sequence, selected, byId);
   const more = matches && (online ? feed.more : feed.hasMoreCached());
   const loading =
     online &&
     !feed.cachedNext &&
     (feed.busy || feed.paging || feed.waiting || !!feed.until);
+  const canQueue = feed.catchingUp && !feed.nextQueued && !feed.until;
+  const progress = pending && !feed.until && feed.restoreProgress;
+  const retry = online && matches && !next && feed.retryNext && !feed.cachedNext;
   useEffect(() => {
     if (!pending) return;
     if (next) onOpen(next, ids);
-    if (next || !loading || !matches) request(false);
-  }, [pending, next, ids, loading, matches, onOpen]);
+    if (next || (!loading && !feed.nextQueued) || !matches) request(false);
+  }, [pending, next, ids, loading, feed.nextQueued, matches, onOpen]);
   return (
     <div className="sectiontitle directory-neighbors">
       <button
@@ -44,11 +49,13 @@ export function DirectoryNeighbors({
         {tr("上一家")}
       </button>
       <small aria-live="polite">
-        {pending ? tr("正在加载下一屏…") : ids.indexOf(selected) + 1}
+        {progress
+          ? tr("正在恢复官网目录") + " " + progress.current + " / " + progress.total
+          : pending ? tr("正在加载下一屏…") : index + 1}
       </small>
       <button
         type="button"
-        disabled={pending || (!next && (!more || loading))}
+        disabled={pending || (!next && (!more || (loading && !canQueue)))}
         onClick={() => {
           if (next) return onOpen(next, ids);
           request(true);
@@ -56,7 +63,7 @@ export function DirectoryNeighbors({
           else feed.revealMoreCached();
         }}
       >
-        {tr("下一家")}
+        {retry ? tr("重试") : tr("下一家")}
       </button>
     </div>
   );

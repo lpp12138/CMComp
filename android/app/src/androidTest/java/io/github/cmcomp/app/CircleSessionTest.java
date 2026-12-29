@@ -69,6 +69,71 @@ public class CircleSessionTest {
     }
 
     @Test
+    @SdkSuppress(minSdkVersion = 30)
+    public void activityReservesKeyboardHeightOnlyOnce() {
+        try (ActivityScenario<MainActivity> scenario = ActivityScenario.launch(MainActivity.class)) {
+            scenario.onActivity(activity -> {
+                View decor = activity.getWindow().getDecorView();
+                View content = activity.findViewById(android.R.id.content);
+                WindowInsetsCompat bars = new WindowInsetsCompat.Builder()
+                    .setInsets(WindowInsetsCompat.Type.systemBars(), Insets.of(0, 20, 0, 40))
+                    .build();
+                WindowInsetsCompat keyboard = new WindowInsetsCompat.Builder(bars)
+                    .setInsets(WindowInsetsCompat.Type.ime(), Insets.of(0, 0, 0, 280))
+                    .setVisible(WindowInsetsCompat.Type.ime(), true)
+                    .build();
+                // Capacitor SystemBars and BrowserInsets must not both pad the WebView.
+                ViewCompat.dispatchApplyWindowInsets(decor, keyboard);
+                assertEquals(280, decor.getPaddingBottom() + content.getPaddingBottom());
+                ViewCompat.dispatchApplyWindowInsets(decor, bars);
+                assertEquals(40, decor.getPaddingBottom() + content.getPaddingBottom());
+                assertEquals(20, decor.getPaddingTop() + content.getPaddingTop());
+            });
+        }
+    }
+
+    @Test
+    public void connectionTimeoutDefaultsAndBounds() {
+        assertEquals(55, CircleSession.connectionSeconds(null));
+        JSObject input = new JSObject();
+        assertEquals(55, CircleSession.connectionSeconds(input));
+        assertEquals(90, CircleSession.connectionSeconds(input.put("connectionSeconds", 90)));
+        assertEquals(5, CircleSession.connectionSeconds(input.put("connectionSeconds", 1)));
+        assertEquals(120, CircleSession.connectionSeconds(input.put("connectionSeconds", 121)));
+    }
+
+    @Test
+    public void previousPageFinishCannotStartTheNextCatalogRead() {
+        try (ActivityScenario<MainActivity> scenario = ActivityScenario.launch(MainActivity.class)) {
+            scenario.onActivity(activity -> {
+                CircleSession session = (CircleSession) activity.getBridge()
+                    .getPlugin("CircleSession").getInstance();
+                CircleSession.Reader reader = session.new Reader("list");
+                AtomicReference<JSObject> result = new AtomicReference<>();
+                JSObject options = new JSObject().put("slot", "list")
+                    .put("input", new JSObject().put("action", "resume"));
+                PluginCall call = new PluginCall(null, "CircleSession", "-1", "run", options) {
+                    @Override public void resolve(JSObject data) { result.set(data); }
+                };
+                try {
+                    // Replay the WebView callback order observed when switching days.
+                    reader.start(call, "about:blank");
+                    reader.onPageFinished(reader.page, "about:blank");
+                    assertTrue(reader.loading);
+                    assertFalse(reader.evaluating);
+                    reader.onPageStarted(reader.page, "about:blank", null);
+                    assertNull(result.get());
+                    reader.onPageFinished(reader.page, "about:blank");
+                    assertFalse(reader.loading);
+                    assertNotNull(result.get());
+                } finally {
+                    reader.close();
+                }
+            });
+        }
+    }
+
+    @Test
     public void activityRegistersNativeCatalog() {
         try (ActivityScenario<MainActivity> scenario = ActivityScenario.launch(MainActivity.class)) {
             scenario.onActivity(activity -> {

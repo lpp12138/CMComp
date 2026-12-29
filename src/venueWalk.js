@@ -10,7 +10,7 @@ const step = 0.5;
 // Rasterise the published table footprints and walls only when routing in a
 // hall. Transit outside the halls is instead limited to named connections.
 function gridFor(group, day) {
-  const key = group + day;
+  const key = group + day + ":" + (mapPlans[group].revision || 0);
   if (cache.has(key)) return cache.get(key);
   const box = hallBoxes[group],
     plan = mapPlans[group];

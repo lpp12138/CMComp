@@ -1,5 +1,5 @@
 import React, { useState } from "react";
-import { ArrowDownNarrowWide } from "lucide-react";
+import { ArrowDownNarrowWide, UserMinus } from "lucide-react";
 import MenuReader from "./MenuReader";
 import { progressLabels } from "./progress";
 import { boothMatcher } from "./layout";
@@ -38,6 +38,9 @@ export function TeamDirectory({
   renderProgress,
   onPriority,
   renderItems,
+  onRemove,
+  busy,
+  cloud,
 }) {
   const key =
     "cmcomp.teamFilters." +
@@ -78,6 +81,22 @@ export function TeamDirectory({
         if (share.memberId === member) ids.add(share.boothId);
     return ids;
   }, [team.shares, member]);
+  // Different personal sources can resolve to the same team card.
+  const mine = new Map();
+  const sharedIds = new Set();
+  for (const row of team.shares || []) {
+    sharedIds.add(row.boothId);
+    if (row.memberId !== team.me.id) continue;
+    // Cloud-only rows hold independent orders. Remove those individually.
+    if (
+      cloud &&
+      row.source.startsWith("team-") &&
+      entries.get(row.boothId)?.some((i) => i.requesterId === team.me.id)
+    )
+      continue;
+    if (!mine.has(row.boothId)) mine.set(row.boothId, []);
+    mine.get(row.boothId).push({ id: row.source });
+  }
   const matching = rows.filter(
     (b) =>
       (!level ||
@@ -261,6 +280,27 @@ export function TeamDirectory({
             </>
           )}
           renderItems={renderItems}
+          renderRemoval={(b) => {
+            const sources = mine.get(b.id);
+            const ownEmpty =
+              b.creatorId === team.me.id &&
+              !sharedIds.has(b.id) &&
+              !entries.get(b.id)?.length;
+            if (!onRemove || (!sources && !ownEmpty)) return null;
+            return (
+              <button
+                type="button"
+                className="team-withdraw"
+                aria-label="移出队伍列表"
+                title="移出队伍列表"
+                disabled={busy}
+                onClick={() => onRemove(b, sources)}
+              >
+                <UserMinus />
+                移出
+              </button>
+            );
+          }}
         />
       ) : (
         <>

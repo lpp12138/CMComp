@@ -113,3 +113,22 @@ test("an aborted visible repair leaves prior object URLs and storage intact", as
   assert.equal(await read(before.thumbnailUrl), "A");
   assert.deepEqual((await api("team")).booths[0], before);
 });
+
+test("precache counts actual missing cuts after merging a partial AB refresh", async () => {
+  const save = (...rows) =>
+    api("webcatalog", "POST", { rows, directory: true, precacheCuts: true });
+  assert.equal(
+    (await save({ ...desk, images: [image("a")] }, other)).incompleteCuts,
+    2,
+  );
+  assert.equal(
+    (await save({ ...desk, images: [image("a"), image("b")] }, other))
+      .incompleteCuts,
+    1,
+  );
+  assert.equal(
+    (await save(desk, { ...other, images: [image("other")] })).incompleteCuts,
+    0,
+  );
+  assert.equal((await save(desk, other)).incompleteCuts, 0);
+});

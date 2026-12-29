@@ -128,6 +128,16 @@ async function pack(mode, operation) {
 export const packKeys = () => pack("readonly", (images) => images.getAllKeys());
 export const packedImage = (url) =>
   pack("readonly", (images) => images.get(url));
+
+// The directory asks for both sides of all nearby cards in one frame.
+export async function packedImages(urls) {
+  const reads = new Map();
+  await pack("readonly", (images) => {
+    for (const url of urls) reads.set(url, images.get(url));
+  });
+  return new Map(Array.from(reads, ([url, request]) => [url, request.result]));
+}
+
 export const clearPacks = () =>
   pack("readwrite", (images, owners) => {
     images.clear();

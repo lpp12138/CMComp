@@ -1,5 +1,9 @@
 {
   "appId": "io.github.cmcomp.app",
   "appName": "CMComp",
+  "loggingBehavior": "none",
+  "plugins": {
+    "SystemBars": { "insetsHandling": "disable" }
+  },
   "webDir": "output/mobile"
 }

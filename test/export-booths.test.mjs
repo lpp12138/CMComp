@@ -146,3 +146,23 @@ test("marked-only numbers respect separate a/b marks without hiding neighbor nam
     ["A01a", "First", "A01b", "Second"],
   );
 });
+
+test("map progress reflects item counts and preserves explicit queue and note states", async () => {
+  const row = { day: 1, space: "A01a", catalog: true, hasItems: true };
+  for (const [progress, remaining, expected] of [
+    ["pending", 0, "已购买"],
+    ["bought", 1, "未购买"],
+    ["queued", 0, "在排"],
+    ["other", 1, "其他"],
+    ["bought", undefined, "已购买"],
+  ]) {
+    const booth = Object.freeze({ ...row, progress, remaining });
+    assert.deepEqual((await render([booth], { progress: true })).text, [
+      [expected, 150],
+    ]);
+  }
+  const empty = { ...row, hasItems: false, remaining: 0, team: true };
+  assert.deepEqual((await render([empty], { progress: true })).text, [
+    ["未购买", 150],
+  ]);
+});

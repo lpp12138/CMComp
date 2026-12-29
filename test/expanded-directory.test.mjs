@@ -185,7 +185,7 @@ test("online directory preserves only official rows and order across four langua
     ["zh-CN", "社团列表", "官网目录", "本地社团"],
     ["zh-TW", "社團列表", "官網目錄", "本地社團"],
     ["ja", "サークル一覧", "公式ウェブサイト目録", "ローカルサークル"],
-    ["en", "Circles", "Official website directory", "Local circle"],
+    ["en", "Circles", "Official website directory", "Local circles"],
   ]) {
     const page = await browser.newPage({
       locale,
@@ -262,7 +262,7 @@ test("online directory preserves only official rows and order across four langua
       );
     await page.goto(base);
     await button(entry).click();
-    assert.equal(await button(online).count(), 0);
+    assert.equal(await button(online).getAttribute("aria-pressed"), "true");
     const names = page.locator(".cg-name");
     const all = async () => {
       await names.nth(2).waitFor();
@@ -288,10 +288,7 @@ test("online directory preserves only official rows and order across four langua
     await all();
     await page.locator(".dir-chips").waitFor({ state: "detached" });
     assert.deepEqual(calls, ["next", ["draft", 0], ["", 0]]);
-    assert.equal(
-      await page.locator(".wc-tabs button").filter({ hasText: local }).count(),
-      0,
-    );
+    assert.equal(await button(local).getAttribute("aria-pressed"), "false");
     await fillSearch(page.locator(".wc-inline input"), "Moon", { touch: true });
     await names.filter({ hasText: "Cloud" }).waitFor();
     assert.deepEqual(await names.allTextContents(), ["Cloud"]);
@@ -443,7 +440,7 @@ test("K36a retries failed reads, reuses verified days and focuses the exact map 
     .first()
     .tap();
   const input = page.locator(".wc-inline input");
-  await input.fill("火 东 K36a");
+  await fillSearch(input, "火 东 K36a", { touch: true });
   await page.locator(".wc-inline .primary").tap();
   const summary = page.locator(".placement-summary");
   await summary.getByText("重试").waitFor();
@@ -1012,4 +1009,65 @@ test("slow resume, search and pagination never lock navigation or displace newer
   } finally {
     release.resolve();
   }
+});
+
+test("オ08b overrides directory filters and finds the requested half on another day", async (t) => {
+  const app = await directoryApp(t);
+  if (!app) return;
+  const page = await app.browser.newPage({
+    locale: "zh-CN",
+    serviceWorkers: "block",
+  });
+  page.setDefaultTimeout(5000);
+  await mockCatalogExtension(page);
+  const reads = [];
+  await page.route("**/api/agent/webcatalog", (route) => {
+    const { action, day, block, spaces, query, directoryFilters } = route
+      .request()
+      .postDataJSON();
+    if (action === "mapCuts") {
+      reads.push([day, block, spaces]);
+      const space = ["", "オ08a", "オ08ab", "オ09b"][day];
+      const rows = [{ day, space, name: space, webId: String(8100 + day) }];
+      return route.fulfill({ json: { status: "ready", rows } });
+    }
+    const url = new URL("https://webcatalog.circle.ms/circle/list");
+    if (day) url.searchParams.set("day", day);
+    if (directoryFilters?.area)
+      url.searchParams.set("area", directoryFilters.area);
+    if (query) url.searchParams.set("keyword", query);
+    return route.fulfill({
+      json: {
+        status: "ready",
+        url: url.href,
+        rows: [],
+        visibleIds: [],
+        more: false,
+      },
+    });
+  });
+  await page.goto(app.base);
+  await page
+    .getByRole("button", { name: "社团列表", exact: true })
+    .first()
+    .click();
+  await page.locator(".days button").filter({ hasText: "Day 1" }).click();
+  const west = page.locator(".dir-venues button").filter({ hasText: "西" });
+  await west.click();
+  await page
+    .locator(".dir-venues button[aria-pressed=true]")
+    .filter({ hasText: "西" })
+    .waitFor();
+  await page.locator(".wc-inline input").fill("オ08b");
+  await page.locator(".wc-inline .primary").click();
+  await page.locator(".wc-inline .primary[aria-busy=false]").waitFor();
+  assert.deepEqual(
+    reads,
+    [1, 2, 3].map((day) => [day, "オ", ["オ08"]]),
+  );
+  const dates = page.locator(".placement-days button");
+  assert.deepEqual(await dates.allTextContents(), ["Day 2"]);
+  await dates.click();
+  await page.locator(".cg-name").filter({ hasText: "オ08ab" }).waitFor();
+  assert.equal(reads.length, 3);
 });

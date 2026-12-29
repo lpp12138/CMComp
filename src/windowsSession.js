@@ -14,7 +14,9 @@ export function windowsSession(webview, timeout = 70000) {
         const timer = setTimeout(() => {
           cleanup();
           reject(Error("请连接 Circle.ms 后重试"));
-        }, timeout);
+        }, request.input?.connectionSeconds
+          ? request.input.connectionSeconds * 1000 + 10000
+          : timeout);
         function cleanup() {
           clearTimeout(timer);
           webview.removeEventListener("message", receive);

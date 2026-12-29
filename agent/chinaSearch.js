@@ -1,3 +1,4 @@
+import { modelFetch } from "./modelFetch.js";
 // Provider selection follows the configured host, including regional workspaces.
 export function chinaProvider(origin) {
   if (origin === "https://open.bigmodel.cn" || origin === "https://api.z.ai")
@@ -90,7 +91,7 @@ export async function chinaSearch(
           },
         }
       : dashScope(origin, model, query);
-  const response = await fetch(origin + path, {
+  const response = await modelFetch(origin + path, {
     method: "POST",
     redirect: "error",
     signal,

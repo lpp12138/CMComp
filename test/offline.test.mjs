@@ -210,6 +210,7 @@ test("library, details and explicit downloads reuse a legacy menu without the re
   await page.locator(".bar .agent-link").click();
   await page.locator("#tab-cache").click();
   await page.setViewportSize({ width: 320, height: 680 });
+  await page.getByText("清单与图片", { exact: true }).click();
   await button("下载缺少的图片").click();
   await page.getByText("离线资料已备妥", { exact: true }).waitFor();
   assert.ok(

@@ -9,9 +9,26 @@ final class Session: NSObject, WKScriptMessageHandlerWithReply {
     // Company and legacy cursors have no restart protocol. A modern
     // directory reader can resume from its verified local order after sleep.
     private(set) var listExpired = false
-    func reader(for slot: String, idleDelay: TimeInterval = 45) -> SessionPage {
+    // Keep the live infinite-scroll document like an open browser tab.
+    // Rebuilding it requires a new trip through every earlier batch.
+    private let pressure = DispatchSource.makeMemoryPressureSource(eventMask: [.warning, .critical], queue: .main)
+    override init() {
+        super.init()
+        pressure.setEventHandler { [weak self] in
+            self?.releaseUnderPressure()
+        }
+        pressure.activate()
+    }
+    deinit { pressure.cancel() }
+
+    func releaseUnderPressure() {
+        guard pages["list"]?.resumable == true else { return }
+        _ = releaseDirectory()
+    }
+
+    func reader(for slot: String, idleDelay: TimeInterval? = nil) -> SessionPage {
         if let existing = pages[slot] { return existing }
-        let page = SessionPage(social: ["x", "profile", "post"].contains(slot))
+        let page = SessionPage(slot: slot, social: ["x", "profile", "post"].contains(slot))
         pages[slot] = page
         if ["profile", "post", "chat", "work", "detail", "list"].contains(slot) {
             page.onIdle = { [weak self, weak page] in
@@ -20,10 +37,12 @@ final class Session: NSObject, WKScriptMessageHandlerWithReply {
                 self.pages.removeValue(forKey: slot)
             }
             page.directory = slot == "list"
-            page.idleDelay = idleDelay
+            page.idleDelay = idleDelay ?? (slot == "list" ? nil : 45)
         }
         return page
     }
+
+    var directoryNeedsResume: Bool { listExpired || pages["list"]?.needsResume == true }
 
     private let catalog = Bundle.main.url(forResource: "catalog-reader", withExtension: "js")
         .flatMap { try? String(contentsOf: $0, encoding: .utf8) }
@@ -105,8 +124,10 @@ final class Session: NSObject, WKScriptMessageHandlerWithReply {
         let detail = slot == "work" && action == "mapCuts" &&
             (input["target"] as? [String: Any])?["profileId"] is String
         if slot == "list" {
-            if listExpired && url == nil && input["directory"] as? Bool == true &&
+            if directoryNeedsResume &&
+                url == nil && input["directory"] as? Bool == true &&
                 (action == "watch" || action == "next") {
+                Diagnostics.record("restartRequired", slot)
                 replyHandler(["status": "released"], nil)
                 return
             }
@@ -132,9 +153,12 @@ final class SessionPage: NSObject, WKNavigationDelegate, WKUIDelegate, NSWindowD
     private var window: NSWindow?
     private var timeout: DispatchWorkItem?
     fileprivate var directory = false
-    private var resumable = false
+    fileprivate var resumable = false
+    // A cancelled navigation may leave a new document with only its first
+    // batch mounted. Never apply the previous document's offset to it.
+    private(set) var needsResume = false
     fileprivate var onIdle: (() -> Void)?
-    fileprivate var idleDelay: TimeInterval = 45
+    fileprivate(set) var idleDelay: TimeInterval?
     private var eviction: DispatchWorkItem?
     private var pending: Reply?
     private var navigation: WKNavigation?
@@ -142,18 +166,51 @@ final class SessionPage: NSObject, WKNavigationDelegate, WKUIDelegate, NSWindowD
     private var loaded: (() -> Void)?
     private(set) var id: String?
 
-    init(social: Bool) {
+    private let slot: String
+    private var started = 0.0
+    private var action = "other"
+    init(slot: String, social: Bool) {
+        self.slot = slot
         self.social = social
         super.init()
+        PageMetrics.install(page, slot: slot)
         page.navigationDelegate = self
         page.uiDelegate = self
         page.allowsBackForwardNavigationGestures = true
     }
 
+    deinit { Diagnostics.record("released", slot) }
+
     fileprivate var releaseAfterRead: (() -> Void)?
     fileprivate var canRelease: Bool { pending == nil && window == nil }
 
     private func finish(_ result: Any?, _ error: String? = nil) {
+        let data = result as? [String: Any]
+        if pending != nil, resumable, error == nil,
+           let state = data?["status"] as? String, ["ready", "empty", "login"].contains(state) {
+            needsResume = false
+        }
+        if pending != nil && Diagnostics.enabled {
+            let status = data?["status"] as? String ?? data?["stage"] as? String ?? ""
+            let known = ["ready", "login", "limited", "idle", "paused", "loading", "wrongEvent"]
+            let outcome: String
+            if error == "已取消" { outcome = "cancelled" }
+            else if error == "网页响应超时，请重试" { outcome = "timeout" }
+            else if action == "favorite", let message = data?["error"] as? String,
+                    message.hasPrefix("未在官网确认目标社团") { outcome = "unconfirmed" }
+            else if action == "favorite", data?["value"] != nil { outcome = "readBack" }
+            else if error != nil || data?["error"] != nil { outcome = "failed" }
+            else { outcome = known.contains(status) ? status : "other" }
+            var metrics = ["ms": Int((ProcessInfo.processInfo.systemUptime - started) * 1000)]
+            if directory {
+                if let ids = data?["visibleIds"] as? [String] { metrics["rows"] = ids.count }
+                if let ids = data?["verifiedIds"] as? [String] { metrics["verified"] = ids.count }
+                for flag in ["more", "atStart", "restarted"] {
+                    if let value = data?[flag] as? Bool { metrics[flag] = value ? 1 : 0 }
+                }
+            }
+            Diagnostics.record(action + "." + outcome, slot, metrics)
+        }
         let reply = pending
         pending = nil
         id = nil
@@ -161,7 +218,7 @@ final class SessionPage: NSObject, WKNavigationDelegate, WKUIDelegate, NSWindowD
         navigation = nil
         timeout?.cancel()
         timeout = nil
-        if onIdle != nil && window == nil && (!directory || resumable) {
+        if let idleDelay, onIdle != nil && window == nil && (!directory || resumable) {
             eviction?.cancel()
             let task = DispatchWorkItem { [weak self] in
                 guard let self, self.pending == nil, self.window == nil else { return }
@@ -219,7 +276,16 @@ final class SessionPage: NSObject, WKNavigationDelegate, WKUIDelegate, NSWindowD
         eviction?.cancel()
         eviction = nil
         self.id = id
+        started = ProcessInfo.processInfo.systemUptime
+        let name = input["action"] as? String ?? ""
+        action = ["search", "next", "watch", "mapCuts", "resume", "open", "retry", "favorite", "refreshFavorites"].contains(name) ? name : "other"
+        var metrics = ["navigate": url == nil ? 0 : 1]
+        if directory, let offset = input["offset"] as? Int, offset >= 0 {
+            metrics["offset"] = offset
+        }
+        Diagnostics.record(action + ".start", slot, metrics)
         resumable = input["directory"] as? Bool == true && input["canResume"] as? Bool == true
+        if resumable && url != nil { needsResume = true }
         // A background profile view may be throttled before it can scroll.
         if social, input["handle"] != nil {
             page.frame.size.height = input["timeline"] as? Bool == true && input["profileOnly"] as? Bool != true ? 6800 : 1000
@@ -231,7 +297,8 @@ final class SessionPage: NSObject, WKNavigationDelegate, WKUIDelegate, NSWindowD
             self.finish(nil, "网页响应超时，请重试")
         }
         timeout = deadline
-        DispatchQueue.main.asyncAfter(deadline: .now() + 55, execute: deadline)
+        let seconds = min(120, max(5, input["connectionSeconds"] as? Int ?? 55))
+        DispatchQueue.main.asyncAfter(deadline: .now() + .seconds(seconds), execute: deadline)
         let read = { [weak self] in
             guard let self, self.id == id else { return }
             self.read(id: id, script: script, input: input, show: show)
@@ -241,7 +308,7 @@ final class SessionPage: NSObject, WKNavigationDelegate, WKUIDelegate, NSWindowD
             readOnCommit = !social && !show && input["action"] as? String == "mapCuts" &&
                 (target?["profileId"] is String || target?["visibleCuts"] as? Bool == true)
             loaded = read
-            navigation = page.load(URLRequest(url: url))
+            navigation = page.load(URLRequest(url: url, timeoutInterval: max(60, Double(seconds))))
         } else if page.url == nil || page.url?.scheme == "about" {
             finish(["status": "idle"])
         } else if page.isLoading && window != nil {
@@ -289,6 +356,13 @@ final class SessionPage: NSObject, WKNavigationDelegate, WKUIDelegate, NSWindowD
         loaded = nil
         read?()
     }
+    func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+        Diagnostics.record("terminated", slot)
+        if resumable {
+            needsResume = true
+            if pending != nil { finish(["status": "released"]) }
+        }
+    }
     func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
         if navigation === self.navigation { finish(nil, error.localizedDescription) }
     }
@@ -301,6 +375,9 @@ final class SessionPage: NSObject, WKNavigationDelegate, WKUIDelegate, NSWindowD
     }
     func webView(_ webView: WKWebView, decidePolicyFor response: WKNavigationResponse,
                  decisionHandler: @escaping (WKNavigationResponsePolicy) -> Void) {
+        if response.isForMainFrame, let http = response.response as? HTTPURLResponse {
+            Diagnostics.record("response", slot, ["http": http.statusCode])
+        }
         guard !social, response.isForMainFrame, navigation != nil,
               let http = response.response as? HTTPURLResponse,
               http.url?.host == "webcatalog.circle.ms", http.statusCode == 429 else {

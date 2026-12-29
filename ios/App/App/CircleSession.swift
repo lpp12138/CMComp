@@ -63,6 +63,17 @@ final class CircleSession: CAPPlugin, CAPBridgedPlugin {
     // The scrolling directory remains in place while a second view reads
     // a map region or verifies a favorite. Both use WebKit's default store.
     private var pages: [String: CatalogPage] = [:]
+    private var catalogScript: String?
+
+    // The bundled reader is shared by all slots. Cache only successful reads
+    // and keep the origin check inside every JavaScript invocation.
+    private func readerScript() -> String? {
+        if let catalogScript { return catalogScript }
+        guard let path = Bundle.main.url(forResource: "catalog-reader", withExtension: "js", subdirectory: "public"),
+              let source = try? String(contentsOf: path, encoding: .utf8) else { return nil }
+        catalogScript = "if (location.origin !== 'https://webcatalog.circle.ms') return {status:'login'};\n" + source
+        return catalogScript
+    }
 
     @objc func run(_ call: CAPPluginCall) {
         DispatchQueue.main.async {
@@ -73,8 +84,7 @@ final class CircleSession: CAPPlugin, CAPBridgedPlugin {
                   let host = bridge.viewController,
                   let slot = call.getString("slot"), ["list", "work", "companies", "chat"].contains(slot),
                   let input = call.getObject("input"),
-                  let path = Bundle.main.url(forResource: "catalog-reader", withExtension: "js", subdirectory: "public"),
-                  let script = try? String(contentsOf: path, encoding: .utf8) else {
+                  let script = self.readerScript() else {
                 call.reject("无法读取官网，请确认目录已加载")
                 return
             }
@@ -148,10 +158,11 @@ private final class CatalogPage: NSObject, WKNavigationDelegate, WKUIDelegate {
             self.web.stopLoading()
         }
         timeout = timer
-        DispatchQueue.main.asyncAfter(deadline: .now() + 55, execute: timer)
+        let seconds = min(120, max(5, input["connectionSeconds"] as? Int ?? 55))
+        DispatchQueue.main.asyncAfter(deadline: .now() + .seconds(seconds), execute: timer)
         if let url {
             guard official(url) else { return fail() }
-            navigation = web.load(URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData))
+            navigation = web.load(URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: max(60, Double(seconds))))
             if navigation == nil { fail() }
         } else if web.url == nil {
             finish(["status": "idle"])
@@ -169,10 +180,7 @@ private final class CatalogPage: NSObject, WKNavigationDelegate, WKUIDelegate {
     private func evaluate() {
         guard let call = pending else { return }
         guard official(web.url) else { return finish(["status": "login"]) }
-        let guardOrigin = """
-        if (location.origin !== 'https://webcatalog.circle.ms') return {status:'login'};
-        """
-        web.callAsyncJavaScript(guardOrigin + "\n" + body, arguments: ["input": input], in: nil, in: .page) { [weak self] result in
+        web.callAsyncJavaScript(body, arguments: ["input": input], in: nil, in: .page) { [weak self] result in
             guard let self, self.pending === call else { return }
             if case let .success(value) = result, let row = value as? [String: Any] {
                 self.finish(row)

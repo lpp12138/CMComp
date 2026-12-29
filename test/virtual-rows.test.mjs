@@ -1,8 +1,16 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { packCatalog } from "../src/useCatalogWindow.js";
+import { catalogMargins, packCatalog } from "../src/useCatalogWindow.js";
 import { measureRows, rowAt, rowOffsets } from "../src/virtualRows.js";
 import { windowDirectory } from "../agent/macDirectory.js";
+
+test("grid mounts the image lookahead on tall screens with a bounded reverse buffer", () => {
+  assert.deepEqual(catalogMargins(1000, 240, 9, 1), [5, 10]);
+  assert.deepEqual(catalogMargins(1000, 240, 9, -1), [10, 5]);
+  assert.deepEqual(catalogMargins(1000, 240, 9, 0), [5, 5]);
+  assert.deepEqual(catalogMargins(1000, 240, 9, 1, true), [2, 2]);
+  assert.deepEqual(catalogMargins(1600, 190, 24, 1), [2, 2]);
+});
 
 test("page boundaries use whole double desks and independently wrapping PR cards", () => {
   const rows = [

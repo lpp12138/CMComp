@@ -38,7 +38,13 @@ test("keyword edits follow the newly selected day and history scrolling cannot p
     window.slow = Promise.withResolvers();
     function App(){
       window.feed = useFeed(true, booths, () => {}, null, () => {});
-      const end = useEndScroll(true, false, () => window.turns++, "directory");
+      const [busy, setBusy] = React.useState(false);
+      window.finishPage = () => setBusy(false);
+      const end = useEndScroll(true, busy, lead => {
+        window.turns++;
+        window.lastLead = lead;
+        if (window.delayPage) setBusy(true);
+      }, "directory");
       return React.createElement("div", { ref:end, className:"wc-end" });
     }
     createRoot(document.getElementById("app")).render(React.createElement(App));
@@ -262,4 +268,44 @@ test("keyword edits follow the newly selected day and history scrolling cannot p
   await page.waitForFunction(() =>
     JSON.parse(localStorage["cmcomp.directoryOrders"])[0].url === feed.url,
   );
+
+  // Exercise the real hook with a 1px/ms wheel and a simulated slow page.
+  // The same distance should be considered near only after that sample.
+  await page.setViewportSize({ width: 800, height: 800 });
+  await page.evaluate(() => {
+    window.delayPage = true;
+    window.turns = 0;
+    window.advance = 0;
+    const clock = performance.now.bind(performance);
+    performance.now = () => clock() + window.advance;
+  });
+  const step = (distance, delta = 45, finish = false) =>
+    page.evaluate(async ({ distance, delta, finish }) => {
+      const el = document.querySelector(".wc-end");
+      el.style.marginTop = (innerHeight + distance) + "px";
+      if (finish) {
+        window.advance += 4000;
+        window.finishPage();
+      }
+      if (delta)
+        el.dispatchEvent(new WheelEvent("wheel", { deltaY: delta, bubbles: true }));
+      for (let i = 0; i < 3; i++) await new Promise(requestAnimationFrame);
+      return window.turns;
+    }, { distance, delta, finish });
+  assert.equal(await step(2600), 0);
+  assert.equal(await step(1800), 1);
+  assert.equal(await page.evaluate(() => window.lastLead), 2200);
+  assert.equal(await step(0, 0, true), 1, "settling alone does not load another page");
+  assert.equal(await step(2600), 2);
+  assert.ok((await page.evaluate(() => window.lastLead)) >= 3080);
+  assert.equal(await step(0), 2, "a gesture while busy waits");
+  assert.equal(await step(0, -45), 2);
+  assert.equal(await step(0, 0, true), 2, "reversing drops the queued gesture");
+  assert.equal(await step(4600, 180), 3, "fast scrolling can reach nearly six screens ahead");
+  assert.equal(await step(0, 0, true), 3);
+  await page.evaluate(() =>
+    Object.defineProperty(navigator, "connection", { value: { saveData: true } }),
+  );
+  assert.equal(await step(100, 180), 3);
+  assert.equal(await step(-10), 4, "Save-Data still allows reaching the end");
 });

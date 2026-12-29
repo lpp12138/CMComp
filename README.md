@@ -39,6 +39,7 @@ Organize booths, collect creator menus, coordinate team shopping, and export off
 
 **Map → Print map** · **Shopping list → Export filtered list as CSV**
 
+- In the installed app, [connect to Circle.ms](docs/wiki/en/Catalog.md) and open **Settings → Cache → Cache circle details** to save C109 circle details on your device before you leave.
 - Open the print view from the map to export print-ready PDF, PNG images, clickable **Interactive HTML**, or a filtered CSV list.
 - Because the hosted web app requires a network connection to open, export offline files before event day and keep a separate backup on another device. See [Offline and Backup](docs/wiki/en/Offline.md).
 

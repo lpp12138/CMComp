@@ -12,8 +12,11 @@ async function request(body, signal) {
     throw Object.assign(Error("请在安装 CMComp 扩展的 Chrome 中打开本站"), {
       code: "extensionMissing",
     });
+  const seconds = body.action === "catalog" && body.input?.connectionSeconds;
   const controller = AbortSignal.any([
-    AbortSignal.timeout(body.action === "status" ? 5000 : 60000),
+    AbortSignal.timeout(
+      body.action === "status" ? 5000 : seconds ? seconds * 1000 : 60000,
+    ),
     ...(signal ? [signal] : []),
   ]);
   let response, abort;

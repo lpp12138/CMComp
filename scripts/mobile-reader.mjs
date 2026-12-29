@@ -15,7 +15,7 @@ import {
   catalogPanel,
 } from "../agent/webcatalog.mjs";
 
-async function read(input) {
+async function read(input, prepareDirectory) {
   const { action, known, target, patch } = input;
   if (
     ![
@@ -69,13 +69,25 @@ async function read(input) {
     input.directory === true &&
     ["resume", "watch", "next", "search"].includes(action) &&
     /^\/circle\/list\/?$/i.test(location.pathname);
-  const offset =
+  let offset =
     paged &&
     location.href === input.directoryUrl &&
     Number.isSafeInteger(input.offset) &&
     input.offset >= 0
       ? input.offset
       : 0;
+  const cursorUrl = offset ? input.directoryUrl : undefined;
+  // A cancelled navigation can leave a new document at the old URL. Its
+  // first page cannot service the previous document's deep cursor. Equal
+  // counts are valid for next: either a trigger or an exact terminal page.
+  let restarted = false;
+  if (offset && (action === "next" || action === "watch")) {
+    const count = document.querySelectorAll(selector).length;
+    if (count < offset || (action === "watch" && count === offset)) {
+      restarted = true;
+      offset = 0;
+    }
+  }
   if (action === "refreshFavorites" || action === "mapCuts") {
     panel = await catalogPanel({ ...target, action });
     if (target?.profileId) return panel;
@@ -87,7 +99,7 @@ async function read(input) {
     ) {
       return signedOut() ? login : { status: "redirect" };
     }
-    if (["resume", "search", "favorite"].includes(action)) {
+    if (restarted || ["resume", "search", "favorite"].includes(action)) {
       // Background WebKit can finish navigation several seconds before
       // Circle mounts even the shell. A blank document isn't an empty list.
       // A favorite lookup also needs the cards after the header appears.
@@ -122,10 +134,21 @@ async function read(input) {
       return editor({ id, patch });
     }
     if (paged) {
+      prepareDirectory?.({ ...input, offset });
       if (action === "next" && offset) {
-        await readCards({ selector, pageStart: offset, scroll: true });
+        await readCards({ selector, pageStart: offset, scroll: true, cursorUrl });
       }
-      await directoryPaint({ selector, offset, size: directorySize });
+      const painted = await directoryPaint({
+        selector, offset, size: directorySize, cursorUrl, watch: action === "watch",
+        precacheCuts: input.precacheCuts === true,
+      });
+      if (painted.status === "limited") return painted;
+      if (painted.restarted) {
+        // The SPA can also reset during the asynchronous scroll above.
+        restarted = true;
+        offset = 0;
+        prepareDirectory?.({ ...input, offset });
+      }
     } else if (action === "next") {
       readCards({ selector, scroll: true });
       for (const delay of [20, 30, 40, 60, 80, 100, 120]) {
@@ -140,7 +163,11 @@ async function read(input) {
     known,
     limit: paged ? directorySize : (targetIds?.length ?? 60),
     pageStart: paged ? offset : undefined,
-    focusId: action === "watch" ? input.focusId : undefined,
+    precacheCuts: paged && input.precacheCuts === true,
+    focusId: !restarted && action === "watch" ? input.focusId : undefined,
+    directoryUrl: input.directoryUrl,
+    cursorUrl,
+    resumeLimit: restarted || action === "resume" ? input.resumeLimit : undefined,
     targetIds,
   });
   if (frame.login) return login;
@@ -153,6 +180,10 @@ async function read(input) {
     rows,
     url: location.href,
     ...(paged ? { pageSize: directorySize } : {}),
+    ...(restarted ? { restarted: true } : {}),
+    ...(frame.verifiedIds
+      ? { verifiedIds: frame.verifiedIds, verifiedMore: frame.verifiedMore }
+      : {}),
     more: frame.more,
     atStart: frame.atStart,
     visibleIds: frame.visibleIds,

@@ -1,33 +1,9 @@
-// Serialized into the Circle.ms list page. Only inspect visible, rendered
-// cards. The directory shows names as image alt text, not desk numbers.
+// Serialized into the signed-in page. Read only rendered directory cards.
 export async function readCompanies({ next = false } = {}) {
   const empty = (status) => ({ status, rows: [], more: false });
   if (location.origin !== "https://webcatalog.circle.ms") return empty("login");
   const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
-  const root = document.scrollingElement;
-  function container(el) {
-    for (let p = el.parentElement; p && p !== root; p = p.parentElement)
-      if (
-        /auto|scroll|overlay/.test(getComputedStyle(p).overflowY) &&
-        p.scrollHeight > p.clientHeight + 1
-      )
-        return p;
-    return root;
-  }
-  function visible(el, box) {
-    const r = el.getBoundingClientRect();
-    return (
-      r.width > 0 &&
-      r.height > 0 &&
-      r.top < Math.min(innerHeight, box.bottom) &&
-      r.left < Math.min(innerWidth, box.right) &&
-      r.bottom > Math.max(0, box.top) &&
-      r.right > Math.max(0, box.left) &&
-      getComputedStyle(el).visibility === "visible"
-    );
-  }
-  // The detail sheet and map share the C109 booth index. Join it only
-  // after the signed-in list has rendered, and only for visible cards.
+  // Join the official index only after the list has rendered.
   function hallFor(booth, areaName) {
     // C109's c1 is one 60 x 112 grid. The South and West 4F plans
     // are separated by an empty band at rows 55–60 on the official map.
@@ -51,8 +27,22 @@ export async function readCompanies({ next = false } = {}) {
     if (/^(?:[19]|2[1-69])\d{2}$/.test(desk)) return "南3·4";
     return "";
   }
+  // Keep the official c1 rectangle in the local cache. A cut is the
+  // fallback when the booth has no separately published footprint.
+  function footprint(booth, hall) {
+    if (booth.area !== "c1") return;
+    const west = hall === "西3·4";
+    const valid = (r) => Array.isArray(r) && r.length === 4 &&
+      r.every(Number.isFinite) && r[0] >= 0 && r[2] > r[0] && r[2] <= 60 &&
+      r[1] >= (west ? 58 : 0) && r[3] > r[1] && r[3] <= (west ? 112 : 58);
+    const boxes = Array.isArray(booth.geo?.spaces) ? booth.geo.spaces.filter(valid) : [];
+    if (!boxes.length) return valid(booth.geo?.cut) ? booth.geo.cut : undefined;
+    return [Math.min(...boxes.map(r => r[0])), Math.min(...boxes.map(r => r[1])),
+      Math.max(...boxes.map(r => r[2])), Math.max(...boxes.map(r => r[3]))];
+  }
   async function placements(found) {
     const result = new Map();
+    let index;
     const request = (req) =>
       new Promise((resolve, reject) => {
         req.onsuccess = () => resolve(req.result);
@@ -99,6 +89,13 @@ export async function readCompanies({ next = false } = {}) {
       for (const base of bases) {
         const boothInfo = base?.boothInfo;
         if (!Array.isArray(boothInfo?.booths)) continue;
+        // Use the preferred version only. Unioning older snapshots would
+        // keep withdrawn booths in the expected set indefinitely.
+        if (!index) {
+          const ids = new Set(boothInfo.booths.map((b) => String(b?.boothId))
+            .filter((id) => /^\d+$/.test(id)));
+          if (ids.size) index = ids;
+        }
         const halls = new Map();
         if (Array.isArray(boothInfo.areas))
           for (const area of boothInfo.areas)
@@ -111,7 +108,7 @@ export async function readCompanies({ next = false } = {}) {
           const space = String(booth.displayNumber ?? "")
             .normalize("NFKC")
             .trim();
-          if (space && hall) result.set(id, { space, hall });
+          if (space && hall) result.set(id, { space, hall, rect: footprint(booth, hall) });
         }
       }
     } catch {
@@ -119,7 +116,7 @@ export async function readCompanies({ next = false } = {}) {
     } finally {
       db?.close();
     }
-    return result;
+    return { desks: result, index };
   }
   function thumbnail(img) {
     if (!img.complete || !img.naturalWidth) return "";
@@ -138,9 +135,14 @@ export async function readCompanies({ next = false } = {}) {
       return "";
     }
   }
-  const deadline = Date.now() + 10000;
-  let scrolled = false,
-    firstRead;
+  // Each bridge keeps the same private page while more=true. Keep polls
+  // shorter than native request deadlines, even on a cold Circle.ms start.
+  const key = Symbol.for("cmcomp.companyReader");
+  if (!next || !document[key]) {
+    document[key] = { deadline: Date.now() + 180000, sent: new Set() };
+  }
+  const session = document[key];
+  const until = Date.now() + 3500;
   while (true) {
     const text = document.body?.innerText || "";
     if (
@@ -155,65 +157,117 @@ export async function readCompanies({ next = false } = {}) {
     )
       return empty("login");
     const cards = document.querySelectorAll(".booth-grid .booth-cell");
-    const expired = Date.now() >= deadline;
-    if (cards.length) {
-      const list = container(cards[0]);
-      if (next && !scrolled) {
-        scrolled = true;
-        list.scrollBy({
-          top: Math.max(1, Math.floor(list.clientHeight * 0.8)),
-          behavior: "instant",
-        });
-        await wait(250);
-        continue;
-      }
-      const box =
-        list === root
-          ? { top: 0, bottom: innerHeight, left: 0, right: innerWidth }
-          : list.getBoundingClientRect();
-      const found = new Map();
-      let loading = false;
-      for (const card of cards) {
-        if (!visible(card, box)) continue;
-        const img = card.querySelector('img[alt][src*="/BoothImage/" i]');
-        if (!img || !img.complete) loading = true;
-        if (!img || !visible(img, box) || !img.alt.trim()) continue;
-        const url = new URL(img.currentSrc || img.src, location.href);
-        if (url.origin !== location.origin) continue;
-        const boothId = url.pathname.match(/^\/Spa\/BoothImage\/(\d+)\//i)?.[1];
-        if (boothId) found.set(boothId, img);
-      }
-      if (found.size && (!loading || expired)) {
-        firstRead ??= Date.now();
-        const desks = await placements(found);
-        if (
-          desks.size < found.size &&
-          Date.now() < Math.min(deadline, firstRead + 1000)
-        ) {
-          await wait(150);
-          continue;
-        }
-        const rows = [...found].map(([boothId, img]) => ({
-          boothId,
-          name: img.alt.trim(),
-          space: desks.get(boothId)?.space || "",
-          hall: desks.get(boothId)?.hall || "",
-          thumbnailUrl: thumbnail(img),
-          circleUrl: location.origin + "/booth/" + boothId,
-        }));
-        return {
-          status: "ready",
-          rows,
-          more: list.scrollHeight - list.scrollTop - list.clientHeight > 1,
-        };
-      }
-    }
     if (
-      expired ||
-      (!cards.length &&
-        /該当する.*ありません|検索結果.*0件|該当なし/.test(text))
+      !cards.length &&
+      /該当する.*ありません|検索結果.*0件|該当なし/.test(text)
     )
       return empty("empty");
+
+    const found = new Map();
+    let pending = false;
+    for (const card of cards) {
+      if (
+        !card.getClientRects().length ||
+        getComputedStyle(card).visibility !== "visible"
+      )
+        continue;
+      const img = card.querySelector('img[alt][src*="/BoothImage/" i]');
+      if (!img || !img.alt.trim()) {
+        pending = true;
+        continue;
+      }
+      if (
+        !img.getClientRects().length ||
+        getComputedStyle(img).visibility !== "visible"
+      )
+        continue;
+      const url = new URL(img.src, location.href);
+      if (url.origin !== location.origin) continue;
+      const boothId = url.pathname.match(/^\/Spa\/BoothImage\/(\d+)\//i)?.[1];
+      if (boothId) found.set(boothId, img);
+    }
+    if (Date.now() >= session.deadline) return empty("timeout");
+    if (found.size) {
+      const signature = [...found.keys()].join(",");
+      if (signature !== session.signature) {
+        session.signature = signature;
+        session.stableAt = Date.now() + 250;
+        session.desks = null;
+        session.sent.clear();
+      }
+      if (Date.now() >= session.stableAt && (!pending || Date.now() >= until)) {
+        const first = !session.desks;
+        if (first) {
+          // The site may finish writing its optional index just after paint.
+          const end = Date.now() + 1000;
+          let base = await placements(found);
+          while (base.desks.size < found.size && Date.now() < end) {
+            await wait(150);
+            base = await placements(found);
+          }
+          session.desks = base.desks;
+          session.index = base.index;
+          session.imageDeadline ??= Date.now() + 120000;
+          session.deadline = session.imageDeadline;
+        }
+        // Send every name and address immediately. Limit JPEG payloads per
+        // bridge call and let the website load its own lazy images.
+        const rows = [];
+        let batch = 0;
+        let waiting;
+        for (const [boothId, img] of found) {
+          if (session.sent.has(boothId)) continue;
+          let thumbnailUrl = "";
+          if (!img.complete) waiting ??= img;
+          else if (batch < 12) {
+            thumbnailUrl = thumbnail(img);
+            session.sent.add(boothId);
+            if (thumbnailUrl) batch++;
+          }
+          if (!first && !thumbnailUrl) continue;
+          const desk = session.desks.get(boothId);
+          rows.push({
+            boothId,
+            name: img.alt.trim(),
+            space: desk?.space || "",
+            hall: desk?.hall || "",
+            ...(desk?.rect && { rect: desk.rect }),
+            thumbnailUrl,
+            circleUrl: location.origin + "/booth/" + boothId,
+          });
+        }
+        if (waiting && session.waiting !== waiting) {
+          session.waiting = waiting;
+          waiting.scrollIntoView({ block: "center", behavior: "instant" });
+        }
+        // A stable DOM can still be just the first batch. Do not turn
+        // the rendered count into a purported official catalog total.
+        const expected = session.index?.size || 0;
+        const incomplete = expected > found.size;
+        if (incomplete && !first && !waiting && !rows.length)
+          cards[cards.length - 1].scrollIntoView({ block: "end", behavior: "instant" });
+        const more = incomplete || pending || session.sent.size < found.size;
+        if (first || rows.length || !more || Date.now() >= until) {
+          return {
+            status: "ready",
+            rows,
+            more,
+            total: Math.max(expected, found.size),
+            verified: expected === found.size && [...found.keys()].every((id) => session.index.has(id)),
+            snapshot: first,
+          };
+        }
+      }
+    }
+    if (Date.now() >= until) {
+      const percent = text.match(/\b(\d{1,3})\s*%/)?.[1];
+      return {
+        status: "loading",
+        rows: [],
+        more: true,
+        progress: percent ? Number(percent) : null,
+      };
+    }
     await wait(150);
   }
 }

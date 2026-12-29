@@ -132,7 +132,7 @@ async function selectColor(panel, color) {
   await icon.click({ timeout });
 }
 
-async function operate(target, patch, signal) {
+async function operate(target, patch, signal, memoAfterColor) {
   signal?.throwIfAborted();
   const panel = await openMenu(target);
   try {
@@ -152,11 +152,30 @@ async function operate(target, patch, signal) {
     const expected = { webId: before.webId, marked, color, circleNote };
     if (before.color === color && before.circleNote === circleNote)
       return { value: before };
+    if (memoAfterColor !== undefined &&
+        (before.color !== color || before.circleNote !== memoAfterColor))
+      throw Error("Circle.ms 回读结果与修改不一致，未确认同步");
     signal?.throwIfAborted();
     if (before.color !== color) {
       // The same-color heart toggles the selected favorite. Never click it on
       // a memo-only edit or retry a toggle after an uncertain response.
+      const mixed = marked && before.circleNote !== circleNote;
+      // Register before clicking, including when the menu updates optimistically.
+      // A missing network event still requires a fresh, matching readback.
+      const completed = mixed && target.page.waitForEvent("requestfinished", {
+        timeout,
+        predicate: (req) => {
+          const url = new URL(req.url());
+          return url.origin === origin && /favou?rite/i.test(url.pathname) &&
+            ["fetch", "xhr"].includes(req.resourceType()) &&
+            !["GET", "HEAD", "OPTIONS"].includes(req.method());
+        },
+      }).catch(() => null);
       await selectColor(panel, color || before.color);
+      if (mixed) {
+        await completed;
+        return { value: expected, changed: true, memoAfterColor: before.circleNote };
+      }
     }
     if (marked && before.circleNote !== circleNote) {
       signal?.throwIfAborted();
@@ -189,8 +208,8 @@ export async function editFavorite(context, patch, signal) {
     source = await findCard(page, patch, true);
     if (source) break;
   }
-  const apply = async (target) => {
-    const result = await operate(target, patch, signal);
+  const apply = async (target, edit = patch, memoAfterColor) => {
+    const result = await operate(target, edit, signal, memoAfterColor);
     if (result.changed) {
       // The current editor saves on change/blur. Keep temporary search pages
       // alive until the browser has sent the edit before verifying in a new tab.
@@ -200,11 +219,14 @@ export async function editFavorite(context, patch, signal) {
     }
     return result;
   };
-  const { value, changed } = source
+  const { value, changed, memoAfterColor } = source
     ? await apply(source)
     : await lookup(context, patch, signal, apply);
   if (!changed) return value;
   const verifyTarget = source?.row ?? { ...patch, webId: value.webId };
+  if (memoAfterColor !== undefined)
+    await lookup(context, verifyTarget, signal, (target) =>
+      apply(target, value, memoAfterColor));
   const verified = await lookup(
     context,
     verifyTarget,

@@ -1,3 +1,4 @@
+import { catalogSearchUrl } from "../src/directoryUrl.js";
 import { stat, mkdir, readFile, writeFile, rename } from "node:fs/promises";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
@@ -228,16 +229,26 @@ export function parseCard({
 }
 
 // A short final batch and a batch still being mounted can initially look
-// identical. Check the list across paints, without waiting for lazy artwork.
-export async function directoryPaint({ selector, offset, size }) {
+// identical. Only explicit offline downloads should wait for lazy artwork.
+export async function directoryPaint({
+  selector, offset, size, cursorUrl, watch, precacheCuts,
+}) {
   let previous = "";
+  let ready = true;
   for (let paint = 0; paint < 12; paint++) {
-    const cards = Array.prototype.slice.call(
-      document.querySelectorAll(selector),
-      offset,
-      offset + size,
-    );
-    if (!cards.length) return true;
+    const nodes = document.querySelectorAll(selector);
+    if (cursorUrl && location.href !== cursorUrl)
+      throw Error("官网返回了其他页面，请重试");
+    // A browser reload can replace the DOM without changing its address.
+    // Repaint the first batch before returning a reset cursor. A next at
+    // exactly the mounted count can still be a legitimate exhausted page.
+    if (cursorUrl && offset && (nodes.length < offset || (watch && nodes.length === offset))) {
+      ready = { restarted: true };
+      offset = 0;
+      previous = "";
+    }
+    const cards = Array.prototype.slice.call(nodes, offset, offset + size);
+    if (!cards.length) return ready;
     const complete = cards.every(
       (card) =>
         card.querySelector(".circle-name")?.textContent?.trim() &&
@@ -246,7 +257,56 @@ export async function directoryPaint({ selector, offset, size }) {
     const ids = cards
       .map((card) => card.getAttribute("data-webcatalog-wcid"))
       .join(",");
-    if (complete && (cards.length === size || ids === previous)) return true;
+    if (complete && (cards.length === size || ids === previous)) {
+      if (precacheCuts && !watch && ready === true) {
+        // Advancing immediately parks these cards in the Mac reader. Wake
+        // only Circle cuts in this batch, never external PR or menu images.
+        const pending = [];
+        for (const card of cards) {
+          for (const img of card.querySelectorAll("img")) {
+            if (img.complete) continue;
+            const url = URL.parse(img.currentSrc || img.src);
+            if (url?.origin === location.origin &&
+                /^\/Spa\/(?:CachedImage|BigImage)\//i.test(url.pathname))
+              pending.push(img);
+          }
+        }
+        // Limit additional lazy loads, even on a fast connection. A stuck
+        // image must not hold the native session indefinitely.
+        const deadline = Date.now() + 20000;
+        // WebKit navigation delegates see the document status, but not
+        // individual image responses. Stop the batch on a visible 429.
+        let limited = false;
+        const observer = typeof PerformanceObserver === "function" &&
+          PerformanceObserver.supportedEntryTypes?.includes("resource")
+          ? new PerformanceObserver((list) => {
+              if (list.getEntries().some((entry) =>
+                entry.responseStatus === 429 && URL.parse(entry.name)?.origin === location.origin
+              )) limited = true;
+            })
+          : null;
+        observer?.observe({entryTypes: ["resource"]});
+        const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+        try {
+          for (let i = 0; i < pending.length; i += 8) {
+            if (Date.now() >= deadline) break;
+            if (cursorUrl && location.href !== cursorUrl)
+              throw Error("官网返回了其他页面，请重试");
+            const batch = pending.slice(i, i + 8);
+            for (const img of batch)
+              if (!img.complete && img.loading === "lazy") img.loading = "eager";
+            const until = Math.min(deadline, Date.now() + 2500);
+            await wait(400);
+            while (!limited && batch.some((img) => !img.complete) && Date.now() < until)
+              await wait(100);
+            if (limited) return { status: "limited" };
+          }
+        } finally {
+          observer?.disconnect();
+        }
+      }
+      return ready;
+    }
     previous = complete ? ids : "";
     await new Promise((resolve) => {
       if (document.hidden) setTimeout(resolve, 50);
@@ -268,9 +328,17 @@ export function readCards({
   focusId,
   targetIds,
   passive,
+  precacheCuts,
+  resumeLimit,
+  directoryUrl,
+  cursorUrl,
 }) {
+  if (cursorUrl && location.href !== cursorUrl)
+    throw Error("官网返回了其他页面，请重试");
   const first = document.querySelector(selector);
-  let container = first?.parentElement;
+  const paged = pageStart != null;
+  const needsViewport = !paged || scroll || probe || (focusId && !passive);
+  let container = needsViewport ? first?.parentElement : null;
   while (container && container !== document.scrollingElement) {
     if (
       /^(auto|scroll|overlay)$/.test(getComputedStyle(container).overflowY) &&
@@ -289,31 +357,36 @@ export function readCards({
     y1 = Math.min(bounds.bottom, innerHeight);
   const x0 = Math.max(bounds.left, 0),
     x1 = Math.min(bounds.right, innerWidth);
-  const remaining =
-    container.scrollHeight - container.scrollTop - container.clientHeight;
-  const paged = pageStart != null;
+  const remaining = needsViewport
+    ? container.scrollHeight - container.scrollTop - container.clientHeight
+    : 0;
   // Circle puts an intersection trigger after the page wrapper while
   // more results exist, and a spinner there during a fetch. Only a known
   // wrapper with neither sibling confirms the end, even at exactly 100.
+  const pageWrapper = () =>
+    document.querySelector(selector)?.closest?.(".page-content > div > #p1")
+      ?.parentElement;
   const exhausted = () => {
-    const pages = document
-      .querySelector(selector)
-      ?.closest?.(".page-content > div > #p1")?.parentElement;
+    const pages = pageWrapper();
     return !!pages && !pages.nextElementSibling;
   };
   if (paged && scroll) {
     // All bridges execute this same wait in the page. A queued next can
     // race the removal of the trigger, including during the wait.
     return (async () => {
-      const deadline = Date.now() + 8000;
-      if (
-        document.querySelectorAll(selector).length <= pageStart &&
-        !exhausted()
-      )
+      const start = Date.now();
+      const pending = () =>
+        pageWrapper()?.nextElementSibling?.querySelector?.('[role="progressbar"]');
+      if (document.querySelectorAll(selector).length === pageStart && !exhausted() && !pending())
         container.scrollBy({ top: remaining, behavior: "instant" });
-      while (Date.now() < deadline) {
+      // Circle replaces the intersection target with a spinner while
+      // appending. Leave that request alone even on a slow connection.
+      while (Date.now() - start < 30000) {
+        if (cursorUrl && location.href !== cursorUrl)
+          throw Error("官网返回了其他页面，请重试");
         const count = document.querySelectorAll(selector).length;
-        if (count > pageStart || (count === pageStart && exhausted())) break;
+        if (count !== pageStart || exhausted()) break;
+        if (Date.now() - start >= 8000 && !pending()) break;
         await new Promise((resolve) => setTimeout(resolve, 90));
       }
       return true;
@@ -337,20 +410,55 @@ export function readCards({
   const seen = new Set();
   const nodes = document.querySelectorAll(selector);
   const ended = paged && exhausted();
+  // A warm WebView can already contain thousands of ordered cards. Read
+  // only IDs and text presence from the parked groups, without restoring
+  // their images or forcing layout. The client checks the entire sequence
+  // against its own cache before trusting a single additional batch.
+  let prefix;
+  if (
+    pageStart === 0 &&
+    Number.isSafeInteger(resumeLimit) &&
+    resumeLimit >= 2 * limit &&
+    directoryUrl === location.href
+  ) {
+    const ids = [];
+    const unique = new Set();
+    const count = Math.min(nodes.length, resumeLimit);
+    for (let i = 0; i < count; i++) {
+      const card = nodes[i];
+      const id = card.getAttribute("data-webcatalog-wcid");
+      if (
+        !/^\d+$/.test(id) ||
+        unique.has(id) ||
+        !card.querySelector(".circle-name")?.textContent?.trim() ||
+        !card.querySelector(".circle-placement")?.textContent?.trim()
+      )
+        break;
+      ids.push(id);
+      unique.add(id);
+    }
+    ids.length -= ids.length % limit;
+    if (ids.length > limit)
+      prefix = {
+        verifiedIds: ids,
+        verifiedMore: ids.length < nodes.length || !ended,
+      };
+  }
   const candidates = paged
     ? Array.prototype.slice.call(nodes, pageStart, pageStart + limit)
     : nodes;
   for (const card of candidates) {
     const webId = card.getAttribute("data-webcatalog-wcid");
-    const { width, height, top, bottom, left, right } =
-      card.getBoundingClientRect();
-    if ((!paged && (!width || !height)) || !webId || seen.has(webId)) continue;
-    if (
-      targets
-        ? !targets.has(webId)
-        : !paged && (bottom <= y0 || top >= y1 || right <= x0 || left >= x1)
-    )
-      continue;
+    if (!webId || seen.has(webId) || (targets && !targets.has(webId))) continue;
+    // A directory page is defined by its ordinal range. Only the optional
+    // focus target below needs geometry, even in a hidden reader.
+    if (!paged) {
+      const { width, height, top, bottom, left, right } =
+        card.getBoundingClientRect();
+      if (!width || !height) continue;
+      if (!targets && (bottom <= y0 || top >= y1 || right <= x0 || left >= x1))
+        continue;
+    }
     seen.add(webId);
     total++;
     visibleIds.push(webId);
@@ -382,19 +490,42 @@ export function readCards({
     });
   }
   const loading =
-    remaining <= 1 &&
+    !paged && remaining <= 1 &&
     Array.from(
       container.querySelectorAll('[aria-busy="true"], [role="progressbar"]'),
     ).some((el) => el.getClientRects().length);
+  // A shared page wrapper can hold thousands of cards. Index direct PR
+  // siblings once per parent per read, preserving DOM order and isolation.
+  const promotions = new Map();
+  function promotionNodes(parent, webId) {
+    if (!paged || !/^\d+$/.test(webId))
+      return parent.querySelectorAll(':scope > [id^="e' + CSS.escape(webId) + '_"]');
+    let slots = promotions.get(parent);
+    if (!slots) {
+      slots = new Map();
+      promotions.set(parent, slots);
+      for (const node of parent.querySelectorAll(':scope > [id^="e"]')) {
+        const id = /^e(\d+)_/.exec(node.id)?.[1];
+        if (!seen.has(id)) continue;
+        if (!slots.has(id)) slots.set(id, []);
+        slots.get(id).push(node);
+      }
+    }
+    return slots.get(webId) || [];
+  }
   let changed = 0;
+  // Each bridge evaluates this function afresh. Scope the retry budget to
+  // the mounted card so navigation and replacement nodes get a fresh try.
+  const cutFailure = Symbol.for("cmcomp.cutFailure");
   // A hidden WebView may never trigger native lazy loading. Follow the
   // reader's focus, not all 100 mounted cards, and never wait for a cut
   // before returning the labels. A subsequent watch picks up the new URL.
   const wakeStart = Math.max(0, focus - 8);
-  let wakeBudget = paged && !passive ? 24 : 0;
+  let wakeBudget = paged && !passive && !precacheCuts ? 24 : 0;
   return {
     total,
     visibleIds,
+    ...prefix,
     atStart: paged ? pageStart === 0 : container.scrollTop <= 1,
     exhausted: ended && pageStart === nodes.length,
     more: paged
@@ -433,7 +564,7 @@ export function readCards({
             wakeBudget > 0 &&
             index >= wakeStart &&
             index < wakeStart + 20;
-          if (!wake && (!img.complete || !img.naturalWidth)) continue;
+          if (!precacheCuts && !wake && (!img.complete || !img.naturalWidth)) continue;
           const url = URL.parse(img.currentSrc || img.src);
           if (
             url?.origin !== location.origin ||
@@ -445,6 +576,8 @@ export function readCards({
             urls.has(url.href)
           )
             continue;
+          // Never store the right image of an AB booth in the left slot.
+          if (precacheCuts && (!img.complete || !img.naturalWidth)) break;
           if (wake) {
             wakeBudget--;
             img.loading = "eager";
@@ -456,9 +589,7 @@ export function readCards({
           if (loaded.length === 2) break;
         }
         const pr = [];
-        for (const sibling of card.parentElement.querySelectorAll(
-          ':scope > [id^="e' + CSS.escape(webId) + '_"]',
-        )) {
+        for (const sibling of promotionNodes(card.parentElement, webId)) {
           for (const img of sibling.querySelectorAll("img")) {
             if (
               !img.complete ||
@@ -533,7 +664,13 @@ export function readCards({
           hash = Math.imul(hash ^ ch.codePointAt(0), 16777619);
         const revision = (hash >>> 0).toString(36);
         if (known?.[webId] === revision) return null;
-        changed++;
+        const failed = card[cutFailure];
+        const attempts = failed?.revision === revision ? failed.attempts : 0;
+        if (attempts >= 3) {
+          if (known?.[webId] === failed.partial) return null;
+          changed++;
+          return { webId, text, images, revision: failed.partial, pr, favoriteColor, info };
+        }
         for (const img of loaded) {
           let canvas;
           try {
@@ -548,16 +685,26 @@ export function readCards({
             canvas
               .getContext("2d")
               .drawImage(img, 0, 0, canvas.width, canvas.height);
-            images.push(canvas.toDataURL("image/jpeg", 0.91));
+            const encoded = canvas.toDataURL("image/jpeg", 0.91);
+            if (!encoded || encoded === "data:,") break;
+            images.push(encoded);
           } catch {
-            /* An unavailable cut should not hide its circle. */
+            // Never shift the right half of a double booth into the left slot.
+            break;
           } finally {
             // Drop the backing bitmap before encoding the next cut. WebKit
             // can otherwise retain thousands of surfaces until a later GC.
             if (canvas) canvas.width = canvas.height = 0;
           }
         }
-        return { webId, text, images, revision, pr, favoriteColor, info };
+        let token = revision;
+        if (images.length < loaded.length) {
+          token += "-" + images.length;
+          card[cutFailure] = { revision, partial: token, attempts: attempts + 1 };
+          if (known?.[webId] === token) return null;
+        } else if (failed) delete card[cutFailure];
+        changed++;
+        return { webId, text, images, revision: token, pr, favoriteColor, info };
       })
       .filter(Boolean),
   };
@@ -1325,15 +1472,11 @@ export function createWebCatalog(
     const search = action === "search";
     const chat = input.chat === true && (search || action === "watch");
 
-    const url = new URL(search ? "/circle/list" : "/", origin);
-    if (search && query?.trim()) {
-      url.searchParams.set("keyword", query.trim());
-    }
-    if (search && [1, 2, 3].includes(day)) {
-      url.searchParams.set("day", String(day));
-      url.searchParams.set("view", "web");
-    }
-    if (search && query?.trim()) url.searchParams.set("sort", "2");
+    const url = new URL(
+      search
+        ? catalogSearchUrl(query, day, chat ? undefined : input.directoryFilters)
+        : origin,
+    );
     busy = Promise.withResolvers();
     try {
       if (!loaded && file) {
@@ -1748,27 +1891,43 @@ export function createWebCatalog(
       const opts = { selector, limit, known };
       if (paged) {
         opts.limit = directorySize;
-        opts.pageStart = offset;
-        if (action === "watch") opts.focusId = input.focusId;
+        if (offset) opts.cursorUrl = input.directoryUrl;
         if (action === "next" && offset) {
           await waitForDirectoryRead(
             page.evaluate(readCards, {
               selector,
               pageStart: offset,
               scroll: true,
+              cursorUrl: opts.cursorUrl,
             }),
             signal,
           );
           signal?.throwIfAborted();
         }
-        await waitForDirectoryRead(
+        const painted = await waitForDirectoryRead(
           page.evaluate(directoryPaint, {
             selector,
             offset,
             size: directorySize,
+            cursorUrl: opts.cursorUrl,
+            watch: action === "watch",
+            precacheCuts: input.precacheCuts === true,
           }),
           signal,
         );
+        if (painted?.status === "limited") {
+          if (!limited) cooldown();
+          await remember(last, next, true);
+          checkLimit();
+        }
+        opts.precacheCuts = input.precacheCuts === true;
+        if (painted?.restarted) result.restarted = true;
+        opts.pageStart = result.restarted ? 0 : offset;
+        if ((action === "resume" || result.restarted) && input.resumeLimit) {
+          opts.resumeLimit = input.resumeLimit;
+          opts.directoryUrl = input.directoryUrl;
+        }
+        if (action === "watch" && !result.restarted) opts.focusId = input.focusId;
       } else if (action === "next") {
         await page.evaluate(readCards, { selector, scroll: true });
         // Return immediately for a fully painted screen. Keep waiting bounded
@@ -1800,6 +1959,10 @@ export function createWebCatalog(
         if (offset && !snapshot.total && !snapshot.exhausted)
           throw Error("官网暂未返回下一页，请稍后重试");
         result.pageSize = directorySize;
+        if (snapshot.verifiedIds) {
+          result.verifiedIds = snapshot.verifiedIds;
+          result.verifiedMore = snapshot.verifiedMore;
+        }
       }
       if (snapshot.total || snapshot.exhausted) blankLists.delete(page);
       else if (listURL(page.url())) blankLists.set(page, page.url());

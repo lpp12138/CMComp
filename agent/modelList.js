@@ -1,3 +1,4 @@
+import { modelFetch } from "./modelFetch.js";
 import { modelBase } from "./model.js";
 
 function clean(value) {
@@ -56,7 +57,7 @@ export async function listModels({ base, key }, signal) {
     let response, payload;
     try {
       request.throwIfAborted();
-      response = await fetch(new URL(url), {
+      response = await modelFetch(new URL(url), {
         redirect: "error",
         method: "GET",
         headers,

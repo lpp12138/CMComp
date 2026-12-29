@@ -53,10 +53,11 @@ enum ReaderTests {
             precondition(done(), "The detached WebView stalled")
         }
         wait { page.title == "fixture" && !page.isLoading }
-        func read(_ action: String, _ offset: Int, _ known: [String: String] = [:]) -> [String: Any] {
+        func read(_ action: String, _ offset: Int, _ known: [String: String] = [:],
+                  resumeLimit: Int = 0) -> [String: Any] {
             var result: [String: Any]?
             let input: [String: Any] = ["action": action, "directory": true,
-                "directoryUrl": list, "offset": offset, "known": known]
+                "directoryUrl": list, "offset": offset, "known": known, "resumeLimit": resumeLimit]
             let body = "const location = new globalThis.URL(input.directoryUrl);\n" + code
             page.callAsyncJavaScript(body, arguments: ["input":input], in:nil, in:.page) { outcome in
                 switch outcome {
@@ -88,6 +89,29 @@ enum ReaderTests {
         let ids = [first,second,last].flatMap { $0["visibleIds"] as! [String] }
         precondition(ids == (1...203).map { String($0) })
         precondition(last["more"] as? Bool == false)
+        // A replaced document at the same URL cannot serve a 5,100-card
+        // cursor. Only its two complete batches are candidates for reuse.
+        for action in ["watch", "next"] {
+            let restart = read(action, 5100, resumeLimit: 5100)
+            precondition(restart["restarted"] as? Bool == true && restart["atStart"] as? Bool == true)
+            precondition(restart["verifiedIds"] as? [String] == Array(ids.prefix(200)))
+            precondition(restart["verifiedMore"] as? Bool == true)
+        }
+        var filled = false
+        page.evaluateJavaScript("append(4997); true") { _, error in
+            precondition(error == nil)
+            filled = true
+        }
+        wait { filled }
+        let warm = read("resume", 0, resumeLimit: 5100)
+        precondition(warm["verifiedIds"] as? [String] == (1...5100).map { String($0) })
+        precondition(warm["verifiedMore"] as? Bool == true)
+        precondition((warm["rows"] as! [Any]).count == 100)
+        let page52 = read("next", 5100)
+        precondition(page52["visibleIds"] as? [String] == (5101...5200).map { String($0) })
+        precondition(page52["more"] as? Bool == false)
+        precondition(read("resume", 0, resumeLimit: 5200)["verifiedMore"] as? Bool == false)
+        print("WKWebView warm resume passed: partial DOM restart, 5,100 prefix IDs and page 52")
         var checked = false
         page.callAsyncJavaScript(social, arguments:["input":[:]], in:nil, in:.page) { outcome in
             let value = try! outcome.get() as! [String:Any]

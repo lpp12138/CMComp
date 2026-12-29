@@ -91,7 +91,23 @@ test("bookmarks restore local filters, isolate workspaces and handle missing tar
   await add.waitFor();
   assert.equal(await arrow.count(), 0);
   assert.ok(await del.isDisabled());
-  await page.evaluate(() => scrollTo(0, 900));
+  // With no active bookmark, scroll anchoring needs only a binary search.
+  const reads = await page.evaluate(async () => {
+    const measure = Element.prototype.getBoundingClientRect;
+    let count = 0;
+    Element.prototype.getBoundingClientRect = function () {
+      if (this.classList.contains("cg-booth")) count++;
+      return measure.call(this);
+    };
+    try {
+      scrollTo(0, 900);
+      for (let i = 0; i < 3; i++) await new Promise(requestAnimationFrame);
+      return count;
+    } finally {
+      Element.prototype.getBoundingClientRect = measure;
+    }
+  });
+  assert.ok(reads < 40, "card measurements without bookmark: " + reads);
   await add.tap();
   await straight.waitFor();
   const initial = await saved();
@@ -292,7 +308,11 @@ test("bookmarks restore local filters, isolate workspaces and handle missing tar
   );
   await load();
   await straight.waitFor();
-  await drag(590);
+  // Aim at the second card regardless of the height of the filter toolbar.
+  await page.evaluate(() => scrollBy(0, 100));
+  const second = page.locator('[data-cut-id="b2"]').first();
+  await page.waitForFunction(() => document.querySelector(".db-arrow").getBoundingClientRect().top < 480);
+  await drag((await second.boundingBox()).y + 65);
   await page.locator(".db-guide").waitFor({ state: "hidden" });
   const afterMove = await saved();
   assert.notEqual(afterMove[0].id, "b0");

@@ -41,6 +41,7 @@ import { agentRequest } from "./agent.js";
 import { McpEndpoint } from "./McpEndpoint.jsx";
 import { McpCheck } from "./McpCheck.jsx";
 import { tools } from "../agent/mcpTools.js";
+import { nativeModelTransport } from "../agent/modelFetch.js";
 import { chatURL, modelBase, reasoningPolicy } from "../agent/model.js";
 import { Preferences, LanguagePreference } from "./Preferences.jsx";
 import { GoogleOAuthSettings } from "./SheetsTeam.jsx";
@@ -144,7 +145,26 @@ function newKey() {
     x.toString(16).padStart(2, "0"),
   ).join("");
 }
+// Wait until explicitly opened before scanning images across a large catalog.
+// Keep a started download alive if the user collapses the panel.
+function ListCache({ t, expanded }) {
+  const [loaded, setLoaded] = useState(expanded);
+  return (
+    <details
+      className="panel offline-list-cache"
+      open={expanded}
+      onToggle={(e) => {
+        if (e.currentTarget.open) setLoaded(true);
+      }}
+    >
+      <summary>{tr("清单与图片")}</summary>
+      {loaded && <OfflinePack t={t} />}
+    </details>
+  );
+}
+
 export function LocalSettings({
+  precache,
   memorySettings,
   accountSettings,
   socialSettings,
@@ -540,7 +560,9 @@ export function LocalSettings({
                   ? "正在检测模型连接方式…"
                   : modelProxy
                     ? "通过本机服务访问模型。"
-                    : "浏览器直接访问模型，接口需允许本站跨域访问。"}
+                    : nativeModelTransport
+                      ? "通过设备直接访问模型。"
+                      : "浏览器直接访问模型，接口需允许本站跨域访问。"}
                 品书助手可以搜索官网和本地清单。发送品书原图或修改数据前会先询问。
               </small>
               <button
@@ -854,10 +876,12 @@ export function LocalSettings({
             aria-labelledby="tab-cache"
             hidden={section !== "cache"}
           >
+            {section === "cache" && precache}
             {section === "cache" && t && (
-              <OfflinePack
+              <ListCache
                 key={JSON.stringify([t.event, t.id, t.me?.id])}
                 t={t}
+                expanded={!precache}
               />
             )}
             {section === "cache" && (

@@ -69,6 +69,37 @@ for (const page of corporate.groups) {
 }
 export const mapPlans = { ...plans, ...corporatePlans };
 
+// C109's authenticated c1 grid is a schematic, not a survey. Fit each
+// wing independently, keeping positions stable across partial image batches.
+export function replaceCompanyTables(rows) {
+  for (const plan of Object.values(corporatePlans)) {
+    for (const cell of plan.tables) lookup.delete(cell.code);
+    plan.tables = [];
+    plan.revision = (plan.revision || 0) + 1;
+  }
+  for (const { space, hall, rect, name } of rows) {
+    const group = groupForHall(hall);
+    const plan = corporatePlans[group];
+    const code = normalize(space);
+    if (!plan || !/^\d{3,4}$/.test(code) || lookup.has(code) ||
+        !Array.isArray(rect) || rect.length !== 4 || !rect.every(Number.isFinite)) continue;
+    const [left, top, right, bottom] = rect;
+    const west = group === "w34";
+    const start = west ? 58 : 0, end = west ? 112 : 58;
+    if (left < 0 || left >= right || right > 60 ||
+        top < start || bottom <= top || bottom > end) continue;
+    const dx = plan.width / 60, dy = plan.height / (end - start);
+    const cell = {
+      group, hall, name, corporate: true, block: "", side: "", code,
+      n: Number(code), space: code,
+      x: (left + right) / 2 * dx, y: ((top + bottom) / 2 - start) * dy,
+      w: (right - left) * dx, h: (bottom - top) * dy,
+    };
+    lookup.set(code, cell);
+    plan.tables.push(cell);
+  }
+}
+
 // C109 Appeal enclosure pp. 3–5. Some printed spaces have no circles.
 // Printed positions absent from both C109's WebCatalog circle index and
 // map geometry on all three days. Their absence does not establish an aisle.

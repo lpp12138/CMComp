@@ -1,3 +1,4 @@
+import { catalogSearchUrl as searchUrl } from "./directoryUrl.js";
 const origin = "https://webcatalog.circle.ms";
 const list = origin + "/circle/list";
 const login = "请在当前窗口登录 Circle.ms，登录后自动同步。";
@@ -20,17 +21,6 @@ function checkLimit() {
       Error("Circle.ms 已限流，请在 " + Math.ceil(remaining / 1000) + " 秒后再试"),
       { status: 429, retryAfter: Math.ceil(remaining / 1000) },
     );
-}
-
-function searchUrl(query, day) {
-  const url = new URL(list);
-  if (query?.trim()) url.searchParams.set("keyword", query.trim());
-  if ([1, 2, 3].includes(day)) {
-    url.searchParams.set("day", day);
-    url.searchParams.set("view", "web");
-  }
-  if (query?.trim()) url.searchParams.set("sort", "2");
-  return url.href;
 }
 
 // Native pages share the device session, never the scroll position.
@@ -89,7 +79,9 @@ export async function mobileCatalog(input, signal, plugin, reader) {
           ...(requestId ? { requestId } : {}),
           ...(url ? { url } : {}),
           show,
-          input: body,
+          input: input.connectionSeconds
+            ? { ...body, connectionSeconds: input.connectionSeconds }
+            : body,
         }));
       } catch (error) {
         check();
@@ -137,7 +129,8 @@ export async function mobileCatalog(input, signal, plugin, reader) {
       return page({ action, next: false }, origin + "/booth/list");
     }
     if (map) {
-      if (loginRequired && !input.force)
+      // An explicit booth search can revalidate a session after a failed read.
+      if (loginRequired && !input.force && (!input.lookup || loginVisible))
         return { ...idle, status: "login", message: login };
       const target = reader.mapRequest(input);
       if (!target) return idle;
@@ -174,7 +167,7 @@ export async function mobileCatalog(input, signal, plugin, reader) {
           throw Error(result.message || "未识别官网收藏状态，请确认已登录");
         return result;
       }
-      const { value, changed } = await lookup(input);
+      const { value, changed, memoAfterColor } = await lookup(input);
       if (
         typeof value.webId !== "string" ||
         !/^\d+$/.test(value.webId) ||
@@ -186,6 +179,16 @@ export async function mobileCatalog(input, signal, plugin, reader) {
         check();
         return value;
       }
+      if (typeof memoAfterColor === "string") {
+        check();
+        await lookup({
+          ...input,
+          webId: value.webId,
+          color: value.color,
+          circleNote: value.circleNote,
+          memoAfterColor,
+        });
+      }
       const { value: confirmed } = await lookup({
         ...input,
         webId: value.webId,
@@ -193,11 +196,13 @@ export async function mobileCatalog(input, signal, plugin, reader) {
       });
       if (
         confirmed.webId !== value.webId ||
-        confirmed.marked !== value.marked ||
-        confirmed.color !== value.color ||
-        confirmed.circleNote !== value.circleNote
+        confirmed.marked !== value.marked
       )
         throw Error("Circle.ms 回读结果与修改不一致，未确认同步");
+      if (confirmed.color !== value.color)
+        throw Error("Circle.ms 回读的收藏色不一致，未确认同步");
+      if (confirmed.circleNote !== value.circleNote)
+        throw Error("Circle.ms 回读的官网备注不一致，未确认同步");
       check();
       return confirmed;
     }
@@ -214,14 +219,18 @@ export async function mobileCatalog(input, signal, plugin, reader) {
       // Remember explicit directory choices while the sign-in page owns
       // the native view. A background chat search must not replace them.
       if (action === "search" && input.directory)
-        lastList = searchUrl(query, day);
+        lastList = searchUrl(query, day, input.directoryFilters);
       return { ...idle, status: "login", message: login };
     }
     if (input.directory) {
       const { directoryUrl, offset, focusId } = input;
       Object.assign(request, {
         directory: true,
+        ...(input.precacheCuts === true ? { precacheCuts: true } : {}),
         ...(plugin.canResumeDirectory === true ? { canResume: true } : {}),
+        ...(Number.isSafeInteger(input.resumeLimit) && input.resumeLimit > 0
+          ? { resumeLimit: input.resumeLimit }
+          : {}),
         directoryUrl,
         offset,
         focusId,
@@ -235,7 +244,7 @@ export async function mobileCatalog(input, signal, plugin, reader) {
       )
         lastList = saved.href;
     }
-    if (search) lastList = searchUrl(query, day);
+    if (search) lastList = searchUrl(query, day, input.directoryFilters);
     const show = action === "resume" || action === "open";
     if (action === "open") lastList = list;
     let result = await page(

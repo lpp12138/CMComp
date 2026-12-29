@@ -1,3 +1,4 @@
+import { catalogSearchUrl } from "../src/directoryUrl.js";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
@@ -65,6 +66,7 @@ function worker(blocked, firstCreation) {
     },
   };
   const env = {
+    catalogSearchUrl,
     chrome,
     URL,
     setTimeout,

@@ -1,7 +1,8 @@
+import { modelFetch } from "./modelFetch.js";
 // Native search is a separate, query-only request. No chat history, user
 // preferences, or Circle credentials are forwarded to the search tool.
 async function post(url, headers, body, signal) {
-  const response = await fetch(url, {
+  const response = await modelFetch(url, {
     redirect: "error",
     method: "POST",
     headers: { "Content-Type": "application/json", ...headers },

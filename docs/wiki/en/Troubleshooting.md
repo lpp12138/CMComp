@@ -18,7 +18,7 @@ A **Circle cut** or **Circle thumbnail** comes from the catalog or **Import circ
 
 ## Offline use and sync conflicts
 
-The hosted web app needs a network connection to open. Before entering the venue, save your list and images in **Offline pack**. If you see **Not enough device storage**, remove old scopes or click **Clear all offline images** and try again. If you edited a booth offline that a teammate deleted, reconnect to review the note and click **Delete this local record** to dismiss it. See [Offline](Offline.md).
+The hosted web app needs a network connection to open. Before the event, [connect to Circle.ms](Catalog.md) in the installed app and save C109 circles under **Settings → Cache → Cache circle details**. To search offline, switch to personal mode and open **Circles → Local circles**. Download menu images separately in advance. If you see **Not enough device storage**, remove old scopes or click **Clear all offline images** and try again. If you edited a booth offline that a teammate deleted, reconnect to review the note and click **Delete this local record** to dismiss it. See [Offline](Offline.md).
 
 ## Broken team invitation
 

@@ -267,6 +267,10 @@ test("only next scrolls the inner viewport, exports loaded PR, skips unchanged c
   assert.deepEqual([canvas.width, canvas.height], [0, 0]);
   assert.equal(change.rows[0].pr.length, 2);
   known["1"] = change.rows[0].revision;
+  const recovered = await catalog.run({ action: "watch", known });
+  assert.deepEqual(recovered.rows[0].images, ["jpeg"]);
+  assert.notEqual(recovered.rows[0].revision, known["1"]);
+  known["1"] = recovered.rows[0].revision;
   const next = await catalog.run({ action: "next", known });
   assert.deepEqual(waits, [], "ready cards require no fixed delay");
   assert.equal(list.scrollTop, 80);
@@ -748,6 +752,7 @@ test("private directory reads every label without waiting for artwork and waits 
   const cards = Array.from({ length: 100 }, (_, i) => card(i));
   const scope = {
     URL,
+    location: new URL(url),
     innerHeight: 1000,
     innerWidth: 1440,
     CSS: { escape: String },
@@ -830,4 +835,52 @@ test("a short batch must finish mounting its names before it can end the list", 
   cards.length = 6;
   await run();
   assert.equal(paints, 3);
+});
+
+test("directory follows Circle's own spinner beyond 8s without another scroll", async () => {
+  for (const mode of ["slow", "pending", "stalled", "idle"]) {
+    let now = 0,
+      scrolls = 0,
+      count = 100;
+    const list = {
+      scrollHeight: 15000,
+      clientHeight: 900,
+      scrollTop: 0,
+      scrollBy() {
+        scrolls++;
+      },
+    };
+    const pages = {
+      nextElementSibling: {
+        querySelector(selector) {
+          assert.equal(selector, '[role="progressbar"]');
+          return mode !== "idle" && (now > 0 || mode === "pending") ? {} : null;
+        },
+      },
+    };
+    const card = {
+      parentElement: list,
+      closest: () => ({ parentElement: pages }),
+    };
+    const read = runInNewContext("(" + readCards + ")", {
+      innerHeight: 900,
+      innerWidth: 1440,
+      Date: { now: () => now },
+      document: {
+        scrollingElement: list,
+        querySelector: () => card,
+        querySelectorAll: () => ({ length: count }),
+      },
+      setTimeout(done, ms) {
+        now += ms;
+        if (now >= 12000 && ["slow", "pending"].includes(mode)) count += 100;
+        done();
+      },
+    });
+    await read({ selector: "card", scroll: true, pageStart: 100 });
+    assert.equal(scrolls, mode === "pending" ? 0 : 1);
+    const expected =
+      mode === "idle" ? 8000 : mode === "stalled" ? 30000 : 12000;
+    assert.ok(now >= expected && now < expected + 100, mode);
+  }
 });

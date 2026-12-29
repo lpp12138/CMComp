@@ -455,6 +455,10 @@ button.cv-pin {
   max-width: calc(100% - 134px);
   flex-wrap: wrap;
   align-items: flex-start;
+  pointer-events: none;
+}
+.atlas-captions :is(a, button) {
+  pointer-events: auto;
 }
 .atlas-captions span,
 .atlas-captions a {
@@ -947,7 +951,7 @@ button.cv-pin {
     flex-basis: auto;
   }
 }
-@container (max-height: 360px) {
+@container (max-height: 450px) {
   .atlas-floors {
     flex-direction: row;
   }
@@ -957,14 +961,11 @@ button.cv-pin {
     max-width: calc(100% - 20px);
   }
 }
-@container (min-width: 530px) and (max-height: 360px) {
+@container (min-width: 530px) and (max-height: 450px) {
   .atlas .cv-frame:has(.atlas-floors) :is(.atlas-load, .cv-message) {
     top: 56px;
     left: 200px;
     max-width: calc(100% - 320px);
-  }
-  .atlas .cv-info {
-    max-width: calc(100% - 74px);
   }
 }
 /* Leave the bottom free for the selected booth's actions. */

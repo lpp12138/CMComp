@@ -1,0 +1,54 @@
+.map-items {
+  min-width: 0;
+  text-align: left;
+  font-variant-numeric: tabular-nums;
+}
+.map-items-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+}
+.map-items-head .booth-order {
+  flex: 1 1 140px;
+}
+.map-items-head button {
+  min-height: 44px;
+  color: var(--blue);
+}
+.map-items .item {
+  gap: 4px;
+  padding: 5px 0;
+  white-space: normal;
+}
+.atlas .cv-info .map-items .item > b {
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 32%;
+  padding: 0;
+}
+.atlas .cv-info .map-items .item button {
+  flex: none;
+  width: 44px;
+  min-height: 44px;
+  padding: 6px;
+}
+.cv-circle .field-empty {
+  display: contents;
+}
+.cv-circle .inline-note {
+  flex: 1 1 120px;
+  padding: 0;
+  min-width: 0;
+  flex-wrap: wrap;
+}
+.cv-circle .inline-note button {
+  min-height: 44px;
+  min-width: 0;
+}
+.cv-circle .inline-note textarea {
+  font-size: 16px;
+}
+body:has(.map-shell.expanded) .toast {
+  z-index: 31;
+}

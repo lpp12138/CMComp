@@ -7,6 +7,7 @@ import {
   isPrintMark,
   matchesMark,
   selectMarks,
+  toggleMarkColor,
 } from "./printMarks.js";
 import "./print-marks.css";
 
@@ -19,7 +20,7 @@ const groups = {
 };
 const chunk = 40;
 
-function MarkList({
+export function MarkList({
   booths,
   filter,
   onChange,
@@ -121,23 +122,35 @@ function MarkList({
   );
 }
 
+export function MarkColors({ marks, filter, onChange }) {
+  const colors = [
+    ...new Set([...marks.map((b) => b.color || 0), ...filter.colors]),
+  ].sort((a, b) => a - b);
+  if (!colors.length) return null;
+  return (
+    <div role="group" className="pm-colors" aria-label="收藏色">
+      {colors.map((i) => (
+        <button
+          key={i}
+          type="button"
+          aria-label={i ? tr("收藏色") + " " + i : tr("无收藏色")}
+          aria-pressed={filter.colors.includes(i)}
+          onClick={() => onChange(toggleMarkColor(filter, i))}
+        >
+          <i style={{ backgroundColor: swatches[i] }} />
+          {i || tr("无收藏色")}
+        </button>
+      ))}
+    </div>
+  );
+}
+
 export function PrintMarks({ booths, filter, onChange }) {
   const [query, search] = useState("");
   const marks = booths.filter(isPrintMark);
   const candidates = marks.filter((b) => matchesMark(b, filter));
   const excluded = new Set(filter.excluded);
   const selected = candidates.filter((b) => !excluded.has(b.id)).length;
-  const colors = [
-    ...new Set([...marks.map((b) => b.color || 0), ...filter.colors]),
-  ].sort((a, b) => a - b);
-  function toggleColor(color) {
-    onChange({
-      ...filter,
-      colors: filter.colors.includes(color)
-        ? filter.colors.filter((c) => c !== color)
-        : [...filter.colors, color],
-    });
-  }
   return (
     <details className="print-marks" open>
       <summary>
@@ -174,22 +187,7 @@ export function PrintMarks({ booths, filter, onChange }) {
           重置筛选
         </button>
       </div>
-      {colors.length > 0 && (
-        <div role="group" className="pm-colors" aria-label="收藏色">
-          {colors.map((i) => (
-            <button
-              key={i}
-              type="button"
-              aria-label={i ? tr("收藏色") + " " + i : tr("无收藏色")}
-              aria-pressed={filter.colors.includes(i)}
-              onClick={() => toggleColor(i)}
-            >
-              <i style={{ backgroundColor: swatches[i] }} />
-              {i || tr("无收藏色")}
-            </button>
-          ))}
-        </div>
-      )}
+      <MarkColors marks={marks} filter={filter} onChange={onChange} />
       <MarkList
         query={query}
         search={search}

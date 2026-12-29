@@ -4,6 +4,19 @@ export const progressLabels = {
   bought: "已购买",
   other: "其他",
 };
+
+// Map badges follow item counts without overwriting a booth's manual status.
+export function mapProgress(b) {
+  const status = b.progress || "pending";
+  if (
+    b.hasItems &&
+    b.remaining != null &&
+    (status === "pending" || status === "bought")
+  )
+    return b.remaining > 0 ? "pending" : "bought";
+  return status;
+}
+
 export function legacyProgress(items) {
   const missing = items
     .filter((i) => i.status === "soldout")
@@ -47,6 +60,7 @@ export function migrateProgress(state) {
     }
     delete i.buyerId;
   }
+  if (!grouped.size) return state;
   for (const b of state.booths) {
     if (!b.progress && grouped.has(b.id))
       Object.assign(b, legacyProgress(grouped.get(b.id)));

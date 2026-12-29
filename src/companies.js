@@ -1,5 +1,5 @@
-// The signed-in browser supplies one viewport at a time. Entries live only in
-// this app session. Only a user action materializes a personal record.
+// The signed-in browser supplies the directory followed by image batches.
+// Only a user action materializes a personal record.
 const directory = new Map();
 
 export function receiveCompanies(rows, append = false) {
@@ -41,18 +41,62 @@ export function companyById(id) {
   return record;
 }
 
-function companyKey(b) {
+function companyKey(b, day = b.day) {
   if (!b.space) return b.id;
   const hall = String(b.hall)
     .normalize("NFKC")
     .replace(/[\s・·馆館]/g, "")
     .replace(/^([西南])[34]$/, "$134");
-  return b.day + "-" + hall + "-" + b.space;
+  return day + "-" + hall + "-" + b.space;
 }
+// A manually entered desk can bridge days only when it identifies one
+// exhibitor. Never merge two different official IDs through a shared desk.
+function companyIdentity(rows) {
+  const byDesk = new Map();
+  for (const row of rows) {
+    if (!row.boothId || !row.space) continue;
+    const desk = companyKey(row, "");
+    const id = String(row.boothId);
+    byDesk.set(desk, byDesk.has(desk) && byDesk.get(desk) !== id ? null : id);
+  }
+  return (row) => {
+    const desk = row.space && companyKey(row, "");
+    const id = row.boothId || byDesk.get(desk);
+    return id ? "ms-" + id : desk || row;
+  };
+}
+
+export function companyCards(rows, day) {
+  const identity = companyIdentity(rows);
+  const cards = new Map();
+  for (const row of rows) {
+    const key = identity(row);
+    const card = cards.get(key);
+    if (!card) {
+      cards.set(key, { booth: row, purchase: row });
+      continue;
+    }
+    if (row.day === day) card.purchase = row;
+    if (row.marked && !card.booth.marked) card.booth = row;
+  }
+  return [...cards.values()];
+}
+
 export function sameCompany(a, b) {
-  if (a.boothId || b.boothId) return a.boothId === b.boothId;
-  return !!a.space && a.hall === b.hall && a.space === b.space;
+  const identity = companyIdentity([a, b]);
+  return identity(a) === identity(b);
 }
+
+export function companyPurchaseDays(rows, selected) {
+  const companies = rows.filter((row) => row.corporate);
+  const identity = companyIdentity(companies);
+  const key = identity(selected);
+  const days = new Map();
+  for (const row of companies)
+    if (identity(row) === key) days.set(row.day, row.id);
+  return days;
+}
+
 export function missingCompanyPlacement(saved, row) {
   if (!row?.space || !row.hall || (saved.space && saved.hall)) return;
   if (saved.space && saved.space !== row.space) return;
@@ -61,16 +105,25 @@ export function missingCompanyPlacement(saved, row) {
 }
 export function displayCompany(b) {
   if (!b.corporate) return b;
-  const row = directory.get(b.id);
+  const row = directory.get(b.id) || directory.get("corp-" + b.day + "-ms-" + b.boothId);
   if (!row) return b;
+  // Sheet templates require nonempty placeholders for an unplaced ID.
+  const placeholder = b.hall === "企業" && b.space === "Circle.ms #" + row.boothId;
   return {
     ...b,
-    ...missingCompanyPlacement(b, row),
+    ...missingCompanyPlacement(placeholder ? {} : b, row),
     thumbnailUrl: b.thumbnailUrl || row.thumbnailUrl,
   };
 }
 export function missingCompanies(saved, day) {
-  const existing = new Set(saved.flatMap((b) => [b.id, companyKey(b)]));
+  if (!directory.size) return [];
+  const existing = new Set();
+  for (const booth of saved) {
+    existing.add(booth.id);
+    if (booth.corporate && booth.boothId)
+      existing.add("corp-" + booth.day + "-ms-" + booth.boothId);
+    existing.add(companyKey(booth));
+  }
   return [...directory.values()].filter(
     (b) =>
       (!day || day === b.day) &&

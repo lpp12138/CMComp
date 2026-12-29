@@ -27,8 +27,9 @@ import {
 import { tr } from "./i18n.js";
 import "./overview.css";
 
-export function useMapLayers() {
+export function useMapLayers(shared) {
   const [value, configure] = useState(() => {
+    if (shared) return shared.value;
     const saved = read("cmcomp.layers.v2", initialLayers);
     return saved.layers ? saved : initialLayers;
   });
@@ -46,7 +47,7 @@ export function useMapLayers() {
     const layers = { ...value.layers, ...patch };
     saveLayers({ ...value, layers, preset: "custom", custom: layers });
   }
-  return { value, saveLayers, patchLayers, failed };
+  return shared || { value, saveLayers, patchLayers, failed };
 }
 
 export function LayerPanel({

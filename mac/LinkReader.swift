@@ -92,6 +92,7 @@ final class LinkReader: NSView, WKUIDelegate, WKNavigationDelegate {
 
     init() {
         super.init(frame: .zero)
+        PageMetrics.install(page, slot: "link")
         page.navigationDelegate = self
         page.uiDelegate = self
         page.allowsBackForwardNavigationGestures = true
@@ -166,7 +167,11 @@ final class LinkReader: NSView, WKUIDelegate, WKNavigationDelegate {
                  decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
         decisionHandler(Bridge.allowedNavigation(action.request.url) ? .allow : .cancel)
     }
+    func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+        Diagnostics.record("terminated", "link")
+    }
     func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
+        Diagnostics.record("commit", "link")
         retryURL = nil
         updateLocation(page.url)
     }
@@ -182,6 +187,7 @@ final class LinkReader: NSView, WKUIDelegate, WKNavigationDelegate {
         guard !(failure.domain == NSURLErrorDomain && failure.code == NSURLErrorCancelled),
               let url = failure.userInfo[NSURLErrorFailingURLErrorKey] as? URL ?? fallback,
               ["https", "http"].contains(url.scheme) else { return }
+        Diagnostics.record("navigationFailed", "link", ["code": failure.code])
         retryURL = url
     }
     private func syncHistory() {

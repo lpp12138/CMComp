@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { once } from "node:events";
 import { existsSync } from "node:fs";
-import { copyFile, mkdtemp, rm } from "node:fs/promises";
+import { copyFile, mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createApp } from "../server.mjs";
@@ -191,7 +191,7 @@ test("手机邀请入队、跨成员推送、离线重连、同步个人需求�
   await click(guest, "个人版");
   const companyTab = button(guest.locator(".top .days"), "企业摊");
   await companyTab.tap();
-  await visible(guest, /Day 1.*本日尚未添加企业摊位/);
+  await visible(guest, "尚未添加企业摊位");
   assert.equal(await companyTab.getAttribute("aria-pressed"), "true");
   for (const day of [2, 1]) {
     await dates.nth(day - 1).tap();
@@ -200,6 +200,8 @@ test("手机邀请入队、跨成员推送、离线重连、同步个人需求�
       .filter({ hasText: "Day " + day })
       .waitFor();
     await companyTab.tap();
+    if (day === 1)
+      await visible(guest.locator(".company-grid"), "Demo Booth");
     await click(guest.locator(".top"), "添加摊位");
     const dialog = guest.locator("dialog[open]");
     await dialog.locator('[name="name"]').fill("Demo Booth");
@@ -208,6 +210,8 @@ test("手机邀请入队、跨成员推送、离线重连、同步个人需求�
     await visible(guest.locator(".company-grid"), "Demo Booth");
     await guest.locator('.company-grid a[href*=".pdf#page=10"]').waitFor();
   }
+  assert.equal(await guest.locator(".company-grid article").count(), 1);
+  assert.equal(await guest.locator(".company-filter small").innerText(), "1 个摊位");
   await guest.getByPlaceholder("企业名称或摊位号").fill("Demo Booth");
   async function addItem(name) {
     await guest.getByPlaceholder("物品名称").first().fill(name);
@@ -738,6 +742,73 @@ test("offline edits to a deleted booth can be reviewed and dismissed after recon
   assert.deepEqual(errors, []);
 });
 
+test("corporate detail and card use the same purchase day for a manual star and an official booth", async (t) => {
+  const context = await setup(t);
+  if (!context) return;
+  const { base, member, errors } = context;
+  const page = await member(390);
+  await mockCatalogExtension(page);
+  await page.route("**/api/agent/webcatalog", (route) =>
+    route.fulfill({
+      json: route.request().postDataJSON().action === "companies"
+        ? {
+            status: "ready", snapshot: true, more: false,
+            rows: [{ boothId: "81", name: "Official", hall: "西3·4", space: "1111" }],
+          }
+        : { status: "idle", rows: [] },
+    }),
+  );
+  await page.goto(base);
+  const days = page.locator(".top .days");
+  const grid = page.locator(".company-grid");
+  const dialog = page.locator("dialog[open]");
+  await click(days, "企业摊");
+  await visible(grid, "Official");
+  await click(page.locator(".top"), "添加摊位");
+  await dialog.locator('[name="name"]').fill("Manual");
+  await dialog.locator('[name="space"]').fill("1111");
+  await dialog.locator('button[type="submit"].primary').click();
+  await visible(grid, "Manual");
+  if (await button(grid, "星标 Manual").count()) await click(grid, "星标 Manual");
+  await button(grid, "取消星标 Manual").waitFor();
+  const manual = await grid.locator("article").getAttribute("data-settings-id");
+  await days.getByRole("button", { name: /Day 2/ }).click();
+  await click(days, "企业摊");
+  await button(grid, "取消星标 Manual").waitFor();
+  assert.equal(await grid.locator("article").count(), 1);
+  const target = dialog.locator('select[name="boothId"]');
+  const date = dialog.getByLabel("购买日期");
+  await click(grid, "添加物品");
+  assert.equal(await target.inputValue(), "corp-2-ms-81");
+  await page.keyboard.press("Escape");
+  await dialog.waitFor({ state: "hidden" });
+  await grid.locator(".company-name").click();
+  await dialog.locator("[data-add-item]").click();
+  assert.equal(await target.inputValue(), "corp-2-ms-81");
+  assert.equal(await date.inputValue(), "2");
+  await date.selectOption("1");
+  assert.equal(await target.inputValue(), manual);
+  await date.selectOption("3");
+  assert.equal(await target.inputValue(), "corp-3-ms-81");
+  await date.selectOption("2");
+  assert.equal(await target.inputValue(), "corp-2-ms-81");
+  await dialog.getByPlaceholder("物品名称").first().fill("Day two order");
+  await dialog.locator("button.primary").last().click();
+  await visible(dialog, "Day two order");
+  const saved = await page.evaluate(async () => {
+    const read = (req) => new Promise((resolve, reject) => {
+      req.onsuccess = () => resolve(req.result);
+      req.onerror = () => reject(req.error);
+    });
+    const db = await read(indexedDB.open("cmcomp-personal"));
+    const data = await read(db.transaction("workspace").objectStore("workspace").get("C109"));
+    db.close();
+    return data.items.find((item) => item.name === "Day two order")?.boothId;
+  });
+  assert.equal(saved, "corp-2-ms-81");
+  assert.deepEqual(errors, []);
+});
+
 test("corporate tab reads the signed-in viewport, preserves personal stars and clears session images on login loss", async (t) => {
   const context = await setup(t);
   if (!context) return;
@@ -779,6 +850,16 @@ test("corporate tab reads the signed-in viewport, preserves personal stars and c
   await click(grid, "星标 Example 11");
   await button(grid, "取消星标 Example 11").waitFor();
   await visible(grid, "Example 12");
+  const days = page.locator(".top .days");
+  await days.getByRole("button", { name: /Day 2/ }).click();
+  await click(days, "企业摊");
+  await click(page.locator(".company-filter"), "星标");
+  await button(grid, "取消星标 Example 11").waitFor();
+  assert.equal(await grid.locator("article").count(), 1);
+  await click(grid, "添加物品");
+  assert.equal(await page.getByLabel("购买日期").inputValue(), "2");
+  await page.keyboard.press("Escape");
+  await click(page.locator(".company-filter"), "星标");
   login = true;
   await click(page.locator(".company-session"), "刷新");
   await visible(page, "登录 Circle.ms 后自动读取企业摊");
@@ -789,6 +870,212 @@ test("corporate tab reads the signed-in viewport, preserves personal stars and c
   await grid.locator(pin).waitFor();
   await grid.locator(".company-name").click();
   await page.locator("dialog[open]").locator(pin).waitFor();
+  assert.doesNotMatch(await page.locator("dialog[open] .detail").innerText(), /Day [123]/);
+  await page.addInitScript(() => Object.defineProperty(navigator, "onLine", {value:false}));
+  await page.goto(base);
+  await click(page.locator(".top .days"), "企业摊");
+  await visible(page.locator(".company-session"), "离线");
+  await visible(grid, "Example 11");
+  assert.equal(await grid.locator("article").count(), 1);
+  assert.equal(await grid.locator("img").count(), 0);
+  assert.deepEqual(requests, [false, true, false]);
+  assert.deepEqual(errors, []);
+});
+
+test("corporate directory survives tab changes, delayed images and a timed-out refresh", async (t) => {
+  const context = await setup(t);
+  if (!context) return;
+  const { base, member, errors } = context;
+  const page = await member(390);
+  const requests = [];
+  const rows = Array.from({ length: 127 }, (_, i) => ({
+    boothId: String(i + 1),
+    name: "Booth " + (i + 1),
+  }));
+  const { promise, resolve } = Promise.withResolvers();
+  await mockCatalogExtension(page);
+  await page.route("**/api/agent/webcatalog", async (route) => {
+    const body = route.request().postDataJSON();
+    if (body.action !== "companies")
+      return route.fulfill({ json: { status: "idle", rows: [] } });
+    requests.push(body.next);
+    if (requests.length === 1)
+      return route.fulfill({ json: { status: "loading", progress: 71, more: true } });
+    if (requests.length === 2)
+      return route.fulfill({ json: { status: "ready", rows, snapshot: true, more: true } });
+    if (requests.length === 4)
+      return route.fulfill({ json: { status: "timeout", rows: [], more: false } });
+    if (requests.length === 5)
+      return route.fulfill({ json: {
+        status: "ready", snapshot: true, more: false, total: 15, rows: rows.slice(0, 15),
+      } });
+    await promise;
+    return route.fulfill({
+      json: {
+        status: "ready", snapshot: !body.next, more: false,
+        rows: rows.map((row) => ({
+          ...row,
+          thumbnailUrl: "data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw==",
+        })),
+      },
+    });
+  });
+  await page.goto(base);
+  const days = page.locator(".top .days");
+  const session = page.locator(".company-session");
+  const grid = page.locator(".company-grid");
+  await click(days, "企业摊");
+  await visible(grid, "Booth 127");
+  assert.equal(await grid.locator("article").count(), 127);
+  assert.equal(await page.locator(".company-filter small").innerText(), "127 个摊位");
+  await page.locator(".company-filter input").fill("Booth 127");
+  assert.equal(await page.locator(".company-filter small").innerText(), "1 个摊位");
+  assert.equal(await grid.locator("article").count(), 1);
+  await days.getByRole("button", { name: /Day 2/ }).click();
+  await click(days, "企业摊");
+  await visible(grid, "Booth 127");
+  assert.equal(await page.locator(".company-filter small").innerText(), "127 个摊位");
+  resolve();
+  await session.getByText(/127\/127/).waitFor();
+  assert.equal(await grid.locator("article").count(), 127);
+  await click(days, "企业摊");
+  await click(days, "企业摊");
+  await session.getByText(/127\/127/).waitFor();
+  assert.deepEqual(requests, [false, true, true]);
+  await click(session, "刷新");
+  await visible(session, "企业列表加载超时，请重试");
+  assert.equal(await grid.locator("article").count(), 127);
+  await click(session, "重试");
+  await visible(session, "官网企业摊 15/127");
+  assert.equal(await grid.locator("article").count(), 127);
+  await visible(grid, "Booth 127");
+  await click(session, "重试");
+  await button(session, "刷新").waitFor();
+  assert.deepEqual(requests, [false, true, true, false, false, false]);
+  assert.deepEqual(errors, []);
+});
+
+test("corporate offline first visit waits for local storage and explains how to load the directory", async (t) => {
+  const context = await setup(t);
+  if (!context) return;
+  const { base, member, errors } = context;
+  const page = await member(390);
+  await page.addInitScript(() => {
+    Object.defineProperty(navigator, "onLine", { value: false });
+    const open = indexedDB.open.bind(indexedDB);
+    indexedDB.open = (name, ...args) => {
+      const request = open(name, ...args);
+      if (name.includes("cmcomp-companies:")) {
+        request.addEventListener("success", (event) => {
+          event.stopImmediatePropagation();
+          window.finishRestore = () => request.onsuccess(event);
+        });
+      }
+      return request;
+    };
+  });
+  await page.goto(base);
+  await click(page.locator(".top .days"), "企业摊");
+  const directory = page.locator(".company-directory");
+  await visible(directory, "正在读取本机企业摊目录…");
+  assert.doesNotMatch(await directory.innerText(), /尚未添加|本机还没有/);
+  await page.waitForFunction(() => !!window.finishRestore);
+  await page.evaluate(() => window.finishRestore());
+  await visible(directory, "本机还没有本届企业摊目录。联网后连接 Circle.ms 即可读取。");
+  assert.doesNotMatch(await directory.innerText(), /尚未添加|正在读取|正在显示/);
+  assert.deepEqual(errors, []);
+});
+
+test("corporate offline directory shows saved names even without images", async (t) => {
+  const context = await setup(t);
+  if (!context) return;
+  const { base, member, errors } = context;
+  const page = await member(390);
+  await mockCatalogExtension(page);
+  let calls = 0;
+  await page.route("**/api/agent/webcatalog", (route) => {
+    if (route.request().postDataJSON().action !== "companies")
+      return route.fulfill({ json: { status: "idle", rows: [] } });
+    calls++;
+    return route.fulfill({ json: {
+      status: "ready", snapshot: true, rows: [{ boothId: "11", name: "Local Booth" }],
+    } });
+  });
+  await page.goto(base);
+  await click(page.locator(".top .days"), "企业摊");
+  const session = page.locator(".company-session");
+  await session.locator("summary").filter({ hasText: "0/1" }).waitFor();
+  await button(session, "重试").waitFor();
+  await page.addInitScript(() => {
+    Object.defineProperty(navigator, "onLine", { value: false });
+  });
+  await page.goto(base);
+  await click(page.locator(".top .days"), "企业摊");
+  await visible(session, "正在显示本机保存的企业摊资料，部分图片可能不可用。");
+  await visible(page.locator(".company-grid"), "Local Booth");
+  await session.locator("summary").filter({ hasText: "0/1" }).waitFor();
+  assert.doesNotMatch(await session.innerText(), /本机还没有|重试/);
+  assert.equal(calls, 1);
+  assert.deepEqual(errors, []);
+});
+
+test("corporate cache restores after reload offline, retains old images on partial refresh and clears independently", async (t) => {
+  const context = await setup(t);
+  if (!context) return;
+  const { base, member, errors } = context;
+  const page = await member(390);
+  await mockCatalogExtension(page);
+  await page.addInitScript(() => {
+    if (localStorage.simulateOffline)
+      Object.defineProperty(navigator, "onLine", { value: false });
+  });
+  const image = "data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw==";
+  let calls = 0;
+  await page.route("**/api/agent/webcatalog", async (route) => {
+    const input = route.request().postDataJSON();
+    if (input.action !== "companies")
+      return route.fulfill({ json: { status: "idle", rows: [] } });
+    calls++;
+    if (calls === 3)
+      return route.fulfill({ json: { status: "timeout" } });
+    const rows = calls === 1
+      ? [{ boothId: "11", name: "First", thumbnailUrl: image },
+         { boothId: "12", name: "Second", thumbnailUrl: image }]
+      : [{ boothId: "11", name: "First updated" }];
+    return route.fulfill({ json: { status: "ready", snapshot: true, more: calls === 2, rows } });
+  });
+  const session = page.locator(".company-session");
+  const grid = page.locator(".company-grid");
+  async function open() {
+    await page.goto(base);
+    await click(page.locator(".top .days"), "企业摊");
+  }
+  await open();
+  await session.locator("summary").filter({ hasText: /2\/2/ }).waitFor();
+  await click(grid, "星标 First");
+  await button(grid, "取消星标 First").waitFor();
+  await click(session, "刷新");
+  await visible(session, "企业列表加载超时，请重试");
+  await page.evaluate(() => { localStorage.simulateOffline = "1"; });
+  await open();
+  await visible(session, "离线");
+  await visible(grid, "Second");
+  await button(grid, "取消星标 First").waitFor();
+  assert.equal(await grid.locator("img").count(), 2);
+  await grid.locator("img").evaluateAll((imgs) => Promise.all(imgs.map(img => img.decode())));
+  assert.equal(calls, 3);
+  await page.locator(".company-filter input").fill("Second");
+  assert.equal(await grid.locator("article").count(), 1);
+  await page.locator(".company-filter input").fill("");
+  await session.locator("summary").click();
+  await click(session, "清空企业摊缓存");
+  await session.locator("summary").waitFor({ state: "detached" });
+  await open();
+  await button(grid, "取消星标 First").waitFor();
+  assert.equal(await grid.locator("article").count(), 1);
+  await visible(session, "本机还没有本届企业摊目录。联网后连接 Circle.ms 即可读取。");
+  assert.equal(await grid.locator("img").count(), 0);
+  assert.equal(calls, 3);
   assert.deepEqual(errors, []);
 });
 
@@ -1562,5 +1849,417 @@ test("队伍社团卡片通过个人目录自动补全链接，不修改队伍�
   await page.locator('.cv-info .cv-circle a[href="' + x + '"]').waitFor();
   assert.deepEqual(reads, ["desk", "12345", "12345", "12345"]);
   assert.deepEqual((await snapshot()).booths, before.booths);
+  assert.deepEqual(errors, []);
+});
+
+test("队伍卡片按宽度并排，只能撤回自己的分享、独立订单和空摊位", async (t) => {
+  const context = await setup(t);
+  if (!context) return;
+  const { api, base, member, token, code, snapshot, errors } = context;
+  const peer = (await api("join", "", { code, nickname: "乙" })).token;
+  const booth = { day: 1, hall: "东1", name: "共同摊位", space: "A01a" };
+  for (const key of [token, peer])
+    await api("share", key, {
+      event: "C109",
+      booth: { ...booth, id: "local" },
+      source: "local",
+      items: [
+        {
+          id: "same",
+          name: key === token ? "我的分享" : "队友分享",
+          price: 500,
+          quantity: 1,
+        },
+      ],
+    });
+  const boothId = (await snapshot()).booths[0].id;
+  await api("items", token, { boothId, name: "我的独立订单", price: 300 });
+  await api("items", peer, { boothId, name: "队友订单", price: 400 });
+  const empty = await api("booths", token, {
+    ...booth,
+    name: "我的空摊位",
+    space: "A02a",
+  });
+  for (let i = 3; i <= 7; i++)
+    await api("booths", peer, {
+      ...booth,
+      name: "队友摊位" + i,
+      space: "A0" + i + "a",
+    });
+  const deleteEmpty = (id, key) =>
+    fetch(base + "/api/empty-booths/" + id, {
+      method: "DELETE",
+      headers: { Authorization: "Bearer " + key },
+    });
+  assert.equal((await deleteEmpty(empty.id, peer)).status, 409);
+  const page = await member(1280);
+  await page.addInitScript((key) => {
+    localStorage["cmcomp.mode"] = "team";
+    localStorage["cmcomp.token"] = key;
+  }, token);
+  await page.goto(base);
+  await click(page, "队伍列表");
+  const cards = page.locator(".team-list .mr-story");
+  const card = (name) =>
+    page.locator(`.team-list .mr-story[aria-label="${name}"]`);
+  const shared = card(booth.name);
+  await shared.waitFor();
+  for (const [width, columns] of [
+    [320, 1],
+    [390, 1],
+    [768, 2],
+    [900, 2],
+    [1280, 3],
+    [1600, 4],
+  ]) {
+    await page.setViewportSize({ width, height: 850 });
+    const layout = await cards.evaluateAll((nodes) => ({
+      firstRow: nodes.filter((n) => n.offsetTop === nodes[0].offsetTop).length,
+      overflow: nodes.some(
+        (n) =>
+          n.scrollWidth > n.clientWidth + 1 ||
+          n.getBoundingClientRect().right > innerWidth,
+      ),
+    }));
+    assert.deepEqual(
+      layout,
+      { firstRow: columns, overflow: false },
+      String(width),
+    );
+  }
+  for (let i = 0; i < 6; i++) await click(page, "下一家");
+  await page
+    .locator(
+      '.team-list .mr-story[aria-current="true"][aria-label="队友摊位7"]',
+    )
+    .waitFor();
+  assert.equal(await card("队友摊位3").locator(".team-withdraw").count(), 0);
+  assert.equal(await shared.locator(".team-remove-item").count(), 1);
+  await click(shared, "移出队伍列表");
+  await shared.locator(".team-withdraw").waitFor({ state: "detached" });
+  const left = await snapshot();
+  assert.deepEqual(
+    left.items.map((i) => i.name).sort(),
+    ["我的独立订单", "队友分享", "队友订单"].sort(),
+  );
+  assert.equal(left.shares.length, 1);
+  assert.notEqual(left.shares[0].memberId, left.me.id);
+  await click(shared, "移出队伍列表 · 我的独立订单");
+  await shared.locator(".team-remove-item").waitFor({ state: "detached" });
+  assert.deepEqual(
+    (await snapshot()).items.map((i) => i.name),
+    ["队友分享", "队友订单"],
+  );
+  await click(card(empty.name), "移出队伍列表");
+  await card(empty.name).waitFor({ state: "detached" });
+  assert.ok(!(await snapshot()).booths.some((b) => b.id === empty.id));
+  const raced = await api("booths", token, {
+    ...booth,
+    name: "新增订单",
+    space: "A08a",
+  });
+  await api("items", peer, { boothId: raced.id, name: "刚添加的订单" });
+  assert.equal((await deleteEmpty(raced.id, token)).status, 409);
+  assert.ok((await snapshot()).items.some((i) => i.boothId === raced.id));
+  assert.deepEqual(errors, []);
+});
+
+test("队伍地图沿用个人目录，空桌和邻侧可加载，只有提交订单才新增队伍摊位", async (t) => {
+  const ctx = await setup(t);
+  if (!ctx) return;
+  const { api, token, snapshot, member, base, errors } = ctx;
+  await api("booths", token, { name: "Team A", day: 1, space: "ケ54a", hall: "东1" });
+  const before = await snapshot();
+  const page = await member(390);
+  await mockCatalogExtension(page);
+  await page.addInitScript((key) => {
+    localStorage["cmcomp.mode"] = "team";
+    localStorage["cmcomp.token"] = key;
+  }, token);
+  const image = "data:image/png;base64," +
+    (await readFile(new URL("../public/icon-180.png", import.meta.url))).toString("base64");
+  const desks = new Set();
+  const favorites = [];
+  await page.route("**/api/agent/webcatalog", (route) => {
+    const input = route.request().postDataJSON();
+    if (input.action === "favorite") {
+      favorites.push(input);
+      return route.fulfill({ json: { ...input, marked: true, circleNote: input.circleNote || "" } });
+    }
+    const rows = [];
+    if (input.action === "mapCuts" && !input.profileId && !input.lookup) {
+      for (const code of input.spaces || []) desks.add(code);
+      for (const [space, name, webId] of [
+        ["ケ54a", "Team A", "501"],
+        ["ケ54b", "Local B", "502"],
+        ["ケ55ab", "Local AB", "503"],
+      ]) {
+        if (input.spaces?.includes(space.slice(0, 3)))
+          rows.push({ day: 1, space, name, webId, favoriteColor: 0,
+            images: space.endsWith("ab") ? [image, image] : [image] });
+      }
+    }
+    return route.fulfill({ json: { status: "ready", rows } });
+  });
+  await page.goto(base);
+  await searchMapByTouch(page, "ケ54");
+  await page.waitForFunction(() =>
+    [...document.querySelectorAll(".atlas-photo img")].filter((i) => i.naturalWidth).length === 4);
+  assert.ok(desks.has("ケ55"));
+  assert.equal(await page.locator(".atlas-photo img[alt='Team A']").count(), 1);
+  assert.deepEqual((await snapshot()).booths, before.booths);
+  const filters = page.locator(".walk-filters");
+  await page.locator(".walk-filter-toggle").tap();
+  await click(filters, "队伍摊位");
+  await click(filters, "查看地图");
+  assert.equal(await page.locator(".atlas-photo img").count(), 1);
+  await page.locator(".walk-filter-toggle").tap();
+  await click(filters, "清除筛选");
+  await click(filters, "查看地图");
+  assert.equal(await page.locator(".atlas-photo img").count(), 4);
+  await searchMapByTouch(page, "ケ54b");
+  const neighbor = page.locator('.cv-circle[aria-label="Local B"]');
+  const dialog = page.locator("dialog[open]");
+  await neighbor.locator("button[title]").filter({ hasText: "收藏色" }).tap();
+  await dialog.getByRole("button", { name: "收藏色 6", exact: true }).tap();
+  await dialog.locator('[name="circleNote"]').fill("Private memo");
+  await dialog.locator("button.primary").last().tap();
+  await dialog.waitFor({ state: "hidden" });
+  await page.getByText(/正在同步 .* 个 Circle.ms 收藏/).waitFor({ state: "hidden" });
+  await neighbor.locator("button").first().tap();
+  await dialog.getByRole("heading", { name: "Local B" }).waitFor();
+  await page.keyboard.press("Escape");
+  await neighbor.locator("[data-add-item]").tap();
+  await dialog.waitFor();
+  await page.keyboard.press("Escape");
+  await dialog.waitFor({ state: "hidden" });
+  assert.deepEqual((await snapshot()).booths, before.booths);
+  await neighbor.locator("[data-add-item]").tap();
+  await dialog.locator('[name="name"]').first().fill("Book B");
+  assert.deepEqual((await snapshot()).booths, before.booths);
+  await dialog.locator("button.primary").last().tap();
+  await dialog.waitFor({ state: "hidden" });
+  const after = await snapshot();
+  assert.equal(after.booths.length, 2);
+  assert.equal(after.items[0].boothId, after.booths.find((b) => b.name === "Local B").id);
+  assert.equal(JSON.stringify(after).includes("Private memo"), false);
+  assert.deepEqual(favorites.map(({ webId, color }) => [webId, color]), [["502", 6]]);
+  await page.setViewportSize({ width: 1280, height: 850 });
+  await click(page, "个人版");
+  await page.locator(".atlas-photo img[alt='Local B']").waitFor();
+  await click(page, "队伍列表");
+  await click(page, "摊位地图");
+  await page.locator(".atlas-photo img[alt='Local B']").waitFor();
+  assert.equal(await page.locator(".atlas-photo img").count(), 4);
+  assert.deepEqual(errors, []);
+});
+
+for (const mode of ["personal", "team"]) {
+  test(mode + " 企业地图从主图直读坐标、分馆跳转、定位、下单并从缓存恢复", async (t) => {
+    const ctx = await setup(t);
+    if (!ctx) return;
+    const { base, member, token, errors, snapshot } = ctx;
+    const page = await member(390);
+    await mockCatalogExtension(page);
+    await page.addInitScript(({ mode, token }) => {
+      localStorage["cmcomp.mode"] = mode;
+      localStorage["cmcomp.token"] = token;
+    }, { mode, token });
+    const companies = [
+      { boothId: "81", name: "West Demo", hall: "西3·4", space: "1111", rect: [26, 75, 30, 79] },
+      { boothId: "82", name: "South Demo", hall: "南3·4", space: "2121", rect: [31, 25, 36, 31] },
+    ];
+    let calls = 0;
+    await page.route("**/api/agent/webcatalog", (route) => {
+      if (route.request().postDataJSON().action !== "companies")
+        return route.fulfill({ json: { status: "idle", rows: [] } });
+      calls++;
+      return route.fulfill({ json: calls > 1 ? { status: "timeout" } : {
+        status: "ready", total: 2, more: false, rows: companies.map((b) => ({
+          ...b, thumbnailUrl: "data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw==",
+        })),
+      } });
+    });
+    await page.goto(base);
+    await page.locator(".cv-company").first().tap();
+    await page.locator(".atlas-load").filter({ hasText: "企业摊位置示意图" }).waitFor();
+    assert.equal(calls, 1);
+    const tab = button(page.locator(".top .days"), "企业摊");
+    await tab.tap();
+    await page.locator(".company-maps button").last().tap();
+    await page.locator('.cv-company[aria-pressed="true"]').filter({ hasText: "南" }).waitFor();
+    await tab.tap();
+    await page.locator(".company-grid article").filter({ hasText: "West Demo" })
+      .getByTitle("地图定位").tap();
+    await page.locator(".cv-circle").filter({ hasText: "West Demo" }).waitFor();
+    await page.waitForFunction(() => document.querySelector('.atlas-photo img[alt="West Demo"]')?.naturalWidth);
+    assert.equal((await snapshot()).booths.length, 0);
+    await page.locator(".cv-circle [data-add-item]").tap();
+    const dialog = page.locator("dialog[open]");
+    await dialog.locator('[name="name"]').first().fill("Gift");
+    await dialog.locator("button.primary").last().tap();
+    await dialog.waitFor({ state: "hidden" });
+    await page.locator(".cv-circle").getByText("Gift", { exact: true }).first().waitFor();
+    const state = await snapshot();
+    assert.equal(state.booths.length, mode === "team" ? 1 : 0);
+    if (mode === "team") {
+      assert.equal(state.items[0].boothId, state.booths[0].id);
+      assert.equal(state.booths[0].space, "1111");
+    }
+    await page.reload();
+    await page.waitForFunction(() => document.querySelector('.atlas-photo img[alt="West Demo"]')?.naturalWidth);
+    await searchMapByTouch(page, "2121");
+    await page.locator(".cv-circle").filter({ hasText: "South Demo" }).waitFor();
+    assert.deepEqual(errors, []);
+  });
+}
+
+test("无坐标时企业地图提供对应展馆的官方手册", async (t) => {
+  const ctx = await setup(t);
+  if (!ctx) return;
+  const page = await ctx.member(390);
+  await mockCatalogExtension(page);
+  await page.route("**/api/agent/webcatalog", (r) =>
+    r.fulfill({ json: { status: "empty", rows: [] } }));
+  await page.goto(ctx.base);
+  for (const [index, number] of [[0, 10], [1, 12]]) {
+    await page.locator(".cv-company").nth(index).tap();
+    const fallback = page.locator(".atlas-load").filter({ hasText: "暂无企业摊坐标" });
+    await fallback.locator('a[href$=".pdf#page=' + number + '"]').waitFor();
+    assert.equal(await page.locator(".atlas-tile").count(), 0);
+  }
+  assert.deepEqual(ctx.errors, []);
+});
+
+test("队伍模式预缓存官网社团只写入本机个人目录", async (t) => {
+  const ctx = await setup(t);
+  if (!ctx) return;
+  const { api, app, base, member, token, snapshot, errors } = ctx;
+  await api("booths", token, {
+    day: 1, hall: "西3·4", name: "Team booth", space: "1111",
+  });
+  const before = await snapshot();
+  const page = await member(390);
+  await page.addInitScript((key) => {
+    localStorage["cmcomp.mode"] = "team";
+    localStorage["cmcomp.token"] = key;
+    localStorage["cmcomp.cards"] = "list";
+  }, token);
+  await mockCatalogExtension(page);
+  await page.route("**/api/agent/webcatalog", (route) => {
+    const input = route.request().postDataJSON();
+    if (!input.directory || input.action !== "search")
+      return route.fulfill({ json: { status: "idle", rows: [] } });
+    return route.fulfill({
+      json: {
+        status: "ready", url: input.directoryUrl, more: false, visibleIds: ["551113"],
+        rows: [{ webId: "551113", name: "Private circle", day: 1, space: "ア13b" }],
+      },
+    });
+  });
+  await page.goto(base);
+  await click(page, "队伍列表");
+  await visible(page, "Team booth");
+  const writes = [];
+  app.on("request", (req) => {
+    if (req.method !== "GET") writes.push(req.method + " " + req.url);
+  });
+  await click(page, "本地设置");
+  await page.getByRole("tab", { name: "缓存" }).click();
+  await click(page, "预缓存社团资料");
+  await visible(page, "本机已有 1 个官网社团");
+  await page.reload();
+  await click(page, "个人版");
+  await page.context().setOffline(true);
+  await click(page, "社团列表");
+  await visible(page.locator(".directory article"), "Private circle");
+  assert.deepEqual(writes, []);
+  assert.deepEqual((await snapshot()).booths, before.booths);
+  assert.deepEqual(errors, []);
+});
+
+test("队伍地图保留个人待购、合并同桌、去重本人分享，个人操作不改队伍", async (t) => {
+  const ctx = await setup(t);
+  if (!ctx) return;
+  const { api, token, snapshot, member, base, errors } = ctx;
+  const page = await member(390);
+  const booth = { name: "Mixed", day: 1, hall: "东1", space: "ケ54a", id: "mine" };
+  const shared = { id: "sent", name: "Shared book", price: 500, quantity: 1 };
+  await api("share", token, { event: "C109", source: booth.id, booth, items: [shared] });
+  const teamId = (await snapshot()).booths[0].id;
+  await api("items", token, { boothId: teamId, name: "Team gift", price: 200, quantity: 1 });
+  const before = await snapshot();
+  await page.goto(base);
+  await page.locator(".cv-find").waitFor();
+  await page.evaluate(async ({ token, booth, shared }) => {
+    localStorage["cmcomp.mode"] = "team";
+    localStorage["cmcomp.token"] = token;
+    const db = await new Promise((resolve, reject) => {
+      const req = indexedDB.open("cmcomp-personal");
+      req.onsuccess = () => resolve(req.result);
+      req.onerror = () => reject(req.error);
+    });
+    const tx = db.transaction("workspace", "readwrite");
+    tx.objectStore("workspace").put({
+      event: "C109", maps: {},
+      booths: [booth, { ...booth, id: "local-b", name: "Private B", space: "ケ54b" },
+        { ...booth, id: "tomorrow", day: 2 }],
+      items: [
+        { ...shared, requesterId: "self", boothId: "mine" },
+        { ...shared, id: "private", requesterId: "self", boothId: "mine", name: "Private A", quantity: 3, purchased: 1 },
+        { ...shared, id: "private-b", requesterId: "self", boothId: "local-b", name: "Book B" },
+        { ...shared, id: "later", requesterId: "self", boothId: "tomorrow", name: "Day two" },
+      ],
+    }, "C109");
+    await new Promise((resolve, reject) => {
+      tx.oncomplete = resolve;
+      tx.onabort = () => reject(tx.error);
+    });
+    db.close();
+  }, { token, booth, shared });
+  await page.reload();
+  await page.locator(".walk-filter-toggle").tap();
+  await click(page.locator(".walk-groups"), "待购");
+  await click(page.locator(".walk-filters"), "查看地图");
+  await searchMapByTouch(page, "ケ54");
+  const a = page.locator('.cv-circle[aria-label="Mixed"]');
+  const b = page.locator('.cv-circle[aria-label="Private B"]');
+  await a.getByText("Private A", { exact: true }).waitFor();
+  await b.getByText("Book B", { exact: true }).waitFor();
+  assert.equal(await a.locator(".item").count(), 3);
+  assert.equal(await a.getByText("Shared book", { exact: true }).count(), 1);
+  assert.equal(await page.locator(".cv-info").getByText("Day two").count(), 0);
+  const item = a.locator(".item").filter({ hasText: "Private A" });
+  await item.locator(".line-check").tap();
+  await item.locator('.line-check[aria-pressed="true"]').waitFor();
+  await item.locator(".line-check").tap();
+  await item.locator('.line-check[aria-pressed="mixed"]').waitFor();
+  await item.locator("[data-edit-item]").tap();
+  const dialog = page.locator("dialog[open]");
+  await dialog.locator('[name="name"]').fill("Edited private");
+  await dialog.locator('button.primary[type="submit"]').tap();
+  await a.getByText("Edited private", { exact: true }).waitFor();
+  await a.locator(":scope > button").first().tap();
+  await dialog.locator(".item").getByText("Edited private", { exact: true }).waitFor();
+  assert.equal(await dialog.locator(".item").count(), 3);
+  await page.keyboard.press("Escape");
+  await b.locator("[data-add-item]").tap();
+  await dialog.locator('[name="name"]').fill("Second private B");
+  await button(dialog, "保存到队伍清单").waitFor();
+  await button(dialog, "保存到个人清单").tap();
+  const added = b.locator(".item").filter({ hasText: "Second private B" });
+  await added.locator("[data-edit-item]").tap();
+  await click(dialog, "删除物品");
+  await added.waitFor({ state: "detached" });
+  assert.equal(await b.locator(".item").count(), 1);
+  await b.locator(".line-check").tap();
+  await b.locator('.line-check[aria-pressed="true"]').waitFor();
+  await page.reload();
+  await searchMapByTouch(page, "ケ54");
+  await a.getByText("Edited private", { exact: true }).waitFor();
+  await b.locator('.line-check[aria-pressed="true"]').waitFor();
+  const after = await snapshot();
+  assert.deepEqual(after.items, before.items);
+  assert.deepEqual(after.booths, before.booths);
   assert.deepEqual(errors, []);
 });

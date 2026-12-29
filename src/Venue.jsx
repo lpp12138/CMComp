@@ -1,3 +1,4 @@
+import { useDeskPreview } from "./useDeskPreview.js";
 import { useWalkingRoute } from "./useWalkingRoute.js";
 import CustomPins from "./CustomPins.jsx";
 import { useMenuImage } from "./menuCache.js";
@@ -46,16 +47,16 @@ import {
   Users,
   MapPin,
 } from "lucide-react";
-import { c109, locate, normalize, groupForHall, resolveSpace } from "./layout";
+import { c109, corporatePlans, locate, normalize, groupForHall, resolveSpace } from "./layout";
 import { dayNumbers } from "./events";
 import { swatches } from "./circle";
 import { SocialLinks } from "./MenuReader.jsx";
 import { Progress, progressIcons } from "./Progress.jsx";
-import { progressLabels } from "./progress.js";
+import { mapProgress, progressLabels } from "./progress.js";
 import { language, tr } from "./i18n.js";
-import { isPrintMark } from "./printMarks.js";
+import { isPrintMark, showMapProgress } from "./printMarks.js";
 import { paintPurchases } from "./purchaseLabels.js";
-import { purchaseAnchors } from "./purchaseAnchors.js";
+import { indexPurchases, purchaseAnchors } from "./purchaseAnchors.js";
 import {
   atlasKey,
   readWalkSettings,
@@ -83,6 +84,9 @@ import {
 
 import { LayerPanel, WalkPanel, pointName, useMapLayers } from "./Overview.jsx";
 import "./venue.css";
+import { isPending } from "./walkFilters.js";
+import { nearbyPurchase } from "./nearbyPurchase.js";
+import "./nearby-purchase.css";
 
 const icons = {
   wc: Users,
@@ -118,12 +122,20 @@ function fit(box, size, floor = box.floor) {
 }
 function zoom(view, factor, x = 0, y = 0) {
   const k = Math.min(150, Math.max(minZoom, view.k * factor));
+  if (k === view.k) return view;
   return {
     ...view,
     k,
     x: view.x + x * (1 / view.k - 1 / k),
     y: view.y + y * (1 / view.k - 1 / k),
   };
+}
+function withinTap(start, e) {
+  return (
+    start?.pointerId === e.pointerId &&
+    Math.hypot(e.clientX - start.clientX, e.clientY - start.clientY) <
+      (start.pointerType === "touch" ? 8 : 5)
+  );
 }
 function gesture(points, rect) {
   const [a, b = a] = points.values();
@@ -184,15 +196,9 @@ function SplitDesk({ p, slots, layers, style, k, selected, onBroken }) {
           (row?.thumbnailUrl || row?.imageUrl);
         const color = layers.colors && swatches[row?.color];
         const status =
-          layers.progress &&
-          row &&
-          (!row.catalog ||
-            row.marked ||
-            row.hasItems ||
-            row.progressAt ||
-            row.team);
+          layers.progress && row && showMapProgress(row) && mapProgress(row);
         const Icon =
-          status && (progressIcons[row.progress] || progressIcons.pending);
+          status && (progressIcons[status] || progressIcons.pending);
         const extra =
           row &&
           [
@@ -244,7 +250,12 @@ function SplitDesk({ p, slots, layers, style, k, selected, onBroken }) {
             {row && (extra || Icon) && px >= 42 && (
               <span className="atlas-slot-tags">
                 {Icon && (
-                  <Icon size={13} data-progress={row.progress || "pending"} />
+                  <Icon
+                    size={13}
+                    data-progress={status}
+                    role="img"
+                    aria-label={row.name + " · " + tr(progressLabels[status])}
+                  />
                 )}
                 {extra}
               </span>
@@ -320,17 +331,7 @@ function BoothTile({ p, rows, layers, style, k, selected, onBroken }) {
   ]
     .filter(Boolean)
     .join(" · ");
-  const status =
-    layers.progress &&
-    rows.filter(
-      (b) =>
-        !b.catalog ||
-        b.marked ||
-        b.hasItems ||
-        b.progressAt ||
-        b.owner ||
-        (b.progress && b.progress !== "pending"),
-    );
+  const status = layers.progress && rows.filter(showMapProgress);
   const progress = status?.length > 0;
   if (!photos.length && !progress && !info.length && !note && !title)
     return null;
@@ -377,7 +378,7 @@ function BoothTile({ p, rows, layers, style, k, selected, onBroken }) {
           style={{ "--badge": (px < 50 ? 14 : 18) + "px" }}
         >
           {status.slice(0, Math.max(1, Math.floor(w / 18))).map((v) => {
-            const key = v.progress || "pending",
+            const key = mapProgress(v),
               Icon = progressIcons[key] || progressIcons.pending;
             return (
               <span
@@ -448,6 +449,8 @@ function Mini({ camera, rect, move }) {
   );
 }
 function Atlas({
+  companyFeed,
+  onCompanyFloor,
   purchases,
   printView,
   expanded,
@@ -462,8 +465,14 @@ function Atlas({
   updatingId,
   socialTimeoutId,
   renderFieldActions,
+  filters,
+  catalog,
+  criteria,
+  clearFilters,
+  sharedLayers,
   onAdd,
   onFavorite,
+  canFavorite,
   onViewport,
   connecting,
   onConnect,
@@ -482,21 +491,23 @@ function Atlas({
   const background = useMenuImage(imageUrl, undefined, false);
   const detail = c109(event),
     key = atlasKey(event, day, team, scope);
-  const layerState = useMapLayers();
+  // The venue camera follows the visitor. Routes still use workspace IDs.
+  const cameraKey = detail && !imageUrl ? atlasKey(event, day, false) : key;
+  const layerState = useMapLayers(sharedLayers);
   const { value: options, patchLayers } = layerState;
   const layers = options.layers;
   const [plan, changePlan] = useState(() => ({
     settings: readWalkSettings(key),
   }));
   const { settings } = plan;
-  const [camera, move] = useState(() => read(key, null));
+  const [camera, move] = useState(() => read(cameraKey, read(key, null)));
   const lastCamera = useRef();
   if (camera?.floor) lastCamera.current = camera;
   useEffect(
     () => () => {
-      if (lastCamera.current) save(key, lastCamera.current);
+      if (lastCamera.current) save(cameraKey, lastCamera.current);
     },
-    [key],
+    [cameraKey],
   );
   const [history, remember] = useState(null);
   const [panel, show] = useState("");
@@ -519,6 +530,7 @@ function Atlas({
   const [size, resize] = useState({ w: 0, h: 0 });
   const canvas = useRef(null),
     port = useRef(null),
+    searchField = useRef(null),
     pointers = useRef(new Map()),
     tap = useRef(null);
   const custom = placing || camera?.floor === 0;
@@ -529,6 +541,10 @@ function Atlas({
       ? fit(customBox, size)
       : camera || fit(world, size);
   const { floor, k } = view;
+  useEffect(() => {
+    onCompanyFloor?.(detail && floor === 4);
+    return () => onCompanyFloor?.(false);
+  }, [floor, detail, onCompanyFloor]);
   const rect = {
     x: view.x - size.w / (2 * k),
     y: view.y - size.h / (2 * k),
@@ -542,6 +558,10 @@ function Atlas({
   const centerGroup = Object.values(hallBoxes).find(
     (p) => p.floor === floor && contains(p, view.x, view.y),
   )?.group;
+  const companyPlan = floor === 4 && corporatePlans[centerGroup];
+  const hasCompanyDesks = floor === 4 && (companyPlan
+    ? companyPlan.tables.length > 0
+    : Object.values(corporatePlans).some((plan) => plan.tables.length));
   const selectedGroup = k <= fit(world, size).k * 1.12 ? "all" : centerGroup;
   function applyStep(action) {
     const next = routeStep(plan, action);
@@ -620,6 +640,7 @@ function Atlas({
     }
     if (!focus) return;
     if (!detail) return say("本届配置图尚未公布");
+    if (focus.companyGroup) return group(focus.companyGroup);
     if (focus.placement) {
       const query = queryForTarget(focus.placement);
       input(query);
@@ -635,56 +656,67 @@ function Atlas({
   }, [focus, ready]);
   useEffect(() => {
     if (!camera || !camera.floor) return;
-    const id = setTimeout(() => save(key, camera), 160);
+    const id = setTimeout(() => save(cameraKey, camera), 160);
     return () => clearTimeout(id);
-  }, [camera, key]);
+  }, [camera, cameraKey]);
   useEffect(() => {
-    if (!expanded) return;
+    if (!expanded && !panel) return;
     const esc = (e) => {
-      if (e.key !== "Escape" || document.querySelector("dialog[open]")) return;
-      if (panel) show("");
-      else if (target) pick(null);
-      else expand(false);
-    };
-    window.addEventListener("keydown", esc);
-    const prior = document.body.style.overflow;
-    document.body.style.overflow = "hidden";
-    return () => {
-      window.removeEventListener("keydown", esc);
-      document.body.style.overflow = prior;
-    };
-  }, [expanded, panel, target]);
-  useEffect(() => {
-    const node = port.current;
-    function pan(e) {
-      const direction = arrowPan[e.key];
       if (
-        e.target !== node ||
-        !direction ||
+        e.key !== "Escape" ||
         e.defaultPrevented ||
-        e.altKey ||
-        e.ctrlKey ||
-        e.metaKey ||
         e.isComposing ||
-        panel ||
-        pointers.current.size ||
         document.querySelector("dialog[open]")
       )
         return;
+      if (panel) {
+        show("");
+        port.current.focus({ preventScroll: true });
+      } else if (target) pick(null);
+      else expand(false);
+    };
+    window.addEventListener("keydown", esc);
+    return () => window.removeEventListener("keydown", esc);
+  }, [expanded, panel, target]);
+  useEffect(() => {
+    if (!expanded) return;
+    const prior = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    return () => {
+      document.body.style.overflow = prior;
+    };
+  }, [expanded]);
+  function mapKeyDown(e) {
+    if (
+      e.target !== e.currentTarget ||
+      e.defaultPrevented ||
+      e.altKey ||
+      e.ctrlKey ||
+      e.metaKey ||
+      e.nativeEvent.isComposing ||
+      panel ||
+      pointers.current.size ||
+      document.querySelector("dialog[open]")
+    )
+      return;
+    if (e.key === "/" && searchField.current) {
       e.preventDefault();
-      const [dx, dy] = direction;
-      move((old) => {
-        const v =
-          custom && old?.floor !== 0
-            ? fit(customBox, size)
-            : old || fit(world, size);
-        const step = (e.shiftKey ? 160 : 48) / v.k;
-        return { ...v, x: v.x + dx * step, y: v.y + dy * step };
-      });
+      searchField.current.focus();
+      searchField.current.select();
+      return;
     }
-    node.addEventListener("keydown", pan);
-    return () => node.removeEventListener("keydown", pan);
-  }, [size, custom, ratio, panel]);
+    if (["=", "+", "-"].includes(e.key)) {
+      e.preventDefault();
+      zoomButton(e.key !== "-");
+      return;
+    }
+    const direction = arrowPan[e.key];
+    if (!direction) return;
+    e.preventDefault();
+    const [dx, dy] = direction;
+    const step = (e.shiftKey ? 160 : 48) / view.k;
+    move({ ...view, x: view.x + dx * step, y: view.y + dy * step });
+  }
   useEffect(() => {
     const node = port.current;
     function wheel(e) {
@@ -705,23 +737,41 @@ function Atlas({
     node.addEventListener("wheel", wheel, { passive: false });
     return () => node.removeEventListener("wheel", wheel);
   }, [size, custom, ratio]);
+  const customBooths = useMemo(
+    () => custom && !placing && layers.todo ? booths.filter(isPending) : booths,
+    [custom, placing, layers.todo, booths],
+  );
   const { marked, destinations, pending } = useMemo(
     () => mapBooths(booths, detail, layers.todo),
     [booths, detail, layers.todo],
   );
   const { points, pointsById } = useMemo(
-    () => indexedRoutePoints(destinations, settings, detail, day, target),
-    [destinations, settings, target, detail, day],
+    () => indexedRoutePoints(destinations, settings, detail, day, target, catalog),
+    [destinations, settings, target, detail, day, catalog],
   );
   const route = useWalkingRoute(pointsById, settings, detail, day);
   const nextStop = route && !route.failed && route.order[1];
+  const nearby =
+    !custom &&
+    !settings.end &&
+    !panel &&
+    !message &&
+    !blocking &&
+    (layers.next || layers.progress) &&
+    nearbyPurchase(pending, marked, target || { ...view, group: centerGroup });
+  const nearbyLabel = nearby && tr("附近待购") + " · " + pointName(nearby);
+  const canAdvance = layers.next && nextStop && route.order.length > 2;
+  function arrive() {
+    applyStep({ route });
+    pick(null);
+  }
   useLayoutEffect(() => {
     if (ready && !placing && printView)
       printView.current = { key, rect, floor };
   });
   const islands = useMemo(
     () =>
-      detail && !custom && options.radius != null
+      detail && floor === 1 && !custom && options.radius != null
         ? islandView(day, floor, marked, options.radius)
         : null,
     [day, floor, marked, detail, custom, options.radius],
@@ -730,7 +780,7 @@ function Atlas({
     if (!detail || !ready || custom) return [];
     const all = visibleTables(floor, rect, day);
     return islands ? all.filter((t) => islands.codes.has(t.code)) : all;
-  }, [camera, size, day, detail, custom, islands]);
+  }, [camera, size, day, detail, custom, islands, floor === 4 && companyFeed?.frame]);
   const genres = useMemo(
     () => (layers.genre && detail && !custom ? genreLayer(day, tables) : null),
     [layers.genre, detail, custom, day, tables],
@@ -738,7 +788,13 @@ function Atlas({
   // Text input and panel state must not clear the map or restart the
   // delayed purchase labels. The initial fitted view is recreated on render.
   const purchaseRows = layers.purchases ? purchases : null;
+  const purchaseIndex = useMemo(
+    () => (purchaseRows?.length ? indexPurchases(purchaseRows) : null),
+    [purchaseRows],
+  );
+  const [omittedPurchases, setOmittedPurchases] = useState(0);
   useLayoutEffect(() => {
+    if (!purchaseIndex || custom) setOmittedPurchases(0);
     if (!ready || custom) return;
     let timer;
     const id = requestAnimationFrame(() => {
@@ -757,7 +813,7 @@ function Atlas({
         closed: settings.closed,
         tr,
       });
-      if (purchaseRows?.length)
+      if (purchaseIndex)
         timer = setTimeout(() => {
           const pixelRatio = canvas.current.width / size.w;
           const anchors = purchaseAnchors({
@@ -766,10 +822,12 @@ function Atlas({
             tables,
             marked,
             layers,
-            rows: purchaseRows,
+            byId: purchaseIndex,
           });
-          if (anchors.length)
-            paintPurchases(canvas.current, anchors, { pixelRatio });
+          const { omitted } = paintPurchases(canvas.current, anchors, {
+            pixelRatio,
+          });
+          setOmittedPurchases(omitted);
         }, 120);
     });
     return () => {
@@ -790,7 +848,7 @@ function Atlas({
     target,
     route,
     settings,
-    purchaseRows,
+    purchaseIndex,
     language,
     window.devicePixelRatio,
   ]);
@@ -829,7 +887,7 @@ function Atlas({
   );
   const membership = useMemo(
     () =>
-      team || restricted || layers.todo
+      restricted || layers.todo
         ? visible
             .split(",")
             .map((code) =>
@@ -840,7 +898,7 @@ function Atlas({
             )
             .join(",")
         : "",
-    [team, restricted, layers.todo, visible, marked],
+    [restricted, layers.todo, visible, marked],
   );
   useEffect(() => {
     if (!visible) {
@@ -852,7 +910,7 @@ function Atlas({
       .split(",")
       .filter(
         (code) =>
-          needsCut(marked.get(code), team || restricted || layers.todo) ||
+          needsCut(marked.get(code), restricted || layers.todo) ||
           marked.get(code)?.some(broken),
       )
       .sort((a, b) => distance(desks.get(a)) - distance(desks.get(b)));
@@ -873,7 +931,7 @@ function Atlas({
     );
     return () => clearTimeout(timer);
     // Saving a batch changes marked. It must not restart an in-flight read.
-  }, [visible, queue, retry, membership, team, restricted, layers.todo]);
+  }, [visible, queue, retry, membership, restricted, layers.todo]);
   // Inspect the actual displayed size, including old IndexedDB cuts saved
   // before we tracked previews. Zoom can change without changing desk IDs.
   useEffect(() => {
@@ -926,11 +984,9 @@ function Atlas({
       ctrl.abort();
     };
   }, [visible, k, day, cutState, onViewport, retry]);
-  const atTarget = target?.code ? marked.get(target.code) || [] : [];
-  const halves = target?.side && deskSlots(atTarget);
-  const matches = halves
-    ? [halves[target.side === "b" ? 1 : 0]].filter(Boolean)
-    : atTarget;
+  const { matches, hiddenDesk } = useDeskPreview({
+    target, marked, catalog, criteria, filtering: !!clearFilters,
+  });
   // A tapped desk may appear before its cuts, or with thumbnails disabled.
   // Only inspect the visible desk, never every circle inside the viewport.
   // Panning can change the viewport queue while a desk is being read. It
@@ -1081,14 +1137,20 @@ function Atlas({
       return;
     }
     const { p, slots, index, b } = desk;
-    const small = Math.min(p.w, p.h) * k < 12;
-    if (small && !favorite) {
+    const touch = e.pointerType === "touch";
+    const width = slots ? p.w / 2 : p.w;
+    if (Math.min(width, p.h) * k < (touch ? 24 : 12) && (touch || !favorite)) {
       jump(p);
       return;
     }
     const point = slots ? sidePoint(p, index ? "b" : "a") : p;
-    if (b && favorite && onFavorite) onFavorite(b);
-    else {
+    if (b && favorite && onFavorite && (!canFavorite || canFavorite(b))) onFavorite(b);
+    else if (touch && b?.hasItems && renderFieldActions) {
+      // Keep the checklist in reach and the selected desk above it. The
+      // circle name in the preview still opens the full detail dialog.
+      navigate({ ...view, x: p.x, y: p.y });
+      pick(point);
+    } else {
       pick(point);
       if (b) inspect(b);
     }
@@ -1107,14 +1169,7 @@ function Atlas({
   function pointerMove(e) {
     const ps = pointers.current;
     if (!ps.has(e.pointerId)) return;
-    if (
-      tap.current &&
-      Math.hypot(
-        e.clientX - tap.current.clientX,
-        e.clientY - tap.current.clientY,
-      ) < 5
-    )
-      return;
+    if (withinTap(tap.current, e)) return;
     tap.current = null;
     const r = e.currentTarget.getBoundingClientRect();
     const a = gesture(ps, r);
@@ -1131,14 +1186,24 @@ function Atlas({
     });
   }
   function pointerUp(e) {
-    if (pointers.current.delete(e.pointerId) && tap.current)
-      hit(
-        e,
-        !!onFavorite &&
-          e.pointerType === "touch" &&
-          e.timeStamp - tap.current.timeStamp > 500,
-      );
+    if (!pointers.current.delete(e.pointerId)) return;
+    const start = tap.current;
     tap.current = null;
+    if (!withinTap(start, e)) return;
+    // Activate only on confirmed taps. Depending on the browser, the native
+    // click may land on the captured map or on the original marker.
+    const marker = start.target.closest(".cv-pin, .atlas-point");
+    if (marker) return marker.click();
+    // A small drift on release must not change the chosen side of a desk.
+    hit(
+      start,
+      !!onFavorite &&
+        e.pointerType === "touch" &&
+        e.timeStamp - start.timeStamp > 500,
+    );
+  }
+  function cancelPointer(e) {
+    if (pointers.current.delete(e.pointerId)) tap.current = null;
   }
   const enabled = [
     ...Object.values(stops),
@@ -1222,15 +1287,19 @@ function Atlas({
           tabIndex={0}
           role="region"
           aria-label="方向键移动地图，按住 Shift 加速"
-          aria-keyshortcuts="ArrowUp ArrowDown ArrowLeft ArrowRight"
+          aria-keyshortcuts="ArrowUp ArrowDown ArrowLeft ArrowRight = - /"
+          onKeyDown={mapKeyDown}
           className={"cm-venue" + (blocking || placing ? " is-placing" : "")}
           onPointerDown={pointerDown}
           onPointerMove={pointerMove}
           onPointerUp={pointerUp}
-          onLostPointerCapture={(e) => pointers.current.delete(e.pointerId)}
+          onPointerCancel={cancelPointer}
+          onLostPointerCapture={cancelPointer}
           onContextMenu={(e) => {
             if (onFavorite) {
               e.preventDefault();
+              // A touch long press is committed only on pointerup.
+              if (e.nativeEvent.pointerType === "touch") return;
               tap.current = null;
               if (placing || blocking) return;
               hit(e, true);
@@ -1259,7 +1328,7 @@ function Atlas({
                 draggable={false}
               />
               <CustomPins
-                booths={booths}
+                booths={customBooths}
                 placing={placing}
                 onSelect={onSelect}
                 label={tr("此位置的摊位")}
@@ -1294,8 +1363,9 @@ function Atlas({
                       className="cv-pin"
                       style={toPixel(p)}
                       aria-pressed="true"
-                      onPointerDown={(e) => e.stopPropagation()}
-                      onClick={() => inspect(selected)}
+                      onClick={(e) => {
+                        if (!e.detail) inspect(selected);
+                      }}
                     >
                       <span>
                         <MapPin size={15} />
@@ -1312,8 +1382,8 @@ function Atlas({
                     key={p.id}
                     className={"atlas-point kind-" + p.kind}
                     style={toPixel(p)}
-                    onPointerDown={(e) => e.stopPropagation()}
-                    onClick={() => {
+                    onClick={(e) => {
+                      if (e.detail) return;
                       pick(p);
                       show("");
                     }}
@@ -1330,6 +1400,7 @@ function Atlas({
         {!custom && (
           <form className="cv-find" onSubmit={search}>
             <input
+              ref={searchField}
               aria-label="查找桌号"
               placeholder={detail ? "摊号、社团、设施" : "查找设施"}
               value={term}
@@ -1362,6 +1433,7 @@ function Atlas({
             )}
           </div>
         )}
+        {custom && !placing && <div className="atlas-menu">{filters}</div>}
         {!custom && (
           <div className="atlas-menu">
             <button
@@ -1373,6 +1445,7 @@ function Atlas({
               <Route size={17} />
               <span>路线</span>
             </button>
+            {filters}
             <button
               title="地图图层"
               aria-label="地图图层"
@@ -1487,6 +1560,29 @@ function Atlas({
             <Maximize />
           </button>
         </div>
+        {floor === 4 && companyFeed && !panel && !target && !blocking && !message && (
+          <div className="atlas-load" role="status">
+            {companyFeed.frame.status === "busy" ? (
+              <><span className="cut-spinner" />{tr("正在加载摊位图…")}</>
+            ) : !layers.companies ? (
+              <button onClick={() => patchLayers({ companies: true })}>{tr("企业摊")}</button>
+            ) : hasCompanyDesks ? tr("企业摊位置示意图") : (
+              <>
+                {tr("暂无企业摊坐标")}
+                {companyPlan && (
+                  <a href={companyPlan.source} target="_blank" rel="noreferrer">
+                    {tr("官方企业手册 ↗")}
+                  </a>
+                )}
+                {!companyFeed.enabled || companyFeed.frame.status === "login" ? (
+                  <button onClick={onConnect}>{tr("连接 Circle.ms")}</button>
+                ) : (
+                  <button onClick={companyFeed.read}>{tr("刷新")}</button>
+                )}
+              </>
+            )}
+          </div>
+        )}
         {cutState === "loading" && !blocking && !message && !panel && (
           <div className="atlas-load" role="status">
             <span className="cut-spinner" />
@@ -1529,6 +1625,21 @@ function Atlas({
               <Mini camera={view} rect={rect} move={move} />
             )}
             <div className="atlas-captions">
+              {nearby && (
+                <button
+                  className="walk-shortcut"
+                  title={nearbyLabel}
+                  aria-label={nearbyLabel}
+                  onClick={() => jump(nearby)}
+                >
+                  {tr("附近待购")} · {nearby.code}{nearby.side}
+                </button>
+              )}
+              {omittedPurchases > 0 && (
+                <span role="status">
+                  {omittedPurchases} {tr("处标注空间不足，请查看购买列表。")}
+                </span>
+              )}
               {!!genres?.legend.length && (
                 <div
                   className="atlas-genre-key"
@@ -1579,8 +1690,8 @@ function Atlas({
                     {Math.round(route.legs[0].metres)} m
                   </button>
                 )}
-                {nextStop && route.order.length > 2 && (
-                  <button onClick={() => applyStep({ route })}>
+                {canAdvance && (
+                  <button onClick={arrive}>
                     {tr("已到站，继续")}
                   </button>
                 )}
@@ -1597,13 +1708,39 @@ function Atlas({
           </>
         )}
         {target && !custom && !panel && (
-          <div className="cv-info">
-            <b>
-              {pointName(target)}
-              {genres?.byDesk.has(target.code) &&
-                " · " + genres.byDesk.get(target.code).join(" / ")}
+          <div className="cv-info" key={target.id + (target.side || "")}>
+            <b aria-live="polite" title={pointName(target)}>
+              <span>
+                {pointName(target)}
+                {genres?.byDesk.has(target.code) &&
+                  " · " + genres.byDesk.get(target.code).join(" / ")}
+              </span>
             </b>
-            <button aria-label="关闭桌号" onClick={() => pick(null)}>
+            {nearby && (
+              <div className="walk-shortcut">
+                <button
+                  aria-label={nearbyLabel}
+                  title={nearbyLabel}
+                  onClick={() => jump(nearby)}
+                >
+                  <Navigation size={15} />
+                  <span>
+                    <small>{tr("附近待购")}</small>
+                    {nearby.code}{nearby.side}
+                  </span>
+                </button>
+              </div>
+            )}
+            {canAdvance && target.id === nextStop.id && (
+              <div className="walk-shortcut">
+                <button onClick={arrive}>{tr("已到站，继续")}</button>
+              </div>
+            )}
+            <button
+              className="close-desk"
+              aria-label="关闭桌号"
+              onClick={() => pick(null)}
+            >
               <X />
             </button>
             {target.alternatives?.length > 1 && (
@@ -1636,13 +1773,13 @@ function Atlas({
                 aria-label={b.name}
               >
                 <button onClick={() => inspect(b)}>
-                  {(team || b.hasItems || b.progressAt) && (
+                  {((team && b.team) || b.hasItems || b.progressAt) && (
                     <Progress b={b} compact />
                   )}
                   {b.name} {locate(b)?.side}{" "}
                   {b.progress === "other" && b.progressNote}
                 </button>
-                {onFavorite && (
+                {onFavorite && (!canFavorite || canFavorite(b)) && (
                   <button
                     title={tr("编辑收藏色") + " " + b.name}
                     onClick={() => onFavorite(b)}
@@ -1654,16 +1791,23 @@ function Atlas({
                 {updatingId === b.id && <small role="status">{tr("正在更新")}</small>}
                 {socialTimeoutId === b.id && <small role="status">{tr("查找超时，请在摊位详情刷新链接。")}</small>}
                 <SocialLinks b={socialCard ? socialCard(b) : b} includeMenu includeCircle />
-                {renderFieldActions?.(b)}
+                {renderFieldActions?.(b) ?? (
+                  b.note && <small className="line-note">{b.note}</small>
+                )}
               </div>
             ))}
-            {matches.length === 1 && matches[0].note && (
-              <small className="line-note">{matches[0].note}</small>
+            {hiddenDesk && (
+              <button type="button" onClick={clearFilters}>
+                {tr("已筛选")} · {tr("清除筛选")}
+              </button>
             )}
-            {onAdd &&
+            {onAdd && !hiddenDesk &&
               target.cell &&
               (!target.cell.corporate || !matches.length) && (
-                <button className="primary" onClick={() => onAdd(target.cell)}>
+                <button
+                  className={matches.length ? "flat" : "primary"}
+                  onClick={() => onAdd(target.cell)}
+                >
                   <Plus />
                   添加摊位
                 </button>

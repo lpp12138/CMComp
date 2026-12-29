@@ -3,6 +3,7 @@ import { fetchMapCuts } from "./circleSync.js";
 import { setCutState } from "./cutState.js";
 import { resolveSpace } from "./layout.js";
 import { hasCompleteCut } from "./mapCuts.js";
+import { viewportRange } from "./viewportRange.js";
 
 export function missingVisibleCut(b) {
   return !!(
@@ -17,6 +18,8 @@ export function missingVisibleCut(b) {
 const attempts = new Map();
 const retryDelays = [1000, 3000, 8000];
 let limitedUntil = 0;
+const retryable = (entry) =>
+  (entry.failures > 0 || entry.limits > 0) && entry.failures <= retryDelays.length;
 const cutKey = (b) =>
   JSON.stringify([b.day, b.space, b.id || b.webId || b.sourceId]);
 
@@ -34,9 +37,10 @@ function noteResult(pending, result, failed, isCurrent) {
   const limited =
     status === "limited" || status === 429 || /限流|\b429\b/.test(message);
   if (limited) {
+    globalThis.cmcompCount?.("cutLimited");
     const retry = String(
       result?.retryAfter ?? message.match(/请在 (\d+) 秒后/)?.[1] ?? "",
-    );
+    ).trim();
     const until = /^\d+$/.test(retry)
       ? now + Number(retry) * 1000
       : Date.parse(retry);
@@ -54,20 +58,23 @@ function noteResult(pending, result, failed, isCurrent) {
     const incomplete = missing
       ? invalid || missing.has(desk)
       : failed || result?.missing > 0 || (status && status !== "ready");
-    const previous = attempts.get(key)?.failures || 0;
     // An exhausted card can start another cycle only on a fresh viewport read.
+    const prior = attempts.get(key);
+    const cycle = prior?.failures > retryDelays.length ? null : prior;
+    // Rate limiting defers the current read, even if it was the final repair.
+    // Bound consecutive deferrals separately so a persistent 429 stops polling.
+    const limits = limited && incomplete ? (cycle?.limits || 0) + 1 : 0;
     const failures = !incomplete
       ? 0
-      : stop || invalid
+      : stop || invalid || limits > retryDelays.length
         ? retryDelays.length + 1
-        : previous > retryDelays.length
-          ? 1
-          : previous + 1;
+        : (cycle?.failures || 0) + (limited ? 0 : 1);
     const delay = retryDelays[failures - 1] ?? 30000;
     attempts.delete(key);
     attempts.set(key, {
       until: limited ? limitedUntil : now + delay,
       failures,
+      limits,
       cutRetry:
         failures > 0 &&
         failures <= retryDelays.length &&
@@ -94,6 +101,8 @@ export async function fetchVisibleCuts(rows, options, read = fetchMapCuts) {
   }
   if (!pending.size) return {};
   const targets = [...pending.values()];
+  globalThis.cmcompCount?.("cutRequested", targets.length);
+  if (cutRetry) globalThis.cmcompCount?.("cutRetry", targets.length);
   try {
     const result = await read({
       ...options,
@@ -103,12 +112,24 @@ export async function fetchVisibleCuts(rows, options, read = fetchMapCuts) {
       visibleCuts: true,
       cutRetry,
     });
-    if (!options.signal?.aborted)
-      noteResult(pending, result, false, options.isCurrent);
+    // A late 429 still applies to other screens. Never put the cancelled
+    // cards themselves on cooldown or discard their previously saved data.
+    const aborted = options.signal?.aborted;
+    noteResult(aborted ? [] : pending, result, false, options.isCurrent);
+    if (aborted) globalThis.cmcompCount?.("cutCancelled");
+    if (!aborted && result?.missing)
+      globalThis.cmcompCount?.("cutMissing", result.missing);
     return result;
   } catch (error) {
-    if (!options.signal?.aborted)
-      noteResult(pending, error, true, options.isCurrent);
+    globalThis.cmcompCount?.(
+      options.signal?.aborted ? "cutCancelled" : "cutFailed",
+    );
+    noteResult(
+      options.signal?.aborted ? [] : pending,
+      error,
+      true,
+      options.isCurrent,
+    );
     throw error;
   }
 }
@@ -157,7 +178,10 @@ export function observeVisibleCuts(booths, reload, scope, read = fetchMapCuts) {
   if (!parent) return;
   const byId = new Map();
   const observed = new Map();
+  const candidates = new Set();
   const nearby = new Set();
+  let scrollY = globalThis.scrollY || 0;
+  let direction = 0;
   let timer,
     retryTimer,
     active,
@@ -194,7 +218,7 @@ export function observeVisibleCuts(booths, reload, scope, read = fetchMapCuts) {
       const row = byId.get(observed.get(element));
       if (!missingVisibleCut(row)) continue;
       const entry = attempts.get(cutKey(row));
-      if (entry?.failures && entry.failures <= retryDelays.length)
+      if (entry && retryable(entry))
         due = Math.min(due, entry.until);
     }
     if (limitedUntil > Date.now()) due = limitedUntil;
@@ -212,36 +236,40 @@ export function observeVisibleCuts(booths, reload, scope, read = fetchMapCuts) {
     const retries = new Map();
     const ordered = [];
     let overlaps = false;
-    for (const element of nearby) {
+    let visibleOverlap = false;
+    nearby.clear();
+    for (const element of candidates) {
       if (!element.isConnected) {
         drop(element);
         continue;
       }
       const row = byId.get(observed.get(element));
       if (!missingVisibleCut(row)) continue;
-      if (active?.ids.has(row.id)) overlaps = true;
+      const range = viewportRange(element.getBoundingClientRect?.(), direction);
+      if (!range.near) continue;
+      nearby.add(element);
+      if (active?.ids.has(row.id)) {
+        overlaps = true;
+        if (range.visible) visibleOverlap = true;
+      }
       const entry = attempts.get(cutKey(row));
       if (
         entry?.until > Date.now() ||
-        (retrying &&
-          entry &&
-          (!entry.failures || entry.failures > retryDelays.length))
+        (retrying && entry && !retryable(entry))
       )
         continue;
-      // One expanded observer keeps nearby reads alive. Prioritize actual
-      // viewport cards, then the closest prefetch candidates on either side.
-      const rect = element.getBoundingClientRect?.();
-      const distance = rect
-        ? Math.max(0, -rect.bottom, rect.top - innerHeight)
-        : 0;
-      ordered.push({ row, distance, retry: !!entry?.cutRetry });
+      ordered.push({ row, ...range, retry: !!entry?.cutRetry });
     }
+    // A bookmark jump can bring a new screen into view without moving a
+    // pending request out of the observer margin. Give up stale work only
+    // when none of it is visible, or a slow repair blocks a fresh read.
+    const urgent =
+      active &&
+      ordered.some(
+        ({ visible, retry }) =>
+          visible && (!visibleOverlap || (active.retry && !retry)),
+      );
     if (active) {
-      // Only a slow retry yields to a newly visible first read. Normal
-      // requests can finish while their cards stay inside the prefetch halo.
-      const urgent =
-        active.retry &&
-        ordered.some(({ distance, retry }) => !distance && !retry);
       if (overlaps && !urgent) {
         dirty = true;
         return;
@@ -252,17 +280,22 @@ export function observeVisibleCuts(booths, reload, scope, read = fetchMapCuts) {
     const ctrl = new AbortController();
     // Do not turn an entire screen into slow per-block repairs just
     // because a single desk is due for another attempt.
-    for (const { row, retry } of ordered.sort(
-      (a, b) => a.distance - b.distance,
+    for (const { row, retry, visible } of ordered.sort(
+      (a, b) => a.priority - b.priority,
     )) {
       const days = retry ? retries : firstReads;
-      if (!days.has(row.day)) days.set(row.day, { rows: [], retry });
-      days.get(row.day).rows.push(row);
+      // Keep ordinary cross-block tile reads batched. After preemption
+      // avoid immediately reattaching the stale work to the urgent read.
+      const key = urgent && !visible ? "prefetch:" + row.day : row.day;
+      if (!days.has(key)) days.set(key, { rows: [], retry, visible });
+      days.get(key).rows.push(row);
     }
-    const batches = [...firstReads.values(), ...retries.values()];
+    const batches = [...firstReads.values(), ...retries.values()].sort(
+      (a, b) => Number(b.visible) - Number(a.visible),
+    );
     let failure;
     try {
-      while (batches.length) {
+      while (batches.length && !document.hidden) {
         const { rows, retry } = batches.shift();
         active = {
           ctrl,
@@ -311,29 +344,51 @@ export function observeVisibleCuts(booths, reload, scope, read = fetchMapCuts) {
 
   function schedule() {
     // Throttle instead of resetting a trailing debounce on every scroll.
-    if (disposed || timer != null) return;
+    if (disposed || document.hidden || timer != null) return;
     clearTimeout(retryTimer);
     timer = setTimeout(
       collect,
       Math.max(100, (scope?.notBefore || 0) - Date.now()),
     );
   }
-  const margin = globalThis.navigator?.connection?.saveData
-    ? 0
-    : globalThis.innerHeight || 0;
-  const observer = new IntersectionObserver(
-    (entries) => {
-      if (disposed) return;
-      for (const { target, isIntersecting } of entries) {
-        if (!observed.has(target) || isIntersecting === nearby.has(target))
-          continue;
-        if (isIntersecting) nearby.add(target);
-        else nearby.delete(target);
-        schedule();
-      }
-    },
-    { rootMargin: margin + "px 0px" },
-  );
+  // Keep a fixed pool on both sides. Scrolling inside it (including a
+  // direction reversal) need not generate an IntersectionObserver event.
+  function scroll() {
+    const y = globalThis.scrollY || 0;
+    if (y === scrollY) return;
+    direction = Math.sign(y - scrollY);
+    scrollY = y;
+    if (candidates.size) schedule();
+  }
+  let observer;
+  function watchRange() {
+    observer?.disconnect();
+    const margin = globalThis.navigator?.connection?.saveData
+      ? 0
+      : 2 * (globalThis.innerHeight || 0);
+    observer = new IntersectionObserver(
+      (entries) => {
+        if (disposed) return;
+        for (const { target, isIntersecting } of entries) {
+          if (
+            !observed.has(target) ||
+            isIntersecting === candidates.has(target)
+          )
+            continue;
+          if (isIntersecting) candidates.add(target);
+          else {
+            candidates.delete(target);
+            nearby.delete(target);
+          }
+          schedule();
+        }
+      },
+      { rootMargin: margin + "px 0px" },
+    );
+    for (const el of observed.keys()) observer.observe(el);
+    if (candidates.size) schedule();
+  }
+  watchRange();
   function track(el) {
     const id = el.dataset.cutId;
     if (observed.has(el) || !missingVisibleCut(byId.get(id))) return;
@@ -345,7 +400,8 @@ export function observeVisibleCuts(booths, reload, scope, read = fetchMapCuts) {
     if (!observed.delete(el)) return;
     setCutState(el);
     observer.unobserve(el);
-    if (nearby.delete(el)) schedule();
+    nearby.delete(el);
+    if (candidates.delete(el)) schedule();
   }
   function update(rows) {
     // Normalizing a desk can be expensive. Check it only for mounted cards.
@@ -383,18 +439,31 @@ export function observeVisibleCuts(booths, reload, scope, read = fetchMapCuts) {
     subtree: true,
     attributeFilter: ["data-cut-id"],
   });
-  document.addEventListener("visibilitychange", schedule);
+  function visibilityChanged() {
+    if (!document.hidden) return schedule();
+    active?.ctrl.abort();
+    active = null;
+    clearTimeout(timer);
+    clearTimeout(retryTimer);
+    timer = retryTimer = null;
+  }
+  document.addEventListener("visibilitychange", visibilityChanged);
+  document.addEventListener("scroll", scroll, { passive: true });
+  globalThis.addEventListener?.("resize", watchRange);
   function dispose() {
     disposed = true;
     active?.ctrl.abort();
     observer.disconnect();
     changes.disconnect();
+    candidates.clear();
     nearby.clear();
     for (const element of observed.keys()) setCutState(element);
     observed.clear();
     clearTimeout(timer);
     clearTimeout(retryTimer);
-    document.removeEventListener("visibilitychange", schedule);
+    document.removeEventListener("visibilitychange", visibilityChanged);
+    document.removeEventListener("scroll", scroll);
+    globalThis.removeEventListener?.("resize", watchRange);
   }
   return Object.assign(dispose, { update, parent });
 }

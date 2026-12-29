@@ -96,7 +96,7 @@ export function CacheSettings({ policy, change, saving }) {
           ? tr(
               "从下载当天起计算保留期限。超过容量上限时，优先清理较早下载的图片。",
             )
-          : tr("关闭并保存后会清空自动缓存，离线资料包仍可使用。")}
+          : tr("关闭并保存后会清空自动缓存，已保存的资料和图片仍可使用。")}
       </small>
       <div className="model-fields">
         {[

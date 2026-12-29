@@ -68,7 +68,7 @@ async function readBody(req, limit = 256 * 1024) {
 
 // Increment this whenever a migration changes persisted state. A schema
 // version belongs to the database, not to each Docker image or UI release.
-const schemaVersion = 1
+const schemaVersion = 2
 
 // CREATE TABLE IF NOT EXISTS cannot detect an incompatible table left by
 // an older or interrupted deployment. Check the required columns before
@@ -77,7 +77,7 @@ function hasStoreSchema(db) {
   const required = {
     teams: 'id name event code',
     members: 'id name teamId token',
-    booths: 'id teamId name day hall space x y note circleUrl socialUrl marked menuUrl imageUrl progress progressNote progressBy progressAt managed color priorityOverride socialUrls thumbnailUrl secondThumbnailUrl',
+    booths: 'id teamId name day hall space x y note circleUrl socialUrl marked menuUrl imageUrl progress progressNote progressBy progressAt managed creatorId color priorityOverride socialUrls thumbnailUrl secondThumbnailUrl',
     items: 'id boothId name price quantity requesterId purchaseLimit bundle purchased source sourceItem',
     shares: 'memberId boothId source color',
     receipts: 'memberId operationId response created acknowledged',
@@ -186,6 +186,7 @@ function migrateStore(db) {
   for (const [table, fields] of Object.entries({
     booths: {
       managed: 'INTEGER DEFAULT 0',
+      creatorId: 'TEXT',
       color: 'INTEGER NOT NULL DEFAULT 0',
       priorityOverride: 'INTEGER',
       socialUrls: "TEXT DEFAULT '[]'",
@@ -498,7 +499,7 @@ function api(db, method, path, token, data, batchLocations, snapshots) {
     if (previous && target?.id !== old.id) withdraw()
     if (!target) {
       target = api(db, 'POST', '/api/booths', token, booth)
-      query('UPDATE booths SET managed=1 WHERE id=?').run(target.id)
+      query('UPDATE booths SET managed=1,creatorId=NULL WHERE id=?').run(target.id)
     } else {
       const patch = {}
       for (const prop of [
@@ -608,6 +609,17 @@ function api(db, method, path, token, data, batchLocations, snapshots) {
     return { items }
   }
 
+  // Never cascade a card removal into orders added since the last refresh.
+  const emptyBooth = path.match(/^\/api\/empty-booths\/([^/]+)$/)
+  if (method === 'DELETE' && emptyBooth) {
+    const { id } = getBooth(emptyBooth[1])
+    const result = query(`DELETE FROM booths WHERE id=? AND teamId=? AND creatorId=? AND managed=0
+      AND NOT EXISTS(SELECT 1 FROM shares WHERE boothId=?)
+      AND NOT EXISTS(SELECT 1 FROM items WHERE boothId=?)`).run(id, teamId, me.id, id, id)
+    if (!result.changes) fail(409, '仅能移除自己创建且没有分享或购买需求的摊位')
+    return { ok: true }
+  }
+
   const route = path.match(/^\/api\/(booths|items)(?:\/([^/]+))?$/)
   if (!route) fail(404, '接口不存在')
   const [, kind, existingId] = route
@@ -693,10 +705,11 @@ function api(db, method, path, token, data, batchLocations, snapshots) {
         WHERE id=?`).run(...values, id)
     } else {
       query(`INSERT INTO booths(id,teamId,name,day,hall,space,x,y,note,circleUrl,socialUrl,marked,menuUrl,imageUrl,
-        progress,progressNote,progressBy,progressAt,socialUrls,thumbnailUrl,secondThumbnailUrl,priorityOverride) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(
+        progress,progressNote,progressBy,progressAt,socialUrls,thumbnailUrl,secondThumbnailUrl,priorityOverride,creatorId) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(
         id,
         teamId,
         ...values,
+        me.id,
       )
     }
     return publicBooth(getBooth(id))

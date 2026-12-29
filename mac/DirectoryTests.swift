@@ -176,7 +176,9 @@ final class DirectoryTests: NSObject, WKScriptMessageHandlerWithReply {
               const last = cards.at(-1);
               window.lastChecked = Number(last.dataset.webId);
               if (window.lastChecked === 203) return Number.isFinite(window.anchorTop);
-              last.scrollIntoView({block:'center',behavior:'instant'});
+              // Move by one viewport regardless of the directional preload
+              // margin. The last mounted card can be several screens away.
+              window.scrollBy({top:innerHeight * 0.85,behavior:'instant'});
               return false;
             })()
             """)

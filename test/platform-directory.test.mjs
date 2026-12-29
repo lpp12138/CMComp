@@ -1,8 +1,11 @@
+import { precacheDirectory } from "../src/precacheDirectory.js";
+import { catalogSearchUrl } from "../src/directoryUrl.js";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { runInNewContext } from "node:vm";
 import {
+  createWebCatalog,
   directoryPaint,
   directorySize,
   parseCard,
@@ -116,6 +119,7 @@ function extension(scope, inject, tab = { id: 1, url, status: "complete" }) {
     },
   };
   const env = {
+    catalogSearchUrl,
     chrome,
     URL,
     setTimeout,
@@ -132,6 +136,202 @@ function extension(scope, inject, tab = { id: 1, url, status: "complete" }) {
   return env.cmcompCatalog;
 }
 
+function nodeDirectory(scope) {
+  const page = {
+    url: () => url,
+    locator: () => ({ first: () => ({ async waitFor() {} }) }),
+    async waitForLoadState() {},
+    async evaluate(fn, arg) {
+      if (fn !== readCards && fn !== directoryPaint) return true;
+      return structuredClone(
+        await runInNewContext("(" + fn.toString() + ")(arg)", { ...scope, arg }),
+      );
+    },
+  };
+  return createWebCatalog(async () => ({
+    pages: () => [page],
+    once() {},
+  })).run;
+}
+
+test("unfiltered prefetch keeps readable cards past an invalid placement across a large directory", async () => {
+  const scope = directory(5103);
+  scope.location = new URL(catalogSearchUrl("", 0));
+  const card = scope.document.querySelectorAll()[50];
+  const select = card.querySelector.bind(card);
+  card.querySelector = (selector) =>
+    selector === ".circle-placement"
+      ? { innerText: "未定", textContent: "未定" }
+      : select(selector);
+  const run = extension(scope);
+  const ids = [];
+  await assert.rejects(
+    precacheDirectory({
+      request: (_, input) => run(input),
+      onPage: (rows) => ids.push(...rows.map((row) => row.webId)),
+    }),
+    /未完成/,
+  );
+  assert.equal(ids.length, 5102);
+  assert.deepEqual(
+    ids,
+    Array.from({ length: 5103 }, (_, i) => String(i + 1)).filter(
+      (id) => id !== "51",
+    ),
+  );
+});
+
+for (const platform of ["native", "extension", "node"]) {
+  function readerFor(scope) {
+    const plugin = {
+      run: async ({ input }) => ({
+        result: await runInNewContext(
+          "(async()=>{" + reader.script + "\nreturn read(input)})()",
+          { ...scope, input },
+        ),
+      }),
+    };
+    return platform === "extension"
+      ? extension(scope)
+      : platform === "node"
+        ? nodeDirectory(scope)
+        : (input) => mobileCatalog(input, null, plugin, reader);
+  }
+  test(
+    platform + " prefetch waits for paced lazy cuts before advancing",
+    async () => {
+      const scope = directory(100);
+      const batches = [];
+      let pending = [];
+      const banner = {
+        src: "https://example.org/Spa/CachedImage/banner",
+        loading: "lazy",
+        complete: false,
+      };
+      const cards = scope.document.querySelectorAll();
+      for (const [i, card] of cards.slice(80).entries()) {
+        const img = {
+          src: scope.location.origin + "/Spa/CachedImage/" + i,
+          complete: false,
+          clientWidth: 50,
+          clientHeight: 70,
+          naturalWidth: 50,
+          naturalHeight: 70,
+          get loading() {
+            return this.active ? "eager" : "lazy";
+          },
+          set loading(value) {
+            assert.equal(value, "eager");
+            this.active = true;
+            pending.push(this);
+          },
+        };
+        card.querySelectorAll = (selector) =>
+          selector === "img" ? [img, banner] : [];
+      }
+      scope.setTimeout = (callback, delay) => {
+        if (pending.length) {
+          assert.ok(delay >= 400);
+          batches.push(pending.length);
+          pending.splice(0).forEach((img) => {
+            img.complete = true;
+          });
+        }
+        callback();
+      };
+      scope.document.createElement = () => ({
+        getContext: () => ({ drawImage() {} }),
+        toDataURL: () => "data:image/jpeg;base64,YQ==",
+      });
+      const run = readerFor(scope);
+      const page = await run({
+        action: "search",
+        directory: true,
+        day: 1,
+        precacheCuts: true,
+        directoryUrl: url,
+      });
+      assert.deepEqual(batches, [8, 8, 4]);
+      assert.equal(banner.loading, "lazy");
+      assert.equal(page.rows.filter((row) => row.images.length).length, 20);
+    },
+  );
+
+  test(platform + " prefetch reads unvisited Circle pages in order", async () => {
+    const scope = directory(203);
+    const run = readerFor(scope);
+    const pages = [];
+    const count = await precacheDirectory({
+      day: 1,
+      request: (_, input) => run(input),
+      onPage: (rows) => pages.push(rows.map((row) => row.webId)),
+    });
+    assert.equal(count, 203);
+    assert.deepEqual(pages.map((p) => p.length), [100, 100, 3]);
+    assert.deepEqual(pages.flat(), Array.from({ length: 203 }, (_, i) => String(i + 1)));
+  });
+
+  test(platform + " resume returns only complete ordered batches already in this DOM", async () => {
+    const scope = directory(300);
+    const run = readerFor(scope);
+    const request = {
+      directory: true, action: "resume", directoryUrl: url, resumeLimit: 300,
+    };
+    const cold = await run(request);
+    assert.equal(cold.verifiedIds, undefined);
+    for (const action of ["next", "watch"]) {
+      const stale = await run({ ...request, action, offset: 5100 });
+      assert.equal(stale.restarted, true);
+      assert.equal(stale.atStart, true);
+      assert.equal(stale.more, true);
+      assert.equal(stale.verifiedIds, undefined);
+      assert.equal(scope.document.querySelectorAll().length, 100);
+    }
+    await run({ ...request, action: "next", offset: 100 });
+    const list = scope.document.scrollingElement;
+    const query = scope.document.querySelectorAll;
+    const scroll = list.scrollBy;
+    list.scrollBy = () => {
+      scope.document.querySelectorAll = () => query().slice(0, 100);
+    };
+    const reset = await run({ ...request, action: "next", offset: 200 });
+    assert.equal(reset.restarted, true);
+    assert.equal(reset.atStart, true);
+    assert.equal(reset.visibleIds[0], "1");
+    scope.document.querySelectorAll = query;
+    list.scrollBy = () => { scope.location.href = url + "&sort=2"; };
+    await assert.rejects(run({ ...request, action: "next", offset: 200 }), /其他页面/);
+    scope.location.href = url;
+    list.scrollBy = scroll;
+    await run({ ...request, action: "next", offset: 200 });
+    const warm = await run(request);
+    const ordered = Array.from({ length: 300 }, (_, i) => String(i + 1));
+    assert.deepEqual([...warm.verifiedIds], ordered);
+    assert.equal(warm.verifiedMore, false);
+    assert.equal(warm.rows.length, 100);
+    const restarted = await run({ ...request, action: "next", offset: 5100 });
+    assert.equal(restarted.restarted, true);
+    assert.deepEqual([...restarted.verifiedIds], ordered);
+    assert.equal(restarted.verifiedMore, false);
+    const end = await run({ ...request, action: "next", offset: 300 });
+    assert.equal(end.restarted, undefined);
+    assert.equal(end.more, false);
+    assert.equal(end.visibleIds.length, 0);
+    const cards = scope.document.querySelectorAll();
+    cards[230].querySelector = () => null;
+    const partial = await run(request);
+    assert.deepEqual([...partial.verifiedIds], ordered.slice(0, 200));
+    assert.equal(partial.verifiedMore, true);
+    cards[151].getAttribute = () => "100";
+    assert.equal((await run(request)).verifiedIds, undefined);
+    cards[151].getAttribute = () => "9999";
+    assert.equal((await run(request)).verifiedIds[151], "9999");
+    scope.location = new URL(url + "&sort=2");
+    assert.equal((await run(request)).verifiedIds, undefined);
+    if (platform !== "native")
+      await assert.rejects(run({ ...request, action: "next", offset: 5100 }), /其他页面/);
+  });
+}
 for (const platform of ["native", "extension"]) {
   test(
     platform + " wakes only nearby official cuts and picks them up on watch",
@@ -265,29 +465,30 @@ for (const platform of ["native", "extension"]) {
     );
 }
 
-test(
-  "extension day switch interrupts an outstanding read before its timeout",
-  { timeout: 2000 },
-  async () => {
-    const held = Promise.withResolvers(),
-      started = Promise.withResolvers();
-    let pause = true;
-    const run = extension(directory(), (func) => {
-      if (func.name === "directoryPaint" && pause) {
-        pause = false;
-        started.resolve();
-        return held.promise;
-      }
-    });
-    const search = (day) => run({ action: "search", directory: true, day });
-    const first = assert.rejects(search(1), /已切换/);
-    await started.promise;
-    const result = await search(2);
-    assert.equal(new URL(result.url).searchParams.get("day"), "2");
-    held.resolve(true);
-    await first;
-  },
-);
+for (const stage of ["directoryPaint", "readCards"])
+  test(
+    `extension day switch interrupts an outstanding ${stage} before its timeout`,
+    { timeout: 2000 },
+    async () => {
+      const held = Promise.withResolvers(),
+        started = Promise.withResolvers();
+      let pause = true;
+      const run = extension(directory(), (func) => {
+        if (func.name === stage && pause) {
+          pause = false;
+          started.resolve();
+          return held.promise;
+        }
+      });
+      const search = (day) => run({ action: "search", directory: true, day });
+      const first = assert.rejects(search(1), /已切换/);
+      await started.promise;
+      const result = await search(2);
+      assert.equal(new URL(result.url).searchParams.get("day"), "2");
+      held.resolve(true);
+      await first;
+    },
+  );
 
 test(
   "a pending append can finish with no new rows and must not reset the feed",
@@ -475,4 +676,47 @@ test("the extension returns to the chosen day after the sign-in redirect", async
   const result = await run({ ...input, action: "watch" });
   assert.equal(result.rows.length, 100);
   assert.equal(new URL(result.url).searchParams.get("day"), "2");
+});
+
+test("a 429 on an image stops subsequent prefetch batches", async () => {
+  const scope = directory(100);
+  const photos = scope.document.querySelectorAll().map((card, i) => {
+    const img = {
+      src: scope.location.origin + "/Spa/CachedImage/" + i,
+      loading: "lazy",
+      complete: false,
+    };
+    card.querySelectorAll = () => [img];
+    return img;
+  });
+  let observed,
+    disconnected = false;
+  scope.PerformanceObserver = class {
+    static supportedEntryTypes = ["resource"];
+    constructor(report) {
+      observed = report;
+    }
+    observe() {}
+    disconnect() {
+      disconnected = true;
+    }
+  };
+  scope.setTimeout = (callback) => {
+    observed({
+      getEntries: () => [{ name: photos[0].src, responseStatus: 429 }],
+    });
+    callback();
+  };
+  const run = extension(scope);
+  const request = {
+    action: "search",
+    directory: true,
+    day: 1,
+    directoryUrl: url,
+    precacheCuts: true,
+  };
+  await assert.rejects(run(request), /已限流/);
+  assert.equal(photos.filter((img) => img.loading === "eager").length, 8);
+  assert.equal(disconnected, true);
+  await assert.rejects(run(request), /已限流/);
 });

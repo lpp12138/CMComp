@@ -15,17 +15,6 @@
   const official = (tab) => URL.parse(tab?.url)?.origin === origin;
   const listing = (tab) =>
     official(tab) && /^\/circle\/list\/?$/i.test(new URL(tab.url).pathname);
-  const searchUrl = (query, day) => {
-    const url = new URL(list);
-    if (query?.trim()) url.searchParams.set("keyword", query.trim());
-    if ([1, 2, 3].includes(day)) {
-      url.searchParams.set("day", day);
-      url.searchParams.set("view", "web");
-    }
-    if (query?.trim()) url.searchParams.set("sort", "2");
-    return url.href;
-  };
-
   let until = 0,
     busy,
     chatBusy,
@@ -79,8 +68,12 @@
       throw Error("无法读取官网，请确认目录已加载");
     return frame.result;
   }
-  async function loaded(id, check) {
-    const end = Date.now() + 20000;
+  async function loaded(id, check, seconds) {
+    const waitMs =
+      Number.isInteger(seconds) && seconds >= 5 && seconds <= 120
+        ? seconds * 1000
+        : 20000;
+    const end = Date.now() + waitMs;
     let tab;
     while (Date.now() < end) {
       checkLimit();
@@ -130,7 +123,7 @@
       Promise.race([work, task.stop.promise.then(check)]);
     const search = action === "search";
     const url = search
-      ? searchUrl(query, day)
+      ? catalogSearchUrl(query, day, input.directoryFilters)
       : restore
         ? directoryUrl
         : listing({ url: saved.lastList })
@@ -177,7 +170,7 @@
         ownedTab: tab.id,
         lastList: url,
       });
-      tab = await loaded(tab.id, check);
+      tab = await loaded(tab.id, check, input.connectionSeconds);
     } else if (
       (search || restore) &&
       (tab.url !== url || tab.pendingUrl) &&
@@ -193,7 +186,7 @@
         ownedTab: tab.id,
         lastList: url,
       });
-      tab = await loaded(tab.id, check);
+      tab = await loaded(tab.id, check, input.connectionSeconds);
     } else if (saved.catalogTab !== tab.id) {
       await chrome.storage.session.set({ catalogTab: tab.id });
     }
@@ -222,17 +215,27 @@
       input.offset >= 0
         ? input.offset
         : 0;
+    const cursorUrl = offset ? directoryUrl : undefined;
+    let restarted = false;
     if (paged) {
       if (action === "next" && offset) {
         checkLimit();
         await reading(
-          runIn(tab, readCards, { selector, pageStart: offset, scroll: true }),
+          runIn(tab, readCards, { selector, pageStart: offset, scroll: true, cursorUrl }),
         );
         checkLimit();
       }
-      await reading(
-        runIn(tab, directoryPaint, { selector, offset, size: directorySize }),
+      const painted = await reading(
+        runIn(tab, directoryPaint, {
+          selector, offset, size: directorySize, cursorUrl, watch: action === "watch",
+          precacheCuts: input.precacheCuts === true,
+        }),
       );
+      if (input.precacheCuts) {
+        if (painted?.status === "limited" && until <= Date.now()) await cooldown();
+        checkLimit();
+      }
+      restarted = painted?.restarted === true;
     } else if (action === "next") {
       checkLimit();
       await runIn(tab, readCards, { selector, scroll: true });
@@ -242,14 +245,19 @@
       }
       checkLimit();
     }
-    const frame = await runIn(tab, readCards, {
+    const frame = await reading(runIn(tab, readCards, {
       selector,
       limit: paged ? directorySize : 60,
-      pageStart: paged ? offset : undefined,
-      focusId: paged && action === "watch" ? input.focusId : undefined,
+      pageStart: restarted ? 0 : paged ? offset : undefined,
+      cursorUrl,
+      focusId: paged && !restarted && action === "watch" ? input.focusId : undefined,
+      ...(paged && (action === "resume" || restarted) && input.resumeLimit
+        ? { resumeLimit: input.resumeLimit, directoryUrl }
+        : {}),
       passive: until > Date.now(),
+      precacheCuts: paged && input.precacheCuts === true,
       known: known || {},
-    });
+    }));
     check();
     if (!frame.total && frame.login) {
       await chrome.storage.session.set({ loginTab: tab.id, lastList: url });
@@ -284,7 +292,9 @@
       throw Error("官网暂未返回下一页，请稍后重试");
     if (saved.mapLoginRequired && frame.total)
       await chrome.storage.session.set({ mapLoginRequired: false });
-    return screen(tab, frame, paged);
+    const result = screen(tab, frame, paged);
+    if (restarted) result.restarted = true;
+    return result;
   }
   function screen(tab, frame, paged) {
     const rows = frame.cards.map(parseCard).filter(Boolean);
@@ -293,6 +303,9 @@
       url: tab.url,
       rows,
       ...(paged ? { pageSize: directorySize } : {}),
+      ...(frame.verifiedIds
+        ? { verifiedIds: frame.verifiedIds, verifiedMore: frame.verifiedMore }
+        : {}),
       more: !!frame.more,
       atStart: !!frame.atStart,
       visibleIds: frame.visibleIds,
@@ -308,7 +321,7 @@
     checkGrant?.();
     checkLimit();
     const work = await chrome.tabs.create({
-      url: searchUrl(patch.name, +patch.day),
+      url: catalogSearchUrl(patch.name, +patch.day),
       active: false,
     });
     try {
@@ -351,8 +364,16 @@
       (!Number.isInteger(+patch.color) || +patch.color < 1 || +patch.color > 18)
     )
       throw Error("请选择 1 至 18 的收藏色");
-    const { value, changed } = await lookup(patch, checkGrant);
+    const { value, changed, memoAfterColor } = await lookup(patch, checkGrant);
     if (!changed) return value;
+    if (typeof memoAfterColor === "string")
+      await lookup({
+        ...patch,
+        webId: value.webId,
+        color: value.color,
+        circleNote: value.circleNote,
+        memoAfterColor,
+      }, checkGrant);
     // Once dispatched, finish only the read-back even if disconnected.
     const { value: confirmed } = await lookup({
       ...patch,
@@ -473,7 +494,7 @@
       until = Math.max(until, saved.limitedUntil || 0);
       if (!["open", "read", "watch"].includes(input.action)) checkLimit();
       if (chat) {
-        const url = searchUrl(input.query, input.day);
+        const url = catalogSearchUrl(input.query, input.day);
         const previous = saved.chatReader;
         let tab = previous && await chrome.tabs.get(previous.id).catch(() => null);
         // Leave a reader alone once the user takes it over.
@@ -526,7 +547,7 @@
           message: "请连接 Circle.ms 后重试",
         };
         try {
-          tab = await loaded(tab.id);
+          tab = await loaded(tab.id, undefined, input.connectionSeconds);
           if (!official(tab)) return login;
           const result = await runIn(tab, readCompanies, { next: resume });
           if (result.status === "limited" && until <= Date.now())
@@ -602,7 +623,7 @@
         if (!work) return { ...idle, status: "paused" };
         if (profile) task.tabId = work.id;
         try {
-          const tab = await loaded(work.id, checkGrant);
+          const tab = await loaded(work.id, checkGrant, input.connectionSeconds);
           checkGrant?.();
           if (!official(tab)) return signedOut();
           if (profile && (tab.active || !globalThis.sameReaderURL(tab.url, target.url)))

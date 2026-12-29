@@ -1,3 +1,4 @@
+import { withDeferredCuts, mediaUrl } from "./boothFields.js";
 import { validateAmounts } from "./cloudValidation.js";
 import { readMenuImage, storedMenuImages, verifiedImage } from "./menuCache.js";
 import { packKeys, savePack, tripImages, tripImageCache } from "./offline.js";
@@ -11,7 +12,8 @@ import { socialLinks } from "./social.js";
 import { lookupCircle } from "./circle.js";
 const database = "cmcomp-personal";
 const format = "cmcomp-personal-v1";
-const urls = new Map();
+// A cut stays a Blob until a consumer actually reads its URL.
+const media = new Map();
 
 // Browsers expose randomUUID only on HTTPS and loopback origins. The same
 // workspace should work during LAN use as well.
@@ -50,14 +52,18 @@ function imageBlob(value) {
   return value;
 }
 
-function objectUrl(id, blob) {
-  if (!urls.has(id)) urls.set(id, URL.createObjectURL(blob));
-  return urls.get(id);
+function attachment(id, blob) {
+  if (!media.has(id) && blob) media.set(id, { blob });
+  return media.get(id);
 }
 
 function forget(id) {
-  if (urls.has(id)) URL.revokeObjectURL(urls.get(id));
-  urls.delete(id);
+  const entry = media.get(id);
+  if (!entry) return;
+  if (entry.url) URL.revokeObjectURL(entry.url);
+  // An obsolete row must not re-create a URL or read a restored same-ID cut.
+  entry.blob = undefined;
+  media.delete(id);
 }
 
 const mediaKeys = (state) => [
@@ -66,11 +72,48 @@ const mediaKeys = (state) => [
   ...state.booths.flatMap((b) => b.cutIds || []),
 ];
 
+// Cold opens can need thousands of cuts. Read contiguous runs in key order
+// within this transaction so gaps and other events never shift image IDs.
+function readMedia(images, ids, blobs) {
+  function single(id) {
+    const request = images.get(id);
+    request.onsuccess = () => {
+      if (request.result) blobs.set(id, request.result);
+    };
+  }
+  if (ids.size < 128) return ids.forEach(single);
+  // Bound the key scan for an event that owns only a small fraction of storage.
+  const limit = ids.size * 2;
+  const scan = images.getAllKeys(null, limit);
+  scan.onsuccess = () => {
+    const keys = scan.result;
+    for (let start = 0; start < keys.length; ) {
+      if (!ids.has(keys[start])) {
+        start++;
+        continue;
+      }
+      let end = start;
+      while (end - start < 512 && end < keys.length && ids.delete(keys[end]))
+        end++;
+      if (end === start + 1) single(keys[start]);
+      else {
+        const range = IDBKeyRange.bound(keys[start], keys[end - 1]);
+        const request = images.getAll(range);
+        const offset = start;
+        request.onsuccess = () => {
+          request.result.forEach((blob, i) => blobs.set(keys[offset + i], blob));
+        };
+      }
+      start = end;
+    }
+    if (keys.length === limit) ids.forEach(single);
+  };
+}
+
 function render(state, blobs) {
   const me = { id: "self", name: "我" };
 
-  const url = (id) =>
-    blobs.has(id) ? objectUrl(id, blobs.get(id)) : urls.get(id) || "";
+  const url = (id) => mediaUrl(attachment(id, blobs.get(id)));
   return {
     ...state,
     me,
@@ -92,8 +135,9 @@ function render(state, blobs) {
         // Object URLs change on reload even for an unchanged upload.
         b.menuPhotoId = photoId;
       }
-      if (cutIds?.length) b.thumbnailUrl = url(cutIds[0]);
-      if (cutIds?.[1]) b.secondThumbnailUrl = url(cutIds[1]);
+      if (cutIds?.length) {
+        return withDeferredCuts(b, cutIds.map((id) => attachment(id, blobs.get(id))));
+      }
       return b;
     }),
   };
@@ -213,7 +257,7 @@ function decodeBase64(base64) {
   return bytes;
 }
 
-function decodeImage(type, base64) {
+export function decodeImage(type, base64) {
   return imageBlob(new Blob([decodeBase64(base64)], { type }));
 }
 
@@ -316,10 +360,12 @@ function queueFavorite(b, data) {
 }
 
 function favorites(state, rows, complete = false) {
+  const byWebId = new Map();
   const sources = new Map();
   const positions = new Map();
   const catalog = placementIndex();
   function index(b) {
+    if (b.webId && !byWebId.get(b.webId)) byWebId.set(b.webId, b);
     if (b.sourceId) sources.set(String(b.sourceId), b);
     positions.set(identity(b), b);
     if (b.catalog) catalog.add(b);
@@ -330,7 +376,7 @@ function favorites(state, rows, complete = false) {
   for (const row of rows) {
     const next = validBooth({ marked: true, ...row }, true);
     const old =
-      (next.webId && state.booths.find((v) => v.webId === next.webId)) ||
+      (next.webId && byWebId.get(next.webId)) ||
       (next.sourceId && sources.get(String(next.sourceId))) ||
       positions.get(identity(next)) ||
       catalog.match(next);
@@ -364,7 +410,14 @@ function favorites(state, rows, complete = false) {
       }
       if (next.webId && old.circleUrl === lookupCircle(old.name))
         old.circleUrl = next.circleUrl;
-      if (next.webId) old.webId = next.webId;
+      if (next.webId && next.webId !== old.webId) {
+        const previous = old.webId;
+        old.webId = next.webId;
+        // A legacy import can contain duplicates. Keep first-match semantics
+        // if a source ID transfers one of them to a different official ID.
+        if (previous && byWebId.get(previous) === old)
+          byWebId.set(previous, state.booths.find((b) => b.webId === previous));
+      }
       if (next.color && !old.favoritePending)
         updateCircle(
           old,
@@ -515,6 +568,18 @@ function mutate(state, path, method, data, images, deleted, updates) {
       updates,
     );
     const cuts = mutate(state, "cuts", "POST", data, images, deleted, updates);
+    if (data.precacheCuts) {
+      // Count durable references after the merge. An empty or partial
+      // refresh can keep a previous image, including both sides of AB.
+      const expected = new Map(
+        data.rows.map((b) => [b.webId, b.space.endsWith("ab") ? 2 : 1]),
+      );
+      for (const b of state.booths) {
+        const count = expected.get(b.webId);
+        if (count && b.cutIds?.length >= count) expected.delete(b.webId);
+      }
+      result.incompleteCuts = expected.size;
+    }
     return {
       ...result,
       matched: cuts.matched,
@@ -751,7 +816,7 @@ function mutate(state, path, method, data, images, deleted, updates) {
       return { ok: true };
     }
     if (old.photoId && data.imageUrl !== undefined) {
-      if (data.imageUrl === urls.get(old.photoId))
+      if (data.imageUrl === media.get(old.photoId)?.url)
         data = { ...data, imageUrl: old.imageUrl };
       else {
         discard(old.photoId);
@@ -1052,8 +1117,10 @@ export async function personalApi(
     } else data = decodeCuts(data);
   }
   let updates;
+  const directory = path === "webcatalog" && data?.directory === true;
+  const incremental = data?.visibleCuts === true;
   if (path === "webcatalog" && method === "POST") {
-    if (data.visibleCuts === true)
+    if (directory || incremental)
       updates = { booths: new Set(), blobs: new Map() };
     const previews = new Set();
     const rows = [];
@@ -1119,6 +1186,7 @@ export async function personalApi(
       rows,
       previews,
       skipped: data.rows.length - rows.length,
+      precacheCuts: data.precacheCuts === true,
     };
   }
   const restore =
@@ -1190,13 +1258,10 @@ export async function personalApi(
           }
           if (read && path === "following") return;
           if (read) {
-            for (const id of mediaKeys(state)) {
-              if (path !== "backup" && urls.has(id)) continue;
-              const req = images.get(id);
-              req.onsuccess = () => {
-                if (req.result) blobs.set(id, req.result);
-              };
-            }
+            const ids = new Set();
+            for (const id of mediaKeys(state))
+              if (path === "backup" || !media.has(id)) ids.add(id);
+            readMedia(images, ids, blobs);
             return;
           }
           if (restore) {
@@ -1233,6 +1298,9 @@ export async function personalApi(
             carryFavorites(state);
             if (state.following.length !== before) updates = undefined;
           }
+          // Repeated watches can return the same metadata with no new cuts.
+          // Preserve the normal reload fallback for a stale caller.
+          if (updates && !result.added && !updates.booths.size) return;
           if (path !== "booth-social" || result.changed) records.put(state, event);
         } catch (e) {
           tx.abort();
@@ -1244,11 +1312,15 @@ export async function personalApi(
     db.close();
   }
   for (const id of deleted) forget(id);
+  // A new directory page still requires a fresh workspace read. Reuse the
+  // committed image bytes instead of immediately reading them back from IDB.
+  if (directory && updates)
+    for (const [id, blob] of updates.blobs) attachment(id, blob);
   // Publish only committed URLs. A new booth or an uncached attachment
   // requires a normal team reload; never emit incomplete replacements.
-  if (updates && !result.added && updates.booths.size) {
+  if (incremental && updates && !result.added && updates.booths.size) {
     const subset = { event, maps: {}, booths: [...updates.booths] };
-    if (mediaKeys(subset).every((id) => updates.blobs.has(id) || urls.has(id)))
+    if (mediaKeys(subset).every((id) => updates.blobs.has(id) || media.has(id)))
       result.cutUpdates = render(subset, updates.blobs).booths;
   }
   // The pack has its own database and may share URLs with other workspaces.
@@ -1268,6 +1340,6 @@ export async function personalApi(
     return path === "backup" ? backup(state, blobs) : render(state, blobs);
   if (/^(items|booths|restore)(\/|$)/.test(path))
     globalThis.window?.dispatchEvent?.(new CustomEvent("cmcomp-purchases", { detail: event }));
-  if (result.imageId) return { imageUrl: objectUrl(result.imageId, data) };
+  if (result.imageId) return { imageUrl: mediaUrl(attachment(result.imageId, data)) };
   return result;
 }

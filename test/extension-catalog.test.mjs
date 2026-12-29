@@ -1,3 +1,4 @@
+import { catalogSearchUrl } from "../src/directoryUrl.js";
 import { matches, editor } from "../agent/catalogEditor.js";
 import test from "node:test";
 import assert from "node:assert/strict";
@@ -15,6 +16,7 @@ import {
 } from "../agent/webcatalog.mjs";
 
 const source = [
+  catalogSearchUrl.toString(),
   matches.toString(),
   editor.toString(),
   mapRequest.toString(),
@@ -155,11 +157,17 @@ const html = `<!doctype html><meta charset="utf-8">
  document.querySelector(".circle-favorite-menu-button").onclick=()=>panel.hidden=false;
  document.querySelector("#done").onclick=()=>panel.hidden=true;
  document.querySelector("#more").onclick=()=>document.querySelectorAll("i").forEach(i=>i.hidden=false);
- memo.onblur=()=>{data.note=memo.value;update()};
- document.querySelectorAll("i").forEach((icon,i)=>icon.onclick=()=>{
+ memo.onblur=()=>{localStorage.memoWrites=Number(localStorage.memoWrites||0)+1;data.note=memo.value;update()};
+ document.querySelectorAll("i").forEach((icon,i)=>icon.onclick=async()=>{
    const color=[3,18][i];
    data.color=data.color===color?0:color;
    if(!data.color)data.note="";
+   if(data.color){
+     draw();
+     fetch("/telemetry",{method:"POST"});
+     await fetch("/favorite/color",{method:"POST"});
+     if(localStorage.concurrent)data.note="other edit";
+   }
    update();
  });
 </script>`;
@@ -183,6 +191,10 @@ test("MV3 reader scrolls only on next and verifies edits on a fresh simulated pa
   await context.route("**/*", (route) =>
     route.fulfill({ contentType: "text/html", body: html }),
   );
+  await context.route("**/favorite/color", async (route) => {
+    await new Promise((resolve) => setTimeout(resolve, 850));
+    await route.fulfill({ json: { ok: true } });
+  });
   const { run, created, tabs } = worker(context);
   const search = { action: "search", query: "测试 + &", day: 2 };
   const frame = await run(search);
@@ -246,7 +258,16 @@ test("MV3 reader scrolls only on next and verifies edits on a fresh simulated pa
   assert.equal(updated.color, 18);
   assert.equal(updated.circleNote, "新的\n备注");
   assert.equal(await list.evaluate(() => +localStorage.writes), 2);
-  await list.evaluate(() => (localStorage.reject = "1"));
+  await list.evaluate(() => (localStorage.concurrent = "1"));
+  await assert.rejects(patch({ color: 3, circleNote: "do not overwrite" }), /官网备注/);
+  assert.equal(await list.evaluate(() => JSON.parse(localStorage.fav).note), "other edit");
+  await list.evaluate(() => {
+    delete localStorage.concurrent;
+    localStorage.reject = "1";
+  });
+  await assert.rejects(patch({ color: 18, circleNote: "do not save" }), /收藏色/);
+  assert.equal(await list.evaluate(() => +localStorage.memoWrites), 1);
+  assert.equal(await list.evaluate(() => +localStorage.writes), 4);
   await assert.rejects(patch({ marked: false }), /回读/);
   assert.equal(tabs.size, 1);
   assert.equal(list.url(), frame.url);
@@ -311,6 +332,14 @@ test("both readers collect favorite CSV and social data in a temporary tab witho
     const { run } = extension
       ? worker(context)
       : createWebCatalog(async () => context);
+    const filtered = await run({
+      action: "search", day: 2, query: "测试",
+      directoryFilters: { area: "s12", block: "a", sort: "0" },
+    });
+    const params = new URL(filtered.url).searchParams;
+    assert.equal(params.get("area"), "s12");
+    assert.equal(params.get("block"), "ａ");
+    assert.equal(params.get("sort"), "0");
     const start = await run({ action: "search", day: 2, query: "测试" });
     const result = await run({ action: "refreshFavorites" });
     assert.equal(result.status, "ready");

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { createFavoriteQueue } from "./favoriteQueue.js";
 import { syncFavorite } from "./agent.js";
 import { personalApi } from "./personal.js";
@@ -8,7 +8,10 @@ import { personalApi } from "./personal.js";
 export function useFavoriteSync({ booths, event, enabled, local, refresh }) {
   const queue = useRef(null);
   const [errors, setErrors] = useState(new Map());
-  const pending = local ? booths.filter((b) => b.favoritePending) : [];
+  const pending = useMemo(
+    () => local ? booths.filter((b) => b.favoritePending) : [],
+    [local, booths],
+  );
   useEffect(() => {
     setErrors(new Map());
     if (!enabled) return;
