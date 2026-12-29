@@ -61,7 +61,16 @@ test("social settings grant and revoke this tab through the packaged extension",
     });
     await button("连接浏览器扩展").click();
     const popup = await approval;
-    await popup.locator(id).click();
+    // Both actions close the popup, sometimes before Chromium acknowledges mouseup.
+    const choice = popup.locator(id);
+    await choice.click({ trial: true });
+    await Promise.all([
+      popup.waitForEvent("close"),
+      choice.click().catch((error) => {
+        if (!popup.isClosed() || !error.message.includes("Target page, context or browser has been closed"))
+          throw error;
+      }),
+    ]);
   }
   await panel.getByText("未连接浏览器扩展", { exact: true }).waitFor();
   await respond("#cancel");

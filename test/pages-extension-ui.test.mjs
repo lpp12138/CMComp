@@ -60,7 +60,16 @@ test("Pages browser tab connects to Circle through the packaged extension", asyn
     });
     await button(modal, "连接 Circle.ms").click();
     const popup = await approval;
-    await popup.locator(id).click();
+    // Both actions close the popup, sometimes before Chromium acknowledges mouseup.
+    const choice = popup.locator(id);
+    await choice.click({ trial: true });
+    await Promise.all([
+      popup.waitForEvent("close"),
+      choice.click().catch((error) => {
+        if (!popup.isClosed() || !error.message.includes("Target page, context or browser has been closed"))
+          throw error;
+      }),
+    ]);
   }
   await respond("#cancel");
   await modal.getByText("未授权连接，请重试。").waitFor();
