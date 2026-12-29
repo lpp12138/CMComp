@@ -21,6 +21,7 @@ import { supportsWebSearch } from "../agent/webSearch.js";
 import { Art } from "./Art.jsx";
 import { MapListRows } from "./MapListRows.jsx";
 import { MenuGridRows } from "./MenuGridRows.jsx";
+import { useFavoriteCuts } from "./useFavoriteCuts.js";
 import { useVisibleCuts } from "./useVisibleCuts.js";
 import { indexCuts, attachCuts, mapNeighbors } from "./mapCuts";
 import { inLibrary } from "./library";
@@ -105,7 +106,7 @@ import {
   CircleAlert,
   Info,
 } from "lucide-react";
-import { mapBoothFields } from "./boothFields.js";
+import { mapBoothFields, officialId } from "./boothFields.js";
 import { importCatalog, personalApi } from "./personal";
 import BatchItems from "./BatchItems";
 import { useGallerySelection } from "./GallerySelection.jsx";
@@ -975,19 +976,6 @@ function App() {
     options,
     () => criteriaChange({}),
   );
-  // A placement search uses the same native work view as a cut repair.
-  // Never let background artwork supersede an explicit lookup.
-  const placementSearch = page === 3 && !!feed.placement;
-  useVisibleCuts(
-    (!modal || modal === "摊位详情") &&
-      ((page === 1 && canBrowse && !reading) ||
-        (page === 3 && onlineDirectory &&
-          !(placementSearch && (feed.busy || feed.waiting)))),
-    t.booths,
-    showSavedCuts,
-    page,
-    placementSearch,
-  );
   // Only the local list applies personal filters and sorting.
   const directoryFilter = onlineDirectory ? emptyDirectoryFilter : criteria;
   // Browser grants end when the tab closes. Keep a saved directory usable
@@ -1390,6 +1378,42 @@ function App() {
     color,
     stars,
   ]);
+  const sidebarCuts = React.useMemo(() => {
+    if (page !== 0 || !personalMap) return mapCatalog;
+    // A team row can carry just a public link or a personal placement.
+    // Resolve it for the reader without changing the shared record.
+    return mapCatalog.map((row) => {
+      if (row.webId || row.corporate) return row;
+      const webId = officialId(row) || profileFor?.(row)?.webId;
+      return webId ? mapBoothFields(row, (b) => ({ ...b, webId })) : row;
+    });
+  }, [page, personalMap, mapCatalog, profileFor]);
+  function publishCuts(saved) {
+    if (currentPersonal.current) return showSavedCuts(saved);
+    refreshCuts((n) => n + 1);
+  }
+  // A placement search uses the same native work view as a cut repair.
+  // Never let background artwork supersede an explicit lookup.
+  const placementSearch = page === 3 && !!feed.placement;
+  useVisibleCuts(
+    (!modal || modal === "摊位详情") &&
+      ((page === 0 && syncFavorites && !hideList) ||
+        (page === 1 && canBrowse && !reading) ||
+        (page === 3 && onlineDirectory &&
+          !(placementSearch && (feed.busy || feed.waiting)))),
+    page === 0 ? sidebarCuts : t.booths,
+    publishCuts,
+    page,
+    placementSearch,
+    list,
+  );
+  useFavoriteCuts(
+    syncFavorites && (page === 0 || (page === 1 && !reading)),
+    isLocal ? workspace : personalState,
+    day,
+    publishCuts,
+    !!modal || busy,
+  );
   const batch = useGallerySelection({
     scope:
       page === 1 && canShare
@@ -3330,7 +3354,7 @@ function App() {
                             }
                             data-settings-id={v.id}
                             data-settings-index={page === 0 ? i : undefined}
-                            data-cut-id={page === 1 ? v.id : undefined}
+                            data-cut-id={v.id}
                             key={v.id}
                           >
                             <button

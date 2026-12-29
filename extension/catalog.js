@@ -448,7 +448,8 @@
     // Discard superseded viewport reads before they can create more tabs.
     const profile = input.action === "mapCuts" && (!!input.profileId || input.detailCut === true);
     const viewport =
-      input.action === "mapCuts" && !profile ? ++mapSequence : null;
+      input.action === "mapCuts" && !profile && !input.repairCuts && !input.visibleCuts
+        ? ++mapSequence : null;
     const chat = input.chat && ["search", "watch"].includes(input.action);
     const listRead =
       !chat &&

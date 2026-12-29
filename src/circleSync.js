@@ -374,7 +374,7 @@ export async function fetchMapCuts({
     const codes = [...wanted];
     for (let i = 0; i < codes.length; i += 80) {
       const desks = codes.slice(i, i + 80);
-      jobs.push({ desks, tiles: byBlock(desks).length > 1, cold: true });
+      jobs.push({ desks, tiles: true, cold: true });
     }
   } else if (requirePair && !force && !query && wanted.size)
     jobs.push({ desks: [...wanted], tiles: true });
@@ -401,6 +401,7 @@ export async function fetchMapCuts({
         ...(force ? { force: true } : {}),
         ...(retry && !visibleCuts ? { retry: true } : {}),
         ...(visibleCuts && !cutRetry ? { visibleCuts: true } : {}),
+        ...(visibleCuts && cutRetry ? { repairCuts: true } : {}),
         ...(query ? { query } : {}),
       },
       signal,

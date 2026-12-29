@@ -350,3 +350,50 @@ test("detail artwork and list repairs navigate and cancel independently", async 
   calls[2].task.resolve({ result: { status: "ready" } });
   assert.equal((await next).status, "ready");
 });
+
+test("map gestures and sidebar reads do not invalidate each other, including full repair retries", async () => {
+  const { mobileCatalog: read } = await import("../src/mobileCatalog.js?repairs");
+  const gate = Promise.withResolvers();
+  const calls = [];
+  const plugin = {
+    cancel() { calls.push("cancel"); },
+    async run({ input }) {
+      calls.push(input.action);
+      if (calls.length === 1) await gate.promise;
+      return { result: { status: "ready" } };
+    },
+  };
+  const load = patch => read({ action: "mapCuts", day: 1, spaces: ["J31"], ...patch }, new AbortController().signal, plugin, reader);
+  const canvas = load({});
+  await new Promise(setImmediate);
+  const sidebar = load({ visibleCuts: true });
+  const retry = load({ repairCuts: true });
+  gate.resolve();
+  for (const result of await Promise.all([canvas, sidebar, retry])) assert.equal(result.status, "ready");
+  assert.deepEqual(calls, ["mapCuts", "mapCuts", "mapCuts"]);
+});
+
+test("scrolling past a preview keeps the tile reader warm and discards its late reply", async () => {
+  const { mobileCatalog: read } = await import("../src/mobileCatalog.js?warmRepair");
+  const gate = Promise.withResolvers();
+  const calls = [];
+  const plugin = {
+    cancel() { calls.push("cancel"); },
+    async run({ input }) {
+      calls.push(input.action);
+      if (calls.length === 2) await gate.promise;
+      return { result: { status: "ready" } };
+    },
+  };
+  const load = (patch, signal) => read({ action: "mapCuts", day: 1, spaces: ["J31"], ...patch }, signal, plugin, reader);
+  await load({});
+  const ctrl = new AbortController();
+  const old = load({ tiles: true, visibleCuts: true }, ctrl.signal);
+  await new Promise(setImmediate);
+  ctrl.abort();
+  const next = load({ tiles: true, spaces: ["J32"] });
+  gate.resolve();
+  await assert.rejects(old, { name: "AbortError" });
+  assert.equal((await next).status, "ready");
+  assert.deepEqual(calls, ["mapCuts", "tiles", "tiles"]);
+});

@@ -32,7 +32,10 @@ export async function mobileCatalog(input, signal, plugin, reader) {
   if (map) signal?.throwIfAborted();
   // Keep detail navigation independent of scrolling, including its tile cache.
   const detail = map && (input.detailCut === true || !!input.profileId);
-  const sequence = map && !detail ? ++viewport : 0;
+  // Repairs own their AbortSignal. They neither supersede a map gesture
+  // nor lose a useful in-flight response when the canvas moves.
+  const repair = input.repairCuts || input.visibleCuts;
+  const sequence = map && !detail && !repair ? ++viewport : 0;
   if (sequence) cancelViewport?.();
   const chat = input.chat && ["search", "watch"].includes(action);
   const dedicated = detail && !plugin.legacyWorkSlot;
@@ -65,7 +68,9 @@ export async function mobileCatalog(input, signal, plugin, reader) {
       const cancel = async () => {
         if (cancelled) return;
         cancelled = true;
-        if (sequence) mapReady = false;
+        // A tile read never navigates. Native shells which retired their
+        // page return idle on the next probe, then fall back to navigation.
+        if (slot === "work" && map && body.action !== "tiles") mapReady = false;
         try {
           await plugin.cancel({ slot, requestId });
         } catch {
@@ -74,7 +79,10 @@ export async function mobileCatalog(input, signal, plugin, reader) {
       };
       if (requestId && sequence) cancelViewport = cancel;
       let result;
-      if (requestId) signal?.addEventListener("abort", cancel, { once: true });
+      // On mobile a hard cancellation destroys the WebView and its index.
+      // Drain bounded preview reads and check the signal before publishing.
+      const interrupt = requestId && !(repair && body.action === "tiles");
+      if (interrupt) signal?.addEventListener("abort", cancel, { once: true });
       try {
         ({ result } = await plugin.run({
           slot,
@@ -91,7 +99,7 @@ export async function mobileCatalog(input, signal, plugin, reader) {
         throw error;
       } finally {
         if (cancelViewport === cancel) cancelViewport = undefined;
-        if (requestId) signal?.removeEventListener("abort", cancel);
+        if (interrupt) signal?.removeEventListener("abort", cancel);
       }
       if (result?.status === "limited") {
         const retry = String(result.retryAfter ?? "").trim();
@@ -137,9 +145,13 @@ export async function mobileCatalog(input, signal, plugin, reader) {
       const target = reader.mapRequest(input);
       if (!target) return idle;
       if (queue === "detail") return page({ action, target }, target.url);
-      if (mapReady && input.tiles && !input.query && !input.force) {
+      if ((mapReady || input.visibleCuts) && input.tiles && !input.query && !input.force) {
         const tiles = await page({ action: "tiles", target });
-        if (tiles.status === "ready") return tiles;
+        if (tiles.status === "ready") {
+          mapReady = true;
+          return tiles;
+        }
+        if (tiles.status === "login") return tiles;
         if (sequence && sequence !== viewport) return idle;
       }
       mapReady = false;

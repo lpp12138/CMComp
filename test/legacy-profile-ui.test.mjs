@@ -39,16 +39,27 @@ test("legacy favorite can refresh links and replace a stale thumbnail on mobile"
         cmcompSession: {
           async postMessage({ input, slot }) {
             const target = input?.target;
-            if (slot === "detail" && target?.visibleCuts && target.spaces.includes("ケ55")) {
+            if (target?.visibleCuts && target.day === 2 && target.spaces.includes("A01")) {
               const art = document.createElement("canvas");
-              const pass = (window.cutReads = (window.cutReads || 0) + 1);
+              window.gapAt = performance.now();
+              art.width = 125;
+              return { status: "ready", rows: [{
+                name: "Offscreen", day: 2, space: "A01a", webId: "34003",
+                images: [art.toDataURL()],
+              }] };
+            }
+            if (target?.visibleCuts && target.spaces.includes("ケ55")) {
+              const art = document.createElement("canvas");
+              const pass = slot === "detail"
+                ? (window.cutReads = (window.cutReads || 0) + 1)
+                : 0;
               if (pass > 1) {
                 await new Promise((resolve) => {
                   window.finishCut = resolve;
                 });
                 delete window.finishCut;
               }
-              art.width = pass === 1 ? 180 : 240;
+              art.width = pass <= 1 ? 180 : 240;
               art.height = 256;
               return {
                 status: "ready",
@@ -154,6 +165,10 @@ test("legacy favorite can refresh links and replace a stale thumbnail on mobile"
   });
   await page.reload();
   await page.getByText(/仅保存在本机.*2 个摊位/).waitFor();
+  await page.waitForFunction(
+    () => document.querySelector('#map-list img[alt="Rebuilt"]')?.naturalWidth === 180,
+    null, { timeout: 2800 },
+  );
   await searchMapByTouch(page, "ケ55");
   await page
     .locator(".cv-info .cv-circle")
@@ -165,6 +180,7 @@ test("legacy favorite can refresh links and replace a stale thumbnail on mobile"
     () => document.querySelector(".detail img")?.naturalWidth === 180,
   );
 
+  await page.waitForFunction(() => window.cutReads === 1);
   const openAgain = async () => {
     await sheet.locator(".dialogtitle button").tap();
     await sheet.waitFor({ state: "hidden" });
@@ -193,4 +209,22 @@ test("legacy favorite can refresh links and replace a stale thumbnail on mobile"
   await page.waitForFunction(() => !window.finishCut);
   assert.equal(await width(), 240);
   assert.equal(await page.evaluate(() => window.cutReads), 3);
+  // Let recovery find a legacy favorite on another day without scrolling.
+  await page.evaluate(async () => {
+    const { personalApi } = await import("./src/personal.js");
+    await personalApi("favorites", "POST", { rows: [{
+      name: "Offscreen", day: 2, space: "A01a", marked: true,
+      sourceId: "C109:44", color: 1,
+    }] });
+  });
+  await page.reload();
+  await page.getByText(/仅保存在本机.*3 个摊位/).waitFor();
+  await page.waitForFunction(() => window.gapAt >= 2900);
+  const savedGap = await page.waitForFunction(async () => {
+    const { personalApi } = await import("./src/personal.js");
+    const saved = (await personalApi("team")).booths.find(b => b.sourceId === "C109:44");
+    return saved?.marked && saved.webId === "34003" && !!saved.thumbnailUrl;
+  }, null, { polling: 300 });
+  assert.equal(await savedGap.jsonValue(), true);
+  assert.equal(await page.locator('#map-list img[alt="Offscreen"]').count(), 0);
 });
