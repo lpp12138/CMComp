@@ -1,10 +1,11 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { setImmediate } from "node:timers/promises";
+import { catalogResult } from "../src/cutState.js";
 import { observeVisibleCuts } from "../src/useVisibleCuts.js";
 import { viewportRange } from "../src/viewportRange.js";
 
-function setup(t, prefix) {
+function setup(t, prefix, sidebar = false) {
   t.mock.timers.enable({ apis: ["setTimeout", "Date"], now: 100000 });
   let intersect, margin;
   const observed = [],
@@ -53,10 +54,17 @@ function setup(t, prefix) {
         : delete globalThis[key],
     );
   }
+  const parent = Object.assign(new EventTarget(), {
+    querySelectorAll: () => nodes,
+    scrollHeight: 1200,
+    clientHeight: 250,
+    scrollTop: 0,
+    getBoundingClientRect: () => ({ top: 150, bottom: 400 }),
+  });
   const dispose = observeVisibleCuts(
     booths,
     reload,
-    { current: { querySelectorAll: () => nodes } },
+    { current: parent, sidebar },
     (opts) =>
       new Promise((resolve) =>
         calls.push({
@@ -78,6 +86,7 @@ function setup(t, prefix) {
     calls,
     reload,
     show,
+    parent,
     move(y) {
       Object.defineProperty(globalThis, "scrollY", {
         value: y,
@@ -226,10 +235,17 @@ test("lost login does not poll a missing cut", async (t) => {
   tick(100);
   calls[0].finish({ status: "login" });
   await setImmediate();
-  assert.equal(nodes[0].dataset.cutState, "unavailable");
-  assert.equal(nodes[3].dataset.cutState, "unavailable");
-  tick(300000);
+  assert.equal(nodes[0].dataset.cutState, "login");
+  assert.equal(nodes[3].dataset.cutState, "login");
+  tick(1000);
   assert.equal(calls.length, 1);
+  catalogResult("ready");
+  tick(100);
+  assert.equal(calls.length, 2);
+  assert.equal(nodes[0].dataset.cutState, "loading");
+  calls[1].finish();
+  await setImmediate();
+  assert.equal(calls.length, 3);
 });
 
 test("rate limits hold new desks as well as prior failures until the server deadline", async (t) => {
@@ -314,7 +330,7 @@ test("transient idle recovers in fast mode, a user-closed reader stays paused", 
   assert.equal(calls[1].cutRetry, false);
   calls[1].finish({ status: "paused", missingSpaces: ["ケ50"] });
   await setImmediate();
-  assert.equal(nodes[0].dataset.cutState, "unavailable");
+  assert.equal(nodes[0].dataset.cutState, "paused");
   tick(120000);
   assert.equal(calls.length, 2);
 });
@@ -489,5 +505,57 @@ test("a rate limit on the last repair defers it without polling forever", async 
   tick(100);
   assert.deepEqual(calls[7].spaces, ["ケ51a"]);
   calls[7].finish();
+  await setImmediate();
+});
+
+test("desktop map sidebar uses its own viewport and preempts on panel scroll alone", async (t) => {
+  const { calls, show, tick, nodes, parent, dispose } = setup(
+    t,
+    "sidebar",
+    true,
+  );
+  nodes[0].getBoundingClientRect = () => ({
+    top: 180 - parent.scrollTop,
+    bottom: 250 - parent.scrollTop,
+  });
+  nodes[1].getBoundingClientRect = () => ({
+    top: 415 - parent.scrollTop,
+    bottom: 480 - parent.scrollTop,
+  });
+  show(0, 1);
+  tick(100);
+  assert.deepEqual(calls[0].spaces, ["ケ50a"]);
+  parent.scrollTop = 220;
+  parent.dispatchEvent(new Event("scroll"));
+  tick(100);
+  assert.equal(calls[0].signal.aborted, true);
+  assert.deepEqual(calls[1].spaces, ["ケ51a"]);
+  dispose();
+  assert.equal(calls[1].signal.aborted, true);
+  calls.forEach((call) => call.finish());
+  await setImmediate();
+  tick(2000);
+  assert.equal(calls.length, 2);
+});
+
+test("on mobile the map sidebar follows the document and reads visible cards first", async (t) => {
+  const { calls, show, tick, nodes, parent, move } = setup(t, "document", true);
+  parent.scrollHeight = parent.clientHeight;
+  nodes[0].getBoundingClientRect = () => ({
+    top: 470 - scrollY,
+    bottom: 530 - scrollY,
+  });
+  nodes[1].getBoundingClientRect = () => ({
+    top: 670 - scrollY,
+    bottom: 730 - scrollY,
+  });
+  show(0, 1);
+  tick(100);
+  assert.deepEqual(calls[0].spaces, ["ケ50a"]);
+  move(600);
+  tick(100);
+  assert.equal(calls[0].signal.aborted, true);
+  assert.deepEqual(calls[1].spaces, ["ケ51a"]);
+  calls.forEach((call) => call.finish());
   await setImmediate();
 });

@@ -400,6 +400,7 @@ export async function fetchMapCuts({
         ...(force ? { force: true } : {}),
         ...(retry && !visibleCuts ? { retry: true } : {}),
         ...(visibleCuts && !cutRetry ? { visibleCuts: true } : {}),
+        ...(visibleCuts && cutRetry ? { repairCuts: true } : {}),
         ...(query ? { query } : {}),
       },
       signal,
@@ -602,7 +603,7 @@ export function createCutQueue(read, setState) {
 
 // Decode the new pair before releasing either preview. Older profiles can
 // contain 90×128 list icons in addition to the 56×80 map cuts.
-async function fullCut(src) {
+export async function fullCut(src) {
   if (!src?.startsWith("data:image/")) return false;
   const img = new Image();
   img.src = src;

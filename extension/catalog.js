@@ -19,7 +19,8 @@
     busy,
     chatBusy,
     chatTabId,
-    profileBusy;
+    profileBusy,
+    artworkBusy;
   // Observe only rate-limit responses for the catalog. No account headers or
   // private API responses are passed to CMComp.
   chrome.webRequest.onCompleted.addListener(
@@ -146,6 +147,8 @@
         // A concurrent chat search can create a tab after our session snapshot.
         (t) =>
           !chatBusy?.creating &&
+          (!profileBusy || (profileBusy.tabId && t.id !== profileBusy.tabId)) &&
+          (!artworkBusy || (artworkBusy.tabId && t.id !== artworkBusy.tabId)) &&
           t.id !== chatTabId &&
           t.id !== saved.mapReader?.id &&
           t.id !== saved.chatReader?.id,
@@ -446,9 +449,11 @@
       throw Error("请选择网页操作");
     // Chrome messages already in flight cannot be cancelled by the sender.
     // Discard superseded viewport reads before they can create more tabs.
-    const profile = input.action === "mapCuts" && !!input.profileId;
+    const detached = input.action === "mapCuts" && (input.profileId || input.detailCut);
+    const artwork = detached && !input.profileId && !input.lookup;
     const viewport =
-      input.action === "mapCuts" && !profile ? ++mapSequence : null;
+      input.action === "mapCuts" && !detached && !input.visibleCuts && !input.repairCuts
+        ? ++mapSequence : null;
     const chat = input.chat && ["search", "watch"].includes(input.action);
     const listRead =
       !chat &&
@@ -463,7 +468,7 @@
     }
     const sequence = directorySequence;
     // Each reader serializes its own requests. All share the 429 cooldown.
-    const current = () => (profile ? profileBusy : chat ? chatBusy : busy);
+    const current = () => artwork ? artworkBusy : detached ? profileBusy : chat ? chatBusy : busy;
     while (current()) {
       if (input.action === "watch" && !input.chat) throw Error("正在读取网页，请稍后再试");
       await current().promise;
@@ -476,7 +481,8 @@
       listRead,
       stop: Promise.withResolvers(),
     };
-    if (profile) profileBusy = task;
+    if (artwork) artworkBusy = task;
+    else if (detached) profileBusy = task;
     else if (chat) chatBusy = task;
     else busy = task;
     try {
@@ -587,11 +593,12 @@
         };
         // The map reader uses the site's index and tiles without scrolling,
         // focusing or navigating an existing WebCatalog tab.
-        if (map && !profile && input.tiles === true && !input.query && !input.force) {
+        if (map && !detached && input.tiles === true && !input.query && !input.force) {
           const tabs = (await chrome.tabs.query({ url: origin + "/*" })).filter(
             (t) =>
               official(t) &&
               t.id !== profileBusy?.tabId &&
+              t.id !== artworkBusy?.tabId &&
               t.status === "complete" &&
               !t.pendingUrl &&
               !t.discarded,
@@ -614,19 +621,19 @@
         // The extension was explicitly connected in this CMComp tab. Try
         // the regular Chrome session without activating any login window.
         checkGrant?.();
-        const work = map && !profile
+        const work = map && !detached
           ? await mapReader(saved, target.url, input.retry)
           : await chrome.tabs.create({
-              url: profile ? target.url : origin + "/user/favorites",
+              url: detached ? target.url : origin + "/user/favorites",
               active: false,
             });
         if (!work) return { ...idle, status: "paused" };
-        if (profile) task.tabId = work.id;
+        if (detached) task.tabId = work.id;
         try {
           const tab = await loaded(work.id, checkGrant, input.connectionSeconds);
           checkGrant?.();
           if (!official(tab)) return signedOut();
-          if (profile && (tab.active || !globalThis.sameReaderURL(tab.url, target.url)))
+          if (detached && (tab.active || !globalThis.sameReaderURL(tab.url, target.url)))
             return { ...idle, status: "paused" };
           const result = await runIn(tab, catalogPanel, {
             action: input.action,
@@ -657,7 +664,7 @@
           if (current && !official(current)) return signedOut();
           throw error;
         } finally {
-          if (profile) {
+          if (detached) {
             const tab = await chrome.tabs.get(work.id).catch(() => null);
             // A disconnect or 429 can interrupt the initial navigation.
             // Keep the tab only if the user focused it or navigated away.
@@ -675,7 +682,8 @@
         : await catalog(input, saved, task);
     } finally {
       task.resolve();
-      if (profile) profileBusy = null;
+      if (artwork) artworkBusy = null;
+      else if (detached) profileBusy = null;
       else if (chat) chatBusy = null;
       else busy = null;
     }

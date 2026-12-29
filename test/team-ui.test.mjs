@@ -585,7 +585,7 @@ test("first booth opens item entry, filters keep partial purchases visible and p
   await group.locator("button.p-bought").tap();
   await filters.locator("button[aria-pressed]").tap();
   await visible(group, "新刊");
-  await visible(page.locator(".shopping .sectiontitle"), /已花.*500/);
+  await visible(page.locator(".shopping .sectiontitle"), /已购买 0 \/ 1 摊.*已花.*500/);
   await filters.locator("input").fill("不存在");
   await group.waitFor({ state: "hidden" });
   await visible(page.locator(".sumline"), /预计.*1,000/);
@@ -596,7 +596,7 @@ test("first booth opens item entry, filters keep partial purchases visible and p
   await dialog.locator("button.primary[type=submit]").tap();
   await filters.locator("button[aria-pressed]").tap();
   await group.waitFor({ state: "hidden" });
-  await visible(page.locator(".shopping .sectiontitle"), /已花.*1,000/);
+  await visible(page.locator(".shopping .sectiontitle"), /已购买 1 \/ 1 摊.*已花.*1,000/);
   assert.deepEqual(errors, []);
 });
 
@@ -683,6 +683,27 @@ test("one booth keeps several items, bundles, members and per-item purchases sep
   assert.equal(await page.locator(".totals button.balance").count(), 4);
   assert.equal(await lines.count(), 4);
   await page.locator(".totals summary").tap();
+  const summary = page.locator(".shopping .sectiontitle");
+  for (let index = 0; index < 4; index++) {
+    const check = lines.nth(index).locator(".line-check");
+    await check.tap();
+    await lines.nth(index).locator('.line-check[aria-pressed="true"]').waitFor();
+  }
+  await visible(summary, /已购买 1 \/ 1 摊/);
+  await summary.locator("input").uncheck();
+  await visible(summary, /已购买 0 \/ 1 摊/);
+  for (let index = 4; index < 6; index++) {
+    await lines.nth(index).locator(".line-check").tap();
+    await lines.nth(index).locator('.line-check[aria-pressed="true"]').waitFor();
+  }
+  await visible(summary, /已购买 1 \/ 1 摊/);
+  assert.equal((await snapshot()).booths[0].progress, "pending");
+  await button(page, "队伍列表").tap();
+  const phases = page.locator(".team-phases");
+  await phases.getByRole("button", { name: /未完成.*0/ }).waitFor();
+  await page.locator(".team-filters select").nth(2).selectOption("bought");
+  await story.locator(".progress-badge.p-bought").waitFor();
+  await button(page, "购买清单").tap();
   await group.locator(".append-order").tap();
   assert.equal(
     await dialog.locator("select[name=boothId]").inputValue(),
@@ -1816,15 +1837,25 @@ test("队伍社团卡片通过个人目录自动补全链接，不修改队伍�
     localStorage["cmcomp.mode"] = "team";
     localStorage["cmcomp.token"] = key;
   }, token);
-  const reads = [];
+  const reads = [], artwork = [];
+  const art = await page.evaluate(() => {
+    const canvas = document.createElement("canvas");
+    canvas.width = 180;
+    canvas.height = 256;
+    return canvas.toDataURL();
+  });
   const pixiv = "https://www.pixiv.net/users/777";
   const x = "https://x.com/teamcircle";
   await page.route("**/api/agent/webcatalog", (route) => {
     const input = route.request().postDataJSON();
     if (input.tiles || input.action !== "mapCuts")
       return route.fulfill({ json: { status: "empty", rows: [] } });
-    reads.push(input.profileId || "desk");
-    const profile = { ...row, webId: "12345" };
+    if (input.detailCut && !input.lookup) {
+      assert.equal(input.force, true);
+      artwork.push(input.spaces);
+    }
+    else reads.push(input.profileId || "desk");
+    const profile = { ...row, webId: "12345", ...(input.detailCut && !input.lookup && { images: [art] }) };
     const rows = input.profileId
       ? [{ ...profile, socialUrls: [pixiv] }]
       : [{ ...profile, webId: "12346", space: "ケ54b" }, profile];
@@ -1839,6 +1870,10 @@ test("队伍社团卡片通过个人目录自动补全链接，不修改队伍�
   const sheet = page.locator("dialog[open].booth-sheet");
   await sheet.locator('a[href="' + x + '"]').waitFor();
   await sheet.locator('a[href="' + pixiv + '"]').waitFor();
+  // The identity lookup contained no artwork. The very first open must
+  // repair it, without requiring a close and reopen.
+  await page.waitForFunction(() => document.querySelector(".detail img")?.naturalWidth === 180);
+  assert.deepEqual(artwork, [["ケ54"]]);
   await page.keyboard.press("Escape");
   await sheet.waitFor({ state: "detached" });
   await page.locator('.mr-pane a[href="' + x + '"]').waitFor();
@@ -1851,6 +1886,7 @@ test("队伍社团卡片通过个人目录自动补全链接，不修改队伍�
   await refreshed;
   await sheet.locator(".mr-refresh-links:enabled").waitFor();
   assert.deepEqual(reads, ["desk", "12345", "12345"]);
+  assert.deepEqual(artwork, [["ケ54"], ["ケ54"]]);
   // Reload clears in-memory request coalescing. The team map should use
   // the saved personal identity and links without a second desk lookup.
   await page.reload();
@@ -2274,5 +2310,133 @@ test("队伍地图保留个人待购、合并同桌、去重本人分享，个�
   const after = await snapshot();
   assert.deepEqual(after.items, before.items);
   assert.deepEqual(after.booths, before.booths);
+  assert.deepEqual(errors, []);
+});
+
+test("队伍全屏地图直接操作同名需求，清单可按需求人查找并在关闭后保留地图", async (t) => {
+  const ctx = await setup(t);
+  if (!ctx) return;
+  const { api, token, code, snapshot, member, base, errors } = ctx;
+  const { atlasKey } = await import("../src/mapScene.js");
+  const { desks } = await import("../src/venueData.js");
+  const peer = await api("join", "", { code, nickname: "乙" });
+  const { id } = await api("booths", token, {
+    name: "Map A", day: 1, hall: "东1", space: "ケ54a",
+  });
+  const item = { boothId: id, name: "新刊", price: 500, quantity: 1 };
+  await api("items", token, item);
+  await api("items", peer.token, { ...item, quantity: 2 });
+  const page = await member(390);
+  await page.addInitScript(([token, key, { x, y, floor }]) => {
+    localStorage["cmcomp.detailLog"] = "1";
+    localStorage["cmcomp.mode"] = "team";
+    localStorage["cmcomp.token"] = token;
+    localStorage[key] = JSON.stringify({ x, y, floor, k: 1.5 });
+  }, [token, atlasKey("C109", 1, false), desks.get("ケ54")]);
+  await page.goto(base);
+  await page.locator(".cv-expand").tap();
+  const map = page.locator(".map-shell.expanded");
+  const label = map.locator(".atlas-purchase");
+  await label.waitFor();
+  const content = await label.getAttribute("aria-description");
+  assert.match(content, /甲 · 新刊 ×1/);
+  assert.match(content, /乙 · 新刊 ×2/);
+  const handle = map.locator(".live-move");
+  await handle.tap({trial:true});
+  const box = await handle.boundingBox();
+  const point = { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+  const client = await page.context().newCDPSession(page);
+  const touch = (type, ...touchPoints) => client.send("Input.dispatchTouchEvent", { type, touchPoints });
+  await touch("touchStart", point);
+  await touch("touchMove", { x: point.x, y: point.y + 120 });
+  await map.locator(".live-drag").waitFor();
+  await touch("touchEnd");
+  await map.locator(".live-drag").waitFor({state:"detached"});
+  const moved = await handle.boundingBox();
+  assert.ok(moved.y > box.y + 80);
+  // Wait for the asynchronous IndexedDB write before reloading the webview.
+  const readLog = async (event) => {
+    const open = indexedDB.open("cmcomp-detail-log");
+    const db = await new Promise(resolve => { open.onsuccess = () => resolve(open.result); });
+    const read = db.transaction("events").objectStore("events").getAll();
+    const rows = await new Promise(resolve => { read.onsuccess = () => resolve(read.result); });
+    db.close();
+    return event ? rows.some(row => row.event === event) : rows;
+  };
+  await page.waitForFunction(readLog, "map.drag");
+  assert.equal(await map.locator(".cv-info").count(), 0);
+  await page.reload();
+  await page.locator(".cv-expand").tap();
+  await handle.tap({trial:true});
+  assert.ok(Math.abs((await handle.boundingBox()).y - moved.y) < 2);
+  await label.tap();
+  const sheet = map.locator(".cv-info");
+  const mine = sheet.locator(".item").filter({ hasText: "甲" });
+  await mine.locator(".line-check").tap();
+  await mine.locator('[aria-pressed="true"]').waitFor();
+  const other = sheet.locator(".item").filter({ hasText: "乙" });
+  await other.locator("[data-edit-item]").tap();
+  const dialog = page.locator("dialog[open]");
+  await dialog.locator('[name="purchased"]').fill("1");
+  await dialog.locator("button.primary[type=submit]").tap();
+  await other.getByText(/已购\s*1\/2/).waitFor();
+  await sheet.locator("[data-add-item]").tap();
+  await dialog.locator('[name="name"]').fill("挂件");
+  await dialog.locator("button.primary[type=submit]").tap();
+  await sheet.locator(".item").getByText("挂件").waitFor();
+  await sheet.locator(".close-desk").tap();
+  await label.locator('.live-row[data-done]').filter({hasText:/甲.*1\/1/}).waitFor();
+  await label.locator('.live-row').filter({hasText:/乙.*1\/2/}).waitFor();
+  await page.setViewportSize({ width: 690, height: 829 });
+  await map.locator(".map-checklist-toggle").tap();
+  const panel = map.locator(".map-checklist");
+  await panel.locator("input").fill("乙");
+  await button(panel, "仅看待购").tap();
+  const order = panel.locator(".map-order");
+  assert.match(await order.innerText(), /乙.*1\/2/);
+  assert.doesNotMatch(await order.innerText(), /甲.*新刊/);
+  await order.tap();
+  await dialog.locator(".item").getByText("挂件").waitFor();
+  await dialog.locator(".dialogtitle button").tap();
+  await panel.locator(".atlas-header button").tap();
+  await map.waitFor();
+  assert.deepEqual((await snapshot()).items.map((i) => i.purchased ?? 0).sort(), [0, 1, 1]);
+  const log = await page.evaluate(readLog);
+  for (const event of ["map.drag", "map.open", "purchase.toggle", "purchase.save", "map.checklist"])
+    assert.ok(log.some(row => row.event === event), event);
+  assert.doesNotMatch(JSON.stringify(log), /挂件|新刊|Map A/);
+  assert.ok(!JSON.stringify(log).includes(token));
+  assert.deepEqual(errors, []);
+});
+
+test("密集全屏地图保留所有购买卡片，滚动到最后一张可直接操作", async (t) => {
+  const ctx = await setup(t);
+  if (!ctx) return;
+  const { api, token, member, base, errors } = ctx;
+  const { atlasKey } = await import("../src/mapScene.js");
+  const { desks } = await import("../src/venueData.js");
+  const spaces = Array.from({ length: 26 }, (_, i) => "ケ" + (31 + i) + "a");
+  for (const space of spaces) {
+    const { id } = await api("booths", token, {
+      name: "Circle " + space, day: 1, hall: "东1", space,
+    });
+    await api("items", token, { boothId: id, name: "Book " + space, price: 500, quantity: 1 });
+  }
+  const page = await member(320);
+  await page.addInitScript(([token, key, { x, y, floor }]) => {
+    localStorage["cmcomp.mode"] = "team";
+    localStorage["cmcomp.token"] = token;
+    localStorage[key] = JSON.stringify({ x, y, floor, k: 2 });
+  }, [token, atlasKey("C109", 1, false), desks.get("ケ44")]);
+  await page.goto(base);
+  await page.locator(".cv-expand").tap();
+  const map = page.locator(".map-shell.expanded");
+  const last = map.locator(".live-dock .atlas-purchase").last();
+  await last.tap({trial:true});
+  const cards = map.locator(".atlas-purchase strong");
+  assert.deepEqual((await cards.allTextContents()).sort(), spaces);
+  const space = await last.locator("strong").textContent();
+  await last.tap();
+  await map.locator(".cv-info .item").getByText("Book " + space).waitFor();
   assert.deepEqual(errors, []);
 });

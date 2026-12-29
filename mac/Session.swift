@@ -30,7 +30,7 @@ final class Session: NSObject, WKScriptMessageHandlerWithReply {
         if let existing = pages[slot] { return existing }
         let page = SessionPage(slot: slot, social: ["x", "profile", "post"].contains(slot))
         pages[slot] = page
-        if ["profile", "post", "chat", "work", "detail", "list"].contains(slot) {
+        if ["profile", "post", "chat", "work", "detail", "artwork", "list"].contains(slot) {
             page.onIdle = { [weak self, weak page] in
                 guard let self, let page, self.pages[slot] === page else { return }
                 if slot == "list" { self.listExpired = true }
@@ -51,7 +51,7 @@ final class Session: NSObject, WKScriptMessageHandlerWithReply {
 
     static func target(slot: String, input: [String: Any], address: String?) -> URL? {
         switch slot {
-        case "list", "work", "companies", "chat":
+        case "list", "work", "detail", "artwork", "companies", "chat":
             guard let address, let url = URL(string: address), url.scheme == "https",
                   url.host == "webcatalog.circle.ms", url.port == nil, url.user == nil, url.password == nil,
                   ["/circle/list", "/booth/list", "/user/favorites"].contains(url.path) ||
@@ -105,7 +105,7 @@ final class Session: NSObject, WKScriptMessageHandlerWithReply {
             return
         }
         guard let slot = body["slot"] as? String,
-              ["list", "work", "companies", "chat", "x", "profile", "post"].contains(slot),
+              ["list", "work", "detail", "artwork", "companies", "chat", "x", "profile", "post"].contains(slot),
               let input = body["input"] as? [String: Any], let id = body["id"] as? String else {
             replyHandler(nil, "无效的网页请求"); return
         }
@@ -121,8 +121,6 @@ final class Session: NSObject, WKScriptMessageHandlerWithReply {
         if slot == "profile", input["timeline"] as? Bool == true {
             pages.removeValue(forKey: slot)?.cancel()
         }
-        let detail = slot == "work" && action == "mapCuts" &&
-            (input["target"] as? [String: Any])?["profileId"] is String
         if slot == "list" {
             if directoryNeedsResume &&
                 url == nil && input["directory"] as? Bool == true &&
@@ -138,7 +136,7 @@ final class Session: NSObject, WKScriptMessageHandlerWithReply {
             }
             listExpired = false
         }
-        let page = reader(for: detail ? "detail" : slot)
+        let page = reader(for: slot)
         let checkX = slot == "x" && action != "open" && action != "retry"
         page.run(id: id, url: checkX ? nil : url, script: script, input: input,
                  show: slot == "x" || body["show"] as? Bool == true, reply: replyHandler)
@@ -192,7 +190,7 @@ final class SessionPage: NSObject, WKNavigationDelegate, WKUIDelegate, NSWindowD
         }
         if pending != nil && Diagnostics.enabled {
             let status = data?["status"] as? String ?? data?["stage"] as? String ?? ""
-            let known = ["ready", "login", "limited", "idle", "paused", "loading", "wrongEvent"]
+            let known = ["ready", "empty", "unavailable", "login", "limited", "idle", "paused", "loading", "wrongEvent"]
             let outcome: String
             if error == "已取消" { outcome = "cancelled" }
             else if error == "网页响应超时，请重试" { outcome = "timeout" }
@@ -306,7 +304,8 @@ final class SessionPage: NSObject, WKNavigationDelegate, WKUIDelegate, NSWindowD
         if let url {
             let target = input["target"] as? [String: Any]
             readOnCommit = !social && !show && input["action"] as? String == "mapCuts" &&
-                (target?["profileId"] is String || target?["visibleCuts"] as? Bool == true)
+                (target?["profileId"] is String || target?["identityOnly"] as? Bool == true ||
+                 target?["visibleCuts"] as? Bool == true)
             loaded = read
             navigation = page.load(URLRequest(url: url, timeoutInterval: max(60, Double(seconds))))
         } else if page.url == nil || page.url?.scheme == "about" {

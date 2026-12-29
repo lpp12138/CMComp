@@ -8,14 +8,14 @@ export function useOrderView(page, groups, orderQuery, remainingOnly) {
     const query = orderQuery.trim();
     const term = query.normalize("NFKC").toLowerCase();
     const matchesOrder = boothMatcher(query);
-    const shownOrders = groups.flatMap(({ booth, rows }) => {
+    const shownOrders = groups.flatMap(({ booth, phase, rows }) => {
       const lines = orderLines(
         rows,
         booth,
         term && !matchesOrder(booth) ? term : "",
         remainingOnly,
       );
-      return lines.rows.length ? [{ booth, ...lines }] : [];
+      return lines.rows.length ? [{ booth, phase, ...lines }] : [];
     });
     return { term, shownOrders };
   }, [page, groups, orderQuery, remainingOnly]);

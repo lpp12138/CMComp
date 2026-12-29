@@ -94,6 +94,11 @@ test("empty chat searches Circle by day, then saves and revokes automatic starre
         },
       });
     }
+    // Detail artwork revalidation is not an assistant search.
+    if (body.action === "mapCuts" && body.detailCut) {
+      assert.equal(body.chat, undefined);
+      return route.fulfill({ json: { status: "ready", rows: [] } });
+    }
     searches.push(body);
     const visibleIds =
       body.query === "Samples"

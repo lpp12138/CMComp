@@ -3,6 +3,7 @@ import React, { useState } from "react";
 import { ArrowDownNarrowWide, UserMinus } from "lucide-react";
 import MenuReader from "./MenuReader";
 import { progressLabels } from "./progress";
+import { orderProgress } from "./shopping";
 import { boothMatcher } from "./layout";
 import { tr } from "./i18n";
 import { swatches } from "./circle";
@@ -118,12 +119,18 @@ export function TeamDirectory({
   );
   if (byPriority)
     matching.sort((a, b) => (a.priority || 19) - (b.priority || 19));
-  const open = matching.filter((b) => b.progress !== "bought");
+  const progress = new Map(
+    matching.map((b) => [b.id, orderProgress(b, entries.get(b.id))]),
+  );
+  const open = matching.filter((b) => progress.get(b.id) !== "bought");
+  // Queue and note filters still point to explicit team updates, even if
+  // the last outstanding item has since been checked off separately.
   const queued = matching.filter((b) => b.progress === "queued");
-  const groups = { "": matching, open, queued };
+  const other = matching.filter((b) => b.progress === "other");
+  const groups = { "": matching, open, queued, other };
   const filtered =
     groups[phase] ??
-    matching.filter((b) => (b.progress || "pending") === phase);
+    matching.filter((b) => progress.get(b.id) === phase);
   const toolbar = rows.length > 0 && (
     <div className="team-phases">
       {["", "open", "queued"].map((id) => (
@@ -286,7 +293,7 @@ export function TeamDirectory({
                   )}
                 </select>
               </label>
-              {renderProgress(b)}
+              {renderProgress(b, progress.get(b.id))}
             </>
           )}
           renderItems={renderItems}

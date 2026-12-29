@@ -130,7 +130,7 @@ internal sealed class CatalogWindow : Form
     public void Cancel(string id)
     {
         if (Visible || request == null || request.id != id) return;
-        bool work = request.slot == "work";
+        bool work = request.slot is "work" or "detail" or "artwork";
         if (work && (!request.input.TryGetProperty("action", out var action)
             || action.GetString() is not ("mapCuts" or "tiles"))) return;
         Status("idle");

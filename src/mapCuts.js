@@ -4,8 +4,8 @@ import { locate, resolveSpace, normalize } from "./layout.js";
 
 // A connector returns image data, while a saved booth has object URLs.
 export function hasCompleteCut(b) {
-  const first = b.thumbnailUrl || b.images?.[0];
-  const second = b.secondThumbnailUrl || b.images?.[1];
+  const first = hasThumbnail(b) || b.images?.[0];
+  const second = hasThumbnail(b, true) || b.images?.[1];
   return !!first && (!!second || resolveSpace(b.space, b.day)?.side !== "ab");
 }
 

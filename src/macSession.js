@@ -44,7 +44,6 @@ export async function macRequest(route, body, signal) {
       signal,
       {
         canResumeDirectory: true,
-        separateProfiles: globalThis.cmcompDetailReader === true,
         cancel: ({ requestId }) =>
           globalThis.webkit?.messageHandlers?.cmcompSession?.postMessage({
             cancel: requestId,

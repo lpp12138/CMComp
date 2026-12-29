@@ -58,7 +58,6 @@ test("a separate reader serializes profiles without waiting for tiles or replaci
   });
   const calls = [];
   const plugin = {
-    separateProfiles: true,
     async run({ input, url, show }) {
       const id = input.target.profileId;
       calls.push(id || input.action);
@@ -101,13 +100,13 @@ test("a separate reader serializes profiles without waiting for tiles or replaci
   assert.deepEqual(calls, ["mapCuts", "tiles", "941", "942", "tiles"]);
 });
 
-test("a Capacitor method proxy does not advertise a separate native reader", async () => {
+test("Capacitor routes profiles to detail while work is occupied", async () => {
   const gate = Promise.withResolvers();
   const calls = [];
   const plugin = new Proxy(
     {
-      async run({ input }) {
-        calls.push(input.target.profileId || "map");
+      async run({ input, slot }) {
+        calls.push(slot);
         if (!input.target.profileId) await gate.promise;
         return { result: { status: "ready", rows: [] } };
       },
@@ -125,10 +124,38 @@ test("a Capacitor method proxy does not advertise a separate native reader", asy
   const circle = request("941");
   await new Promise((resolve) => setImmediate(resolve));
   try {
-    assert.deepEqual(calls, ["map"]);
+    assert.deepEqual(calls, ["work", "detail"]);
   } finally {
     gate.resolve();
     await Promise.all([map, circle]);
   }
-  assert.deepEqual(calls, ["map", "941"]);
+  assert.deepEqual(calls, ["work", "detail"]);
+});
+
+test("a slow detail image never delays social links or cancels the viewport", async (t) => {
+  const waiting = Promise.withResolvers();
+  t.after(() => waiting.resolve());
+  const calls = [];
+  const plugin = {
+    async run({ slot, input }) {
+      calls.push(slot);
+      if (slot !== "detail") await waiting.promise;
+      if (input.target.lookup) assert.equal(input.target.identityOnly, true);
+      return { result: { status: "ready", rows: [{ webId: "941" }] } };
+    },
+  };
+  const read = patch => mobileCatalog({
+    action: "mapCuts", day: 1, spaces: ["ケ54"], ...patch,
+  }, null, plugin, { mapRequest });
+  const map = read({});
+  const art = read({ detailCut: true, force: true });
+  const placement = read({ detailCut: true, lookup: true });
+  const links = read({ profileId: "941" });
+  await new Promise(setImmediate);
+  assert.deepEqual(calls, ["work", "artwork", "detail", "detail"]);
+  assert.equal((await placement).status, "ready");
+  assert.equal((await links).rows[0].webId, "941");
+  waiting.resolve();
+  assert.equal((await map).status, "ready");
+  assert.equal((await art).status, "ready");
 });

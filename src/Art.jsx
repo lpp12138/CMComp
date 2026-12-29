@@ -64,7 +64,7 @@ export function Art({
       {urls.length ? (
         urls.map((src, i) => (
           <img
-            key={src + i}
+            key={standalone && cut && b.id ? b.id + ":" + i : src + i}
             title={label}
             data-side={i}
             onClick={standalone || opensDetails ? undefined : open}

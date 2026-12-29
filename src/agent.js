@@ -1,3 +1,5 @@
+import { logCatalogRequest } from "./detailLog.js";
+import { catalogResult } from "./cutState.js";
 import { circleRequest } from "./circleTimeout.js";
 import { listItems, rosterLookup } from "./mcpItems.js";
 import { catalogScreen } from "./mcpCatalog.js";
@@ -77,7 +79,19 @@ export function saveSettings(value) {
   sessionStorage["cmcomp.agent"] = JSON.stringify(tab);
 }
 export async function agentRequest(route, body, signal) {
-  if (route === "webcatalog") return circleRequest(sendRequest, body, signal);
+  if (route === "webcatalog") {
+    const finish = logCatalogRequest(body);
+    try {
+      const result = await circleRequest(sendRequest, body, signal);
+      finish?.(result);
+      if (!signal?.aborted && body.action !== "companies")
+        catalogResult(result?.status);
+      return result;
+    } catch (error) {
+      finish?.(null, error);
+      throw error;
+    }
+  }
   return sendRequest(route, body, signal);
 }
 async function sendRequest(route, body, signal) {

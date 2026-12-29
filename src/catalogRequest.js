@@ -8,6 +8,7 @@ export function mapRequest({
   tiles,
   profileId,
   lookup,
+  detailCut,
   visibleCuts,
 }) {
   if (![1, 2, 3].includes(day) || !Array.isArray(spaces)) return null;
@@ -52,6 +53,7 @@ export function mapRequest({
     block,
     spaces: [...desks],
     ...(lookup ? { lookup: true } : {}),
+    ...(lookup && detailCut ? { identityOnly: true } : {}),
     ...(visibleCuts === true ? { visibleCuts: true } : {}),
     ...(tiles ? { tileSpaces: [...tileSpaces] } : {}),
   };
