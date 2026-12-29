@@ -35,7 +35,7 @@ final class Companion: NSObject, NSApplicationDelegate, WKNavigationDelegate, WK
         window.center()
 
         local.configuration.userContentController.addUserScript(WKUserScript(
-            source: "Object.defineProperty(window, 'cmcompNativeLinks', {value:true});Object.defineProperty(window, 'cmcompDetailReader', {value:true});Object.defineProperty(window, 'cmcompProfileLinks', {value:true})", injectionTime: .atDocumentStart, forMainFrameOnly: true))
+            source: "Object.defineProperty(window, 'cmcompNativeLinks', {value:true});Object.defineProperty(window, 'cmcompDetailReader', {value:true});Object.defineProperty(window, 'cmcompDetailSlot', {value:true});Object.defineProperty(window, 'cmcompProfileLinks', {value:true})", injectionTime: .atDocumentStart, forMainFrameOnly: true))
         // The local web server and the installed app can be updated separately.
         if let tag = Bundle.main.object(forInfoDictionaryKey: "CMCompReleaseTag") as? String,
            tag.range(of: #"^release-[1-9][0-9]*$"#, options: .regularExpression) != nil {

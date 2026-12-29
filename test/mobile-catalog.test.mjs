@@ -304,3 +304,49 @@ test("an explicit booth retry rechecks the native session while background cuts 
   assert.equal((await load(false)).status, "ready");
   assert.equal(attempts, 3);
 });
+
+test("company login redirect does not suppress circle artwork", async () => {
+  const { mobileCatalog: read } = await import("../src/mobileCatalog.js?companyLogin");
+  const seen = [];
+  const plugin = { run: async ({ slot }) => {
+    seen.push(slot);
+    return { result: { status: slot === "companies" ? "login" : "ready", rows: [] } };
+  }};
+  await read({ action: "companies" }, null, plugin, reader);
+  const result = await read({ action: "mapCuts", day: 1, spaces: ["オ08"], visibleCuts: true }, null, plugin, reader);
+  assert.equal(result.status, "ready");
+  assert.deepEqual(seen, ["companies", "work"]);
+});
+
+test("detail artwork and list repairs navigate and cancel independently", async () => {
+  const { mobileCatalog: read } = await import("../src/mobileCatalog.js?twoReaders");
+  const calls = [], cancelled = [];
+  const plugin = {
+    run({ slot, requestId }) {
+      const task = Promise.withResolvers();
+      calls.push({ slot, requestId, task });
+      return task.promise;
+    },
+    async cancel({ slot, requestId }) {
+      cancelled.push(slot);
+      calls.find(c => c.requestId === requestId).task.resolve({ result: { status: "idle" } });
+    },
+  };
+  const load = (detailCut, ctrl) => read({
+    action: "mapCuts", day: 1, spaces: ["J31"], visibleCuts: true, detailCut,
+  }, ctrl.signal, plugin, reader);
+  const a = new AbortController(), b = new AbortController();
+  const list = load(false, a), detail = load(true, b);
+  await new Promise(setImmediate);
+  assert.deepEqual(calls.map(c => c.slot), ["work", "detail"]);
+  assert.deepEqual(cancelled, []);
+  b.abort();
+  await assert.rejects(detail, { name: "AbortError" });
+  const next = load(true, new AbortController());
+  await new Promise(setImmediate);
+  a.abort();
+  await assert.rejects(list, { name: "AbortError" });
+  assert.deepEqual(cancelled, ["detail", "work"]);
+  calls[2].task.resolve({ result: { status: "ready" } });
+  assert.equal((await next).status, "ready");
+});

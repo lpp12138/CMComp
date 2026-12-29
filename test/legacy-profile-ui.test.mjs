@@ -32,13 +32,14 @@ test("legacy favorite can refresh links and replace a stale thumbnail on mobile"
   await page.addInitScript(() => {
     window.cmcompNativeLinks = true;
     window.cmcompDetailReader = true;
+    window.cmcompDetailSlot = true;
     localStorage.setItem("cmcomp.socialLookup", '{"auto":false}');
     window.webkit = {
       messageHandlers: {
         cmcompSession: {
-          async postMessage({ input }) {
+          async postMessage({ input, slot }) {
             const target = input?.target;
-            if (target?.visibleCuts && target.spaces.includes("ケ55")) {
+            if (slot === "detail" && target?.visibleCuts && target.spaces.includes("ケ55")) {
               const art = document.createElement("canvas");
               const pass = (window.cutReads = (window.cutReads || 0) + 1);
               if (pass > 1) {

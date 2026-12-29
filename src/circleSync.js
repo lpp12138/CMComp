@@ -88,7 +88,6 @@ export async function refreshCircle({
         "POST",
         {
           rows: changed,
-          refreshCuts: true,
           complete: result.status === "ready" && !imported.skipped.length,
         },
         event,
@@ -468,7 +467,7 @@ export async function fetchMapCuts({
       const saved = await api(
         "webcatalog",
         "POST",
-        { rows, ...(visibleCuts ? { visibleCuts: true } : {}) },
+        { rows, ...(visibleCuts ? { visibleCuts: true, fillMissing: true } : {}) },
         "C109",
       );
       for (const code of saved?.missingCuts || []) {
@@ -663,7 +662,7 @@ export async function upgradeMapCuts({
       "webcatalog",
       {
         action: "mapCuts", day, block, spaces,
-        ...(detail && { force: true, visibleCuts: true }),
+        ...(detail && { detailCut: true, force: true, visibleCuts: true }),
       },
       signal,
     );

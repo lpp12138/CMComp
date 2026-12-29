@@ -51,7 +51,7 @@ final class Session: NSObject, WKScriptMessageHandlerWithReply {
 
     static func target(slot: String, input: [String: Any], address: String?) -> URL? {
         switch slot {
-        case "list", "work", "companies", "chat":
+        case "list", "work", "detail", "companies", "chat":
             guard let address, let url = URL(string: address), url.scheme == "https",
                   url.host == "webcatalog.circle.ms", url.port == nil, url.user == nil, url.password == nil,
                   ["/circle/list", "/booth/list", "/user/favorites"].contains(url.path) ||
@@ -105,7 +105,7 @@ final class Session: NSObject, WKScriptMessageHandlerWithReply {
             return
         }
         guard let slot = body["slot"] as? String,
-              ["list", "work", "companies", "chat", "x", "profile", "post"].contains(slot),
+              ["list", "work", "detail", "companies", "chat", "x", "profile", "post"].contains(slot),
               let input = body["input"] as? [String: Any], let id = body["id"] as? String else {
             replyHandler(nil, "无效的网页请求"); return
         }

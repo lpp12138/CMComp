@@ -252,7 +252,12 @@ test("complete Circle sync replaces unbound favorite artwork without dropping th
   assert.equal((await saved()).thumbnailUrl, before.thumbnailUrl);
   await run("ready");
   const after = await saved();
-  assert.ok(!after.thumbnailUrl);
+  assert.equal(after.thumbnailUrl, before.thumbnailUrl);
+  await personalApi("webcatalog", "POST", {
+    rows: [{ ...row, webId: after.webId, images: ["data:image/png;base64,Yg=="] }],
+  });
+  const replaced = await saved();
+  assert.notEqual(replaced.thumbnailUrl, before.thumbnailUrl);
   assert.equal(after.id, before.id);
   assert.equal(after.webId, "99901");
   assert.equal(after.note, "keep");

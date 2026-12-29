@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { setImmediate } from "node:timers/promises";
+import { catalogResult } from "../src/cutState.js";
 import { observeVisibleCuts } from "../src/useVisibleCuts.js";
 import { viewportRange } from "../src/viewportRange.js";
 
@@ -226,10 +227,17 @@ test("lost login does not poll a missing cut", async (t) => {
   tick(100);
   calls[0].finish({ status: "login" });
   await setImmediate();
-  assert.equal(nodes[0].dataset.cutState, "unavailable");
-  assert.equal(nodes[3].dataset.cutState, "unavailable");
-  tick(300000);
+  assert.equal(nodes[0].dataset.cutState, "login");
+  assert.equal(nodes[3].dataset.cutState, "login");
+  tick(1000);
   assert.equal(calls.length, 1);
+  catalogResult("ready");
+  tick(100);
+  assert.equal(calls.length, 2);
+  assert.equal(nodes[0].dataset.cutState, "loading");
+  calls[1].finish();
+  await setImmediate();
+  assert.equal(calls.length, 3);
 });
 
 test("rate limits hold new desks as well as prior failures until the server deadline", async (t) => {
@@ -314,7 +322,7 @@ test("transient idle recovers in fast mode, a user-closed reader stays paused", 
   assert.equal(calls[1].cutRetry, false);
   calls[1].finish({ status: "paused", missingSpaces: ["ケ50"] });
   await setImmediate();
-  assert.equal(nodes[0].dataset.cutState, "unavailable");
+  assert.equal(nodes[0].dataset.cutState, "paused");
   tick(120000);
   assert.equal(calls.length, 2);
 });

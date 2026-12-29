@@ -35,7 +35,7 @@ final class CircleSession: CAPPlugin, CAPBridgedPlugin {
     @objc func cancel(_ call: CAPPluginCall) {
         DispatchQueue.main.async {
             let slot = call.getString("slot") ?? "list"
-            if ["list", "work"].contains(slot), let id = call.getString("requestId") {
+            if ["list", "work", "detail"].contains(slot), let id = call.getString("requestId") {
                 self.pages[slot]?.interrupt(id)
             }
             call.resolve()
@@ -82,7 +82,7 @@ final class CircleSession: CAPPlugin, CAPBridgedPlugin {
                   caller.host == bridge.config.localURL.host,
                   caller.port == bridge.config.localURL.port,
                   let host = bridge.viewController,
-                  let slot = call.getString("slot"), ["list", "work", "companies", "chat"].contains(slot),
+                  let slot = call.getString("slot"), ["list", "work", "detail", "companies", "chat"].contains(slot),
                   let input = call.getObject("input"),
                   let script = self.readerScript() else {
                 call.reject("无法读取官网，请确认目录已加载")
@@ -238,7 +238,7 @@ private final class CatalogPage: NSObject, WKNavigationDelegate, WKUIDelegate {
 
     func interrupt(_ id: String) {
         guard sheet == nil, pending?.getString("requestId") == id else { return }
-        let work = pending?.getString("slot") == "work"
+        let work = ["work", "detail"].contains(pending?.getString("slot") ?? "")
         if work && !["mapCuts", "tiles"].contains(input["action"] as? String ?? "") { return }
         if work || web.isLoading { cancel() }
         else { finish(["status": "idle"]) }

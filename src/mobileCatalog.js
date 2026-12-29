@@ -30,18 +30,20 @@ export async function mobileCatalog(input, signal, plugin, reader) {
   const { action, query, day, known } = input;
   const map = action === "mapCuts";
   if (map) signal?.throwIfAborted();
-  const sequence = map && !input.profileId ? ++viewport : 0;
+  // Keep detail navigation independent of scrolling, including its tile cache.
+  const detail = map && (input.detailCut === true || !!input.profileId);
+  const sequence = map && !detail ? ++viewport : 0;
   if (sequence) cancelViewport?.();
   const chat = input.chat && ["search", "watch"].includes(action);
-  const slot = chat
+  const dedicated = detail && !plugin.legacyWorkSlot;
+  const slot = dedicated ? "detail" : chat
     ? "chat"
     : action === "companies"
       ? "companies"
       : map || ["favorite", "refreshFavorites"].includes(action)
         ? "work"
         : "list";
-  const detail = map && input.profileId && plugin.separateProfiles === true;
-  const queue = detail ? "detail" : slot;
+  const queue = input.profileId && map && plugin.separateProfiles ? "detail" : slot;
   function check() {
     signal?.throwIfAborted();
   }
@@ -108,14 +110,14 @@ export async function mobileCatalog(input, signal, plugin, reader) {
       if (result?.error) throw Error(result.error);
       if (!result) throw Error("无法读取官网，请确认目录已加载");
       if (result.status === "login") {
-        loginRequired = true;
+        if (action !== "companies") loginRequired = true;
         return {
           ...idle,
           status: "login",
           message: show || loginVisible ? login : "请连接 Circle.ms 后重试",
         };
       }
-      if (result.status === "ready") loginRequired = false;
+      if (result.status === "ready" && action !== "companies") loginRequired = false;
       if (result.status === "empty" && action !== "companies")
         result.message = "没有匹配的摊位";
       return result;
@@ -134,7 +136,7 @@ export async function mobileCatalog(input, signal, plugin, reader) {
         return { ...idle, status: "login", message: login };
       const target = reader.mapRequest(input);
       if (!target) return idle;
-      if (detail) return page({ action, target }, target.url);
+      if (queue === "detail") return page({ action, target }, target.url);
       if (mapReady && input.tiles && !input.query && !input.force) {
         const tiles = await page({ action: "tiles", target });
         if (tiles.status === "ready") return tiles;

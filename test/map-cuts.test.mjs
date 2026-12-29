@@ -680,6 +680,7 @@ test("detail artwork ignores stale responses, neighbors and identical bytes", as
     detail: { booth, isLocal: true },
     signal: controller.signal,
     request: async (_, input) => {
+      assert.equal(input.detailCut, true);
       assert.equal(input.force, true);
       assert.deepEqual(input.spaces, ["ケ54"]);
       return { status: "ready", rows: [{ ...booth, images: ["data:image/png;base64,Yg=="], ...patch }] };

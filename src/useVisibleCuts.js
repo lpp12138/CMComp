@@ -1,6 +1,6 @@
 import { useEffect, useRef } from "react";
 import { fetchMapCuts } from "./circleSync.js";
-import { setCutState } from "./cutState.js";
+import { catalogResult, cutAttempts as attempts, setCutState } from "./cutState.js";
 import { resolveSpace } from "./layout.js";
 import { hasCompleteCut } from "./mapCuts.js";
 import { viewportRange } from "./viewportRange.js";
@@ -15,7 +15,6 @@ export function missingVisibleCut(b) {
 }
 
 // Share deadlines with the reader, including across partial AB saves.
-const attempts = new Map();
 const retryDelays = [1000, 3000, 8000];
 let limitedUntil = 0;
 const retryable = (entry) =>
@@ -50,6 +49,8 @@ function noteResult(pending, result, failed, isCurrent) {
     );
   }
   const stop = stopped(result);
+  const reason = stop ? (status === "paused" || status === "wrongEvent" ? status : "login") : undefined;
+  if (reason && pending.size) catalogResult(reason);
   const missing = result?.missingSpaces && new Set(result.missingSpaces);
   for (const [key, row] of pending) {
     if (isCurrent && !isCurrent(row)) continue;
@@ -74,6 +75,7 @@ function noteResult(pending, result, failed, isCurrent) {
     attempts.set(key, {
       until: limited ? limitedUntil : now + delay,
       failures,
+      reason: incomplete ? reason : undefined,
       limits,
       cutRetry:
         failures > 0 &&
@@ -203,7 +205,7 @@ export function observeVisibleCuts(booths, reload, scope, read = fetchMapCuts) {
         : active?.ids.has(row.id)
           ? "loading"
           : attempt?.failures > retryDelays.length
-            ? "unavailable"
+            ? attempt.reason || "unavailable"
             : attempt?.failures
               ? "retry"
               : "pending";
@@ -334,7 +336,7 @@ export function observeVisibleCuts(booths, reload, scope, read = fetchMapCuts) {
         const waiting = batches.flatMap(({ rows }) =>
           rows.map((row) => [cutKey(row), row]),
         );
-        noteResult(waiting, { status: "paused" }, true, isCurrent);
+        noteResult(waiting, failure, true, isCurrent);
       }
       active = null;
       if (dirty) schedule();
@@ -447,6 +449,7 @@ export function observeVisibleCuts(booths, reload, scope, read = fetchMapCuts) {
     clearTimeout(retryTimer);
     timer = retryTimer = null;
   }
+  document.addEventListener("cmcomp-catalog-resumed", schedule);
   document.addEventListener("visibilitychange", visibilityChanged);
   document.addEventListener("scroll", scroll, { passive: true });
   globalThis.addEventListener?.("resize", watchRange);
@@ -461,6 +464,7 @@ export function observeVisibleCuts(booths, reload, scope, read = fetchMapCuts) {
     observed.clear();
     clearTimeout(timer);
     clearTimeout(retryTimer);
+    document.removeEventListener("cmcomp-catalog-resumed", schedule);
     document.removeEventListener("visibilitychange", visibilityChanged);
     document.removeEventListener("scroll", scroll);
     globalThis.removeEventListener?.("resize", watchRange);

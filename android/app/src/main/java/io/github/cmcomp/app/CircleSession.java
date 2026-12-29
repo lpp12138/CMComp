@@ -108,8 +108,9 @@ public class CircleSession extends Plugin {
     public void cancel(PluginCall call) {
         ui.post(() -> {
             String id = call.getString("requestId");
-            boolean work = "work".equals(call.getString("slot"));
-            Reader reader = readers.get(work ? "work" : "list");
+            String slot = call.getString("slot", "list");
+            boolean work = "work".equals(slot) || "detail".equals(slot);
+            Reader reader = work || "list".equals(slot) ? readers.get(slot) : null;
             if (!destroyed && localPage() && id != null && reader != null && reader.login == null
                     && reader.pending != null && id.equals(reader.pending.getString("requestId"))) {
                 String action = reader.pending.getObject("input").optString("action");
@@ -129,7 +130,7 @@ public class CircleSession extends Plugin {
         ui.post(() -> {
             String slot = call.getString("slot");
             String url = call.getString("url");
-            if (destroyed || getActivity() == null || getActivity().isFinishing() || !localPage() || (!"list".equals(slot) && !"work".equals(slot) && !"companies".equals(slot) && !"chat".equals(slot))
+            if (destroyed || getActivity() == null || getActivity().isFinishing() || !localPage() || (!"list".equals(slot) && !"work".equals(slot) && !"detail".equals(slot) && !"companies".equals(slot) && !"chat".equals(slot))
                     || (url != null && !url.startsWith(ORIGIN + "/"))
                     || readerSource == null || call.getObject("input") == null) {
                 call.reject("无法读取官网，请确认目录已加载");

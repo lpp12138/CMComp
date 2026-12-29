@@ -446,7 +446,7 @@
       throw Error("请选择网页操作");
     // Chrome messages already in flight cannot be cancelled by the sender.
     // Discard superseded viewport reads before they can create more tabs.
-    const profile = input.action === "mapCuts" && !!input.profileId;
+    const profile = input.action === "mapCuts" && (!!input.profileId || input.detailCut === true);
     const viewport =
       input.action === "mapCuts" && !profile ? ++mapSequence : null;
     const chat = input.chat && ["search", "watch"].includes(input.action);

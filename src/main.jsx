@@ -979,7 +979,7 @@ function App() {
   // Never let background artwork supersede an explicit lookup.
   const placementSearch = page === 3 && !!feed.placement;
   useVisibleCuts(
-    !modal &&
+    (!modal || modal === "摊位详情") &&
       ((page === 1 && canBrowse && !reading) ||
         (page === 3 && onlineDirectory &&
           !(placementSearch && (feed.busy || feed.waiting)))),

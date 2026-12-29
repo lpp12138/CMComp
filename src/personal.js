@@ -728,21 +728,8 @@ function mutate(state, path, method, data, images, deleted, updates) {
     }
     return { added, enriched };
   }
-  if (route === "favorites" && method === "POST") {
-    // Imported cuts without a catalog ID may include page controls. Drop
-    // only that cache after Circle has returned a complete export. Visible
-    // cards will fetch new cuts, without touching photos or purchase data.
-    if (data.refreshCuts && data.complete) {
-      const present = new Set(data.rows.map((row) => row.sourceId));
-      for (const b of state.booths) {
-        if (!b.sourceId || b.webId || !present.has(b.sourceId)) continue;
-        b.cutIds?.forEach(discard);
-        delete b.cutIds;
-        delete b.catalogRevision;
-      }
-    }
+  if (route === "favorites" && method === "POST")
     return favorites(state, data.rows, data.complete);
-  }
   if (route === "favoritePending" && method === "PATCH")
     return queueFavorite(byId(id), data);
   if (route === "confirmed" && method === "PATCH") {
@@ -788,7 +775,9 @@ function mutate(state, path, method, data, images, deleted, updates) {
       const blobs = data.cuts.get(key);
       if (!blobs || (data.rows && b.cutIds?.length > blobs.length)) continue;
       const preview = data.previews?.has(key);
-      if (preview && b.cutIds?.length >= blobs.length) continue;
+      // A detail refresh can finish while the list is still fetching this desk.
+      // Check inside the write transaction so a late repair cannot replace it.
+      if ((preview || data.fillMissing) && b.cutIds?.length >= blobs.length) continue;
       data.cuts.delete(key);
       // An AB preview can fill a missing half without downsampling the
       // full-resolution first half. A later directory read replaces both.
@@ -1210,6 +1199,7 @@ export async function personalApi(
     data = {
       ...decodeCuts({ format: "cmcomp-cuts-C109", rows: accepted }, true),
       bindId: data.bindId,
+      fillMissing: data.fillMissing === true,
       rows,
       previews,
       skipped: data.rows.length - rows.length,

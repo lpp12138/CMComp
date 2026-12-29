@@ -74,7 +74,7 @@ export async function resolveBoothProfile({
       day: booth.day,
       block: desk.code.slice(0, -2),
       spaces: [desk.code],
-      ...(profileId ? { profileId } : { lookup: true }),
+      ...(profileId ? { profileId } : { lookup: true, detailCut: true }),
     },
     signal,
   );
