@@ -34,18 +34,21 @@ export function projectAnchor({ camera, size, rect, clip, paper }, x, y) {
 }
 
 // Group once per shopping list, independent of viewport changes.
-export function indexPurchases(rows) {
+export function indexPurchases(rows, live = false) {
   const byId = new Map();
   for (const row of rows) {
     if (!byId.has(row.boothId)) byId.set(row.boothId, new Map());
     const items = byId.get(row.boothId);
     const key = JSON.stringify([row.name, row.price, row.bundle || "", row.requesterKey]);
     const item = items.get(key);
-    if (item) item.quantity += row.quantity;
-    else
+    if (item) {
+      item.quantity += row.quantity;
+      if (live) item.purchased += row.purchased ?? 0;
+    } else
       items.set(key, {
         label: [row.requesterLabel, row.name, row.bundle].filter(Boolean).join(" · "),
         quantity: row.quantity,
+        ...(live && { purchased: row.purchased ?? 0 }),
       });
   }
   return byId;
@@ -64,6 +67,7 @@ export function purchaseAnchors({
   byId = indexPurchases(rows),
   paper,
   interactive = false,
+  live = false,
 }) {
   const anchors = [];
   const frame = { camera, size, rect, clip, paper };
@@ -72,7 +76,7 @@ export function purchaseAnchors({
     if (interactive ? !isPrintMark(b) : !items) return;
     const point = projectAnchor(frame, x, y);
     if (!point) return;
-    const lines = items
+    const lines = items && !live
       ? Array.from(
           items.values(),
           ({ label, quantity }) => label + " ×" + quantity,
@@ -95,12 +99,12 @@ export function purchaseAnchors({
     }
     anchors.push({
       id: b.id,
+      ...(live ? { items: [...items.values()] } : { lines }),
       color: markColor(b, layers),
       ...point,
       halfW: (w * camera.k) / 2,
       halfH: (h * camera.k) / 2,
       title: b.space || b.name,
-      lines,
     });
   }
   if (paper) {

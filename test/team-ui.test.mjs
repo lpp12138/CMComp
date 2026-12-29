@@ -2313,6 +2313,7 @@ test("队伍全屏地图直接操作同名需求，清单可按需求人查找�
   await api("items", peer.token, { ...item, quantity: 2 });
   const page = await member(390);
   await page.addInitScript(([token, key, { x, y, floor }]) => {
+    localStorage["cmcomp.detailLog"] = "1";
     localStorage["cmcomp.mode"] = "team";
     localStorage["cmcomp.token"] = token;
     localStorage[key] = JSON.stringify({ x, y, floor, k: 1.5 });
@@ -2325,6 +2326,34 @@ test("队伍全屏地图直接操作同名需求，清单可按需求人查找�
   const content = await label.getAttribute("aria-description");
   assert.match(content, /甲 · 新刊 ×1/);
   assert.match(content, /乙 · 新刊 ×2/);
+  const handle = map.locator(".live-move");
+  await handle.tap({trial:true});
+  const box = await handle.boundingBox();
+  const point = { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+  const client = await page.context().newCDPSession(page);
+  const touch = (type, ...touchPoints) => client.send("Input.dispatchTouchEvent", { type, touchPoints });
+  await touch("touchStart", point);
+  await touch("touchMove", { x: point.x, y: point.y + 120 });
+  await map.locator(".live-drag").waitFor();
+  await touch("touchEnd");
+  await map.locator(".live-drag").waitFor({state:"detached"});
+  const moved = await handle.boundingBox();
+  assert.ok(moved.y > box.y + 80);
+  // Wait for the asynchronous IndexedDB write before reloading the webview.
+  const readLog = async (event) => {
+    const open = indexedDB.open("cmcomp-detail-log");
+    const db = await new Promise(resolve => { open.onsuccess = () => resolve(open.result); });
+    const read = db.transaction("events").objectStore("events").getAll();
+    const rows = await new Promise(resolve => { read.onsuccess = () => resolve(read.result); });
+    db.close();
+    return event ? rows.some(row => row.event === event) : rows;
+  };
+  await page.waitForFunction(readLog, "map.drag");
+  assert.equal(await map.locator(".cv-info").count(), 0);
+  await page.reload();
+  await page.locator(".cv-expand").tap();
+  await handle.tap({trial:true});
+  assert.ok(Math.abs((await handle.boundingBox()).y - moved.y) < 2);
   await label.tap();
   const sheet = map.locator(".cv-info");
   const mine = sheet.locator(".item").filter({ hasText: "甲" });
@@ -2341,6 +2370,8 @@ test("队伍全屏地图直接操作同名需求，清单可按需求人查找�
   await dialog.locator("button.primary[type=submit]").tap();
   await sheet.locator(".item").getByText("挂件").waitFor();
   await sheet.locator(".close-desk").tap();
+  await label.locator('.live-row[data-done]').filter({hasText:/甲.*1\/1/}).waitFor();
+  await label.locator('.live-row').filter({hasText:/乙.*1\/2/}).waitFor();
   await page.setViewportSize({ width: 690, height: 829 });
   await map.locator(".map-checklist-toggle").tap();
   const panel = map.locator(".map-checklist");
@@ -2355,5 +2386,42 @@ test("队伍全屏地图直接操作同名需求，清单可按需求人查找�
   await panel.locator(".atlas-header button").tap();
   await map.waitFor();
   assert.deepEqual((await snapshot()).items.map((i) => i.purchased ?? 0).sort(), [0, 1, 1]);
+  const log = await page.evaluate(readLog);
+  for (const event of ["map.drag", "map.open", "purchase.toggle", "purchase.save", "map.checklist"])
+    assert.ok(log.some(row => row.event === event), event);
+  assert.doesNotMatch(JSON.stringify(log), /挂件|新刊|Map A/);
+  assert.ok(!JSON.stringify(log).includes(token));
+  assert.deepEqual(errors, []);
+});
+
+test("密集全屏地图保留所有购买卡片，滚动到最后一张可直接操作", async (t) => {
+  const ctx = await setup(t);
+  if (!ctx) return;
+  const { api, token, member, base, errors } = ctx;
+  const { atlasKey } = await import("../src/mapScene.js");
+  const { desks } = await import("../src/venueData.js");
+  const spaces = Array.from({ length: 26 }, (_, i) => "ケ" + (31 + i) + "a");
+  for (const space of spaces) {
+    const { id } = await api("booths", token, {
+      name: "Circle " + space, day: 1, hall: "东1", space,
+    });
+    await api("items", token, { boothId: id, name: "Book " + space, price: 500, quantity: 1 });
+  }
+  const page = await member(320);
+  await page.addInitScript(([token, key, { x, y, floor }]) => {
+    localStorage["cmcomp.mode"] = "team";
+    localStorage["cmcomp.token"] = token;
+    localStorage[key] = JSON.stringify({ x, y, floor, k: 2 });
+  }, [token, atlasKey("C109", 1, false), desks.get("ケ44")]);
+  await page.goto(base);
+  await page.locator(".cv-expand").tap();
+  const map = page.locator(".map-shell.expanded");
+  const last = map.locator(".live-dock .atlas-purchase").last();
+  await last.tap({trial:true});
+  const cards = map.locator(".atlas-purchase strong");
+  assert.deepEqual((await cards.allTextContents()).sort(), spaces);
+  const space = await last.locator("strong").textContent();
+  await last.tap();
+  await map.locator(".cv-info .item").getByText("Book " + space).waitFor();
   assert.deepEqual(errors, []);
 });

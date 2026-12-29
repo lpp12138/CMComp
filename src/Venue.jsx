@@ -57,7 +57,8 @@ import { Progress, progressIcons } from "./Progress.jsx";
 import { mapProgress, progressLabels } from "./progress.js";
 import { language, tr } from "./i18n.js";
 import { isPrintMark, showMapProgress } from "./printMarks.js";
-import { paintPurchases } from "./purchaseLabels.js";
+import LivePurchases, { cardObstacles } from "./LivePurchases.jsx";
+import { logDetail } from "./detailLog.js";
 import { indexPurchases, purchaseAnchors } from "./purchaseAnchors.js";
 import {
   atlasKey,
@@ -199,6 +200,7 @@ function SplitDesk({ p, slots, layers, style, k, selected, onBroken }) {
         const color = layers.colors && swatches[row?.color];
         const status =
           layers.progress && row && showMapProgress(row) && mapProgress(row);
+        const bought = status === "bought";
         const Icon =
           status && (progressIcons[status] || progressIcons.pending);
         const extra =
@@ -233,8 +235,11 @@ function SplitDesk({ p, slots, layers, style, k, selected, onBroken }) {
             key={side}
             data-side={side}
             data-empty={!row || undefined}
+            data-bought={bought || undefined}
             data-selected={selected === side || undefined}
-            style={{ "--slot-color": color || undefined }}
+            style={{
+              "--slot-color": color ? color + (bought ? "66" : "") : undefined,
+            }}
           >
             <div>
               {src ? (
@@ -249,17 +254,17 @@ function SplitDesk({ p, slots, layers, style, k, selected, onBroken }) {
                 <span className="atlas-placeholder">{row.name}</span>
               ) : null}
             </div>
-            {row && (extra || Icon) && px >= 42 && (
+            {row && (extra || Icon) && (px >= 42 || bought) && (
               <span className="atlas-slot-tags">
                 {Icon && (
                   <Icon
-                    size={13}
+                    size={bought ? Math.min(26, px * 0.45) : 13}
                     data-progress={status}
                     role="img"
                     aria-label={row.name + " · " + tr(progressLabels[status])}
                   />
                 )}
-                {extra}
+                {px >= 42 && extra}
               </span>
             )}
             {note && px >= 94 && <small>{note}</small>}
@@ -335,18 +340,21 @@ function BoothTile({ p, rows, layers, style, k, selected, onBroken }) {
     .join(" · ");
   const status = layers.progress && rows.filter(showMapProgress);
   const progress = status?.length > 0;
+  const bought = progress && status.every((b) => mapProgress(b) === "bought");
+  const badge = bought ? Math.min(28, px * 0.5) : px < 50 ? 14 : 18;
   if (!photos.length && !progress && !info.length && !note && !title)
     return null;
   return (
     <div
       className="atlas-tile"
+      data-bought={bought || undefined}
       style={{
         ...style,
         width: w * 0.95,
         height: h * 0.95,
         borderTop:
           layers.colors && swatches[first.color]
-            ? "3px solid " + swatches[first.color]
+            ? "3px solid " + swatches[first.color] + (bought ? "66" : "")
             : undefined,
       }}
     >
@@ -375,11 +383,8 @@ function BoothTile({ p, rows, layers, style, k, selected, onBroken }) {
       )}
       {!photos.length && title && <span className="atlas-name">{title}</span>}
       {progress && (
-        <span
-          className="cv-progress"
-          style={{ "--badge": (px < 50 ? 14 : 18) + "px" }}
-        >
-          {status.slice(0, Math.max(1, Math.floor(w / 18))).map((v) => {
+        <span className="cv-progress" style={{ "--badge": badge + "px" }}>
+          {status.slice(0, Math.max(1, Math.floor(w / badge))).map((v) => {
             const key = mapProgress(v),
               Icon = progressIcons[key] || progressIcons.pending;
             return (
@@ -403,7 +408,9 @@ function BoothTile({ p, rows, layers, style, k, selected, onBroken }) {
           })}
         </span>
       )}
-      {!!info.length && <span className="atlas-tags">{info.join(" ")}</span>}
+      {!!info.length && (!bought || px >= 72) && (
+        <span className="atlas-tags">{info.join(" ")}</span>
+      )}
       {note && px >= 50 && <span className="atlas-note">{note}</span>}
     </div>
   );
@@ -722,6 +729,7 @@ function Atlas({
   useEffect(() => {
     const node = port.current;
     function wheel(e) {
+      if (e.target.closest(".live-dock,.live-rows[data-scroll]")) return;
       e.preventDefault();
       const r = node.getBoundingClientRect();
       const factor = Math.exp(-e.deltaY * (e.deltaMode ? 18 : 1) * 0.002);
@@ -791,18 +799,23 @@ function Atlas({
   // delayed purchase labels. The initial fitted view is recreated on render.
   const purchaseRows = layers.purchases ? purchases : null;
   const purchaseIndex = useMemo(
-    () => (purchaseRows?.length ? indexPurchases(purchaseRows) : null),
+    () => (purchaseRows?.length ? indexPurchases(purchaseRows, true) : null),
     [purchaseRows],
   );
   const [purchaseLayout, setPurchaseLayout] = useState(null);
-  const omittedPurchases = purchaseLayout?.omitted ?? 0;
+  const lastFrame = useRef(null);
   useLayoutEffect(() => {
-    // A pending repaint must never leave invisible targets on the new map.
-    setPurchaseLayout(null);
-    if (!ready || custom) return;
+    // Keep cards mounted across team polls, including while holding a handle.
+    // A changed viewport must never leave targets at their old positions.
+    const frame = [view.x, view.y, view.k, floor, size.w, size.h].join(":");
+    const moved = lastFrame.current !== frame;
+    lastFrame.current = frame;
+    if (moved || !purchaseIndex || placing) setPurchaseLayout(null);
+    if (!ready || placing) return;
     let timer;
     const id = requestAnimationFrame(() => {
-      draw(canvas.current, {
+      if (!custom) draw(canvas.current, {
+        livePhotoSize: thumbnailSize,
         size,
         camera: view,
         day,
@@ -817,26 +830,20 @@ function Atlas({
         closed: settings.closed,
         tr,
       });
-      if (purchaseIndex)
-        timer = setTimeout(() => {
-          const pixelRatio = canvas.current.width / size.w;
+      if (purchaseIndex) {
+        const updateCards = () => {
           const anchors = purchaseAnchors({
-            camera: { ...view, k: view.k * pixelRatio },
-            size: { w: canvas.current.width, h: canvas.current.height },
-            tables,
-            marked,
-            layers,
-            byId: purchaseIndex,
+            camera: view, size, tables, marked, layers, byId: purchaseIndex, live: true,
+            paper: custom ? { booths: customBooths, ratio } : undefined,
           });
-          const cards = [];
-          const { omitted } = paintPurchases(canvas.current, anchors, {
-            pixelRatio,
-            cards,
-            paint: true,
-          });
-          const { width, height } = canvas.current;
-          setPurchaseLayout({ cards, omitted, width, height });
-        }, 120);
+          setPurchaseLayout(anchors.length ? {
+            anchors, width: size.w, height: size.h,
+            obstacles: cardObstacles(port.current, tables, marked, view, size),
+          } : null);
+        };
+        if (moved) timer = setTimeout(updateCards, 90);
+        else updateCards();
+      }
     });
     return () => {
       cancelAnimationFrame(id);
@@ -845,6 +852,9 @@ function Atlas({
   }, [
     ready,
     custom,
+    customBooths,
+    placing,
+    ratio,
     size,
     camera,
     day,
@@ -1110,10 +1120,15 @@ function Atlas({
   }
   function openPurchase(id) {
     const point = pointsById.get("b:" + id);
-    if (!point) return;
-    const list = marked.get(point.code) || [];
+    const list = custom ? customBooths : marked.get(point?.code) || [];
     const booth = list.find((b) => b.id === id);
     if (!booth) return;
+    logDetail("map.open", {
+      ref: id, day, mode: team ? "team" : "personal",
+      remaining: booth.remaining, quantity: booth.quantity,
+    });
+    if (custom) return inspect(booth);
+    if (!point) return;
     const slots = !point.cell.corporate && deskSlots(list);
     const side = slots ? (slots[1] === booth ? "b" : "a") : "";
     // The sheet reduces the map viewport. Keep its scale and centre the
@@ -1284,7 +1299,10 @@ function Atlas({
               title={tr("查看购买清单")}
               aria-label={tr("查看购买清单")}
               aria-expanded={panel === "orders"}
-              onClick={() => show(panel === "orders" ? "" : "orders")}
+              onClick={() => {
+                if (panel !== "orders") logDetail("map.checklist", {day, mode:"team", count:purchases.length});
+                show(panel === "orders" ? "" : "orders");
+              }}
             >
               <ListChecks size={18} />
               <span>{tr("购买清单")}</span>
@@ -1332,7 +1350,7 @@ function Atlas({
           onContextMenu={(e) => {
             // A label may be far from its booth. Never act on the desk
             // underneath it when a mobile browser emits a context menu.
-            if (e.target.closest(".atlas-purchase")) {
+            if (e.target.closest(".live-order")) {
               e.preventDefault();
               return;
             }
@@ -1370,6 +1388,7 @@ function Atlas({
               <CustomPins
                 booths={customBooths}
                 placing={placing}
+                progress={layers.progress}
                 onSelect={onSelect}
                 label={tr("此位置的摊位")}
               />
@@ -1377,24 +1396,6 @@ function Atlas({
           ) : (
             <>
               <canvas ref={canvas} aria-label="多楼层场馆地图" />
-              {!blocking && purchaseLayout?.cards.map((card) => (
-                <button
-                  type="button"
-                  key={card.id}
-                  className="atlas-purchase"
-                  aria-label={tr("购买列表") + " · " + card.title}
-                  aria-description={card.text.join("\n")}
-                  style={{
-                    left: (100 * card.left) / purchaseLayout.width + "%",
-                    top: (100 * card.top) / purchaseLayout.height + "%",
-                    width: (100 * card.bw) / purchaseLayout.width + "%",
-                    height: (100 * card.bh) / purchaseLayout.height + "%",
-                  }}
-                  onClick={(e) => {
-                    if (!e.detail) openPurchase(card.id);
-                  }}
-                />
-              ))}
               {tables.map((p) => {
                 const list = marked.get(p.code);
                 if (!list?.length || (p.cell.corporate && !layers.companies))
@@ -1453,6 +1454,16 @@ function Atlas({
                 );
               })}
             </>
+          )}
+          {!blocking && purchaseLayout && (
+            <LivePurchases
+              key={floor}
+              storageKey={key + ".cards." + floor}
+              scene={purchaseLayout}
+              open={openPurchase}
+              day={day}
+              team={team}
+            />
           )}
         </div>
         {!custom && (
@@ -1703,11 +1714,6 @@ function Atlas({
                 >
                   {tr("附近待购")} · {nearby.code}{nearby.side}
                 </button>
-              )}
-              {omittedPurchases > 0 && (
-                <span role="status">
-                  {omittedPurchases} {tr("处标注空间不足，请查看购买列表。")}
-                </span>
               )}
               {!!genres?.legend.length && (
                 <div

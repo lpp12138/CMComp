@@ -16,8 +16,8 @@ export function mapPurchaseRows(booths, entries, members, privateLabel) {
     for (const item of entries.get(booth.id) || []) {
       const { boothId, name, price, bundle, quantity } = item;
       const row = { boothId, name, price, bundle, quantity };
+      row.purchased = purchasedQuantity(item, booth);
       if (names) {
-        row.purchased = purchasedQuantity(item, booth);
         const personal = item[personalOrder];
         row.requesterKey = personal ? null : item.requesterId ?? "";
         row.requesterLabel = personal ? privateLabel : names.get(item.requesterId) || "?";

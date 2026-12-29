@@ -35,7 +35,8 @@ export function useMapLayers(shared, team = false) {
     const saved = read("cmcomp.layers.v2", null);
     if (!saved?.layers) return null;
     // Explicit layer toggles are saved as custom and must stay untouched.
-    if (saved.preset === "team") return { ...saved, ...teamLayers };
+    if (saved.preset === "team" || saved.preset === "shopping")
+      return { ...saved, layers: preset(saved.preset) };
     return saved;
   });
   const value = savedValue || (team ? teamLayers : initialLayers);

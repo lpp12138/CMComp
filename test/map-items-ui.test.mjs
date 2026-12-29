@@ -131,8 +131,24 @@ test("map checklist edits the tapped booth and keeps partial purchases on mobile
   await b.locator('.line-check[aria-pressed="true"]').waitFor();
   assert.equal(await a.count(), 0);
 
+  // The physical booth fades independently of the purchase label layer.
+  // Its check remains opaque, and the unfinished neighbour stays unchanged.
+  await info.locator(".close-desk").tap();
+  await page.evaluate(([key, { x, y, floor }]) => {
+    localStorage[key] = JSON.stringify({ x, y, floor, k: 64 });
+  }, [atlasKey("C109", 1, false), desks.get("ケ54")]);
+  await page.reload();
+  await page.locator(".cv-expand").tap();
+  const complete = page.locator('.atlas-slot[data-side="b"][data-bought]');
+  await complete.waitFor();
+  const opacity = (node) => node.evaluate((el) => +getComputedStyle(el).opacity);
+  assert.ok(await opacity(complete.locator(":scope > div")) < 0.6);
+  assert.equal(await opacity(complete.locator('[data-progress="bought"]')), 1);
+  assert.equal(await opacity(slot.locator(":scope > div")), 1);
+  assert.match(await complete.evaluate((el) => getComputedStyle(el).backgroundColor), /^rgba/);
+
   // At this scale the two halves are too small to tap directly. The
-  // painted purchase labels must still lead to their own checklist.
+  // purchase labels must still lead to their own checklist.
   await page.addInitScript(
     ([key, { x, y, floor }]) => {
       localStorage[key] = JSON.stringify({ x, y, floor, k: 1.5 });
@@ -166,6 +182,8 @@ test("map checklist edits the tapped booth and keeps partial purchases on mobile
   await save();
   await expanded.locator(".cv-info .close-desk").tap();
 
+  // Closing the sheet resizes the viewport and recalculates card positions.
+  await label("a").tap({ trial: true });
   const card = await label("a").boundingBox();
   const x = card.x + card.width / 2,
     y = card.y + card.height / 2;

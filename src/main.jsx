@@ -168,6 +168,9 @@ import {
 import { useFeed } from "./WebCatalog.jsx";
 import { CirclePanel } from "./Buyer";
 import { swatches, readFavorites, shareFields } from "./circle";
+import { logDetail, startDetailLog } from "./detailLog.js";
+
+startDetailLog();
 const loadingTeam = {
   id: "loading",
   event: activeEvent(),
@@ -690,7 +693,38 @@ function App() {
       {tr(linkStatus)}
     </span>
   );
-  const api = sharingList.api;
+  const mode = isLocal ? "personal" : "team";
+  useEffect(() => {
+    logDetail("page.change", { page, day, mode });
+  }, [page, day, mode]);
+
+  async function api(path, method = "GET", data) {
+    const started = performance.now();
+    const [name, id] = path.split("/");
+    const resource = ["team", "items", "booths"].includes(name) ? name : "other";
+    const context = { page, day, mode, method, resource, ref: data?.boothId || id };
+    try {
+      const result = await sharingList.api(path, method, data);
+      logDetail(method === "GET" ? "workspace.load" : "workspace.write", {
+        ...context, success: true, durationMs: Math.round(performance.now() - started),
+        count: result?.items?.length ?? data?.rows?.length,
+      });
+      if (resource === "items" && method !== "GET")
+        logDetail("purchase.save", {
+          ...context, purchased: data?.purchased, quantity: data?.quantity,
+          count: data?.rows?.length, success: true,
+        });
+      if (resource === "booths" && data?.progress)
+        logDetail("purchase.progress", { ...context, status: data.progress, success: true });
+      return result;
+    } catch (error) {
+      logDetail("workspace.error", {
+        ...context, code: error?.status, success: false,
+        durationMs: Math.round(performance.now() - started),
+      });
+      throw error;
+    }
+  }
   const canBuy = !viewGit || !git?.client.offline;
   const [cutRevision, refreshCuts] = useState(0);
   const viewport = React.useCallback(
@@ -2090,6 +2124,8 @@ function App() {
           if (savePrivate) {
             if (!privateTarget || !personalMap) throw Error("请选择摊位");
             await personalApi("items/batch", "POST", { boothId: privateTarget, rows }, activeEvent());
+            logDetail("purchase.save", { page, day, mode: "personal", method: "POST",
+              ref: privateTarget, count: rows.length, success: true });
             refreshCuts((n) => n + 1);
             notify("已保存到购买清单");
             open(fromList.current ? "" : "摊位详情");
@@ -2195,6 +2231,8 @@ function App() {
   }
   async function writePrivateOrder(order, method, patch) {
     await personalApi("items/" + order.item.id, method, patch, "C109");
+    logDetail("purchase.save", { page, day, mode: "personal", method,
+      ref: order.item.id, purchased: patch?.purchased, quantity: patch?.quantity, success: true });
     refreshCuts((n) => n + 1);
   }
   function purchase(row, v, teamCard = false) {
@@ -2239,6 +2277,11 @@ function App() {
                 const patch = { purchased: action.purchased };
                 if (origin) await writePrivateOrder(origin, "PATCH", patch);
                 else await writeWorkspace("items/" + i.id, "PATCH", patch);
+                logDetail("purchase.toggle", {
+                  ref: i.id, day, page, mode: origin ? "personal" : mode,
+                  purchased: purchasedQuantity({ ...i, ...patch }, source),
+                  quantity: i.quantity, success: true,
+                });
                 if (action.previous) purchaseHistory.set(row.id, action.previous);
                 else purchaseHistory.delete(row.id);
                 if (!origin && !viewGit) await load();
