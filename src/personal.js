@@ -411,12 +411,13 @@ function favorites(state, rows, complete, discard) {
       if (next.webId && next.webId !== old.webId) {
         const previous = old.webId;
         old.webId = next.webId;
-        // An unbound or differently bound cut cannot identify this circle.
-        old.cutIds?.forEach(discard);
-        delete old.cutIds;
-        delete old.thumbnailUrl;
-        delete old.secondThumbnailUrl;
-        delete old.catalogRevision;
+        if (previous) {
+          old.cutIds?.forEach(discard);
+          delete old.cutIds;
+          delete old.thumbnailUrl;
+          delete old.secondThumbnailUrl;
+          delete old.catalogRevision;
+        }
         old.circleUrl = "https://webcatalog.circle.ms/circle/" + next.webId;
         if (previous && byWebId.get(previous) === old)
           byWebId.set(previous, state.booths.find((b) => b.webId === previous));
@@ -778,9 +779,7 @@ function mutate(state, path, method, data, images, deleted, updates) {
       const blobs = data.cuts.get(key);
       if (!blobs || (data.rows && b.cutIds?.length > blobs.length)) continue;
       const preview = data.previews?.has(key);
-      // A detail refresh can finish while the list is still fetching this desk.
-      // Check inside the write transaction so a late repair cannot replace it.
-      if ((preview || data.fillMissing) && b.cutIds?.length >= blobs.length) continue;
+      if (preview && b.cutIds?.length >= blobs.length) continue;
       data.cuts.delete(key);
       // An AB preview can fill a missing half without downsampling the
       // full-resolution first half. A later directory read replaces both.
@@ -1202,7 +1201,6 @@ export async function personalApi(
     data = {
       ...decodeCuts({ format: "cmcomp-cuts-C109", rows: accepted }, true),
       bindId: data.bindId,
-      fillMissing: data.fillMissing === true,
       rows,
       previews,
       skipped: data.rows.length - rows.length,

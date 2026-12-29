@@ -697,3 +697,23 @@ test("detail artwork ignores stale responses, neighbors and identical bytes", as
     return true;
   }), { name: "AbortError" });
 });
+
+test("visible desks in one block read the catalog cards directly and write full artwork", async () => {
+  const target = row("ケ47a", "4701");
+  const calls = [];
+  await fetchMapCuts({
+    day: 1, visibleCuts: true, spaces: [target.space], targets: [target],
+    request: async (_, body) => {
+      calls.push(body);
+      return { status: "ready", rows: [target] };
+    },
+    api: async (_, method, data) => {
+      assert.deepEqual(Object.keys(data).sort(), ["rows", "visibleCuts"]);
+      assert.deepEqual(data.rows[0].images, target.images);
+      return { matched: 1 };
+    },
+  });
+  assert.deepEqual(calls, [
+    { action: "mapCuts", day: 1, block: "ケ", spaces: ["ケ47"], visibleCuts: true },
+  ]);
+});

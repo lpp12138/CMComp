@@ -143,13 +143,9 @@ export async function mobileCatalog(input, signal, plugin, reader) {
       const target = reader.mapRequest(input);
       if (!target) return idle;
       if (detail) return page({ action, target }, target.url);
-      if ((mapReady || input.visibleCuts) && input.tiles && !input.query && !input.force) {
+      if (mapReady && input.tiles && !input.query && !input.force) {
         const tiles = await page({ action: "tiles", target });
-        if (tiles.status === "ready") {
-          mapReady = true;
-          return tiles;
-        }
-        if (tiles.status === "login") return tiles;
+        if (tiles.status === "ready") return tiles;
         if (sequence && sequence !== viewport) return idle;
       }
       mapReady = false;

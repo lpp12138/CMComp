@@ -133,14 +133,12 @@ test("precache counts actual missing cuts after merging a partial AB refresh", a
   assert.equal((await save(desk, other)).incompleteCuts, 0);
 });
 
-test("a late list repair preserves the pair already committed by the detail reader", async () => {
+test("full list artwork replaces cached cuts while tile previews cannot downgrade them", async () => {
   await api("webcatalog", "POST", { rows: [desk] });
-  await repair({ ...desk, images: [image("detail A"), image("detail B")] });
-  await api("webcatalog", "POST", {
-    visibleCuts: true, fillMissing: true,
-    rows: [{ ...desk, images: [image("older A"), image("older B")] }],
-  });
+  await repair({ ...desk, images: [image("A"), image("B")] });
+  await repair({ ...desk, images: [image("new A"), image("new B")] });
+  await repair({ ...desk, mapPreview: true, images: [image("small A"), image("small B")] });
   const [saved] = (await api("team")).booths;
-  assert.equal(await read(saved.thumbnailUrl), "detail A");
-  assert.equal(await read(saved.secondThumbnailUrl), "detail B");
+  assert.equal(await read(saved.thumbnailUrl), "new A");
+  assert.equal(await read(saved.secondThumbnailUrl), "new B");
 });
