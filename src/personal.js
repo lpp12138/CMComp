@@ -1135,13 +1135,14 @@ export async function personalApi(
       .map(({ name, author, note, color }) => ({ name, author, note, color }));
   }
 
+  let updates;
   if (path === "cuts" && method === "POST") {
     if (data.upgrade) {
       const { rows } = data;
-      data = { ...decodeCuts(data, true), rows };
+      if (data.visibleCuts) updates = { booths: new Set(), blobs: new Map() };
+      data = { ...decodeCuts(data, true), rows, visibleCuts: data.visibleCuts };
     } else data = decodeCuts(data);
   }
-  let updates;
   const directory = path === "webcatalog" && data?.directory === true;
   const incremental = data?.visibleCuts === true;
   if (path === "webcatalog" && method === "POST") {

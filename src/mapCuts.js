@@ -2,6 +2,20 @@ import { hasThumbnail, mapBoothFields, officialId } from "./boothFields.js";
 import { mapTarget } from "./mapOrders.js";
 import { locate, resolveSpace, normalize } from "./layout.js";
 
+// Decode the new pair before releasing either preview. Older profiles can
+// contain 90×128 list icons in addition to the 56×80 map cuts.
+export async function fullCut(src) {
+  if (!src?.startsWith("data:image/")) return false;
+  const img = new Image();
+  img.src = src;
+  try {
+    await img.decode();
+    return img.naturalWidth > 90 && img.naturalHeight > 128;
+  } catch {
+    return false;
+  }
+}
+
 // A connector returns image data, while a saved booth has object URLs.
 export function hasCompleteCut(b) {
   const first = b.thumbnailUrl || b.images?.[0];

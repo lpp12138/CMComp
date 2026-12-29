@@ -670,3 +670,29 @@ test("large prefetches publish at most 80 desks per batch and honor cancellation
   );
   assert.deepEqual(calls, [80]);
 });
+
+test("detail artwork ignores stale responses, neighbors and identical bytes", async () => {
+  const image = "data:image/png;base64,YQ==";
+  const booth = { name: "Current", day: 1, space: "ケ54a", webId: "93001", thumbnailUrl: image };
+  const controller = new AbortController();
+  const run = (patch, checkImage = async () => true) => upgradeMapCuts({
+    day: 1, upgrades: [{ ...booth, code: "ケ54" }],
+    detail: { booth, isLocal: true },
+    signal: controller.signal,
+    request: async (_, input) => {
+      assert.equal(input.force, true);
+      assert.deepEqual(input.spaces, ["ケ54"]);
+      return { status: "ready", rows: [{ ...booth, images: ["data:image/png;base64,Yg=="], ...patch }] };
+    },
+    checkImage,
+    api: () => assert.fail("must not replace the cached cut"),
+  });
+  await run({ space: "ケ54b" });
+  await run({ webId: "93002" });
+  await run({ images: [image] }, () => assert.fail("unchanged bytes"));
+  await run({}, async () => false);
+  await assert.rejects(run({}, async () => {
+    controller.abort();
+    return true;
+  }), { name: "AbortError" });
+});

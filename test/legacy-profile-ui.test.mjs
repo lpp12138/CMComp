@@ -40,7 +40,14 @@ test("legacy favorite can refresh links and replace a stale thumbnail on mobile"
             const target = input?.target;
             if (target?.visibleCuts && target.spaces.includes("ケ55")) {
               const art = document.createElement("canvas");
-              art.width = 180;
+              const pass = (window.cutReads = (window.cutReads || 0) + 1);
+              if (pass > 1) {
+                await new Promise((resolve) => {
+                  window.finishCut = resolve;
+                });
+                delete window.finishCut;
+              }
+              art.width = pass === 1 ? 180 : 240;
               art.height = 256;
               return {
                 status: "ready",
@@ -50,7 +57,11 @@ test("legacy favorite can refresh links and replace a stale thumbnail on mobile"
                     name: "Rebuilt",
                     day: 1,
                     space: "ケ55a",
-                    images: [art.toDataURL()],
+                    images: [
+                      pass === 3
+                        ? "data:image/png;base64,YQ=="
+                        : art.toDataURL(),
+                    ],
                   },
                 ],
               };
@@ -65,8 +76,8 @@ test("legacy favorite can refresh links and replace a stale thumbnail on mobile"
             };
             if (target.lookup) {
               const art = document.createElement("canvas");
-              art.width = 90;
-              art.height = 128;
+              art.width = 180;
+              art.height = 256;
               row.images = [art.toDataURL()];
             } else row.socialUrls = ["https://x.com/legacy"];
             return { status: "ready", rows: [row] };
@@ -97,6 +108,7 @@ test("legacy favorite can refresh links and replace a stale thumbnail on mobile"
     });
   });
   await page.reload();
+  await page.getByText(/仅保存在本机.*1 个摊位/).waitFor();
   await searchMapByTouch(page, "ケ54");
   await page
     .locator(".cv-info .cv-circle")
@@ -111,7 +123,7 @@ test("legacy favorite can refresh links and replace a stale thumbnail on mobile"
   await sheet.getByRole("button", { name: "刷新链接" }).tap();
   await sheet.locator('.mr-links a[href="https://x.com/legacy"]').waitFor();
   await page.waitForFunction(
-    () => document.querySelector(".detail img")?.naturalWidth === 90,
+    () => document.querySelector(".detail img")?.naturalWidth === 180,
   );
   const saved = await page.evaluate(async () => {
     const { personalApi } = await import("./src/personal.js");
@@ -140,6 +152,7 @@ test("legacy favorite can refresh links and replace a stale thumbnail on mobile"
     });
   });
   await page.reload();
+  await page.getByText(/仅保存在本机.*2 个摊位/).waitFor();
   await searchMapByTouch(page, "ケ55");
   await page
     .locator(".cv-info .cv-circle")
@@ -150,4 +163,33 @@ test("legacy favorite can refresh links and replace a stale thumbnail on mobile"
   await page.waitForFunction(
     () => document.querySelector(".detail img")?.naturalWidth === 180,
   );
+
+  const openAgain = async () => {
+    await sheet.locator(".dialogtitle button").tap();
+    await sheet.waitFor({ state: "hidden" });
+    await page
+      .locator(".cv-info .cv-circle")
+      .filter({ hasText: "Rebuilt" })
+      .locator(":scope > button")
+      .first()
+      .tap();
+    await page.waitForFunction(() => !!window.finishCut);
+  };
+  const width = () =>
+    sheet.locator(".detail img").evaluate(async (img) => {
+      await img.decode();
+      return img.naturalWidth;
+    });
+  await openAgain();
+  assert.equal(await width(), 180);
+  await page.evaluate(() => window.finishCut());
+  await page.waitForFunction(
+    () => document.querySelector(".detail img")?.naturalWidth === 240,
+  );
+  await openAgain();
+  assert.equal(await width(), 240);
+  await page.evaluate(() => window.finishCut());
+  await page.waitForFunction(() => !window.finishCut);
+  assert.equal(await width(), 240);
+  assert.equal(await page.evaluate(() => window.cutReads), 3);
 });

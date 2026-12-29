@@ -1,4 +1,5 @@
 import { officialId } from "./boothFields.js";
+import { fullCut } from "./mapCuts.js";
 import { resolveSpace } from "./layout.js";
 import { socialLinks } from "./social.js";
 import { personalApi } from "./personal.js";
@@ -53,6 +54,7 @@ export async function resolveBoothProfile({
   refresh,
   profileFor,
   bindLocal = false,
+  onDeskRead,
   api = personalApi,
   request = agentRequest,
 }) {
@@ -82,6 +84,11 @@ export async function resolveBoothProfile({
   if (!row?.name || !/^\d+$/.test(row.webId)) return;
   // Seed only the verified catalog identity, never team fields or favorites.
   const { name, webId, day, space } = row;
+  const includeCuts =
+    !row.mapPreview &&
+    row.images?.length === (space.endsWith("ab") ? 2 : 1) &&
+    (await Promise.all(row.images.map(fullCut))).every(Boolean);
+  signal.throwIfAborted();
   await api(
     "webcatalog",
     "POST",
@@ -89,7 +96,7 @@ export async function resolveBoothProfile({
       ...(bindLocal && { bindId: booth.id }),
       rows: [
         {
-          ...(bindLocal && !row.mapPreview && { images: row.images }),
+          ...(includeCuts && { images: row.images }),
           name,
           webId,
           day,
@@ -100,6 +107,7 @@ export async function resolveBoothProfile({
     },
     "C109",
   );
+  if (!profileId && !signal.aborted) onDeskRead?.();
   // Updating the open local sheet here would cancel its own profile read.
   if (!bindLocal) await refresh();
   signal.throwIfAborted();

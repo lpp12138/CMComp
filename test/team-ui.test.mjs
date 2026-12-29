@@ -1837,14 +1837,15 @@ test("队伍社团卡片通过个人目录自动补全链接，不修改队伍�
     localStorage["cmcomp.mode"] = "team";
     localStorage["cmcomp.token"] = key;
   }, token);
-  const reads = [];
+  const reads = [], artwork = [];
   const pixiv = "https://www.pixiv.net/users/777";
   const x = "https://x.com/teamcircle";
   await page.route("**/api/agent/webcatalog", (route) => {
     const input = route.request().postDataJSON();
     if (input.tiles || input.action !== "mapCuts")
       return route.fulfill({ json: { status: "empty", rows: [] } });
-    reads.push(input.profileId || "desk");
+    if (input.visibleCuts) artwork.push(input.spaces);
+    else reads.push(input.profileId || "desk");
     const profile = { ...row, webId: "12345" };
     const rows = input.profileId
       ? [{ ...profile, socialUrls: [pixiv] }]
@@ -1860,6 +1861,7 @@ test("队伍社团卡片通过个人目录自动补全链接，不修改队伍�
   const sheet = page.locator("dialog[open].booth-sheet");
   await sheet.locator('a[href="' + x + '"]').waitFor();
   await sheet.locator('a[href="' + pixiv + '"]').waitFor();
+  assert.deepEqual(artwork, []); // the initial identity lookup also read the cut
   await page.keyboard.press("Escape");
   await sheet.waitFor({ state: "detached" });
   await page.locator('.mr-pane a[href="' + x + '"]').waitFor();
@@ -1872,6 +1874,7 @@ test("队伍社团卡片通过个人目录自动补全链接，不修改队伍�
   await refreshed;
   await sheet.locator(".mr-refresh-links:enabled").waitFor();
   assert.deepEqual(reads, ["desk", "12345", "12345"]);
+  assert.deepEqual(artwork, [["ケ54"]]);
   // Reload clears in-memory request coalescing. The team map should use
   // the saved personal identity and links without a second desk lookup.
   await page.reload();

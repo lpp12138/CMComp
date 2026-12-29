@@ -21,7 +21,7 @@ import { supportsWebSearch } from "../agent/webSearch.js";
 import { Art } from "./Art.jsx";
 import { MapListRows } from "./MapListRows.jsx";
 import { MenuGridRows } from "./MenuGridRows.jsx";
-import { fetchVisibleCuts, missingVisibleCut, useVisibleCuts } from "./useVisibleCuts.js";
+import { useVisibleCuts } from "./useVisibleCuts.js";
 import { indexCuts, attachCuts, mapNeighbors } from "./mapCuts";
 import { inLibrary } from "./library";
 import { activeEvent, events, eventKey, dayNumbers } from "./events.js";
@@ -1418,6 +1418,10 @@ function App() {
   const [socialFailure, setSocialFailure] = useState(null);
   const [socialRefresh, setSocialRefresh] = useState(0);
   const lastRefresh = useRef(0);
+  const detailDeskRead = useRef(null);
+  useEffect(() => {
+    detailDeskRead.current = null;
+  }, [modal, selected, t.id]);
   const readSocial = React.useCallback(async (booth, signal, force) => {
     const request = timedSocialRequest(agentRequest, socialLookup.seconds);
     const failed = (stage) => {
@@ -1438,6 +1442,7 @@ function App() {
         target = await resolveBoothProfile({
           booth, signal, request, refresh, profileFor: profiles.current,
           bindLocal: repairing,
+          onDeskRead: () => { detailDeskRead.current = booth.id; },
         });
         if (!target) return failed();
       }
@@ -1513,19 +1518,45 @@ function App() {
       extra.find((v) => v.id === selected),
     [t.booths, extra, selected],
   );
-  // Opening a sheet unmounts the gallery's thumbnail observer. Continue
-  // loading this one verified favorite even when its card just left view.
-  const needsDetailCut = canBrowse && modal === "摊位详情" &&
-    b?.webId && b.sourceId && missingVisibleCut(b) && !(page === 3 && localOnly);
+  // Keep Art mounted with its existing URL until the replacement has
+  // decoded and committed. Depend on identity, never on thumbnail URLs.
+  const detailProfile = isLocal ? b : b && profileFor?.(b);
+  const detailId = detailProfile?.webId;
+  const refreshDetail = canInspect && modal === "摊位详情" && b && !b.corporate &&
+    !(isLocal && page === 3 && localOnly);
   useEffect(() => {
-    if (!needsDetailCut) return;
+    if (!refreshDetail || detailDeskRead.current === b.id) return;
+    const desk = resolveSpace(b.space, b.day);
+    if (!desk || desk.corporate) return;
+    // With automatic lookup enabled, the profile reader resolves the ID
+    // first. Sharing its work avoids racing two native placement searches.
+    if (!detailId && socialLookup.auto) return;
     const controller = new AbortController();
-    fetchVisibleCuts([b], {
-      signal: controller.signal,
-      onBatch: showSavedCuts,
-    }).catch(() => {}); // Keep the profile usable offline.
-    return () => controller.abort();
-  }, [needsDetailCut, b?.id, b?.day, b?.space, b?.webId]);
+    const start = () => {
+      if (document.hidden) return;
+      document.removeEventListener("visibilitychange", start);
+      upgradeMapCuts({
+        day: b.day,
+        upgrades: [{
+          code: desk.code, space: b.space, name: b.name,
+          webId: detailId && String(detailId),
+        }],
+        detail: { booth: b, isLocal },
+        signal: controller.signal,
+        onBatch: (saved) => {
+          if (!controller.signal.aborted) detailDeskRead.current = b.id;
+          if (currentPersonal.current) return showSavedCuts(saved);
+          refreshCuts((n) => n + 1);
+        },
+      }).catch(() => {}); // An interrupted read leaves the cached cut intact.
+    };
+    if (document.hidden) document.addEventListener("visibilitychange", start);
+    else start();
+    return () => {
+      document.removeEventListener("visibilitychange", start);
+      controller.abort();
+    };
+  }, [refreshDetail, t.id, isLocal, b?.id, b?.space, b?.day, detailId, socialLookup.auto]);
   useEffect(() => {
     if (!canInspect || modal !== "摊位详情" || !b || b.corporate) return;
     const ctrl = new AbortController();
