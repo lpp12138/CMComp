@@ -1,3 +1,4 @@
+import { FilterToggle } from "./FilterToggle.jsx";
 import DirectoryFilters from "./DirectoryFilters.jsx";
 import { venues } from "./directoryFilters.js";
 import { directoryRows } from "./directoryRows.js";
@@ -560,6 +561,7 @@ function Directory({
 }) {
   const paged = (online || cachedDirectory) && feed.pageSize;
   const [jump, setJump] = useState(null);
+  const [filtersOpen, setFiltersOpen] = useState(true);
   // Use the selected list, never the day on a card from the all-days list.
   const listDay = (online ? feed.day : filter.day) || 0;
   const legacyKey = eventKey("cmcomp.directory.bookmarks." + scope);
@@ -717,6 +719,8 @@ function Directory({
     activeEvent() === "C109" &&
     (!online || feed.placement) &&
     boothQuery(applied);
+  const showVenues =
+    activeEvent() === "C109" && listDay > 0 && !(online && address);
   const chips = [
     ["query", applied?.trim()],
     ["day", day ? "Day " + day : ""],
@@ -794,6 +798,29 @@ function Directory({
           </>
         )}
         {online && <WebCatalog feed={feed} />}
+        {(!online || showVenues) && (
+          <FilterToggle
+            open={filtersOpen}
+            onChange={setFiltersOpen}
+            values={
+              online
+                ? [
+                    feed.filters?.area,
+                    feed.filters?.block,
+                    feed.filters?.genre,
+                    feed.filters?.sort,
+                  ]
+                : [
+                    showVenues && filter.area,
+                    filter.hall,
+                    filter.genre,
+                    filter.marked,
+                    filter.hasMenu,
+                    filter.color,
+                  ]
+            }
+          />
+        )}
         <div className="wc-view">
           <CatalogViewControls view={view} compact />
         </div>
@@ -816,7 +843,7 @@ function Directory({
           />
         )}
       </div>
-      {activeEvent() === "C109" && listDay > 0 && !(online && address) && (
+      {showVenues && filtersOpen && (
         <DirectoryFilters
           day={listDay}
           online={online}
@@ -873,6 +900,7 @@ function Directory({
       )}
       {!online && (
         <Discovery
+          filtersOpen={filtersOpen}
           booths={booths}
           filter={filter}
           onChange={(next) => {

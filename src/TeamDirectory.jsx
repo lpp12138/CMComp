@@ -1,7 +1,9 @@
+import { FilterToggle } from "./FilterToggle.jsx";
 import React, { useState } from "react";
 import { ArrowDownNarrowWide, UserMinus } from "lucide-react";
 import MenuReader from "./MenuReader";
 import { progressLabels } from "./progress";
+import { orderProgress } from "./shopping";
 import { boothMatcher } from "./layout";
 import { tr } from "./i18n";
 import { swatches } from "./circle";
@@ -45,6 +47,7 @@ export function TeamDirectory({
   const key =
     "cmcomp.teamFilters." +
     JSON.stringify([team.event, team.id, team.me.id, day]);
+  const [filtersOpen, setFiltersOpen] = useState(true);
   const [filters, setFilters] = useState(() => savedFilters(key));
   const halls = [...new Set(rows.map((b) => b.hall))];
   const member = team.members.some((m) => m.id === filters.member)
@@ -116,12 +119,18 @@ export function TeamDirectory({
   );
   if (byPriority)
     matching.sort((a, b) => (a.priority || 19) - (b.priority || 19));
-  const open = matching.filter((b) => b.progress !== "bought");
+  const progress = new Map(
+    matching.map((b) => [b.id, orderProgress(b, entries.get(b.id))]),
+  );
+  const open = matching.filter((b) => progress.get(b.id) !== "bought");
+  // Queue and note filters still point to explicit team updates, even if
+  // the last outstanding item has since been checked off separately.
   const queued = matching.filter((b) => b.progress === "queued");
-  const groups = { "": matching, open, queued };
+  const other = matching.filter((b) => b.progress === "other");
+  const groups = { "": matching, open, queued, other };
   const filtered =
     groups[phase] ??
-    matching.filter((b) => (b.progress || "pending") === phase);
+    matching.filter((b) => progress.get(b.id) === phase);
   const toolbar = rows.length > 0 && (
     <div className="team-phases">
       {["", "open", "queued"].map((id) => (
@@ -147,14 +156,22 @@ export function TeamDirectory({
   );
   return (
     <div className="team-list panel">
-      <div className="team-filters">
-        <input
-          type="search"
-          aria-label="搜索摊位或商品"
-          placeholder="搜索摊位或商品"
-          value={query}
-          onChange={(e) => update({ query: e.target.value })}
-        />
+      <div className="team-filters" data-collapsed={!filtersOpen || undefined}>
+        <div className="team-search">
+          <input
+            type="search"
+            aria-label="搜索摊位或商品"
+            placeholder="搜索摊位或商品"
+            value={query}
+            onChange={(e) => update({ query: e.target.value })}
+          />
+          <FilterToggle
+            compact
+            open={filtersOpen}
+            onChange={setFiltersOpen}
+            values={[member, hall, phase, level]}
+          />
+        </div>
         <select
           aria-label="成员"
           value={member}
@@ -276,7 +293,7 @@ export function TeamDirectory({
                   )}
                 </select>
               </label>
-              {renderProgress(b)}
+              {renderProgress(b, progress.get(b.id))}
             </>
           )}
           renderItems={renderItems}

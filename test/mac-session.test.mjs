@@ -193,3 +193,32 @@ test("a sleeping Mac directory silently rechecks its own prefix after release", 
   assert.equal(calls.length, 1);
   assert.equal(calls[0].url, undefined);
 });
+
+test("Mac opens independent artwork, map and detail reads concurrently", async (t) => {
+  const { macRequest } = await import("../src/macSession.js");
+  const gate = Promise.withResolvers();
+  const calls = [];
+  globalThis.webkit = { messageHandlers: { cmcompSession: {
+    async postMessage({ slot, input }) {
+      calls.push([slot, input.target.profileId || input.target.spaces[0]]);
+      await gate.promise;
+      return { status: "ready", rows: [] };
+    },
+  } } };
+  t.after(() => {
+    gate.resolve();
+    delete globalThis.webkit;
+  });
+  const read = patch => macRequest("webcatalog", {
+    action: "mapCuts", day: 1, spaces: ["ケ54"], ...patch,
+  });
+  const settled = Promise.all([
+    read({ detailCut: true, force: true }),
+    read({ spaces: ["ケ55"] }),
+    read({ profileId: "941" }),
+  ]);
+  await new Promise(setImmediate);
+  gate.resolve();
+  assert.ok((await settled).every(result => result.status === "ready"));
+  assert.deepEqual(calls, [["artwork", "ケ54"], ["work", "ケ55"], ["detail", "941"]]);
+});

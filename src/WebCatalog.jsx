@@ -1,3 +1,4 @@
+import { cutClock } from "./cutClock.js";
 import { catalogSearchUrl } from "./directoryUrl.js";
 import { cleanFilters, urlFilters } from "./directoryFilters.js";
 import { tr } from "./i18n.js";
@@ -345,6 +346,7 @@ export function useFeed(active, booths, load, options, clearFilters) {
             .join(" · "),
         );
         let rows;
+        const cutReadAt = cutClock();
         try {
           rows = await lookupBooth(target, agentRequest, signal);
         } catch (error) {
@@ -360,7 +362,7 @@ export function useFeed(active, booths, load, options, clearFilters) {
         await personalApi(
           "webcatalog",
           "POST",
-          { rows, directory: true },
+          { rows, directory: true, cutReadAt },
           event,
         );
         signal.throwIfAborted();
@@ -504,6 +506,7 @@ export function useFeed(active, booths, load, options, clearFilters) {
       const focusId = action === "watch" && frame.order?.pageSize ? visibleCircle() : undefined;
       const offset = directoryOffset(frame, action, focusId);
       const canResume = ["resume", "watch", "next"].includes(action);
+      const cutReadAt = cutClock();
       let result = await agentRequest(
         "webcatalog",
         {
@@ -613,6 +616,7 @@ export function useFeed(active, booths, load, options, clearFilters) {
           "POST",
           {
             rows: result.rows,
+            cutReadAt,
             directory: true,
             ...(incremental ? { visibleCuts: true } : {}),
           },
@@ -921,6 +925,7 @@ export function useFeed(active, booths, load, options, clearFilters) {
           { action, query, day: selectedDay, chat: true, known: {} },
           signal,
         );
+      const cutReadAt = cutClock();
       const result = await settleChatScreen(
         await read("search"),
         () => read("watch"),
@@ -933,7 +938,7 @@ export function useFeed(active, booths, load, options, clearFilters) {
         await personalApi(
           "webcatalog",
           "POST",
-          { rows: result.rows, directory: true },
+          { rows: result.rows, directory: true, cutReadAt },
           event,
         );
         signal.throwIfAborted();

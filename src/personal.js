@@ -1,3 +1,4 @@
+import { cutClock } from "./cutClock.js";
 import { withDeferredCuts, mediaUrl } from "./boothFields.js";
 import { validateAmounts } from "./cloudValidation.js";
 import { readMenuImage, storedMenuImages, verifiedImage } from "./menuCache.js";
@@ -125,7 +126,7 @@ function render(state, blobs) {
     maps: Object.fromEntries(
       Object.entries(state.maps).map(([day, id]) => [day, url(id)]),
     ),
-    booths: state.booths.map(({ photoId, cutIds, ...b }) => {
+    booths: state.booths.map(({ photoId, cutIds, detailCutAt, ...b }) => {
       if (state.event === "C109" && !b.corporate && !b.genre) {
         const genre = boothGenre(b);
         if (genre) b.genre = genre;
@@ -359,7 +360,7 @@ function queueFavorite(b, data) {
   return b;
 }
 
-function favorites(state, rows, complete = false) {
+function favorites(state, rows, complete, discard) {
   const byWebId = new Map();
   const sources = new Map();
   const positions = new Map();
@@ -413,8 +414,13 @@ function favorites(state, rows, complete = false) {
       if (next.webId && next.webId !== old.webId) {
         const previous = old.webId;
         old.webId = next.webId;
-        // A legacy import can contain duplicates. Keep first-match semantics
-        // if a source ID transfers one of them to a different official ID.
+        // Only an actual WCID conflict invalidates a cached favorite.
+        if (previous) {
+          old.cutIds?.forEach(discard);
+          for (const key of ["cutIds", "thumbnailUrl", "secondThumbnailUrl", "catalogRevision", "detailCutAt"])
+            delete old[key];
+          old.circleUrl = "https://webcatalog.circle.ms/circle/" + next.webId;
+        }
         if (previous && byWebId.get(previous) === old)
           byWebId.set(previous, state.booths.find((b) => b.webId === previous));
       }
@@ -558,6 +564,18 @@ function mutate(state, path, method, data, images, deleted, updates) {
     return { changed };
   }
   if (route === "webcatalog" && method === "POST") {
+    // A concurrent sidebar lookup may already have bound this exact row.
+    // Validate inside the write transaction before merging anything.
+    if (data.bindId) {
+      const [row] = data.rows;
+      const index = placementIndex();
+      for (const b of state.booths) index.add(b);
+      const current = row && index.match(row);
+      if (data.rows.length !== 1 || !current || current.id !== data.bindId ||
+          current.corporate || (current.webId && current.webId !== row.webId) ||
+          state.booths.some(b => b.id !== current.id && b.webId === row.webId))
+        throw Error("未能核对官网链接，请重试");
+    }
     const result = mutate(
       state,
       "catalog",
@@ -717,7 +735,7 @@ function mutate(state, path, method, data, images, deleted, updates) {
     return { added, enriched };
   }
   if (route === "favorites" && method === "POST")
-    return favorites(state, data.rows, data.complete);
+    return favorites(state, data.rows, data.complete, discard);
   if (route === "favoritePending" && method === "PATCH")
     return queueFavorite(byId(id), data);
   if (route === "confirmed" && method === "PATCH") {
@@ -762,6 +780,10 @@ function mutate(state, path, method, data, images, deleted, updates) {
       }
       const blobs = data.cuts.get(key);
       if (!blobs || (data.rows && b.cutIds?.length > blobs.length)) continue;
+      // This runs inside the same read/write transaction as the blob swap.
+      // A list already in flight when detail committed is stale only for
+      // that WCID. Later list reads still replace full images normally.
+      if (b.cutIds?.length && data.cutReadAt < b.detailCutAt) continue;
       const preview = data.previews?.has(key);
       if (preview && b.cutIds?.length >= blobs.length) continue;
       data.cuts.delete(key);
@@ -769,6 +791,7 @@ function mutate(state, path, method, data, images, deleted, updates) {
       // full-resolution first half. A later directory read replaces both.
       const keep = preview ? b.cutIds || [] : [];
       if (!preview) b.cutIds?.forEach(discard);
+      if (data.detailCut) b.detailCutAt = cutClock();
       b.cutIds = blobs.map((blob, i) => {
         if (keep[i]) return keep[i];
         const imageId = createId();
@@ -954,6 +977,8 @@ async function backup(workspace, blobs) {
       if (blob) downloads.push({ url, ...(await encodeImage(blob)) });
     }
   }
+  // Request timing only orders in-flight reads in this database.
+  for (const booth of workspace.booths) delete booth.detailCutAt;
   return { format, workspace, images: { ...images }, downloads };
 }
 
@@ -1060,6 +1085,7 @@ function restoreImages(restore, previous, others, images, deleted) {
   const { maps, booths } = restore.state;
   for (const day of Object.keys(maps)) maps[day] = ids.get(maps[day]);
   for (const booth of booths) {
+    delete booth.detailCutAt;
     if (booth.photoId) booth.photoId = ids.get(booth.photoId);
     if (booth.cutIds) booth.cutIds = booth.cutIds.map((id) => ids.get(id));
   }
@@ -1113,7 +1139,11 @@ export async function personalApi(
   if (path === "cuts" && method === "POST") {
     if (data.upgrade) {
       const { rows } = data;
-      data = { ...decodeCuts(data, true), rows };
+      data = {
+        ...decodeCuts(data, true), rows,
+        cutReadAt: data.cutReadAt,
+        detailCut: data.detailCut === true,
+      };
     } else data = decodeCuts(data);
   }
   let updates;
@@ -1184,6 +1214,9 @@ export async function personalApi(
     data = {
       ...decodeCuts({ format: "cmcomp-cuts-C109", rows: accepted }, true),
       rows,
+      bindId: data.bindId,
+      cutReadAt: data.cutReadAt,
+      detailCut: data.detailCut === true,
       previews,
       skipped: data.rows.length - rows.length,
       precacheCuts: data.precacheCuts === true,

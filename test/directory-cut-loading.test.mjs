@@ -58,6 +58,7 @@ test("directory retries a cold miss, fetches ahead while scrolling and restores 
 function mockMacSession(page) {
   return page.addInitScript(() => {
     window.cmcompNativeLinks = true;
+    window.cmcompMacBridgeVersion = 2;
     async function postMessage({ input, cancel }) {
       if (cancel) return true;
       if (!input) return { status: "idle" };

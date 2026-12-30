@@ -1,6 +1,21 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { dailyBudget, settlement, recognizedRows } from "../src/shopping.js";
+import { dailyBudget, orderProgress, settlement, recognizedRows } from "../src/shopping.js";
+
+test("order completion follows purchased quantities without changing the booth default", () => {
+  const done = { quantity: 2, purchased: 2 };
+  const inherited = { quantity: 1 };
+  const partial = { quantity: 2, purchased: 1 };
+  for (const progress of ["pending", "queued", "other", "bought"]) {
+    const booth = Object.freeze({ progress });
+    const open = progress === "bought" ? "pending" : progress;
+    assert.equal(orderProgress(booth, []), progress);
+    assert.equal(orderProgress(booth, [done]), "bought");
+    assert.equal(orderProgress(booth, [done, inherited]), progress);
+    assert.equal(orderProgress(booth, [done, partial]), open);
+    assert.equal(orderProgress(booth, [{ ...inherited, purchased: 0 }]), open);
+  }
+});
 test("partial purchases and limits keep member totals independent", () => {
   const t = {
     members: [{ id: "a" }, { id: "b" }],

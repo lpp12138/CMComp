@@ -27,12 +27,19 @@ import {
 import { tr } from "./i18n.js";
 import "./overview.css";
 
-export function useMapLayers(shared) {
-  const [value, configure] = useState(() => {
+const teamLayers = { preset: "team", layers: preset("team") };
+
+export function useMapLayers(shared, team = false) {
+  const [savedValue, configure] = useState(() => {
     if (shared) return shared.value;
-    const saved = read("cmcomp.layers.v2", initialLayers);
-    return saved.layers ? saved : initialLayers;
+    const saved = read("cmcomp.layers.v2", null);
+    if (!saved?.layers) return null;
+    // Explicit layer toggles are saved as custom and must stay untouched.
+    if (saved.preset === "team" || saved.preset === "shopping")
+      return { ...saved, layers: preset(saved.preset) };
+    return saved;
   });
+  const value = savedValue || (team ? teamLayers : initialLayers);
   const [failed, fail] = useState(false);
   function saveLayers(next) {
     try {

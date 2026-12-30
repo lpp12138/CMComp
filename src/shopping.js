@@ -13,6 +13,16 @@ export function purchasedQuantity(item, booth) {
     ),
   );
 }
+// An item override (including zero) takes precedence over the booth default.
+// Never feed this derived phase back into purchasedQuantity or a booth write.
+export function orderProgress(booth, rows) {
+  const status = booth.progress || "pending";
+  if (!rows?.length) return status;
+  if (rows.every((item) => purchasedQuantity(item, booth) === item.quantity))
+    return "bought";
+  return status === "bought" ? "pending" : status;
+}
+
 export function purchaseAction(item, booth, previous) {
   const inherited = booth?.progress === "bought";
   const bought = purchasedQuantity(item, booth);

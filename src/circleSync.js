@@ -1,3 +1,4 @@
+import { cutClock } from "./cutClock.js";
 import { agentRequest } from "./agent.js";
 import { personalApi } from "./personal.js";
 import { activeEvent } from "./events.js";
@@ -25,6 +26,7 @@ export async function refreshCircle({
 } = {}) {
   if (event !== "C109") throw Error("本届官方目录尚未开放");
   report("正在读取官方收藏…");
+  const cutReadAt = cutClock();
   const result = await request(
     "webcatalog",
     { action: "refreshFavorites" },
@@ -96,7 +98,7 @@ export async function refreshCircle({
   let count = 0;
   if (cards.length) {
     report("正在保存当前页社团资料和配图…");
-    const cuts = await api("webcatalog", "POST", { rows: cards }, event);
+    const cuts = await api("webcatalog", "POST", { rows: cards, cutReadAt }, event);
     count = cuts.matched;
     summary.added += cuts.added;
     summary.updated += cuts.enriched;
@@ -389,6 +391,7 @@ export async function fetchMapCuts({
       if (!desks.length) return;
     }
     const block = desks[0].slice(0, -2);
+    const cutReadAt = cutClock();
     const result = await request(
       "webcatalog",
       {
@@ -400,6 +403,7 @@ export async function fetchMapCuts({
         ...(force ? { force: true } : {}),
         ...(retry && !visibleCuts ? { retry: true } : {}),
         ...(visibleCuts && !cutRetry ? { visibleCuts: true } : {}),
+        ...(visibleCuts && cutRetry ? { repairCuts: true } : {}),
         ...(query ? { query } : {}),
       },
       signal,
@@ -466,7 +470,7 @@ export async function fetchMapCuts({
       const saved = await api(
         "webcatalog",
         "POST",
-        { rows, ...(visibleCuts ? { visibleCuts: true } : {}) },
+        { rows, cutReadAt, ...(visibleCuts ? { visibleCuts: true } : {}) },
         "C109",
       );
       for (const code of saved?.missingCuts || []) {
@@ -602,7 +606,7 @@ export function createCutQueue(read, setState) {
 
 // Decode the new pair before releasing either preview. Older profiles can
 // contain 90×128 list icons in addition to the 56×80 map cuts.
-async function fullCut(src) {
+export async function fullCut(src) {
   if (!src?.startsWith("data:image/")) return false;
   const img = new Image();
   img.src = src;
@@ -636,6 +640,7 @@ export async function upgradeMapCuts({
     signal?.throwIfAborted();
     if (globalThis.document?.hidden) return;
     const spaces = [...new Set(targets.map((t) => t.code))];
+    const cutReadAt = cutClock();
     const response = await request(
       "webcatalog",
       { action: "mapCuts", day, block, spaces },
@@ -670,7 +675,7 @@ export async function upgradeMapCuts({
     const result = await api(
       "cuts",
       "POST",
-      { format: "cmcomp-cuts-C109", rows, upgrade: true },
+      { format: "cmcomp-cuts-C109", rows, upgrade: true, cutReadAt },
       "C109",
     );
     if (result.matched) await onBatch?.(result);

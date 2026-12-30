@@ -132,3 +132,64 @@ test("precache counts actual missing cuts after merging a partial AB refresh", a
   );
   assert.equal((await save(desk, other)).incompleteCuts, 0);
 });
+
+test("full list artwork replaces cached cuts while tile previews cannot downgrade them", async () => {
+  await api("webcatalog", "POST", { rows: [desk] });
+  await repair({ ...desk, images: [image("A"), image("B")] });
+  await repair({ ...desk, images: [image("new A"), image("new B")] });
+  await repair({ ...desk, mapPreview: true, images: [image("small A"), image("small B")] });
+  const [saved] = (await api("team")).booths;
+  assert.equal(await read(saved.thumbnailUrl), "new A");
+  assert.equal(await read(saved.secondThumbnailUrl), "new B");
+});
+
+test("a late visible list cannot overwrite a committed detail pair, but its neighbor and a later refresh still save", async () => {
+  const { fetchMapCuts } = await import("../src/circleSync.js");
+  await api("webcatalog", "POST", { rows: [desk, other] });
+  const gate = Promise.withResolvers();
+  const load = request => fetchMapCuts({
+    day: desk.day, spaces: [desk.space, other.space], targets: [desk, other],
+    visibleCuts: true, request,
+  });
+  const page = text => ({ status: "ready", rows: [
+    { ...desk, images: [image(text + " A"), image(text + " B")] },
+    { ...other, images: [image("neighbor")] },
+  ] });
+  const pending = load(() => gate.promise);
+  await api("cuts", "POST", {
+    format: "cmcomp-cuts-C109", upgrade: true, detailCut: true,
+    rows: [{ ...desk, images: [image("detail A"), image("detail B")] }],
+  });
+  const [before] = (await api("team")).booths;
+  gate.resolve(page("old"));
+  const result = await pending;
+  const [after, neighbor] = (await api("team")).booths;
+  assert.equal(await read(after.thumbnailUrl), "detail A");
+  assert.equal(await read(after.secondThumbnailUrl), "detail B");
+  assert.equal(after.thumbnailUrl, before.thumbnailUrl);
+  assert.equal(await read(neighbor.thumbnailUrl), "neighbor");
+  assert.equal(result.matched, 1);
+  await load(async () => page("later"));
+  assert.equal(await read((await api("team")).booths[0].thumbnailUrl), "later A");
+});
+
+test("first binding a favorite protects it across directory readers without exporting request timing", async () => {
+  const { cutClock } = await import("../src/cutClock.js");
+  const { webId, ...favorite } = other;
+  await api("favorites", "POST", { rows: [{ ...favorite, sourceId: "C109:12199" }] });
+  const [before] = (await api("team")).booths;
+  const cutReadAt = cutClock();
+  await api("webcatalog", "POST", {
+    detailCut: true, bindId: before.id, rows: [{ ...other, images: [image("detail")] }],
+  });
+  const { personalApi: otherTab } = await import("../src/personal.js?otherTab");
+  const saved = await otherTab("webcatalog", "POST", {
+    directory: true, cutReadAt, rows: [{ ...other, images: [image("late")] }],
+  });
+  assert.equal(saved.matched, 0);
+  const [after] = (await otherTab("team")).booths;
+  assert.equal(after.webId, webId);
+  assert.equal(await read(after.thumbnailUrl), "detail");
+  assert.equal("detailCutAt" in after, false);
+  assert.equal("detailCutAt" in (await api("backup")).workspace.booths[0], false);
+});

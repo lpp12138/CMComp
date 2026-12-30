@@ -1,3 +1,4 @@
+import { cutClock } from "./cutClock.js";
 import { catalogSearchUrl } from "./directoryUrl.js";
 import { dayNumbers } from "./events.js";
 import { directoryUrl } from "./feed.js";
@@ -63,6 +64,7 @@ export async function precacheDirectory({
   let offset = 0;
   for (;;) {
     signal?.throwIfAborted();
+    const cutReadAt = cutClock();
     const page = await request(
       "webcatalog",
       {
@@ -117,7 +119,7 @@ export async function precacheDirectory({
     // caching valid cards, and let an overlapping page supply a missing ID.
     for (const id of page.visibleIds ?? [])
       if (!seen.has(String(id))) missing.add(String(id));
-    if (rows.length) await onPage(rows);
+    if (rows.length) await onPage(rows, cutReadAt);
     signal?.throwIfAborted();
     if (!page.more || !rows.length) {
       if (missing.size)

@@ -670,3 +670,24 @@ test("large prefetches publish at most 80 desks per batch and honor cancellation
   );
   assert.deepEqual(calls, [80]);
 });
+
+test("visible desks in one block read the catalog cards directly and write full artwork", async () => {
+  const target = row("ケ47a", "4701");
+  const calls = [];
+  await fetchMapCuts({
+    day: 1, visibleCuts: true, spaces: [target.space], targets: [target],
+    request: async (_, body) => {
+      calls.push(body);
+      return { status: "ready", rows: [target] };
+    },
+    api: async (_, method, data) => {
+      assert.deepEqual(Object.keys(data).sort(), ["cutReadAt", "rows", "visibleCuts"]);
+      assert.ok(Number.isFinite(data.cutReadAt));
+      assert.deepEqual(data.rows[0].images, target.images);
+      return { matched: 1 };
+    },
+  });
+  assert.deepEqual(calls, [
+    { action: "mapCuts", day: 1, block: "ケ", spaces: ["ケ47"], visibleCuts: true },
+  ]);
+});

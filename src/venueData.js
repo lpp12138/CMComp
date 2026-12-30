@@ -567,8 +567,8 @@ const base = "outline halls floors zones numbers colors",
     " names thumbnails ab companies companyNames companyMenus star progress mini";
 export const presets = {
   browse: ["浏览模式", browse],
-  shopping: ["采购模式", browse + " qty todo route stops next distances"],
-  team: ["队伍模式", browse + " team editor qty route stops next"],
+  shopping: ["采购模式", browse + " qty purchases todo route stops next distances"],
+  team: ["队伍模式", browse + " team editor qty purchases route stops next"],
   walk: [
     "找路模式",
     base +

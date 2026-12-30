@@ -795,3 +795,55 @@ test("extension rejects a readback for a different identity or mark, even withou
     assert.equal(tabs.size, 0);
   }
 });
+
+test("extension and desktop read links and verify placement before a stalled image finishes", async (t) => {
+  const { chromium } = await import("playwright-core").catch(() => ({}));
+  if (!chromium) return t.skip();
+  const browser = await chromium.launch().catch(() => null);
+  if (!browser) return t.skip();
+  t.after(() => browser.close());
+  for (const extension of [true, false]) {
+    const context = await browser.newContext({ offline: true });
+    const entered = Promise.withResolvers();
+    const release = Promise.withResolvers();
+    await context.route("**/*", async route => {
+      const url = new URL(route.request().url());
+      if (url.pathname.startsWith("/Spa/")) {
+        entered.resolve();
+        await release.promise;
+        return route.fulfill({
+          contentType: "image/svg+xml",
+          body: '<svg xmlns="http://www.w3.org/2000/svg" width="180" height="256"><rect width="180" height="256" fill="blue"/></svg>',
+        });
+      }
+      const placement = "1日目(火)東1ケ54a";
+      const body = url.pathname === "/circle/941"
+        ? '<div class="circle-base-information">' + placement + '<a href="https://x.com/example">X</a></div>'
+        : '<div data-webcatalog-wcid="941"><div class="circle-placement">' + placement +
+          '</div><div class="circle-name">Example</div><img class="native-cut-image" loading="lazy" src="/Spa/CachedImage/941"></div>';
+      return route.fulfill({ contentType: "text/html; charset=utf-8", body: '<title>C109</title>' + body });
+    });
+    const { run } = extension
+      ? worker(context)
+      : createWebCatalog(async () => context, Date.now, new URL("./fixtures/unused-map-state.json", import.meta.url));
+    const base = { action: "mapCuts", day: 1, spaces: ["ケ54"] };
+    const art = run({ ...base, detailCut: true, force: true });
+    const timeout = setTimeout(release.resolve, 5000);
+    try {
+      await Promise.race([entered.promise, art.then(() => { throw Error("Missing artwork request"); })]);
+      const identity = await run({ ...base, detailCut: true, lookup: true });
+      assert.equal(identity.rows[0].webId, "941");
+      assert.equal(identity.rows[0].images.length, 0);
+      const links = await run({ ...base, profileId: "941" });
+      assert.equal(links.rows[0].socialUrls[0], "https://x.com/example");
+      assert.equal(context.pages().length, 1, "only the pending artwork tab should remain");
+    } finally {
+      clearTimeout(timeout);
+      release.resolve();
+    }
+    const result = await art;
+    assert.match(result.rows[0].images[0], /^data:image\/jpeg/);
+    assert.equal(context.pages().length, 0);
+    await context.close();
+  }
+});

@@ -1,5 +1,6 @@
 import React, { memo, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
+import { mapProgress } from "./progress.js";
 import { groupPins } from "./groupPins.js";
 
 function PinChoices({ rows, label, onSelect, dismiss }) {
@@ -39,7 +40,7 @@ function PinChoices({ rows, label, onSelect, dismiss }) {
   );
 }
 
-export default memo(function CustomPins({ booths, placing, onSelect, label }) {
+export default memo(function CustomPins({ booths, placing, progress, onSelect, label }) {
   const groups = useMemo(() => groupPins(booths), [booths]);
   const [open, setOpen] = useState(null);
   const choices = groups.get(open);
@@ -54,6 +55,7 @@ export default memo(function CustomPins({ booths, placing, onSelect, label }) {
             type="button"
             key={key}
             className="cv-pin"
+            data-bought={progress && rows.every((b) => mapProgress(b) === "bought") || undefined}
             style={{ left: +first.x + "%", top: +first.y + "%" }}
             disabled={placing}
             onPointerDown={(e) => e.stopPropagation()}

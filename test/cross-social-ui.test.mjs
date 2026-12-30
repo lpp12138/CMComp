@@ -57,7 +57,7 @@ test("opening a circle paints its official links before Pixiv enrichment and ret
   });
   await page.addInitScript((socialUrls) => {
     window.cmcompNativeLinks = true;
-    window.cmcompDetailReader = true;
+    window.cmcompMacBridgeVersion = 2;
     window.profileIds = [];
     const rows = Array.from({ length: 100 }, (_, i) => ({
       webId: String(11000 + i),
@@ -74,6 +74,11 @@ test("opening a circle paints its official links before Pixiv enrichment and ret
     }));
     async function postMessage({ input, slot, cancel }) {
       if (cancel) return true;
+      if (slot === "artwork") {
+        await new Promise(resolve => { window.releaseArtwork = resolve; });
+        window.artworkFinished = true;
+        return { status: "empty", rows: [] };
+      }
       const webId = input?.target?.profileId;
       if (webId) {
         window.profileIds.push(webId);
@@ -110,6 +115,11 @@ test("opening a circle paints its official links before Pixiv enrichment and ret
   await card.click();
   // Hold Pixiv's response until both first-party links have painted.
   await Promise.all([lookup, ...direct.map((href) => link(href).waitFor())]);
+  // Simulate a hung card download. Official links and the enrichment
+  // request must reach the UI before the image reader is released.
+  await page.waitForFunction(() => !!window.releaseArtwork);
+  assert.equal(await page.evaluate(() => !!window.artworkFinished), false);
+  await page.evaluate(() => window.releaseArtwork());
   assert.deepEqual(requests, [["POST", { pixivId: "777" }]]);
   for (const href of extra) assert.equal(await link(href).count(), 0);
   enrichment.resolve();

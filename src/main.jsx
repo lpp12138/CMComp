@@ -1,3 +1,4 @@
+import { FilterToggle } from "./FilterToggle.jsx";
 import { CirclePrecache } from "./CirclePrecache.jsx";
 import { markInk } from "./markColor.js";
 import { discoveryProfile } from "./chatDiscovery.js";
@@ -20,6 +21,8 @@ import { supportsWebSearch } from "../agent/webSearch.js";
 import { Art } from "./Art.jsx";
 import { MapListRows } from "./MapListRows.jsx";
 import { MenuGridRows } from "./MenuGridRows.jsx";
+import { useDetailArtwork } from "./useDetailArtwork.js";
+import { useFavoriteCuts } from "./useFavoriteCuts.js";
 import { useVisibleCuts } from "./useVisibleCuts.js";
 import { indexCuts, attachCuts, mapNeighbors } from "./mapCuts";
 import { inLibrary } from "./library";
@@ -32,9 +35,9 @@ import {
 } from "./circlePreferences.js";
 import { TeamDirectory } from "./TeamDirectory.jsx";
 import { Totals, InlineNote, BoothOrder } from "./Shopping.jsx";
-import { overlayOrders, personalOrder } from "./mapOrders.js";
+import { mapPurchaseRows, overlayOrders, personalOrder } from "./mapOrders.js";
 import { purchaseRows } from "./purchaseExport.js";
-import { purchaseAction, purchasedQuantity } from "./shopping.js";
+import { orderProgress, purchaseAction, purchasedQuantity } from "./shopping.js";
 import { useOrderView } from "./useOrderView.js";
 import { CircleRefresh } from "./Buyer.jsx";
 import { SocialLinks } from "./MenuReader.jsx";
@@ -104,7 +107,7 @@ import {
   CircleAlert,
   Info,
 } from "lucide-react";
-import { mapBoothFields } from "./boothFields.js";
+import { mapBoothFields, officialId } from "./boothFields.js";
 import { importCatalog, personalApi } from "./personal";
 import BatchItems from "./BatchItems";
 import { useGallerySelection } from "./GallerySelection.jsx";
@@ -167,6 +170,16 @@ import {
 import { useFeed } from "./WebCatalog.jsx";
 import { CirclePanel } from "./Buyer";
 import { swatches, readFavorites, shareFields } from "./circle";
+import { logDetail, startDetailLog } from "./detailLog.js";
+
+import { releasePage } from "./release.js";
+
+// The local server can update independently of the installed WebView.
+// Version 2 guarantees separate profile and artwork pages.
+const bridgeVersion = globalThis.cmcompMacBridgeVersion;
+const needsMacUpgrade = globalThis.cmcompNativeLinks &&
+  !(Number.isSafeInteger(bridgeVersion) && bridgeVersion >= 2);
+if (!needsMacUpgrade) startDetailLog();
 const loadingTeam = {
   id: "loading",
   event: activeEvent(),
@@ -198,8 +211,8 @@ const pages = [
   "打印地图",
 ];
 const key = eventKey("cmcomp.token");
-let recovery = takeRecoveryLink();
-let gasInvite = takeGasInvite();
+let recovery = !needsMacUpgrade && takeRecoveryLink();
+let gasInvite = !needsMacUpgrade && takeGasInvite();
 const invite = new URLSearchParams(location.search).get("join");
 function CircleEdit({ b, onEdit }) {
   const [choice, pick] = useState(b.color || 1);
@@ -689,7 +702,38 @@ function App() {
       {tr(linkStatus)}
     </span>
   );
-  const api = sharingList.api;
+  const mode = isLocal ? "personal" : "team";
+  useEffect(() => {
+    logDetail("page.change", { page, day, mode });
+  }, [page, day, mode]);
+
+  async function api(path, method = "GET", data) {
+    const started = performance.now();
+    const [name, id] = path.split("/");
+    const resource = ["team", "items", "booths"].includes(name) ? name : "other";
+    const context = { page, day, mode, method, resource, ref: data?.boothId || id };
+    try {
+      const result = await sharingList.api(path, method, data);
+      logDetail(method === "GET" ? "workspace.load" : "workspace.write", {
+        ...context, success: true, durationMs: Math.round(performance.now() - started),
+        count: result?.items?.length ?? data?.rows?.length,
+      });
+      if (resource === "items" && method !== "GET")
+        logDetail("purchase.save", {
+          ...context, purchased: data?.purchased, quantity: data?.quantity,
+          count: data?.rows?.length, success: true,
+        });
+      if (resource === "booths" && data?.progress)
+        logDetail("purchase.progress", { ...context, status: data.progress, success: true });
+      return result;
+    } catch (error) {
+      logDetail("workspace.error", {
+        ...context, code: error?.status, success: false,
+        durationMs: Math.round(performance.now() - started),
+      });
+      throw error;
+    }
+  }
   const canBuy = !viewGit || !git?.client.offline;
   const [cutRevision, refreshCuts] = useState(0);
   const viewport = React.useCallback(
@@ -939,19 +983,6 @@ function App() {
     showSavedCuts,
     options,
     () => criteriaChange({}),
-  );
-  // A placement search uses the same native work view as a cut repair.
-  // Never let background artwork supersede an explicit lookup.
-  const placementSearch = page === 3 && !!feed.placement;
-  useVisibleCuts(
-    !modal &&
-      ((page === 1 && canBrowse && !reading) ||
-        (page === 3 && onlineDirectory &&
-          !(placementSearch && (feed.busy || feed.waiting)))),
-    t.booths,
-    showSavedCuts,
-    page,
-    placementSearch,
   );
   // Only the local list applies personal filters and sorting.
   const directoryFilter = onlineDirectory ? emptyDirectoryFilter : criteria;
@@ -1251,8 +1282,11 @@ function App() {
           ),
     [page, t, companies, entries, isLocal, sharingList.sharedBooths],
   );
-  const mapLayers = useMapLayers();
+  const mapLayers = useMapLayers(undefined, !isLocal);
   const todo = page === 0 && !!mapLayers.value.layers.todo;
+  const [mapFiltersOpen, setMapFiltersOpen] = useState(true);
+  const [menuFiltersOpen, setMenuFiltersOpen] = useState(true);
+  const filtersOpen = page === 0 ? mapFiltersOpen : menuFiltersOpen;
   const mapQuick = walkFilter.group === "pending" ? "todo" : walkFilter.group;
   const quick = page === 0 ? mapQuick : menuQuick;
   const stars = page === 0 ? walkFilter.starred : menuStars;
@@ -1277,15 +1311,10 @@ function App() {
     },
     [page, todays, extra, aliasesByBooth, mapEntries, isLocal, sharingList.sharedBooths, seen, personalMap, profileFor],
   );
-  const purchases = React.useMemo(() => {
-    if (page !== 0) return [];
-    if (mapEntries === entries) return purchaseRows(t, day);
-    return purchaseRows({
-      booths: mapCatalog,
-      members: t.members,
-      items: Array.from(mapEntries.values()).flat(),
-    }, day);
-  }, [page, mapEntries, entries, mapCatalog, t, day]);
+  const purchases = React.useMemo(
+    () => mapPurchaseRows(mapCatalog, mapEntries, isLocal ? null : t.members, tr("个人版")),
+    [mapCatalog, mapEntries, isLocal, t.members, language],
+  );
   const hallCounts = React.useMemo(() => {
     if (page === 3) return [];
     const counts = new Map();
@@ -1357,6 +1386,42 @@ function App() {
     color,
     stars,
   ]);
+  const sidebarCuts = React.useMemo(() => {
+    if (page !== 0 || !personalMap) return mapCatalog;
+    // A team row can carry just a public link or a personal placement.
+    // Resolve it for the reader without changing the shared record.
+    return mapCatalog.map((row) => {
+      if (row.webId || row.corporate) return row;
+      const webId = officialId(row) || profileFor?.(row)?.webId;
+      return webId ? mapBoothFields(row, (b) => ({ ...b, webId })) : row;
+    });
+  }, [page, personalMap, mapCatalog, profileFor]);
+  function publishCuts(saved) {
+    if (currentPersonal.current) return showSavedCuts(saved);
+    refreshCuts((n) => n + 1);
+  }
+  // A placement search uses the same native work view as a cut repair.
+  // Never let background artwork supersede an explicit lookup.
+  const placementSearch = page === 3 && !!feed.placement;
+  useVisibleCuts(
+    (!modal || modal === "摊位详情") &&
+      ((page === 0 && syncFavorites && !hideList) ||
+        (page === 1 && canBrowse && !reading) ||
+        (page === 3 && onlineDirectory &&
+          !(placementSearch && (feed.busy || feed.waiting)))),
+    page === 0 ? sidebarCuts : t.booths,
+    publishCuts,
+    page,
+    placementSearch,
+    list,
+  );
+  useFavoriteCuts(
+    syncFavorites && (page === 0 || (page === 1 && !reading)),
+    isLocal ? workspace : personalState,
+    day,
+    publishCuts,
+    !!modal || busy,
+  );
   const batch = useGallerySelection({
     scope:
       page === 1 && canShare
@@ -1399,10 +1464,11 @@ function App() {
       : refreshCuts((n) => n + 1);
     try {
       let target = { booth };
-      if (!isLocal) {
+      const binding = isLocal && !booth.webId;
+      if (!isLocal || binding) {
         start();
         target = await resolveTeamProfile({
-          booth, signal, request, refresh, profileFor: profiles.current,
+          booth, signal, request, refresh, profileFor: profiles.current, bindLocal: binding,
         });
         if (!target) return failed();
       }
@@ -1413,10 +1479,10 @@ function App() {
         onUnavailable: failed,
         request,
         enrich: crossSocial,
-        onDirect: refresh,
+        onDirect: binding ? undefined : refresh,
         onStart: start,
       });
-      if (changed) await refresh();
+      if (changed || binding) await refresh();
     } catch (error) {
       failed(error?.name === "TimeoutError" ? "timeout" : undefined);
     } finally {
@@ -1436,6 +1502,8 @@ function App() {
         read?.controller.abort();
         const controller = new AbortController();
         read = { key, controller, task: readSocial(booth, controller.signal, force) };
+        if (force && isLocal && !booth.webId)
+          read.manualBinding = { id: booth.id, day: booth.day, code: resolveSpace(booth.space, booth.day)?.code };
         socialRead.current = read;
       }
       // Map preview and sheet are mutually exclusive. When React hands the
@@ -1479,12 +1547,17 @@ function App() {
     [t.booths, extra, selected],
   );
   useEffect(() => {
-    if (!canInspect || modal !== "摊位详情" || !b || (isLocal && !b.webId) || b.corporate) return;
+    if (!canInspect || modal !== "摊位详情" || !b || b.corporate) return;
     const ctrl = new AbortController();
     const start = () => {
       if (document.hidden) return;
       document.removeEventListener("visibilitychange", start);
-      const force = lastRefresh.current !== socialRefresh;
+      // Artwork may resolve an unbound desk while a manual link lookup
+      // is queued. Carry that tap through the change of identity exactly once.
+      const binding = socialRead.current?.manualBinding;
+      const resume = binding && isLocal && b.webId && binding.id === b.id &&
+        binding.day === b.day && binding.code === resolveSpace(b.space, b.day)?.code;
+      const force = lastRefresh.current !== socialRefresh || !!resume;
       lastRefresh.current = socialRefresh;
       if (force || socialLookup.auto) inspectSocial(b, ctrl.signal, force);
     };
@@ -1498,6 +1571,16 @@ function App() {
     canInspect, isLocal, modal, !isLocal && b?.name, !isLocal && b?.circleUrl,
     b?.id, b?.webId, b?.space, b?.day, b?.corporate, inspectSocial, socialRefresh, socialLookup.auto,
   ]);
+  const detailOpen = canInspect && modal === "摊位详情" && !b?.corporate &&
+    !(isLocal && page === 3 && localOnly);
+  const { failed: artworkFailed, retry: retryArtwork } = useDetailArtwork({
+    booth: detailOpen ? b : null,
+    local: isLocal,
+    profile: !isLocal && b ? profileFor?.(b) : undefined,
+    resolving: socialLookup.auto && socialFailure?.id !== b?.id,
+    publish: publishCuts,
+    workspace: t.id,
+  });
   const groups = React.useMemo(
     () =>
       page !== 2
@@ -1511,6 +1594,7 @@ function App() {
                   {
                     booth,
                     rows,
+                    phase: orderProgress(booth, rows),
                     total: rows.reduce((n, i) => n + i.quantity * i.price, 0),
                   },
                 ]
@@ -1529,13 +1613,14 @@ function App() {
     orderQuery,
     remainingOnly,
   );
-  const paid = groups.filter((g) => g.booth.progress === "bought");
+  const paid = groups.filter((g) => g.phase === "bought");
   const totalPrice = (rows) => yen(rows.reduce((n, g) => n + g.total, 0));
-  function progressControl(booth) {
+  function progressControl(booth, phase = orderProgress(booth, entries.get(booth.id))) {
     return (
       <Progress
         key={booth.id}
         b={booth}
+        orderPhase={phase}
         busy={busy}
         onChange={
           !sharingList.canProgress
@@ -2089,6 +2174,8 @@ function App() {
           if (savePrivate) {
             if (!privateTarget || !personalMap) throw Error("请选择摊位");
             await personalApi("items/batch", "POST", { boothId: privateTarget, rows }, activeEvent());
+            logDetail("purchase.save", { page, day, mode: "personal", method: "POST",
+              ref: privateTarget, count: rows.length, success: true });
             refreshCuts((n) => n + 1);
             notify("已保存到购买清单");
             open(fromList.current ? "" : "摊位详情");
@@ -2194,6 +2281,8 @@ function App() {
   }
   async function writePrivateOrder(order, method, patch) {
     await personalApi("items/" + order.item.id, method, patch, "C109");
+    logDetail("purchase.save", { page, day, mode: "personal", method,
+      ref: order.item.id, purchased: patch?.purchased, quantity: patch?.quantity, success: true });
     refreshCuts((n) => n + 1);
   }
   function purchase(row, v, teamCard = false) {
@@ -2238,6 +2327,11 @@ function App() {
                 const patch = { purchased: action.purchased };
                 if (origin) await writePrivateOrder(origin, "PATCH", patch);
                 else await writeWorkspace("items/" + i.id, "PATCH", patch);
+                logDetail("purchase.toggle", {
+                  ref: i.id, day, page, mode: origin ? "personal" : mode,
+                  purchased: purchasedQuantity({ ...i, ...patch }, source),
+                  quantity: i.quantity, success: true,
+                });
                 if (action.previous) purchaseHistory.set(row.id, action.previous);
                 else purchaseHistory.delete(row.id);
                 if (!origin && !viewGit) await load();
@@ -3107,8 +3201,20 @@ function App() {
                     >
                       <Star fill={stars ? "#ffb027" : "none"} />
                     </button>
+                    {todays.length > 0 && (
+                      <FilterToggle
+                        compact
+                        open={filtersOpen}
+                        onChange={page === 0 ? setMapFiltersOpen : setMenuFiltersOpen}
+                        values={[
+                          hallFilter,
+                          quick !== "all" && quick,
+                          Array.isArray(color) ? color.length : color,
+                        ]}
+                      />
+                    )}
                   </div>
-                  {todays.length > 0 && (
+                  {filtersOpen && todays.length > 0 && (
                     <div className="filterbar">
                       <select
                         aria-label="筛选展馆"
@@ -3137,7 +3243,7 @@ function App() {
                       ))}
                     </div>
                   )}
-                  {todays.some((v) => v.color) && (
+                  {filtersOpen && todays.some((v) => v.color) && (
                     <div className="palette">
                       {swatches.map(
                         (hex, i) =>
@@ -3228,7 +3334,7 @@ function App() {
                             }
                             data-settings-id={v.id}
                             data-settings-index={page === 0 ? i : undefined}
-                            data-cut-id={page === 1 ? v.id : undefined}
+                            data-cut-id={v.id}
                             key={v.id}
                           >
                             <button
@@ -3418,7 +3524,7 @@ function App() {
                       {tr(label)}{" "}
                       {
                         groups.filter(
-                          (g) => (g.booth.progress || "pending") === state,
+                          (g) => g.phase === state,
                         ).length
                       }
                     </span>
@@ -3464,7 +3570,7 @@ function App() {
                   </div>
                 )}
                 {shownOrders.map(
-                  ({ booth, rows, units, missing, outstanding }) => (
+                  ({ booth, phase, rows, units, missing, outstanding }) => (
                     <section
                       className="purchase-group"
                       key={booth.id}
@@ -3513,7 +3619,7 @@ function App() {
                             <LocateFixed />
                           </button>
                         )}
-                        {progressControl(booth)}
+                        {progressControl(booth, phase)}
                       </div>
                       {teamButton(booth)}
                       {rows.map((i) => purchase(i, booth))}
@@ -4071,12 +4177,17 @@ function App() {
                     </button>
                   )}
                 </div>
+                {artworkFailed && (
+                  <button type="button" className="flat" onClick={retryArtwork}>
+                    {tr("社团头图")} · {tr("加载失败")} · {tr("重试")}
+                  </button>
+                )}
                 <SocialLinks b={socialCard(b)} includeMenu includeCircle>
-                  {canInspect && (b.webId || !isLocal) && !b.corporate && (
+                  {c109(t.event) && !b.corporate && (
                     <button
                       type="button"
                       className="mr-refresh-links"
-                      disabled={updating?.id === b.id && !updating.signal.aborted}
+                      disabled={!canInspect || !resolveSpace(b.space, b.day) || (updating?.id === b.id && !updating.signal.aborted)}
                       onClick={() => setSocialRefresh((n) => n + 1)}
                     >
                       <RefreshCw />
@@ -4084,6 +4195,11 @@ function App() {
                     </button>
                   )}
                 </SocialLinks>
+                {c109(t.event) && !b.corporate && (!canInspect || !resolveSpace(b.space, b.day)) && (
+                  <small role="status">{tr(!canInspect
+                    ? "需要联网并连接 Circle.ms 目录。"
+                    : "请先核对参展日期和摊位号。")}</small>
+                )}
                 {canInspect && socialFailure?.id === b.id && (
                   <small role="status">
                     {socialFailure.stage === "timeout"
@@ -4559,10 +4675,10 @@ function App() {
     </>
   );
 }
-if (
+if (!needsMacUpgrade && (
   shortcut ||
   (activeEvent() === "C110" && !location.search.includes("event="))
-) {
+)) {
   const url = new URL(location.href);
   url.searchParams.delete("open");
   url.searchParams.set("event", activeEvent());
@@ -4570,11 +4686,31 @@ if (
 }
 if (mobile) document.documentElement.classList.add("native");
 applyAppearance();
-Promise.all([configure(), prepareLanguage()]).then(() => {
+async function startClient() {
+  const root = createRoot(document.getElementById("root"));
+  if (needsMacUpgrade) {
+    await prepareLanguage();
+    document.documentElement.lang = syncLanguage().language;
+    const title = tr("请升级 CMComp Mac 客户端");
+    document.title = title;
+    root.render(
+      <section role="alert" className="client-upgrade">
+        <img src={basePath + "logo.svg"} width="56" height="56" alt="" />
+        <h1>{title}</h1>
+        <p>{tr("当前客户端不支持独立读取社交链接和头图。请完全退出应用，安装新版后重新打开。无需清除本地数据。")}</p>
+        <a className="primary" href={releasePage} target="_blank" rel="noopener noreferrer">
+          {tr("查看发布说明和下载项")}
+        </a>
+      </section>,
+    );
+    return;
+  }
+  await Promise.all([configure(), prepareLanguage()]);
   globalThis.cmcompCount?.("frontendReady");
-  createRoot(document.getElementById("root")).render(
+  root.render(
     <ImagePreview>
       <App />
     </ImagePreview>,
   );
-});
+}
+startClient();

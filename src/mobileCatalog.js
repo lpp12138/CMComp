@@ -30,18 +30,22 @@ export async function mobileCatalog(input, signal, plugin, reader) {
   const { action, query, day, known } = input;
   const map = action === "mapCuts";
   if (map) signal?.throwIfAborted();
-  const sequence = map && !input.profileId ? ++viewport : 0;
+  // The profile and its optional artwork can both start on an open sheet.
+  // Keep each navigation on a separate page with its own cancellation ID.
+  const detail = map && (input.profileId || input.detailCut === true);
+  const repair = input.visibleCuts || input.repairCuts;
+  const sequence = map && !detail && !repair ? ++viewport : 0;
   if (sequence) cancelViewport?.();
   const chat = input.chat && ["search", "watch"].includes(action);
-  const slot = chat
-    ? "chat"
-    : action === "companies"
-      ? "companies"
-      : map || ["favorite", "refreshFavorites"].includes(action)
-        ? "work"
-        : "list";
-  const detail = map && input.profileId && plugin.separateProfiles === true;
-  const queue = detail ? "detail" : slot;
+  const slot = detail
+    ? (input.profileId || input.lookup ? "detail" : "artwork")
+    : chat
+      ? "chat"
+      : action === "companies"
+        ? "companies"
+        : map || ["favorite", "refreshFavorites"].includes(action)
+          ? "work"
+          : "list";
   function check() {
     signal?.throwIfAborted();
   }
@@ -63,16 +67,19 @@ export async function mobileCatalog(input, signal, plugin, reader) {
       const cancel = async () => {
         if (cancelled) return;
         cancelled = true;
-        if (sequence) mapReady = false;
+        if (slot === "work" && body.action === "mapCuts") mapReady = false;
         try {
           await plugin.cancel({ slot, requestId });
         } catch {
-          // Older native bridges may only support draining the original call.
+          // Drain the original call before reusing this page.
         }
       };
       if (requestId && sequence) cancelViewport = cancel;
       let result;
-      if (requestId) signal?.addEventListener("abort", cancel, { once: true });
+      // A preview is bounded inside the page. Aborting the whole WebView
+      // loses its warm tile index. Let it settle and drop the late result.
+      const interrupt = requestId && !(repair && body.action === "tiles");
+      if (interrupt) signal?.addEventListener("abort", cancel, { once: true });
       try {
         ({ result } = await plugin.run({
           slot,
@@ -89,7 +96,7 @@ export async function mobileCatalog(input, signal, plugin, reader) {
         throw error;
       } finally {
         if (cancelViewport === cancel) cancelViewport = undefined;
-        if (requestId) signal?.removeEventListener("abort", cancel);
+        if (interrupt) signal?.removeEventListener("abort", cancel);
       }
       if (result?.status === "limited") {
         const retry = String(result.retryAfter ?? "").trim();
@@ -108,14 +115,14 @@ export async function mobileCatalog(input, signal, plugin, reader) {
       if (result?.error) throw Error(result.error);
       if (!result) throw Error("无法读取官网，请确认目录已加载");
       if (result.status === "login") {
-        loginRequired = true;
+        if (action !== "companies") loginRequired = true;
         return {
           ...idle,
           status: "login",
           message: show || loginVisible ? login : "请连接 Circle.ms 后重试",
         };
       }
-      if (result.status === "ready") loginRequired = false;
+      if (result.status === "ready" && action !== "companies") loginRequired = false;
       if (result.status === "empty" && action !== "companies")
         result.message = "没有匹配的摊位";
       return result;
@@ -297,8 +304,8 @@ export async function mobileCatalog(input, signal, plugin, reader) {
     if (result.status === "idle") return idle;
     return result;
   }
-  const task = (queues[queue] || Promise.resolve()).then(run);
-  queues[queue] = task.then(
+  const task = (queues[slot] || Promise.resolve()).then(run);
+  queues[slot] = task.then(
     () => {},
     () => {},
   );

@@ -230,3 +230,60 @@ test("Circle links offscreen favorites by update ID and retains a manually selec
     ["BOOTH", "Pixiv", "X", "example.org"],
   );
 });
+
+test("complete Circle sync replaces unbound favorite artwork without dropping the purchase or note", async () => {
+  const name = "Old cut";
+  const row = { name, day: 1, space: "ア17", sourceId: "C109:888", marked: true };
+  const saved = async () => (await personalApi("team")).booths.find(b => b.name === name);
+  await personalApi("favorites", "POST", { rows: [row] });
+  await personalApi("cuts", "POST", {
+    format: "cmcomp-cuts-C109",
+    rows: [{ ...row, images: ["data:image/png;base64,YQ=="] }],
+  });
+  const before = await saved();
+  assert.ok(before.thumbnailUrl);
+  await personalApi("booths/" + before.id, "PATCH", { note: "keep" });
+  await personalApi("items", "POST", { boothId: before.id, name: "Book" });
+  const run = status => refreshCircle({ request: async () => ({
+    status, csv: csv.replace(",101,", ",888,").replace(",16,", ",17,").replace("Test", name),
+    profiles: status === "ready" ? [{ updateId: "888", webId: "99901", links: [] }] : [],
+  }) });
+  await run("partial");
+  assert.equal((await saved()).thumbnailUrl, before.thumbnailUrl);
+  await run("ready");
+  const after = await saved();
+  assert.equal(after.thumbnailUrl, before.thumbnailUrl);
+  await personalApi("webcatalog", "POST", {
+    rows: [{ ...row, webId: after.webId, images: ["data:image/png;base64,Yg=="] }],
+  });
+  const replaced = await saved();
+  assert.notEqual(replaced.thumbnailUrl, before.thumbnailUrl);
+  assert.equal(after.id, before.id);
+  assert.equal(after.webId, "99901");
+  assert.equal(after.note, "keep");
+  assert.ok((await personalApi("team")).items.some(b => b.boothId === before.id));
+});
+
+test("a changed official ID discards only the conflicting favorite artwork and revision", async () => {
+  const target = { name: "Moved", thumbnailUrl: "https://example.org/old.jpg", day: 1, space: "ケ54a", webId: "84301", sourceId: "C109:843" };
+  const neighbor = { name: "Neighbor", day: 1, space: "ケ54b", webId: "84302", sourceId: "C109:844" };
+  const rows = [target, neighbor];
+  await personalApi("favorites", "POST", { rows });
+  await personalApi("webcatalog", "POST", {
+    rows: rows.map(row => ({ ...row, images: ["data:image/png;base64,Yg=="], revision: "before" })),
+  });
+  const load = async () => {
+    const { booths } = await personalApi("team");
+    return rows.map(row => booths.find(b => b.sourceId === row.sourceId));
+  };
+  const [one, two] = await load();
+  assert.ok(one.thumbnailUrl && two.thumbnailUrl);
+  await personalApi("favorites", "POST", { rows: [{ ...target, thumbnailUrl: undefined, webId: "84303" }, neighbor] });
+  const [after, other] = await load();
+  assert.equal(after.id, one.id);
+  assert.equal(after.webId, "84303");
+  assert.equal(after.thumbnailUrl, undefined);
+  assert.equal(after.catalogRevision, undefined);
+  assert.equal(other.thumbnailUrl, two.thumbnailUrl);
+  await assert.rejects(fetch(one.thumbnailUrl));
+});

@@ -39,7 +39,7 @@ test("map preview and detail sheet share a single social read, while leaving a c
   });
   await page.addInitScript(() => {
     window.cmcompNativeLinks = true;
-    window.cmcompDetailReader = true;
+    window.cmcompMacBridgeVersion = 2;
     window.operations = [];
     const rows = ["a", "b"].map((side, index) => ({
       webId: String(10000 + index),

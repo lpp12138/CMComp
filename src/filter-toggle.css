@@ -1,0 +1,31 @@
+button.filter-toggle {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: auto;
+  min-height: 36px;
+  padding: 6px 9px;
+  gap: 4px;
+  white-space: nowrap;
+}
+button.filter-toggle svg {
+  width: 16px;
+  height: 16px;
+}
+button.filter-toggle[aria-expanded="true"] svg:last-child {
+  transform: rotate(180deg);
+}
+button.filter-toggle span {
+  min-width: 18px;
+  padding-inline: 4px;
+  border-radius: 12px;
+  background: var(--blue);
+  color: white;
+  font: 600 12px/18px system-ui;
+}
+.tools button.filter-toggle {
+  width: auto;
+  padding-inline: 7px;
+  gap: 2px;
+}

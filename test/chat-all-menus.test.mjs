@@ -45,6 +45,7 @@ test("Mac chat updates all marked menus only after approving the proposed change
   page.on("pageerror", (e) => errors.push(e.message));
   await page.addInitScript(() => {
     window.cmcompNativeLinks = true;
+    window.cmcompMacBridgeVersion = 2;
     localStorage["cmcomp.agent"] = JSON.stringify({
       base: "https://ollama.com/v1",
       model: "glm-5.3-flash",

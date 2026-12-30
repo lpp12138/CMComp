@@ -1,3 +1,4 @@
+import { FilterToggle } from "./FilterToggle.jsx";
 import { Art } from "./Art.jsx";
 import { CompanyMapLink, SocialLinks } from "./MenuReader";
 export { CompanyMapLink };
@@ -22,6 +23,7 @@ export function Companies({
   readOnly,
   teamButton,
 }) {
+  const [filtersOpen, setFiltersOpen] = useState(true);
   const [q, search] = useState(""),
     [area, hall] = useState(""),
     [marked, only] = useState(false);
@@ -159,16 +161,23 @@ export function Companies({
               onChange={(e) => search(e.target.value)}
             />
           </label>
-          {hasHalls &&
+          <FilterToggle
+            open={filtersOpen}
+            onChange={setFiltersOpen}
+            values={[hasHalls && area, marked]}
+          />
+          {filtersOpen && hasHalls &&
             ["", "西", "南"].map((h) => (
               <button key={h} aria-pressed={area === h} onClick={() => hall(h)}>
                 {h ? tr(h) + " 3·4" : "全部"}
               </button>
             ))}
-          <button aria-pressed={marked} onClick={() => only(!marked)}>
-            <Star size={16} />
-            星标
-          </button>
+          {filtersOpen && (
+            <button aria-pressed={marked} onClick={() => only(!marked)}>
+              <Star size={16} />
+              星标
+            </button>
+          )}
           <small>{tr("{n} 个摊位").replace("{n}", matched.length)}</small>
         </div>
       )}

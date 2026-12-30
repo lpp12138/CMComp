@@ -300,6 +300,13 @@ test("online directory preserves only official rows and order across four langua
     await page.context().setOffline(true);
     await page.locator(".discovery-search input").waitFor();
     await quick.locator("button").first().click();
+    const toggle = page.locator(".wc-tabs .filter-toggle");
+    await toggle.click();
+    assert.equal(await quick.isVisible(), false);
+    assert.equal(await toggle.locator("span").innerText(), "1");
+    assert.equal(await page.locator(".discovery-search input").isVisible(), true);
+    await fits();
+    await toggle.click();
     await page.locator(".dir-summary select").selectOption("name");
     assert.equal(
       await page.locator(".discovery-search input").inputValue(),

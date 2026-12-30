@@ -210,7 +210,7 @@ export function parseCard({
     const match = line
       .normalize("NFKC")
       .match(
-        /^([123])日目\s*[東西南]\s*(?:[1237]ホール)?\s*[「『]?([ァ-ヺぁ-ゖA-Za-z])[」』]?\s*[-‐ー]?\s*(\d{1,2})\s*(ab|[ab])?$/iu,
+        /^([123])日目\s*(?:\([日月火水木金土]\)\s*)?[東西南]\s*(?:[1237](?:ホール)?)?\s*[「『]?([ァ-ヺぁ-ゖA-Za-z])[」』]?\s*[-‐ー]?\s*(\d{1,2})\s*(ab|[ab])?$/iu,
       );
     if (!match || !lines[i + 1]) continue;
     const [, day, block, number, side = ""] = match;
@@ -720,6 +720,7 @@ export async function catalogPanel({
   spaces,
   profileId,
   lookup,
+  identityOnly,
   visibleCuts,
 }) {
   const wait = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -947,7 +948,7 @@ export async function catalogPanel({
         const match = text
           .map((line) =>
             line.match(
-              /^([123])日目\s*[東西南]\s*(?:[1237]ホール)?\s*[「『]?([ァ-ヺぁ-ゖA-Za-z])[」』]?\s*[-‐ー]?\s*(\d{1,2})\s*(ab|[ab])?$/iu,
+              /^([123])日目\s*(?:\([日月火水木金土]\)\s*)?[東西南]\s*(?:[1237](?:ホール)?)?\s*[「『]?([ァ-ヺぁ-ゖA-Za-z])[」』]?\s*[-‐ー]?\s*(\d{1,2})\s*(ab|[ab])?$/iu,
             ),
           )
           .find(Boolean);
@@ -960,6 +961,7 @@ export async function catalogPanel({
         if (!wanted.has(desk)) continue;
         targets.set(card.getAttribute("data-webcatalog-wcid"), card);
         for (const half of side) halves.add(desk + half);
+        if (identityOnly) continue;
         const cuts = card.querySelectorAll(cutSelector);
         if (cuts.length < side.length) pending = true;
         for (const img of cuts) {
@@ -997,6 +999,7 @@ export async function catalogPanel({
     if (lookup && (!list?.length || (list.length === 100 && needMore))) {
       return { status: "unavailable", targetIds: [] };
     }
+    if (identityOnly) return { status: "ready", targetIds: [...targets.keys()] };
     // Native lazy images may not load in an inactive tab. Wake only the
     // requested desks, including both halves of a double-space circle.
     const cuts = [...targets.values()].flatMap((card) => [
@@ -1254,28 +1257,34 @@ export function createWebCatalog(
       : null;
   };
   let last = list,
-    loaded = false;
+    loading,
+    saving = Promise.resolve();
   async function remember(url, until = next, force = false) {
     const current = listURL(url) || last;
     if (!force && current === last && until === next) return;
     last = current;
     next = until;
     if (!file) return;
-    try {
+    // Parallel readers share one cooldown file and one atomic rename.
+    saving = saving.then(async () => {
       await mkdir(dirname(file), { recursive: true });
       await writeFile(
         file + ".tmp",
         JSON.stringify({ last, limitedUntil: next }),
       );
       await rename(file + ".tmp", file);
-    } catch (err) {
+    }).catch(err => {
       console.warn("未能保存上次浏览的社团列表", err.message);
-    }
+    });
+    await saving;
   }
   let context,
     pending,
-    busy = null,
     next = 0;
+  // Profile and artwork each own a disposable page. Neither may borrow
+  // the warm viewport, serialize behind it or become the foreground list.
+  const readers = new Map();
+  const detachedPages = new WeakSet();
   let limited = false;
   let mapLoginRequired = false;
   // Keep at most one private headless page while panning within a block.
@@ -1316,13 +1325,13 @@ export function createWebCatalog(
     };
     const check = async () => {
       if (monitor !== watcher) return;
-      if (busy) return schedule();
+      if (readers.size) return schedule();
       try {
         const states = await Promise.all(
           watcher.browser.pages().map(loginState),
         );
         if (monitor !== watcher) return;
-        if (busy) return schedule();
+        if (readers.size) return schedule();
         if (states.includes("signed-in")) {
           // A manual open of an authenticated catalog must stay visible.
           stopMonitor();
@@ -1463,10 +1472,12 @@ export function createWebCatalog(
     if ((action === "watch" || action === "next") && !context) return idle;
     const target = action === "mapCuts" ? mapRequest(input) : null;
     if (action === "mapCuts" && !target) return idle;
-    while (busy) {
+    const detached = target && (input.profileId || input.detailCut);
+    const lane = !detached ? "catalog" : input.profileId || input.lookup ? "detail" : "artwork";
+    while (readers.has(lane)) {
       if (action === "watch" && !input.chat)
         throw Error("正在读取网页，请稍后再试");
-      await busy.promise;
+      await readers.get(lane).promise;
       signal?.throwIfAborted();
     }
     const search = action === "search";
@@ -1477,15 +1488,19 @@ export function createWebCatalog(
         ? catalogSearchUrl(query, day, chat ? undefined : input.directoryFilters)
         : origin,
     );
-    busy = Promise.withResolvers();
+    const task = Promise.withResolvers();
+    readers.set(lane, task);
     try {
-      if (!loaded && file) {
-        loaded = true;
-        const saved = await readFile(file, "utf8")
+      if (file) {
+        loading ??= readFile(file, "utf8")
           .then(JSON.parse)
-          .catch(() => null);
-        last = listURL(saved?.last) || last;
-        next = Number(saved?.limitedUntil) || 0;
+          .catch(() => null)
+          .then(saved => {
+            last = listURL(saved?.last) || last;
+            next = Number(saved?.limitedUntil) || 0;
+          });
+        await loading;
+        signal?.throwIfAborted();
       }
       const login = {
         ...idle,
@@ -1583,7 +1598,7 @@ export function createWebCatalog(
           return { ...login, message: "请先在当前 Circle.ms 窗口完成登录" };
         const panel = target?.url || origin + "/user/favorites";
         if (
-          map &&
+          map && !detached &&
           input.tiles === true &&
           !input.force &&
           !input.query &&
@@ -1632,8 +1647,9 @@ export function createWebCatalog(
             if (limited) await remember(last, next, true);
           }
         }
-        const existing = await takeMap(map && !input.force ? panel : undefined);
+        const existing = !detached && await takeMap(map && !input.force ? panel : undefined);
         const work = existing || (await context.newPage());
+        if (detached) detachedPages.add(work);
         let keep = false;
         const cancel = () => work.close().catch(() => {});
         signal?.addEventListener("abort", cancel, { once: true });
@@ -1720,7 +1736,7 @@ export function createWebCatalog(
           throw error;
         } finally {
           signal?.removeEventListener("abort", cancel);
-          if (keep && !signal?.aborted && !limited) keepMap(work, panel);
+          if (!detached && keep && !signal?.aborted && !limited) keepMap(work, panel);
           else await cancel();
           if (limited) await remember(last, next, true);
         }
@@ -1757,6 +1773,7 @@ export function createWebCatalog(
             .pages()
             .filter(
               (page) =>
+                !detachedPages.has(page) &&
                 page !== warmMap?.page &&
                 page !== companyPage &&
                 page !== chatPage,
@@ -1985,13 +2002,13 @@ export function createWebCatalog(
             : "当前屏幕已同步";
       return result;
     } finally {
-      busy.resolve();
-      busy = null;
+      readers.delete(lane);
+      task.resolve();
     }
   }
   async function shutdown() {
     stopMonitor();
-    await busy?.promise;
+    await Promise.all([...readers.values()].map(task => task.promise));
     return close();
   }
   return { run, close: shutdown };

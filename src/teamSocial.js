@@ -52,6 +52,7 @@ export async function resolveTeamProfile({
   signal,
   refresh,
   profileFor,
+  bindLocal = false,
   api = personalApi,
   request = agentRequest,
 }) {
@@ -60,7 +61,7 @@ export async function resolveTeamProfile({
   if (!desk || desk.corporate || booth.corporate) return;
   const find = async () =>
     personalProfiles((await api("team", "GET", {}, "C109")).booths)(booth);
-  const local = profileFor ? profileFor(booth) : await find();
+  const local = bindLocal ? null : profileFor ? profileFor(booth) : await find();
   signal.throwIfAborted();
   if (local) return { booth: local };
   const profileId = officialId(booth);
@@ -71,20 +72,21 @@ export async function resolveTeamProfile({
       day: booth.day,
       block: desk.code.slice(0, -2),
       spaces: [desk.code],
-      ...(profileId ? { profileId } : { lookup: true }),
+      ...(profileId ? { profileId } : { lookup: true, detailCut: true }),
     },
     signal,
   );
   signal.throwIfAborted();
   if (result.status !== "ready") return;
   const row = personalProfiles(result.rows || [])(booth);
-  if (!row?.name) return;
+  if (!row?.name || !/^\d+$/.test(row.webId)) return;
   // Seed only the verified catalog identity, never team fields or favorites.
   const { name, webId, day, space } = row;
   await api(
     "webcatalog",
     "POST",
     {
+      ...(bindLocal && { bindId: booth.id }),
       rows: [
         {
           name,
@@ -97,9 +99,9 @@ export async function resolveTeamProfile({
     },
     "C109",
   );
-  await refresh();
+  if (!bindLocal) await refresh();
   signal.throwIfAborted();
   const saved = await find();
-  if (saved && String(saved.webId) === String(webId))
+  if (saved && (!bindLocal || saved.id === booth.id) && String(saved.webId) === String(webId))
     return { booth: saved, profile: profileId ? result : undefined };
 }
