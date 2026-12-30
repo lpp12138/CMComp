@@ -160,3 +160,45 @@ test("release settings cache checks, persist opt-out and retry manually", async 
     await panel.evaluate((node) => node.scrollWidth <= node.clientWidth),
   );
 });
+
+test("Mac startup blocks missing and outdated bridges before any native read", async (t) => {
+  const { chromium } = await import("playwright-core").catch(() => ({}));
+  if (!chromium || !existsSync(chromium.executablePath()))
+    return t.skip("Install Chromium first");
+  const server = await createServer({
+    mode: "pages",
+    server: { host: "127.0.0.1", port: 0, hmr: false },
+  });
+  await server.listen();
+  t.after(() => server.close());
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage({ locale: "zh-CN" });
+  page.setDefaultTimeout(8000);
+  const origin = server.resolvedUrls.local[0];
+  await page.route("**/*", r => r.request().url().startsWith(origin) ? r.continue() : r.abort());
+  await page.addInitScript(() => {
+    window.cmcompNativeLinks = true;
+    if (sessionStorage.bridge) window.cmcompMacBridgeVersion = Number(sessionStorage.bridge);
+    else window.cmcompReleaseTag = "release-26";
+    window.calls = [];
+    window.webkit = { messageHandlers: { cmcompSession: {
+      async postMessage(r) {
+        window.calls.push(r.slot);
+        return { status: "idle", rows: [] };
+      },
+    } } };
+  });
+  await page.goto(origin);
+  for (const version of [1, 2]) {
+    const alert = page.locator(".client-upgrade[role=alert]");
+    assert.match(await alert.innerText(), /请升级 CMComp Mac 客户端/);
+    assert.equal(await alert.locator("a").getAttribute("href"), "https://github.com/lpp12138/CMComp/releases");
+    assert.deepEqual(await page.evaluate(() => window.calls), []);
+    assert.equal(await page.locator(".bar").count(), 0);
+    await page.evaluate(v => sessionStorage.bridge = v, version);
+    await page.reload();
+  }
+  await page.locator(".bar").first().waitFor();
+  assert.equal(await page.locator(".client-upgrade").count(), 0);
+});

@@ -1,4 +1,6 @@
 {
+  "请升级 CMComp Mac 客户端": ["Update CMComp for Mac","Mac 版 CMComp を更新してください","請升級 CMComp Mac 用戶端","Mac용 CMComp를 업데이트하세요"],
+  "当前客户端不支持独立读取社交链接和头图。请完全退出应用，安装新版后重新打开。无需清除本地数据。": ["This version cannot load social links and circle artwork independently. Quit CMComp, install the new version, then reopen it. You can keep your local data.","このバージョンでは SNS リンクとサークルカットを個別に読み込めません。アプリを終了し、新しいバージョンをインストールしてから開き直してください。ローカルデータの削除は不要です。","目前的用戶端不支援獨立讀取社群連結和社團圖片。請完全退出應用程式，安裝新版後重新開啟。無需清除本機資料。","현재 버전에서는 소셜 링크와 서클 이미지를 따로 불러올 수 없습니다. 앱을 완전히 종료하고 새 버전을 설치한 후 다시 여세요. 로컬 데이터를 지울 필요는 없습니다."],
   "详细日志": ["Detailed logs","詳細ログ","詳細日誌","상세 로그"],
   "在本机记录详细日志": ["Record detailed logs on this device","この端末で詳細ログを記録する","在本機記錄詳細日誌","이 기기에서 상세 로그 기록"],
   "立即生效，只在本机保留最近 {n} 条。关闭后停止记录，已有日志会保留。": ["Takes effect immediately. Only the latest {n} entries are kept on this device. Turning this off stops recording and keeps existing logs.","変更はすぐに反映され、最新の {n} 件だけが端末に残ります。オフにすると記録は停止し、既存のログは残ります。","立即生效，只在本機保留最近 {n} 筆。關閉後停止記錄，已有日誌會保留。","즉시 적용되며 최근 {n}개 항목만 이 기기에 저장됩니다. 끄면 기록이 중지되고 기존 로그는 유지됩니다."],

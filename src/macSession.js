@@ -57,10 +57,7 @@ export async function macRequest(route, body, signal) {
           ),
         }),
       },
-      // The shipped Mac bridge advertises its private profile reader
-      // but accepts only "work" for both types of catalog navigation.
-      { mapRequest, sharedWork: globalThis.cmcompDetailReader === true ||
-          globalThis.cmcompReleaseTag === "release-26" },
+      { mapRequest },
     );
   if (route === "x")
     return send({ slot: "x", input: { action: body.action } }, signal);

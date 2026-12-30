@@ -4,10 +4,7 @@ import test from "node:test";
 import { createServer } from "vite";
 import { searchMapByTouch } from "./search-input.mjs";
 
-test("legacy favorite can refresh links and replace a stale thumbnail on mobile", t => exercise(t, false));
-test("release-26 Mac loads both links and updated artwork through its existing work bridge", t => exercise(t, true));
-
-async function exercise(t, sharedWork) {
+test("legacy favorite can refresh links and replace a stale thumbnail on mobile", async (t) => {
   const { chromium } = await import("playwright-core").catch(() => ({}));
   if (!chromium || !existsSync(chromium.executablePath()))
     return t.skip("Install Chromium first");
@@ -32,24 +29,15 @@ async function exercise(t, sharedWork) {
   await page.route("**/*", (route) =>
     route.request().url().startsWith(origin) ? route.continue() : route.abort(),
   );
-  await page.addInitScript(sharedWork => {
-    if (sharedWork) {
-      window.cmcompDetailReader = true;
-      window.cmcompReleaseTag = "release-26";
-    }
+  await page.addInitScript(() => {
     window.cmcompNativeLinks = true;
+    window.cmcompMacBridgeVersion = 2;
     localStorage.setItem("cmcomp.socialLookup", '{"auto":false}');
     window.webkit = {
       messageHandlers: {
         cmcompSession: {
           async postMessage({ input, slot }) {
-            if (sharedWork && input && !["list", "work", "companies", "chat", "x", "profile", "post"].includes(slot))
-              throw Error("无效的网页请求");
             const target = input?.target;
-            const artwork = sharedWork
-              ? slot === "work" && input.action === "mapCuts" && target.spaces.length === 1 &&
-                target.spaces[0] === "ケ54" && !target.visibleCuts && !target.lookup && !target.profileId
-              : slot === "artwork";
             if (target?.visibleCuts && target.day === 2 && target.spaces.includes("A01")) {
               const art = document.createElement("canvas");
               window.gapAt = performance.now();
@@ -59,9 +47,9 @@ async function exercise(t, sharedWork) {
                 images: [art.toDataURL()],
               }] };
             }
-            if ((target?.visibleCuts || artwork) && target.spaces.includes("ケ55")) {
+            if ((target?.visibleCuts || slot === "artwork") && target.spaces.includes("ケ55")) {
               const art = document.createElement("canvas");
-              const pass = artwork
+              const pass = slot === "artwork"
                 ? (window.cutReads = (window.cutReads || 0) + 1)
                 : 0;
               if (pass > 1) {
@@ -89,7 +77,7 @@ async function exercise(t, sharedWork) {
                 ],
               };
             }
-            if (!artwork && !target?.lookup && !target?.profileId)
+            if (slot !== "artwork" && !target?.lookup && !target?.profileId)
               return { status: "idle" };
             const row = {
               name: "Legacy",
@@ -97,7 +85,7 @@ async function exercise(t, sharedWork) {
               space: "ケ54a",
               webId: "34001",
             };
-            if (artwork) {
+            if (slot === "artwork") {
               await new Promise(resolve => { window.releaseOld = resolve; });
               const art = document.createElement("canvas");
               art.width = 180;
@@ -109,7 +97,7 @@ async function exercise(t, sharedWork) {
         },
       },
     };
-  }, sharedWork);
+  });
   await page.goto(origin + "?event=C109");
   await page.evaluate(async () => {
     const { personalApi } = await import("./src/personal.js");
@@ -146,13 +134,9 @@ async function exercise(t, sharedWork) {
   );
   await page.waitForFunction(() => !!window.releaseOld);
   await sheet.getByRole("button", { name: "刷新链接" }).tap();
-  // The old bridge uses work for both an unbound desk lookup and art.
-  if (sharedWork) await page.evaluate(() => window.releaseOld());
   await sheet.locator('.mr-links a[href="https://x.com/legacy"]').waitFor();
-  if (!sharedWork) {
-    assert.equal(await page.locator(".detail img").evaluate(img => img.naturalWidth), 56);
-    await page.evaluate(() => window.releaseOld());
-  }
+  assert.equal(await page.locator(".detail img").evaluate(img => img.naturalWidth), 56);
+  await page.evaluate(() => window.releaseOld());
   await page.waitForFunction(
     () => document.querySelector(".detail img")?.naturalWidth === 180,
   );
@@ -165,7 +149,6 @@ async function exercise(t, sharedWork) {
     ]);
   });
   assert.deepEqual(saved, [["34001", "ケ54a", true]]);
-  if (sharedWork) return;
   // A freshly synchronized favorite has a verified ID but no cut yet.
   await page.evaluate(async () => {
     const { personalApi } = await import("./src/personal.js");
@@ -252,4 +235,4 @@ async function exercise(t, sharedWork) {
   }, null, { polling: 300 });
   assert.equal(await savedGap.jsonValue(), true);
   assert.equal(await page.locator('#map-list img[alt="Offscreen"]').count(), 0);
-}
+});

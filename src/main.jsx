@@ -172,7 +172,14 @@ import { CirclePanel } from "./Buyer";
 import { swatches, readFavorites, shareFields } from "./circle";
 import { logDetail, startDetailLog } from "./detailLog.js";
 
-startDetailLog();
+import { releasePage } from "./release.js";
+
+// The local server can update independently of the installed WebView.
+// Version 2 guarantees separate profile and artwork pages.
+const bridgeVersion = globalThis.cmcompMacBridgeVersion;
+const needsMacUpgrade = globalThis.cmcompNativeLinks &&
+  !(Number.isSafeInteger(bridgeVersion) && bridgeVersion >= 2);
+if (!needsMacUpgrade) startDetailLog();
 const loadingTeam = {
   id: "loading",
   event: activeEvent(),
@@ -204,8 +211,8 @@ const pages = [
   "打印地图",
 ];
 const key = eventKey("cmcomp.token");
-let recovery = takeRecoveryLink();
-let gasInvite = takeGasInvite();
+let recovery = !needsMacUpgrade && takeRecoveryLink();
+let gasInvite = !needsMacUpgrade && takeGasInvite();
 const invite = new URLSearchParams(location.search).get("join");
 function CircleEdit({ b, onEdit }) {
   const [choice, pick] = useState(b.color || 1);
@@ -4668,10 +4675,10 @@ function App() {
     </>
   );
 }
-if (
+if (!needsMacUpgrade && (
   shortcut ||
   (activeEvent() === "C110" && !location.search.includes("event="))
-) {
+)) {
   const url = new URL(location.href);
   url.searchParams.delete("open");
   url.searchParams.set("event", activeEvent());
@@ -4679,11 +4686,31 @@ if (
 }
 if (mobile) document.documentElement.classList.add("native");
 applyAppearance();
-Promise.all([configure(), prepareLanguage()]).then(() => {
+async function startClient() {
+  const root = createRoot(document.getElementById("root"));
+  if (needsMacUpgrade) {
+    await prepareLanguage();
+    document.documentElement.lang = syncLanguage().language;
+    const title = tr("请升级 CMComp Mac 客户端");
+    document.title = title;
+    root.render(
+      <section role="alert" className="client-upgrade">
+        <img src={basePath + "logo.svg"} width="56" height="56" alt="" />
+        <h1>{title}</h1>
+        <p>{tr("当前客户端不支持独立读取社交链接和头图。请完全退出应用，安装新版后重新打开。无需清除本地数据。")}</p>
+        <a className="primary" href={releasePage} target="_blank" rel="noopener noreferrer">
+          {tr("查看发布说明和下载项")}
+        </a>
+      </section>,
+    );
+    return;
+  }
+  await Promise.all([configure(), prepareLanguage()]);
   globalThis.cmcompCount?.("frontendReady");
-  createRoot(document.getElementById("root")).render(
+  root.render(
     <ImagePreview>
       <App />
     </ImagePreview>,
   );
-});
+}
+startClient();

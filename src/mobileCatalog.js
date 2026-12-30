@@ -37,7 +37,7 @@ export async function mobileCatalog(input, signal, plugin, reader) {
   const sequence = map && !detail && !repair ? ++viewport : 0;
   if (sequence) cancelViewport?.();
   const chat = input.chat && ["search", "watch"].includes(action);
-  const lane = detail
+  const slot = detail
     ? (input.profileId || input.lookup ? "detail" : "artwork")
     : chat
       ? "chat"
@@ -46,10 +46,6 @@ export async function mobileCatalog(input, signal, plugin, reader) {
         : map || ["favorite", "refreshFavorites"].includes(action)
           ? "work"
           : "list";
-  // On the shared Mac bridge only profileId gets a separate native
-  // page. Artwork and identity searches must serialize with the map.
-  const slot = detail && reader?.sharedWork ? "work" : lane;
-  const queue = detail && input.profileId ? "detail" : slot;
   function check() {
     signal?.throwIfAborted();
   }
@@ -71,7 +67,7 @@ export async function mobileCatalog(input, signal, plugin, reader) {
       const cancel = async () => {
         if (cancelled) return;
         cancelled = true;
-        if (queue === "work" && body.action === "mapCuts") mapReady = false;
+        if (slot === "work" && body.action === "mapCuts") mapReady = false;
         try {
           await plugin.cancel({ slot, requestId });
         } catch {
@@ -145,7 +141,7 @@ export async function mobileCatalog(input, signal, plugin, reader) {
         return { ...idle, status: "login", message: login };
       const target = reader.mapRequest(input);
       if (!target) return idle;
-      if (detail && queue !== "work") return page({ action, target }, target.url);
+      if (detail) return page({ action, target }, target.url);
       if (mapReady && input.tiles && !input.query && !input.force) {
         const tiles = await page({ action: "tiles", target });
         if (tiles.status === "ready") return tiles;
@@ -308,8 +304,8 @@ export async function mobileCatalog(input, signal, plugin, reader) {
     if (result.status === "idle") return idle;
     return result;
   }
-  const task = (queues[queue] || Promise.resolve()).then(run);
-  queues[queue] = task.then(
+  const task = (queues[slot] || Promise.resolve()).then(run);
+  queues[slot] = task.then(
     () => {},
     () => {},
   );

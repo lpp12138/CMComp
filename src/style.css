@@ -1074,3 +1074,22 @@ details[open] > * + * {
 .gas-guide ol {padding-left: 1.4em;margin: 8px 0}
 .gas-guide li+li {margin-top: 8px}
 .gas-guide button {display:flex; margin-top: 4px}
+
+.client-upgrade {
+  width: min(440px, 100% - 40px);
+  margin: 15vh auto 0;
+  text-align: center;
+}
+.client-upgrade h1 {
+  font-size: 22px;
+  line-height: 1.35;
+}
+.client-upgrade p {
+  line-height: 1.75;
+  margin: 12px auto 22px;
+}
+.client-upgrade a {
+  display: inline-flex;
+  padding: 11px 18px;
+  border-radius: 9px;
+}

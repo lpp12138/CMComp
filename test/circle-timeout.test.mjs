@@ -41,6 +41,7 @@ async function fixture(t) {
   });
   await page.addInitScript(() => {
     window.cmcompNativeLinks = true;
+    window.cmcompMacBridgeVersion = 2;
     async function postMessage({ input, cancel }) {
       if (cancel) {
         window.release?.({ status: "idle" });

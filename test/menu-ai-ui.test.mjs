@@ -287,6 +287,7 @@ test("mobile AI menu search previews verified posts and fills without repeating 
   // Enable the Mac-only entry on the next render. This fixture never opens X.
   await page.evaluate(() => {
     window.cmcompNativeLinks = true;
+    window.cmcompMacBridgeVersion = 2;
     window.webkit = {
       messageHandlers: {
         cmcompSession: {

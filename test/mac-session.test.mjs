@@ -194,37 +194,31 @@ test("a sleeping Mac directory silently rechecks its own prefix after release", 
   assert.equal(calls[0].url, undefined);
 });
 
-test("release-26 Mac uses work on the wire and keeps profile reads independent of map and artwork", async t => {
+test("Mac opens independent artwork, map and detail reads concurrently", async (t) => {
   const { macRequest } = await import("../src/macSession.js");
   const gate = Promise.withResolvers();
   const calls = [];
-  globalThis.cmcompDetailReader = true;
   globalThis.webkit = { messageHandlers: { cmcompSession: {
-    async postMessage({slot, input}) {
-      if (slot !== "work") throw Error("无效的网页请求");
-      // release-26 dispatches only profileId to its detached detail view.
-      const kind = input.target.profileId ? "profile" : input.target.spaces[0];
-      calls.push(kind);
-      if (kind === "ケ54") await gate.promise;
+    async postMessage({ slot, input }) {
+      calls.push([slot, input.target.profileId || input.target.spaces[0]]);
+      await gate.promise;
       return { status: "ready", rows: [] };
     },
   } } };
   t.after(() => {
     gate.resolve();
     delete globalThis.webkit;
-    delete globalThis.cmcompDetailReader;
   });
   const read = patch => macRequest("webcatalog", {
     action: "mapCuts", day: 1, spaces: ["ケ54"], ...patch,
   });
-  const artwork = read({ detailCut: true, force: true });
-  const map = read({ spaces: ["ケ55"] });
-  const profile = read({ profileId: "941" });
-  const settled = Promise.all([artwork, map, profile]);
-  settled.catch(() => {});
+  const settled = Promise.all([
+    read({ detailCut: true, force: true }),
+    read({ spaces: ["ケ55"] }),
+    read({ profileId: "941" }),
+  ]);
   await new Promise(setImmediate);
-  assert.deepEqual(calls, ["ケ54", "profile"]);
   gate.resolve();
   assert.ok((await settled).every(result => result.status === "ready"));
-  assert.deepEqual(calls, ["ケ54", "profile", "ケ55"]);
+  assert.deepEqual(calls, [["artwork", "ケ54"], ["work", "ケ55"], ["detail", "941"]]);
 });

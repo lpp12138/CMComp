@@ -99,6 +99,7 @@ final class DirectoryTests: NSObject, WKScriptMessageHandlerWithReply {
             // in the foreground without displaying a window over the user.
             config.userContentController.addUserScript(WKUserScript(source: """
                 window.cmcompNativeLinks=true;
+                window.cmcompMacBridgeVersion=2;
                 Object.defineProperty(document, "hidden", {value:false, configurable:true});
                 """,
                 injectionTime:.atDocumentStart, forMainFrameOnly:true))
