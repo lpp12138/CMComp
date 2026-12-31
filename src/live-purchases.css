@@ -140,3 +140,37 @@
 .live-dock .live-rows:not([data-scroll]) {
   overflow: visible;
 }
+
+.live-orders[data-compact] .live-order {
+  border-width: 1px;
+  border-radius: 6px;
+}
+.live-orders[data-compact] .live-order > :is(.atlas-purchase, .drag-copy) {
+  padding: 0 4px 1px;
+  font-size: 11.5px;
+  line-height: 14px;
+}
+.live-orders[data-compact] .live-order strong {
+  font-size: 12px;
+  line-height: 23px;
+  padding-right: 22px;
+}
+.live-orders[data-compact] .live-row b {
+  font-size: inherit;
+}
+.cm-venue .live-orders[data-compact] .live-move {
+  top: 0;
+  right: 0;
+  width: 24px;
+  height: 24px;
+}
+.live-orders[data-compact] .live-rows {
+  touch-action: pan-x pan-y;
+  scrollbar-width: none;
+}
+.live-orders[data-compact] .live-row > span {
+  white-space: nowrap;
+  overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: none;
+}

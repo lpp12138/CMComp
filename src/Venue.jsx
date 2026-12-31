@@ -59,7 +59,7 @@ import { language, tr } from "./i18n.js";
 import { isPrintMark, showMapProgress } from "./printMarks.js";
 import LivePurchases from "./LivePurchases.jsx";
 import { logDetail } from "./detailLog.js";
-import { indexPurchases } from "./purchaseAnchors.js";
+import { indexPurchases, purchaseTablesForArea } from "./purchaseAnchors.js";
 import {
   atlasKey,
   readWalkSettings,
@@ -802,6 +802,11 @@ function Atlas({
     () => purchaseRows?.length ? indexPurchases(purchaseRows, true) : null,
     [purchaseRows],
   );
+  const purchaseTables = useMemo(
+    () => purchaseTablesForArea(tables, selectedGroup,
+      hallFilter && groupForHall(hallFilter) === selectedGroup ? hallFilter : null),
+    [tables, selectedGroup, hallFilter],
+  );
   useLayoutEffect(() => {
     if (!ready || custom) return;
     const id = requestAnimationFrame(() => {
@@ -1432,7 +1437,8 @@ function Atlas({
               port={port}
               camera={view}
               size={size}
-              tables={tables}
+              tables={purchaseTables}
+              obstacleTables={tables}
               marked={marked}
               layers={layers}
               byId={purchaseIndex}

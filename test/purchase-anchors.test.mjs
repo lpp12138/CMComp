@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { purchaseAnchors } from "../src/purchaseAnchors.js";
+import { purchaseAnchors, purchaseTablesForArea } from "../src/purchaseAnchors.js";
 import { mapPurchaseRows, personalOrder } from "../src/mapOrders.js";
 
 test("live team labels separate submitters and private orders without attributing them to the buyer", () => {
@@ -79,4 +79,25 @@ test("desk labels separate sides, combine identical requests and exclude filtere
     purchaseAnchors({ ...data, camera: { ...data.camera, x: 60 } }),
     [],
   );
+});
+
+test("live purchase labels follow the current area without changing the overview", () => {
+  const tables = [
+    {group:"e123",code:"E01",x:-8,y:0,w:2,h:2,cell:{hall:"东1"}},
+    {group:"e123",code:"E02",x:-3,y:0,w:2,h:2,cell:{hall:"东2"}},
+    {group:"e7",code:"W01",x:8,y:0,w:2,h:2,cell:{hall:"东7"}},
+  ];
+  const marked = new Map(tables.map(t => [t.code,[{id:t.code,space:t.code,day:3}]]));
+  const rows = tables.map(t => ({boothId:t.code,name:"book",quantity:1}));
+  const data = {camera:{x:0,y:0,k:10},size:{w:400,h:200},marked,layers:{},rows,live:true};
+  const visible = (group,hall,camera=data.camera) => purchaseAnchors({
+    ...data,camera,tables:purchaseTablesForArea(tables,group,hall),
+  }).map(a => a.id);
+  assert.deepEqual(visible("e123"),["E01","E02"]);
+  assert.deepEqual(visible("e123","东1"),["E01"]);
+  assert.deepEqual(visible("e7"),["W01"]);
+  assert.deepEqual(visible("all"),["E01","E02","W01"]);
+  assert.deepEqual(visible(undefined),["E01","E02","W01"]);
+  assert.deepEqual(visible("e123",null,{x:10,y:0,k:40}),[]);
+  assert.deepEqual(visible("e7",null,{x:8,y:0,k:40}),["W01"]);
 });

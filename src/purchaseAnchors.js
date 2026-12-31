@@ -54,6 +54,13 @@ export function indexPurchases(rows, live = false) {
   return byId;
 }
 
+// Purchases follow the active map area; the underlying canvas and checklist
+// still use the full map/catalog. In the overview or aisle keep visible tables.
+export function purchaseTablesForArea(tables, group, hall) {
+  if (!group || group === "all") return tables;
+  return tables.filter((t) => t.group === group && (!hall || t.cell.hall === hall));
+}
+
 // Keep separate a/b shopping lists even though they share a desk code.
 export function purchaseAnchors({
   camera,

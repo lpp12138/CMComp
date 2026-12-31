@@ -2334,10 +2334,34 @@ test("队伍全屏地图直接操作同名需求，清单可按需求人查找�
     localStorage[key] = JSON.stringify({ x, y, floor, k: 1.5 });
   }, [token, atlasKey("C109", 1, false), desks.get("ケ54")]);
   await page.goto(base);
+  // Both a wide touch tablet and a narrow phone should fit both requesters
+  // without clipping, while keeping a separate usable drag target.
+  async function checkCompactCard() {
+    const card = page.locator(".live-order");
+    await card.locator(".live-move").tap({ trial: true });
+    const { width, height, handle, rows, clipped } = await card.evaluate((el) => {
+      const list = el.querySelector(".live-rows");
+      return {
+        width: el.offsetWidth,
+        height: el.offsetHeight,
+        handle: el.querySelector(".live-move").offsetWidth,
+        rows: list.childElementCount,
+        clipped: list.scrollHeight > list.clientHeight || list.scrollWidth > list.clientWidth,
+      };
+    });
+    assert.ok(width <= 96 && height <= 56, JSON.stringify({ width, height }));
+    assert.ok(handle >= 24);
+    assert.equal(rows, 2);
+    assert.equal(clipped, false);
+  }
+  await page.setViewportSize({ width: 850, height: 1024 });
+  await checkCompactCard();
+  await page.setViewportSize({ width: 390, height: 844 });
   await page.locator(".cv-expand").tap();
   const map = page.locator(".map-shell.expanded");
   const label = map.locator(".atlas-purchase");
   await label.waitFor();
+  await checkCompactCard();
   const content = await label.getAttribute("aria-description");
   assert.match(content, /甲 · 新刊 ×1/);
   assert.match(content, /乙 · 新刊 ×2/);
@@ -2438,5 +2462,43 @@ test("密集全屏地图保留所有购买卡片，滚动到最后一张可直�
   const space = await last.locator("strong").textContent();
   await last.tap();
   await map.locator(".cv-info .item").getByText("Book " + space).waitFor();
+  assert.deepEqual(errors, []);
+});
+
+test("触屏地图长品名与多行清单自动滚动，减少动态效果时停止", async (t) => {
+  const ctx = await setup(t);
+  if (!ctx) return;
+  const { api, token, member, base, errors } = ctx;
+  const { atlasKey } = await import("../src/mapScene.js");
+  const { desks } = await import("../src/venueData.js");
+  const { id } = await api("booths", token, {
+    name: "Map A", day: 1, hall: "东1", space: "ケ54a",
+  });
+  for (let i = 0; i < 14; i++) {
+    await api("items", token, {
+      boothId: id, name: "特装版限定套组附带插图明信片与赠品 " + i, price: 500, quantity: 1,
+    });
+  }
+  const page = await member(390);
+  await page.addInitScript(([token, key, { x, y, floor }]) => {
+    localStorage["cmcomp.mode"] = "team";
+    localStorage["cmcomp.token"] = token;
+    localStorage[key] = JSON.stringify({ x, y, floor, k: 1.5 });
+  }, [token, atlasKey("C109", 1, false), desks.get("ケ54")]);
+  await page.goto(base);
+  const offsets = () => {
+    const list = document.querySelector(".atlas-purchase .live-rows");
+    return [list.querySelector(".live-row > span").scrollLeft, list.scrollTop];
+  };
+  await page.locator(".atlas-purchase .live-rows").waitFor();
+  await page.waitForFunction(() => {
+    const list = document.querySelector(".atlas-purchase .live-rows");
+    return list?.scrollTop > 2 && list.querySelector(".live-row > span").scrollLeft > 2;
+  });
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await page.waitForFunction(() => matchMedia("(prefers-reduced-motion: reduce)").matches);
+  const stopped = await page.evaluate(offsets);
+  await page.waitForTimeout(400);
+  assert.deepEqual(await page.evaluate(offsets), stopped);
   assert.deepEqual(errors, []);
 });

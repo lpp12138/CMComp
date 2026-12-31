@@ -39,9 +39,13 @@ function cardObstacles(port, tables, marked, camera, size) {
   return obstacles;
 }
 
-function measureCards(anchors, width, height) {
+function measureCards(anchors, width, height, compact) {
   const ctx = document.createElement("canvas").getContext("2d");
-  ctx.font = "600 12px system-ui,sans-serif";
+  // Match the touch layout in live-purchases.css, including the handle
+  // beside the title and the extra check before completed quantities.
+  ctx.font = compact ? "600 11.5px system-ui,sans-serif" : "600 12px system-ui,sans-serif";
+  const overhead = compact ? 20 : 34;
+  const maxWidth = compact ? 154 : 232;
   const measure = (text) => Math.ceil(ctx.measureText(text).width);
   return anchors.map((a) => {
     const rows = a.items
@@ -56,26 +60,26 @@ function measureCards(anchors, width, height) {
       (w, row) =>
         Math.max(
           w,
-          measure(row.label) + measure(row.count) + (row.done ? 48 : 34),
+          measure(row.label) + measure(row.count) + (overhead + (row.done ? 14 : 0)),
         ),
-      measure(a.title) + 56,
+      measure(a.title) + (compact ? 40 : 56),
     );
     const bw = Math.max(
-      100,
-      Math.min(ideal, Math.max(110, Math.min(232, width * 0.51))),
+      compact ? 76 : 100,
+      Math.min(ideal, Math.max(110, Math.min(maxWidth, width * 0.51))),
     );
     // Leave room for longer product names and the check next to a completed count.
-    const lines = rows.reduce((n, row) => {
+    const lines = compact ? rows.length : rows.reduce((n, row) => {
       const space = Math.max(
         16,
-        bw - measure(row.count) - (row.done ? 48 : 34),
+        bw - measure(row.count) - (overhead + (row.done ? 14 : 0)),
       );
       return n + Math.max(1, Math.ceil(measure(row.label) / space));
     }, 0);
-    const contentHeight = 36 + lines * 18;
+    const contentHeight = compact ? 26 + lines * 14 : 36 + lines * 18;
     const bh = Math.min(
       contentHeight,
-      Math.max(54, Math.min(198, Math.floor(height * 0.38))),
+      Math.max(compact ? 40 : 54, Math.min(compact ? 138 : 198, Math.floor(height * 0.38))),
     );
     return { ...a, rows, done, bw, bh, contentHeight };
   });
@@ -89,7 +93,7 @@ function readOffsets(key) {
   }
 }
 
-function arrange(cards, offsets, obstacles, width, height) {
+function arrange(cards, offsets, obstacles, width, height, dockHeight) {
   const latest = [...offsets.keys()].at(-1);
   const requested = cards.map((card) => {
     const delta = offsets.get(card.id);
@@ -103,7 +107,7 @@ function arrange(cards, offsets, obstacles, width, height) {
   const first = layoutCards(requested, obstacles, width, height);
   if (!first.overflow.length) return first;
   // A horizontally scrollable row keeps even unplaceable cards on the map.
-  const dock = overflowStrip(obstacles, width, height);
+  const dock = overflowStrip(obstacles, width, height, dockHeight + 6);
   const result = layoutCards(requested, [...obstacles, dock], width, height);
   return { ...result, dock };
 }
@@ -111,7 +115,7 @@ function arrange(cards, offsets, obstacles, width, height) {
 // Wait for pan/zoom to settle before measuring controls. Data-only updates
 // keep the existing buttons mounted, including a handle with pointer capture.
 export default function LivePurchases({
-  port, camera, size, tables, marked, layers, byId, paperBooths, ratio, ...actions
+  port, camera, size, tables, obstacleTables = tables, marked, layers, byId, paperBooths, ratio, ...actions
 }) {
   const [scene, publish] = useState(null);
   const { x, y, k } = camera;
@@ -127,7 +131,7 @@ export default function LivePurchases({
       publish({
         frame, anchors, width: size.w, height: size.h,
         obstacles: anchors.length
-          ? cardObstacles(port.current, tables, marked, camera, size)
+          ? cardObstacles(port.current, obstacleTables, marked, camera, size)
           : [],
       });
     }
@@ -137,9 +141,77 @@ export default function LivePurchases({
     }
     const timer = setTimeout(measure, 90);
     return () => clearTimeout(timer);
-  }, [port, frame, x, y, k, size, tables, marked, layers, byId, paperBooths, ratio]);
+  }, [port, frame, x, y, k, size, tables, obstacleTables, marked, layers, byId, paperBooths, ratio]);
   if (moving || !scene.anchors.length) return null;
   return <Cards scene={scene} {...actions} />;
+}
+
+// One timer for the overlay. Only scroll overflowing names and lists, never
+// the horizontal dock itself. Native scrolling stays available in reduced motion.
+function useCardScroll(root, compact, placed, overflow) {
+  const pause = useRef(0);
+  useLayoutEffect(() => {
+    if (!compact) return;
+    const el = root.current;
+    const hold = () => { pause.current = Infinity; };
+    const resume = () => { pause.current = performance.now() + 1500; };
+    const release = (event) => {
+      // Native panning cancels the pointer before the finger actually lifts.
+      if (event.type === "pointercancel" && event.pointerType === "touch") return;
+      if (event.touches?.length) return;
+      if (pause.current === Infinity) resume();
+    };
+    el.addEventListener("pointerdown", hold, true);
+    el.addEventListener("wheel", resume, { passive: true });
+    window.addEventListener("pointerup", release, true);
+    window.addEventListener("pointercancel", release, true);
+    window.addEventListener("touchend", release, true);
+    window.addEventListener("touchcancel", release, true);
+    return () => {
+      el.removeEventListener("pointerdown", hold, true);
+      el.removeEventListener("wheel", resume);
+      window.removeEventListener("pointerup", release, true);
+      window.removeEventListener("pointercancel", release, true);
+      window.removeEventListener("touchend", release, true);
+      window.removeEventListener("touchcancel", release, true);
+    };
+  }, [compact, root]);
+
+  useLayoutEffect(() => {
+    if (!compact) return;
+    const motion = window.matchMedia("(prefers-reduced-motion: reduce)");
+    const tracks = [];
+    const start = performance.now() + 1000;
+    for (const el of root.current.querySelectorAll(".atlas-purchase .live-rows, .atlas-purchase .live-row > span")) {
+      const x = !el.classList.contains("live-rows");
+      const end = x ? el.scrollWidth - el.clientWidth : el.scrollHeight - el.clientHeight;
+      if (x) el.toggleAttribute("data-scroll", end > 0);
+      if (end <= 0) continue;
+      const key = x ? "scrollLeft" : "scrollTop";
+      tracks.push({ el, key, end, step: x ? 2 : 1, last: el[key], wait: start });
+    }
+    if (!tracks.length) return;
+    const timer = setInterval(() => {
+      const now = performance.now();
+      if (document.hidden || motion.matches || now < pause.current) return;
+      for (const track of tracks) {
+        const { el, key, end, step } = track;
+        // A manual swipe or inertial scrolling takes priority.
+        if (el[key] !== track.last) {
+          track.last = el[key];
+          track.wait = now + 1500;
+        }
+        if (now < track.wait) continue;
+        el[key] = Math.max(0, Math.min(end, track.last + step));
+        track.last = el[key];
+        if (track.last <= 0 || track.last >= end) {
+          track.step = -step;
+          track.wait = now + 1200;
+        }
+      }
+    }, 80);
+    return () => clearInterval(timer);
+  }, [compact, root, placed, overflow]);
 }
 
 function Cards({ scene, storageKey, open, day, team }) {
@@ -147,14 +219,18 @@ function Cards({ scene, storageKey, open, day, team }) {
   const [offsets, setOffsets] = useState(() => readOffsets(storageKey));
   const [drag, setDrag] = useState(null);
   const start = useRef(null);
+  const compact = window.matchMedia("(pointer: coarse)").matches;
+  const dockHeight = compact ? 54 : 76;
   const cards = useMemo(
-    () => measureCards(anchors, width, height),
-    [anchors, width, height],
+    () => measureCards(anchors, width, height, compact),
+    [anchors, width, height, compact],
   );
   const { placed, overflow, dock } = useMemo(
-    () => arrange(cards, offsets, obstacles, width, height),
-    [cards, offsets, obstacles, width, height],
+    () => arrange(cards, offsets, obstacles, width, height, dockHeight),
+    [cards, offsets, obstacles, width, height, dockHeight],
   );
+  const root = useRef(null);
+  useCardScroll(root, compact, placed, overflow);
   function commit(card, left, top) {
     const next = new Map(offsets);
     next.delete(card.id);
@@ -189,7 +265,7 @@ function Cards({ scene, storageKey, open, day, team }) {
   }
   function renderCard(card, inDock = false, ghost = false) {
     const { id, title, left, top, bw, bh, rows, done } = card;
-    const scroll = card.contentHeight > (inDock ? 76 : bh);
+    const scroll = card.contentHeight > (inDock ? dockHeight : bh);
     return (
       <div
         key={id}
@@ -200,7 +276,7 @@ function Cards({ scene, storageKey, open, day, team }) {
           left,
           top,
           width: bw,
-          height: inDock ? 76 : bh,
+          height: inDock ? dockHeight : bh,
           "--order-color": done ? "#65a58f" : card.color,
           opacity: !ghost && drag?.id === id ? 0 : undefined,
         }}
@@ -225,7 +301,9 @@ function Cards({ scene, storageKey, open, day, team }) {
           <span
             className="live-rows"
             data-scroll={scroll || undefined}
-            onPointerDown={scroll ? (e) => e.stopPropagation() : undefined}
+            onPointerDown={(e) => {
+              if (scroll || e.target.closest("[data-scroll]")) e.stopPropagation();
+            }}
           >
             {rows.map((row, i) => (
               <span
@@ -313,7 +391,7 @@ function Cards({ scene, storageKey, open, day, team }) {
     );
   }
   return (
-    <div className="live-orders">
+    <div ref={root} className="live-orders" data-compact={compact || undefined}>
       <svg width={width} height={height} aria-hidden="true">
         {placed.map((card) =>
           drag?.id === card.id ? null : (

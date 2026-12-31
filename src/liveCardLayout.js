@@ -207,8 +207,7 @@ export function layoutCards(cards, obstacles, width, height) {
 // Most phone layouts have free space just above the zoom buttons. In
 // landscape those buttons stack on the right. Pick the strip with least
 // obstruction, preferring controls over desks and lower gaps over higher.
-export function overflowStrip(obstacles, width, height) {
-  const bh = 82;
+export function overflowStrip(obstacles, width, height, bh = 82) {
   const lowest = Math.max(0, height - bh - 4);
   let top = lowest;
   let best = Infinity;

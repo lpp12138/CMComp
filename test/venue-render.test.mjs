@@ -454,4 +454,35 @@ test("typing in the venue search leaves the canvas intact while panning and lang
       assert.deepEqual(errors, []);
     },
   );
+  await t.test("a wide map shows only the selected hall group purchase labels", async () => {
+    await page.evaluate(() => {
+      localStorage["cmcomp.lang"] = "zh-CN";
+      localStorage["cmcomp.atlas.v3.C109.1.personal"] = JSON.stringify({
+        x: 250, y: 350, floor: 1, k: 1.5,
+      });
+      localStorage["cmcomp.layers.v2"] = JSON.stringify({
+        preset: "custom", layers: { purchases: true },
+      });
+      refresh({
+        key: "area-purchases", team: true, scope: "areas", day: 1,
+        booths: [
+          {id:"east", day:1, hall:"东1", space:"ケ54a", name:"East 1", catalog:true},
+          {id:"other", day:1, hall:"东7", space:"A01a", name:"East 7", catalog:true},
+        ],
+        purchases: [
+          {boothId:"east",name:"First",quantity:1},
+          {boothId:"other",name:"Other",quantity:1},
+        ],
+      });
+    });
+    const group = page.locator(".cv-groups button[aria-pressed=true]");
+    await group.getByText("东 1·2·3",{exact:true}).waitFor();
+    const own = page.locator(".atlas-purchase").filter({hasText:"ケ54a"});
+    const other = page.locator(".atlas-purchase").filter({hasText:"A01a"});
+    await own.waitFor();
+    assert.equal(await other.count(), 0);
+    await page.locator(".cv-groups button").getByText("东 7",{exact:true}).tap();
+    await other.waitFor();
+    assert.equal(await own.count(),0);
+  });
 });
