@@ -541,7 +541,24 @@ function Atlas({
     port = useRef(null),
     searchField = useRef(null),
     pointers = useRef(new Map()),
-    tap = useRef(null);
+    tap = useRef(null),
+    handledTouch = useRef(false);
+  useEffect(() => {
+    const node = port.current;
+    // A tap handled on pointerup can open a dialog under the finger. Cancel
+    // the follow-up click before it can activate a newly exposed action.
+    const reset = () => { handledTouch.current = false; };
+    const finish = (event) => {
+      if (handledTouch.current && event.cancelable) event.preventDefault();
+      reset();
+    };
+    node.addEventListener("touchstart", reset, { passive: true });
+    node.addEventListener("touchend", finish, { passive: false });
+    return () => {
+      node.removeEventListener("touchstart", reset);
+      node.removeEventListener("touchend", finish);
+    };
+  }, []);
   const custom = placing || camera?.floor === 0;
   const [ratio, setRatio] = useState(1);
   const customBox = { x: 0, y: 0, w: 100, h: 100 / ratio, floor: 0 };
@@ -1201,6 +1218,7 @@ function Atlas({
     const start = tap.current;
     tap.current = null;
     if (!withinTap(start, e)) return;
+    handledTouch.current = e.pointerType === "touch";
     // Activate only on confirmed taps. Depending on the browser, the native
     // click may land on the captured map or on the original marker.
     const marker = start.target.closest(".cv-pin, .atlas-point, .atlas-purchase");

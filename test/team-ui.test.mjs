@@ -2502,3 +2502,74 @@ test("触屏地图长品名与多行清单自动滚动，减少动态效果时�
   assert.deepEqual(await page.evaluate(offsets), stopped);
   assert.deepEqual(errors, []);
 });
+
+test("地图轻触只开社团详情，不能穿透到加入队伍列表按钮", async (t) => {
+  const ctx = await setup(t);
+  if (!ctx) return;
+  const { member, base, token, snapshot, errors } = ctx;
+  const { atlasKey } = await import("../src/mapScene.js");
+  const { desks } = await import("../src/venueData.js");
+  const page = await member(390);
+  await page.goto(base);
+  await page.locator(".cv-find").waitFor();
+  await page.evaluate(async ([token, key, { x, y, floor }]) => {
+    localStorage["cmcomp.mode"] = "personal";
+    localStorage["cmcomp.token"] = token;
+    localStorage[key] = JSON.stringify({ x, y, floor, k: 76 });
+    const db = await new Promise((resolve, reject) => {
+      const req = indexedDB.open("cmcomp-personal");
+      req.onsuccess = () => resolve(req.result);
+      req.onerror = () => reject(req.error);
+    });
+    const tx = db.transaction("workspace", "readwrite");
+    tx.objectStore("workspace").put({
+      event: "C109", maps: {}, items: [],
+      booths: [{ id: "mine", name: "Local A", day: 1, hall: "东1",
+        space: "ケ54a", webId: "987", marked: true }],
+    }, "C109");
+    await new Promise((resolve, reject) => {
+      tx.oncomplete = resolve;
+      tx.onerror = () => reject(tx.error);
+    });
+    db.close();
+  }, [token, atlasKey("C109", 1, false), desks.get("ケ54")]);
+  const shares = [];
+  page.on("request", (r) => {
+    if (r.url() === base + "/api/share" && r.method() === "POST") shares.push(r);
+  });
+  await page.reload();
+  const slot = page.locator('.atlas-slot[data-side="a"]').first();
+  const dialog = page.locator("dialog[open].booth-sheet");
+  const join = button(dialog, "加入队伍列表");
+  // Measure the real action first so the map tap lands directly beneath it.
+  await page.locator("#map-list .entry .row").filter({ hasText: "Local A" }).evaluate(el => el.click());
+  await join.waitFor();
+  const action = await join.boundingBox();
+  await page.keyboard.press("Escape");
+  await dialog.waitFor({ state: "hidden" });
+  await slot.waitFor();
+  const box = await slot.boundingBox();
+  const x = box.x + box.width / 2, y = action.y + action.height / 2;
+  assert.ok(y > box.y && y < box.y + box.height);
+  await page.touchscreen.tap(x, y);
+  await dialog.getByRole("heading", { name: "Local A" }).waitFor();
+  assert.equal(await page.locator(".bar nav .current").innerText(), "摊位地图");
+  assert.equal(await dialog.locator(".share-toggle").getAttribute("aria-pressed"), "false");
+  assert.equal(shares.length, 0);
+  assert.deepEqual((await snapshot()).booths, []);
+  await join.tap();
+  await button(dialog, "移出队伍列表").waitFor();
+  assert.equal(shares.length, 1);
+  const after = await snapshot();
+  assert.deepEqual(after.booths.map(b => b.name), ["Local A"]);
+  await page.keyboard.press("Escape");
+  await click(page, "队伍列表");
+  await click(page, "摊位地图");
+  const teamBox = await slot.boundingBox();
+  await page.touchscreen.tap(teamBox.x + teamBox.width / 2, teamBox.y + teamBox.height / 2);
+  await dialog.getByRole("heading", { name: "Local A" }).waitFor();
+  assert.equal(await page.locator(".bar nav .current").innerText(), "摊位地图");
+  assert.deepEqual((await snapshot()).booths, after.booths);
+  assert.deepEqual((await snapshot()).items, after.items);
+  assert.deepEqual(errors, []);
+});
