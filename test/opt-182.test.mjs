@@ -28,8 +28,11 @@ test("1,000 purchase rows use grouped booths and one member index, preserving pu
     quantity: 3, price: 100, purchased: k === 996 ? 1 : k === 997 ? 0 : null,
   }));
   const writes = [], edits = [], pending = [];
+  const logs = [];
   const env = {
     personalOrder,
+    day: 1, page: "map", mode: "team",
+    logDetail: (event, fields) => logs.push([event, fields]),
     React, t: { members, booths, me: { id: -1 } }, fromList: { current: false }, purchasedQuantity, tr: String, yen: String,
     isLocal: false, viewGit: false, canBuy: true, busy: false, modal: "detail",
     Circle: "i", CheckCircle2: "i", CircleMinus: "i", Pencil: "i",
@@ -59,6 +62,11 @@ test("1,000 purchase rows use grouped booths and one member index, preserving pu
   await Promise.all(pending);
   assert.deepEqual(writes, [3, null, 3, 0].map((purchased, k) =>
     ["items/item-" + (996 + k), "PATCH", { purchased }]));
+  assert.deepEqual(logs, [3, 3, 3, 0].map((purchased, k) =>
+    ["purchase.toggle", {
+      ref: "item-" + (996 + k), day: 1, page: "map", mode: "team",
+      purchased, quantity: 3, success: true,
+    }]));
   buttons(997)[1].props.onClick();
   assert.deepEqual(edits, [items[997], 997]);
   assert.equal(memberReads, 1000);

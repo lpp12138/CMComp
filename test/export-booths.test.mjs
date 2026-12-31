@@ -152,8 +152,12 @@ test("map progress reflects item counts and preserves explicit queue and note st
   for (const [progress, remaining, expected] of [
     ["pending", 0, "已购买"],
     ["bought", 1, "未购买"],
-    ["queued", 0, "在排"],
+    ["queued", 0, "已购买"],
+    ["queued", 1, "在排"],
+    ["queued", undefined, "在排"],
+    ["other", 0, "已购买"],
     ["other", 1, "其他"],
+    ["other", undefined, "其他"],
     ["bought", undefined, "已购买"],
   ]) {
     const booth = Object.freeze({ ...row, progress, remaining });

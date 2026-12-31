@@ -36,6 +36,7 @@ function directory(feedOverrides = {}, filter = {}, online = true) {
     directoryInset: () => 0,
     DirectoryBookmarks: stub,
     DirectoryFilters: stub,
+    FilterToggle: stub,
     CatalogViewControls: stub,
     useCatalogView: () => ({ size: "large", prCount: 3 }),
     useDirectoryPosition: () => ({ count: 40, shown: [] }),

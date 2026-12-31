@@ -188,15 +188,20 @@ test("map checklist edits the tapped booth and keeps partial purchases on mobile
   const x = card.x + card.width / 2,
     y = card.y + card.height / 2;
   const client = await page.context().newCDPSession(page);
-  const touch = (type, ...touchPoints) =>
-    client.send("Input.dispatchTouchEvent", { type, touchPoints });
-  await touch("touchStart", { x, y });
-  await touch("touchMove", { x: x + 35, y });
-  await touch("touchEnd");
+  // Model a deliberate pan with a stationary release. A synthetic fling can
+  // consume the next tap to stop momentum before the layers button sees it.
+  const start = Date.now() / 1000 - 0.35;
+  const touch = (type, elapsed, ...touchPoints) =>
+    client.send("Input.dispatchTouchEvent", { type, timestamp: start + elapsed, touchPoints });
+  await touch("touchStart", 0, { x, y });
+  await touch("touchMove", 0.15, { x: x + 35, y });
+  await touch("touchEnd", 0.35);
   await label("a").waitFor();
   assert.equal(await info.count(), 0);
   assert.equal(await dialog.count(), 0);
-  await expanded.locator(".atlas-menu button").last().tap();
+  const layers = expanded.getByRole("button", { name: "地图图层" });
+  await layers.tap();
+  assert.equal(await layers.getAttribute("aria-expanded"), "true");
   await expanded.getByRole("checkbox", { name: "购买内容" }).uncheck();
   await expanded.locator(".atlas-header button").tap();
   assert.equal(await expanded.locator(".atlas-purchase").count(), 0);
